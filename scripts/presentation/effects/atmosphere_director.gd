@@ -3,8 +3,14 @@ extends WorldEnvironment
 ## Presentation-only lighting/shadow director attached to the match
 ## WorldEnvironment. Keeps the directional shadow cascade scaled to the map
 ## bounds (maps can grow via OPEN-MAP presets), tunes PSSM splits, penumbra and
-## bias for clean soft shadows, and spawns the [ContactShadowField] that
-## grounds units, buildings and trees with cheap radial blobs.
+## bias for clean soft shadows, gates post-processing per graphics preset, and
+## spawns the [ContactShadowField] that grounds units, buildings and trees with
+## cheap radial blobs.
+##
+## Renderer notes: the environment resource also authors SSAO and light
+## volumetric fog for Forward+/Mobile. Under the Compatibility (OpenGL/WebGL)
+## renderer those properties are accepted and stored but ignored by the engine;
+## glow, depth fog, ACES tonemapping and sun shadows are honored there.
 
 const SUN_NODE_NAME: StringName = &"Sun"
 const MAP_NODE_NAME: StringName = &"TestValley"
@@ -17,11 +23,21 @@ const SPLIT_1: float = 0.07
 const SPLIT_2: float = 0.2
 const SPLIT_3: float = 0.48
 const FADE_START: float = 0.9
-const SHADOW_BLUR: float = 1.5
-const LIGHT_ANGULAR_DISTANCE: float = 0.5
-const SHADOW_BIAS: float = 0.035
+const SHADOW_BLUR: float = 1.7
+const LIGHT_ANGULAR_DISTANCE: float = 0.55
+const SHADOW_BIAS: float = 0.032
 const SHADOW_NORMAL_BIAS: float = 1.0
 const RECHECK_INTERVAL: float = 0.5
+
+## Authored post-process flags captured on first apply so presets can gate the
+## expensive effects without touching the scene resource. Volumetric fog is not
+## authored as enabled in the scene resource (the Compatibility renderer logs a
+## warning when it sees the flag); the director turns it on for Forward+ only.
+const META_BASE_SSAO_ENABLED: StringName = &"_atmo_base_ssao_enabled"
+const META_BASE_SSIL_ENABLED: StringName = &"_atmo_base_ssil_enabled"
+const AUTHORED_VOLUMETRIC_FOG_ENABLED: bool = true
+const RENDERER_FORWARD_PLUS: String = "forward_plus"
+const RENDERER_MOBILE: String = "mobile"
 
 var _sun: DirectionalLight3D = null
 var _map: Node3D = null
@@ -91,6 +107,7 @@ func _apply_shadow_setup() -> void:
 	_last_quality = quality
 	if environment != null:
 		GraphicsSettingsApplier.apply_to_environment(environment, quality)
+		_apply_environment_post_process(environment, quality)
 	if _sun == null or not is_instance_valid(_sun):
 		return
 	var extent: Vector2 = _current_extent()
@@ -112,6 +129,45 @@ func _apply_shadow_setup() -> void:
 	_sun.shadow_normal_bias = SHADOW_NORMAL_BIAS
 	_sun.shadow_opacity = 1.0
 	GraphicsSettingsApplier.apply_to_directional_light(_sun, quality, distance)
+
+
+## Current rendering method ("forward_plus", "mobile" or "gl_compatibility").
+static func current_rendering_method() -> String:
+	return RenderingServer.get_current_rendering_method()
+
+
+## True when SSAO/SSIL are honored by the active renderer (not Compatibility).
+static func renderer_supports_ssao() -> bool:
+	var method: String = current_rendering_method()
+	return method == RENDERER_FORWARD_PLUS or method == RENDERER_MOBILE
+
+
+## True when screen-space volumetric fog is honored by the active renderer.
+static func renderer_supports_volumetric_fog() -> bool:
+	return current_rendering_method() == RENDERER_FORWARD_PLUS
+
+
+## Gates SSAO/SSIL/volumetric fog per graphics preset AND renderer capability,
+## keeping the authored look where supported. Glow and depth fog are already
+## handled by [GraphicsSettingsApplier.apply_to_environment]. Low disables all
+## optional post-processing; Medium keeps SSAO but skips volumetric fog (cost);
+## High restores every authored effect. Under the Compatibility renderer
+## (OpenGL/WebGL) SSAO and volumetric fog are switched off so the engine never
+## warns and the advertised flags match what is actually drawn.
+func _apply_environment_post_process(env: Environment, quality: int) -> void:
+	if not env.has_meta(META_BASE_SSAO_ENABLED):
+		env.set_meta(META_BASE_SSAO_ENABLED, env.ssao_enabled)
+		env.set_meta(META_BASE_SSIL_ENABLED, env.ssil_enabled)
+	var base_ssao: bool = bool(env.get_meta(META_BASE_SSAO_ENABLED))
+	var base_ssil: bool = bool(env.get_meta(META_BASE_SSIL_ENABLED))
+	var resolved: int = GraphicsSettingsApplier.normalize_quality(quality)
+	var can_ssao: bool = renderer_supports_ssao()
+	var can_volumetric: bool = renderer_supports_volumetric_fog()
+	var high: bool = resolved == GraphicsSettingsApplier.QUALITY_HIGH
+	var medium: bool = resolved == GraphicsSettingsApplier.QUALITY_MEDIUM
+	env.ssao_enabled = base_ssao and can_ssao and (high or medium)
+	env.ssil_enabled = base_ssil and can_ssao and high
+	env.volumetric_fog_enabled = AUTHORED_VOLUMETRIC_FOG_ENABLED and can_volumetric and high
 
 
 func _ensure_contact_field() -> void:

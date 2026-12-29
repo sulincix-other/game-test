@@ -110,6 +110,40 @@ func _despawn_canceled_building(building: BuildingEntity) -> void:
 	_world.entity_removed.emit(entity_id)
 	_world._emit_population_changed(owner_id)
 	building.queue_free()
+	_world._wall_gate_upgrade.handle_entity_removed(entity_id)
+
+
+## Removes a wall absorbed by the adjacent wall's wall->gate conversion.
+## No death scoring/morale/refund/victory: the pair simply becomes one wider
+## gate entity (selected wall keeps its id/selection/upgrade semantics).
+func _absorb_gate_neighbor(building: BuildingEntity) -> void:
+	if building == null or not is_instance_valid(building):
+		return
+	var entity_id: int = building.entity_id
+	var owner_id: int = building.owner_player_id
+	_world._invalidate_routes()
+	_world._wall_breach_states.erase(entity_id)
+	_world._gate_states.erase(entity_id)
+	_world._gate_progress.erase(entity_id)
+	_world._clear_attackers_of(entity_id)
+	_world._clear_builders_of(entity_id)
+	_prune_wall_chain_queues_for(entity_id)
+	_stop_repair_crew_of(entity_id, true)
+	_world._production_service.clear(entity_id)
+	if _world._rally_points.has(entity_id):
+		_world._rally_points.erase(entity_id)
+		_world.rally_point_changed.emit(entity_id, Vector3.INF)
+	_world._tower_cooldowns.erase(entity_id)
+	_world._field_depletion_notified.erase(entity_id)
+	_world._building_placement_costs.erase(entity_id)
+	_world._upgrade_paid_costs.erase(entity_id)
+	_world._wall_gate_pairs.erase(entity_id)
+	building.cancel_upgrade()
+	building.set_selected(false)
+	_world._unregister_entity(entity_id, building)
+	_world.entity_removed.emit(entity_id)
+	_world._emit_population_changed(owner_id)
+	building.queue_free()
 
 
 func _prune_wall_chain_queues_for(building_entity_id: int) -> void:
@@ -236,7 +270,9 @@ func _upgrade_refund_for(building: BuildingEntity) -> Dictionary:
 		return _cost_snapshot(stored as Dictionary)
 	var target: BuildingDefinition = building.get_upgrade_target_definition()
 	if target != null:
-		return _cost_snapshot(target.get_cost())
+		return _cost_snapshot(BuildingUpgradeRules.get_upgrade_cost(
+			building.definition, target, target.building_id
+		))
 	return {}
 
 
@@ -296,6 +332,7 @@ func request_cancel_upgrade(player_id: int, building_entity_id: int) -> Dictiona
 	var target_name: String = target.display_name if target != null else String(target_id)
 	building.cancel_upgrade()
 	_world._upgrade_paid_costs.erase(building_entity_id)
+	_world._wall_gate_pairs.erase(building_entity_id)
 	inventory.refund_cost(refund)
 	_world._emit_feedback(
 		player_id,

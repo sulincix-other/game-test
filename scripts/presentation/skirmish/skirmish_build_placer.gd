@@ -23,7 +23,7 @@ const PREVIEW_REFRESH_INTERVAL: float = 0.05
 const CHAIN_ROOT_NAME: String = "WallChainGhosts"
 const CHAIN_VALID_TINT: Color = Color(0.35, 0.92, 0.45, 0.34)
 const CHAIN_INVALID_TINT: Color = Color(0.95, 0.32, 0.26, 0.34)
-## Chain tile ghosts use a softer body tint so individual tile outlines read.
+## Chain wall ghosts use a softer body tint so individual segment outlines read.
 const CHAIN_BODY_ALPHA: float = 0.34
 const CHAIN_EDGE_NODE_NAME: String = "TileEdgeOutline"
 const CHAIN_EDGE_THICKNESS: float = 0.045
@@ -36,8 +36,9 @@ const VALIDITY_CUE_ALPHA: float = 0.62
 ## Thin plate showing the exact square/OBB footprint under the ghost model.
 const FOOTPRINT_PLATE_HEIGHT: float = 0.05
 const FOOTPRINT_PLATE_Y: float = 0.06
-## Gap between adjacent tile cells so the 1.1 m placement grid stays readable.
-const TILE_PLATE_GAP: float = 0.06
+## Mouse-wheel rotation for any placement: 15 degrees per step, 5 with Shift.
+const PREVIEW_ROTATION_STEP: float = PI / 12.0
+const PREVIEW_FINE_ROTATION_STEP: float = PI / 36.0
 
 var _world: Node3D = null
 var _map: Node3D = null
@@ -57,6 +58,8 @@ var _last_ok: bool = false
 var _last_reason: StringName = &""
 var _last_position: Vector3 = Vector3.ZERO
 var _last_validation: Dictionary = {}
+var _preview_yaw: float = 0.0
+var _last_snapped: bool = false
 var _wall_drag_pressed: bool = false
 var _wall_drag_active: bool = false
 var _wall_drag_origin: Vector2 = Vector2.ZERO
@@ -105,6 +108,8 @@ func begin(building_id: StringName) -> bool:
 	_last_ok = false
 	_last_reason = &""
 	_last_validation = {}
+	_preview_yaw = 0.0
+	_last_snapped = false
 	_preview_elapsed = 0.0
 	_last_preview_mouse = Vector2(INF, INF)
 	_create_ghost(definition)
@@ -112,13 +117,9 @@ func begin(building_id: StringName) -> bool:
 	var display_name: String = str(definition.get("display_name")).strip_edges()
 	if display_name.is_empty():
 		display_name = String(SkirmishHudFormat.BUILDING_DISPLAY_NAMES.get(building_id, String(building_id)))
-	if is_wall_placement():
-		feedback.emit(
-			"Placing %s — left-click one 1.1 m wall tile or drag a tile line, right-click or Esc to cancel." % display_name,
-			false
-		)
-	else:
-		feedback.emit("Placing %s — left-click valid ground, right-click or Esc to cancel." % display_name, false)
+	feedback.emit(
+		"Placing %s — %s" % [display_name, WallChainGhostPreview.placement_hint(definition)], false
+	)
 	return true
 
 
@@ -147,21 +148,32 @@ func update_preview(screen_position: Vector2) -> Dictionary:
 		_apply_tint(false)
 		return {"ok": false, "reason": _last_reason, "position": Vector3.ZERO}
 
-	# Non-wall/gate buildings snap to whole 1.1 m tiles exactly like the server so
-	# the ghost, tile overlay and authoritative footprint agree.
+	# Every building is free-placed and rotates by _preview_yaw; walls, gates
+	# and defensive towers auto-align flush to nearby fortifications via the
+	# shared planner helper.
+	var yaw: float = _preview_yaw
 	var position: Vector3 = _snap_preview_position(ground.get("position", Vector3.ZERO) as Vector3)
+	var snap: Dictionary = WallChainGhostPreview.snap_wall_at(_definition, position, yaw, _world)
+	yaw = float(snap.get("yaw", yaw))
+	position = snap.get("position", position) as Vector3
+	_last_snapped = bool(snap.get("snapped", false))
 	_last_position = position
 	_has_preview = true
-	_ghost_root.rotation.y = 0.0
-	_ghost_root.position = Vector3(position.x, _ghost_anchor_y(position, 0.0), position.z)
+	_place_ghost(position, yaw)
 	_ghost_root.visible = true
-	var result: Dictionary = _validate(position, 0.0)
-	_last_validation = result
+	var result: Dictionary = _validate(position, yaw)
 	_last_ok = bool(result.get("ok", false))
+	if _last_ok:
+		position = result.get("position", position) as Vector3
+		yaw = float(result.get("yaw", yaw))
+		_last_position = position
+		_last_snapped = _last_snapped or not position.is_equal_approx(snap.get("position", position) as Vector3) \
+			or not is_equal_approx(yaw, float(snap.get("yaw", yaw)))
+		_place_ghost(position, yaw)
+	_last_validation = result
 	_last_reason = StringName(result.get("reason", &"blocked"))
 	_apply_tint(_last_ok)
-	return {"ok": _last_ok, "reason": _last_reason, "position": position}
-
+	return {"ok": _last_ok, "reason": _last_reason, "position": position, "yaw": yaw, "snapped": _last_snapped}
 
 ## Attempts to place the building at `screen_position` with the given workers.
 ## Returns the world's {"ok", "reason", "building"} result (plus "position").
@@ -172,6 +184,8 @@ func confirm(screen_position: Vector2, worker_ids: Array[int]) -> Dictionary:
 		feedback.emit(SkirmishHudFormat.describe_reason(&"no_workers"), true)
 		return {"ok": false, "reason": &"no_workers", "building": null}
 	var preview: Dictionary = update_preview(screen_position)
+	var request_position: Vector3 = preview.get("position", _last_position) as Vector3
+	var request_yaw: float = float(preview.get("yaw", 0.0))
 	var result: Dictionary = {"ok": false, "reason": preview.get("reason", &"blocked"), "building": null}
 	if not bool(preview.get("ok", false)):
 		var preview_reason: StringName = StringName(result.reason)
@@ -181,7 +195,9 @@ func confirm(screen_position: Vector2, worker_ids: Array[int]) -> Dictionary:
 		result.reason = &"no_world"
 		feedback.emit("Skirmish world is not ready.", true)
 		return result
-	var raw: Variant = _world.call("request_build", _local_player_id, worker_ids, _building_id, preview.position, 0.0)
+	var raw: Variant = _world.call(
+		"request_build", _local_player_id, worker_ids, _building_id, request_position, request_yaw
+	)
 	if raw is Dictionary:
 		result = raw as Dictionary
 	var ok: bool = bool(result.get("ok", false))
@@ -194,14 +210,63 @@ func confirm(screen_position: Vector2, worker_ids: Array[int]) -> Dictionary:
 	var placed_building: Variant = result.get("building")
 	_finish_mode()
 	result["building_id"] = placed_id
-	result["position"] = preview.position
+	result["position"] = request_position
+	result["yaw"] = request_yaw
 	placement_succeeded.emit(placed_building, placed_id)
 	return result
 
-
-## True when the active placement is a wall that supports chained lines.
+## True when the active placement supports chained lines (walls, gates, bridges).
 func is_wall_placement() -> bool:
-	return _active and WallLinePlanner.is_wall(_definition)
+	return _active and WallChainGhostPreview.is_chainable(_definition)
+
+
+## Rotates any active placement preview by [param steps] increments of 15
+## degrees (5 degrees when [param fine]). Returns the normalized yaw. Ignored
+## while a wall-line chain drag is active so it cannot disturb the drag line.
+func rotate_preview(steps: int, fine: bool = false) -> float:
+	if not _active or _wall_drag_active:
+		return _preview_yaw
+	set_preview_yaw(_preview_yaw + float(steps) * (PREVIEW_FINE_ROTATION_STEP if fine else PREVIEW_ROTATION_STEP))
+	return _preview_yaw
+
+
+## Sets the placement yaw for any building (wrapped) and refreshes the
+## ghost/validation live.
+func set_preview_yaw(yaw: float) -> void:
+	_preview_yaw = _normalize_free_yaw(yaw)
+	if not _active or _ghost_root == null:
+		return
+	var pos: Vector3 = _last_position
+	var resolved_yaw: float = _preview_yaw
+	if _has_preview:
+		var snap: Dictionary = WallChainGhostPreview.snap_wall_at(_definition, pos, _preview_yaw, _world)
+		resolved_yaw = float(snap.get("yaw", _preview_yaw))
+		pos = snap.get("position", pos) as Vector3
+		_last_snapped = bool(snap.get("snapped", false))
+	_place_ghost(pos, resolved_yaw)
+	if not _has_preview:
+		return
+	var result: Dictionary = _validate(pos, resolved_yaw)
+	_last_ok = bool(result.get("ok", false))
+	if _last_ok:
+		pos = result.get("position", pos) as Vector3
+		resolved_yaw = float(result.get("yaw", resolved_yaw))
+		_place_ghost(pos, resolved_yaw)
+	_last_validation = result
+	_last_reason = StringName(result.get("reason", &"blocked"))
+	_apply_tint(_last_ok)
+
+
+func get_preview_yaw() -> float: return _preview_yaw
+
+
+## True when the last preview snapped flush to a nearby existing wall/gate.
+func is_preview_snapped() -> bool: return _active and _has_preview and _last_snapped
+
+
+## True when the active placement is free and rotatable (walls/gates/bridge).
+func is_free_placement() -> bool:
+	return _active and _is_free_placement(_definition)
 
 
 ## Starts tracking a left-button press on the ground while placing a wall.
@@ -240,35 +305,38 @@ func cancel_wall_drag() -> void:
 ## "total", "reason"}; below the drag threshold the chain stays empty.
 func update_wall_drag(screen_position: Vector2) -> Dictionary:
 	if not is_wall_drag_tracking():
-		return _empty_chain_result(false)
+		return WallChainGhostPreview.empty_chain_result(false)
 	if _wall_drag_origin.distance_to(screen_position) <= WALL_DRAG_THRESHOLD:
 		_wall_drag_active = false
 		_clear_chain()
-		return _empty_chain_result(false)
+		return WallChainGhostPreview.empty_chain_result(false)
 	_wall_drag_active = true
 	return preview_wall_chain(_wall_drag_origin, screen_position)
 
 
-## Plans and validates the tile wall line between two screen points: the drag
-## snaps to 1.1 m tile cells and follows a 4-connected tile path, showing a
-## ghost per cell (green valid / red invalid). Never spends resources. Every
-## valid cell is returned as valid_positions/valid_yaws (invalid tiles are
-## skipped so the buildable segments still form a wall).
+## Plans and validates a free-angle wall or bridge line between two screen
+## points: the drag is distributed evenly start-to-end using the definition's
+## chain spacing (2.2 m for bridges, 1.1 m for walls) so segments chain
+## end-to-end, and every segment aligns its local +X with the drag. Shows a
+## rotated ghost per segment (green valid / red invalid). Never spends resources.
 func preview_wall_chain(start_screen: Vector2, end_screen: Vector2) -> Dictionary:
 	if not is_wall_placement():
-		return _empty_chain_result(false)
+		return WallChainGhostPreview.empty_chain_result(false)
 	var start_ground: Dictionary = _pick_ground(start_screen)
 	var end_ground: Dictionary = _pick_ground(end_screen)
 	if not bool(start_ground.get("hit", false)) or not bool(end_ground.get("hit", false)):
 		_clear_chain()
-		var missed: Dictionary = _empty_chain_result(true)
+		var missed: Dictionary = WallChainGhostPreview.empty_chain_result(true)
 		missed["reason"] = &"no_ground"
 		return missed
 	var start_position: Vector3 = start_ground.get("position", Vector3.ZERO) as Vector3
 	var end_position: Vector3 = end_ground.get("position", Vector3.ZERO) as Vector3
-	var segments: Array[Dictionary] = WallLinePlanner.plan_segments(
-		start_position, end_position, WallLinePlanner.get_segment_spacing(_definition)
+	var plan: Dictionary = WallChainGhostPreview.plan_chain_with_snap(
+		_definition, start_position, end_position, _world
 	)
+	var start_snapped: bool = bool(plan.get("start_snapped", false))
+	var end_snapped: bool = bool(plan.get("end_snapped", false))
+	var segments: Array = plan.get("segments", []) as Array
 	_chain_positions.clear()
 	_chain_cells.clear()
 	_chain_yaws.clear()
@@ -277,11 +345,15 @@ func preview_wall_chain(start_screen: Vector2, end_screen: Vector2) -> Dictionar
 	var valid_positions: Array[Vector3] = []
 	var valid_yaws: Array[float] = []
 	var first_failure: StringName = &""
-	for segment: Dictionary in segments:
-		var cell: Vector2i = segment.get("cell", Vector2i.ZERO) as Vector2i
+	for raw_segment: Variant in segments:
+		if not (raw_segment is Dictionary):
+			continue
+		var segment: Dictionary = raw_segment as Dictionary
 		var center: Vector3 = segment.get("center", Vector3.ZERO) as Vector3
-		var yaw: float = float(segment.get("yaw", 0.0))
-		_chain_cells.append(cell)
+		if not center.is_finite():
+			continue
+		var yaw: float = _normalize_free_yaw(float(segment.get("yaw", 0.0)))
+		_chain_cells.append(_legacy_cell_for(center))
 		_chain_positions.append(center)
 		_chain_yaws.append(yaw)
 		var validation: Dictionary = _validate(_wall_anchor_position(center, yaw), yaw)
@@ -306,6 +378,8 @@ func preview_wall_chain(start_screen: Vector2, end_screen: Vector2) -> Dictionar
 		"valid_positions": valid_positions, "valid_yaws": valid_yaws,
 		"valid_count": valid_positions.size(), "total": _chain_positions.size(),
 		"prefix_stopped": valid_positions.size() < _chain_positions.size(),
+		"snapped_start": start_snapped, "snapped_end": end_snapped,
+		"snapped": start_snapped or end_snapped,
 		"reason": overall_reason,
 	}
 
@@ -331,8 +405,8 @@ func confirm_wall_chain(start_screen: Vector2, end_screen: Vector2, worker_ids: 
 	var raw_valid_yaws: Variant = preview.get("valid_yaws", [])
 	if raw_valid_yaws is Array:
 		valid_yaws.assign(raw_valid_yaws)
-	# Send every valid tile cell; the server skips failing segments and builds
-	# every buildable cell (resource exhaustion still stops the tail).
+	# Send every valid free segment with its yaw; the server skips failing
+	# segments and builds every buildable one (resources still stop the tail).
 	if valid_positions.is_empty():
 		var preview_reason: StringName = StringName(preview.get("reason", &"blocked"))
 		if preview_reason == &"" or preview_reason == &"ok":
@@ -350,6 +424,8 @@ func confirm_wall_chain(start_screen: Vector2, end_screen: Vector2, worker_ids: 
 	var raw: Variant = _world.call(
 		"request_build_wall_line", _local_player_id, worker_ids, _building_id, valid_positions, valid_yaws
 	)
+	# Authoritative wall-line placement keeps the snapped prefix positions/yaws
+	# that were previewed; server validation remains final per segment.
 	var result: Dictionary = {"ok": false, "reason": &"blocked", "placed": [], "placed_count": 0, "skipped": 0}
 	if raw is Dictionary:
 		result = raw as Dictionary
@@ -374,6 +450,7 @@ func get_chain_positions() -> Array[Vector3]:
 	return _chain_positions.duplicate()
 
 
+## Legacy tile coordinates derived from free positions (kept for compatibility).
 func get_chain_cells() -> Array[Vector2i]:
 	return _chain_cells.duplicate()
 
@@ -489,6 +566,8 @@ func _finish_mode() -> void:
 	_last_ok = false
 	_last_reason = &""
 	_last_validation = {}
+	_preview_yaw = 0.0
+	_last_snapped = false
 	placement_mode_changed.emit(false, finished_id)
 
 
@@ -588,12 +667,10 @@ func _validate(position: Vector3, yaw: float = 0.0) -> Dictionary:
 	return {"ok": false, "reason": &"blocked"}
 
 
-## Client-side mirror of the server tile snap for the active definition.
+## Client-side mirror of the server position snap for the active definition:
+## every building keeps the exact cursor position (no tile grid).
 func _snap_preview_position(position: Vector3) -> Vector3:
-	if _definition == null or BuildGrid.is_exempt(_definition):
-		return position
-	var footprint: Vector2 = _definition_footprint()
-	return BuildGrid.snap_position(position, footprint)
+	return BuildGrid.snap_for_definition(_definition, position)
 
 
 func _definition_footprint() -> Vector2:
@@ -644,7 +721,7 @@ func _create_ghost(definition: Variant) -> void:
 	add_child(_ghost_root)
 
 	var model_key: StringName = StringName(str(definition.get("model_key")))
-	var model: Node3D = PlaceholderModelFactory.build_model(model_key)
+	var model: Node3D = WallChainGhostPreview.build_preview_model(model_key, WallChainGhostPreview.is_ditch_definition(definition))
 	if model == null:
 		model = _build_fallback_box(definition)
 	_ghost_root.add_child(model)
@@ -654,7 +731,7 @@ func _create_ghost(definition: Variant) -> void:
 
 	# Foundation preview (skip fields / water buildings / campfire) so the ghost
 	# shows the same stone plinth as the finished building.
-	if definition is BuildingDefinition:
+	if definition is BuildingDefinition and not WallChainGhostPreview.is_ditch_definition(definition):
 		var building_definition: BuildingDefinition = definition as BuildingDefinition
 		if BuildingGrounding.is_supported(building_definition.building_id, building_definition):
 			var bounds: AABB = BuildingGrounding.model_bounds(model)
@@ -669,12 +746,10 @@ func _create_ghost(definition: Variant) -> void:
 				mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	var footprint: Vector2 = _definition_footprint()
-	# Square footprint plate matching the OBB collision extents (replaces the
-	# old circular radius ring; walls/gates show their rotated square footprint).
+	# Thin footprint plate matching the rotated OBB collision extents for every
+	# building; placement has no tile grid overlay/cells.
 	var plate: MeshInstance3D = _make_footprint_plate(FOOTPRINT_NODE_NAME, footprint, Vector3.ZERO)
 	_ghost_root.add_child(plate)
-	if not BuildGrid.is_exempt(definition):
-		_add_tile_grid_overlay(footprint)
 	_validity_cue = _make_validity_cue(footprint, 1.2)
 	_ghost_root.add_child(_validity_cue)
 	_ghost_root.visible = false
@@ -693,33 +768,9 @@ func _make_footprint_plate(node_name: String, footprint: Vector2, offset: Vector
 	return plate
 
 
-## One thin cell per occupied tile on the 1.1 m lattice under the ghost so the
-## player sees exactly which whole tiles the building will claim.
-func _add_tile_grid_overlay(footprint: Vector2) -> void:
-	var tiles: Vector2i = BuildGrid.get_footprint_tiles(footprint)
-	if tiles.x <= 0 or tiles.y <= 0:
-		return
-	var overlay := Node3D.new()
-	overlay.name = TILE_OVERLAY_NODE_NAME
-	_ghost_root.add_child(overlay)
-	var cell: float = maxf(BuildGrid.TILE_SIZE - TILE_PLATE_GAP, 0.1)
-	for tile_z: int in range(tiles.y):
-		for tile_x: int in range(tiles.x):
-			var center_x: float = (float(tile_x) + 0.5) * BuildGrid.TILE_SIZE - footprint.x * 0.5
-			var center_z: float = (float(tile_z) + 0.5) * BuildGrid.TILE_SIZE - footprint.y * 0.5
-			var plate := MeshInstance3D.new()
-			var box_mesh := BoxMesh.new()
-			box_mesh.size = Vector3(cell, FOOTPRINT_PLATE_HEIGHT, cell)
-			plate.mesh = box_mesh
-			plate.position = Vector3(center_x, FOOTPRINT_PLATE_Y + 0.01, center_z)
-			plate.material_override = _ghost_material
-			plate.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			overlay.add_child(plate)
-
-
 ## Matches SkirmishWorld's building anchor: highest of 9 footprint samples when
 ## the map definition is available, otherwise the picked ground height. For
-## rotated walls/gates the samples follow the OBB corners and edge midpoints.
+## rotated buildings the samples follow the OBB corners and edge midpoints.
 func _ghost_anchor_y(position: Vector3, yaw: float = 0.0) -> float:
 	var map_definition: MapDefinition = null
 	if _map != null and is_instance_valid(_map) and _map.has_method("get_definition"):
@@ -824,15 +875,10 @@ func get_validity_cue_glyph() -> String:
 		return ""
 	return AccessibilityPalette.validity_glyph(_last_ok)
 
-
-func _empty_chain_result(dragging: bool) -> Dictionary:
-	return {
-		"dragging": dragging, "positions": [] as Array[Vector3], "cells": [] as Array[Vector2i],
-		"yaws": [] as Array[float], "valid": [] as Array[bool],
-		"valid_positions": [] as Array[Vector3], "valid_yaws": [] as Array[float],
-		"valid_count": 0, "total": 0, "prefix_stopped": false, "reason": &"not_placing",
-	}
-
+## Positions/rotates the active ghost at its terrain anchor height.
+func _place_ghost(position: Vector3, yaw: float) -> void:
+	_ghost_root.rotation.y = yaw
+	_ghost_root.position = Vector3(position.x, _ghost_anchor_y(position, yaw), position.z)
 
 func _wall_anchor_position(center: Vector3, yaw: float = 0.0) -> Vector3:
 	return Vector3(center.x, _ghost_anchor_y(center, yaw), center.z)
@@ -848,7 +894,8 @@ func _rebuild_chain_ghosts(centers: Array[Vector3], yaws: Array[float] = []) -> 
 		var yaw: float = yaws[index] if index < yaws.size() else 0.0
 		anchors.append(_wall_anchor_position(centers[index], yaw))
 	var model_key: StringName = StringName(str(_definition.get("model_key")))
-	_chain_preview.rebuild(centers, anchors, yaws, model_key, _definition_footprint())
+	var ditch: bool = WallChainGhostPreview.is_ditch_definition(_definition)
+	_chain_preview.rebuild(centers, anchors, yaws, model_key, _definition_footprint(), ditch)
 	_apply_chain_tints()
 
 
@@ -879,6 +926,23 @@ func _clear_chain() -> void:
 	_chain_valid_flags.clear()
 	_chain_reasons.clear()
 	_chain_yaws.clear()
+	if _ghost_root != null and is_instance_valid(_ghost_root) and _active and _has_preview:
+		_ghost_root.visible = true
+
+
+static func _plan_free_wall_segments(start: Vector3, end: Vector3, spacing: float) -> Array: return WallChainGhostPreview.plan_free_segments(start, end, spacing)
+
+
+static func _normalize_free_yaw(yaw: float) -> float: return WallChainGhostPreview.normalize_free_yaw(yaw)
+
+
+static func _is_free_placement(definition: Variant) -> bool: return WallChainGhostPreview.is_free_placement(definition)
+
+
+static func _legacy_cell_for(position: Vector3) -> Vector2i: return WallChainGhostPreview.legacy_cell_for(position)
+
+
+static func _is_bridge_definition(definition: Variant) -> bool: return definition != null and definition is Object and bool((definition as Object).get("is_bridge"))
 
 
 func _free_ghost() -> void:

@@ -62,14 +62,23 @@ func _on_menu_tile_pressed(action: StringName, tile_id: String) -> void:
 			if CombatStance.is_valid(stance):
 				_host.emit_signal(&"stance_selected", stance)
 		&"upgrade":
-			if _host._upgrade_entity_id > 0:
+			var upgrade_tile: Dictionary = _host.get_tile_data(tile_id)
+			var upgrade_meta: Dictionary = upgrade_tile.get("meta", {}) as Dictionary
+			var upgrade_entity_id: int = int(
+				upgrade_meta.get("building_entity_id", _host._upgrade_entity_id)
+			)
+			if upgrade_entity_id <= 0:
+				upgrade_entity_id = int(_host._upgrade_entity_id)
+			if upgrade_entity_id > 0:
 				var option: Dictionary = _host._upgrade_tile_options.get(tile_id, {}) as Dictionary
 				var target_id: StringName = option.get("target_id", &"") as StringName
+				if target_id == &"":
+					target_id = StringName(str(upgrade_meta.get("target_id", &"")))
 				if target_id == &"" and tile_id == "upgrade":
 					var primary: Dictionary = _host._upgrade_tile_options.get("upgrade", {}) as Dictionary
 					target_id = primary.get("target_id", &"") as StringName
-				_host.emit_signal(&"upgrade_requested", _host._upgrade_entity_id)
-				_host.emit_signal(&"upgrade_option_requested", _host._upgrade_entity_id, target_id)
+				_host.emit_signal(&"upgrade_requested", upgrade_entity_id)
+				_host.emit_signal(&"upgrade_option_requested", upgrade_entity_id, target_id)
 		&"unload_ship":
 			var unload_tile: Dictionary = _host.get_tile_data(tile_id)
 			var unload_meta: Dictionary = unload_tile.get("meta", {}) as Dictionary

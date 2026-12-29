@@ -48,7 +48,8 @@ static func project_radius_pixels(camera: Camera3D, center: Vector3, radius: flo
 ## threshold derived from its selection radius, or null. [param visible_check]
 ## receives an entity and returns false when fog of war hides it.
 static func pick_entity(
-	camera: Camera3D, screen_position: Vector2, selectables: Array, visible_check: Callable
+	camera: Camera3D, screen_position: Vector2, selectables: Array, visible_check: Callable,
+	require_selectable: bool = true
 ) -> Variant:
 	if camera == null or not is_instance_valid(camera) or not camera.is_inside_tree():
 		return null
@@ -59,7 +60,10 @@ static func pick_entity(
 	for entity: Variant in selectables:
 		if not _is_valid_object(entity):
 			continue
-		if not entity.has_method("is_selectable") or not bool(entity.call("is_selectable")):
+		if require_selectable:
+			if not entity.has_method("is_selectable") or not bool(entity.call("is_selectable")):
+				continue
+		elif not is_attack_targetable_entity(entity):
 			continue
 		if visible_check.is_valid() and not bool(visible_check.call(entity)):
 			continue
@@ -86,6 +90,48 @@ static func pick_entity(
 			best_score = score
 			best_camera_distance = camera_distance
 	return best
+
+
+## True when an entity may be picked as a right-click/attack target: normal
+## selectables plus non-selectable destructible natural features (bridges).
+static func is_attack_targetable_entity(entity: Variant) -> bool:
+	if not _is_valid_object(entity):
+		return false
+	if entity.has_method("is_natural_feature") and bool(entity.call("is_natural_feature")):
+		return false
+	if entity.has_method("is_attack_targetable"):
+		return bool(entity.call("is_attack_targetable"))
+	if entity.has_method("is_selectable"):
+		return bool(entity.call("is_selectable"))
+	return false
+
+
+## Right-click/attack target picker: selectables only. Completed natural
+## bridges are excluded so clicks over them resolve to ground move orders.
+static func pick_attack_target(
+	camera: Camera3D, screen_position: Vector2, targets: Array, visible_check: Callable
+) -> Variant:
+	return pick_entity(camera, screen_position, targets, visible_check, false)
+
+
+## Right-click/command target picker reading world attack targets when present.
+static func pick_command_target(
+	camera: Camera3D, screen_position: Vector2, world: Object, selectables: Array,
+	visible_check: Callable
+) -> Variant:
+	var targets: Array = selectables
+	if world != null and is_instance_valid(world) and world.has_method("get_attack_targets"):
+		var raw: Variant = world.call("get_attack_targets")
+		if raw is Array:
+			targets = raw as Array
+	return pick_attack_target(camera, screen_position, targets, visible_check)
+
+
+## True for completed neutral natural features (non-selectable, non-targetable).
+static func is_natural_feature_target(entity: Variant) -> bool:
+	if not _is_valid_object(entity):
+		return false
+	return entity.has_method("is_natural_feature") and bool(entity.call("is_natural_feature"))
 
 
 ## Own living units sharing [param entity]'s definition type on the visible screen.
@@ -155,6 +201,46 @@ static func units_in_screen_rect(
 		if rect.has_point(camera.unproject_position(center)):
 			units.append(unit)
 	return units
+
+
+## Own constructed/selectable buildings inside [param rect] in viewport pixels.
+static func buildings_in_screen_rect(
+	rect: Rect2, own_buildings: Array, camera: Camera3D, visible_check: Callable
+) -> Array:
+	var buildings: Array = []
+	if camera == null or not is_instance_valid(camera) or not camera.is_inside_tree():
+		return buildings
+	for building: Variant in own_buildings:
+		if not _is_valid_object(building):
+			continue
+		if building.has_method("is_alive") and not bool(building.call("is_alive")):
+			continue
+		if building.has_method("is_selectable") and not bool(building.call("is_selectable")):
+			continue
+		if visible_check.is_valid() and not bool(visible_check.call(building)):
+			continue
+		var center: Vector3 = pick_point(building)
+		if camera.is_position_behind(center):
+			continue
+		if rect.has_point(camera.unproject_position(center)):
+			buildings.append(building)
+	return buildings
+
+
+## Box-select category rule shared by local and network input: own units win
+## when present; buildings are selected when the box holds no own unit, or in
+## addition to units for an additive (Shift) box selection.
+static func box_selection_candidates(units: Array, buildings: Array, additive: bool) -> Array:
+	var result: Array = []
+	if units.is_empty():
+		result.append_array(buildings)
+		return result
+	result.append_array(units)
+	if additive:
+		for building: Variant in buildings:
+			if not result.has(building):
+				result.append(building)
+	return result
 
 
 ## Ground point under [param screen_position]: {hit, position}. Prefers the

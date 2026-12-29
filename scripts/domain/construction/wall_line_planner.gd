@@ -1,35 +1,116 @@
 class_name WallLinePlanner
 extends RefCounted
-## Pure tile geometry for chained wall placement. Turns a ground drag from
-## [param start] to [param end] into a deterministic 4-connected (edge-adjacent)
-## tile path on the [constant BuildGrid.TILE_SIZE] lattice.
+## Pure geometry for chained wall/gate/bridge placement. Free-angle chains use
+## [method plan_free_segments]: a drag from [param start] to [param end] becomes
+## evenly spaced rotated segments whose full rotation.y aligns local +X with the
+## drag direction, so adjacent segments touch/overlap without gaps at any angle
+## (walls pass spacing <= 1.1 m; bridges pass their 2.2 m local +X length). The
+## legacy tile helpers below remain compatible for tile paths.
 ##
-## Start and end are snapped to their nearest tile cells. The path covers every
-## cell from start to end inclusive: straight X/Z drags yield exactly
-## |delta| + 1 cells (a 17-tile span yields 17 segments) and diagonal drags use
-## a deterministic staircase supercover (never a corner-only diagonal step), so
-## consecutive 1x1 wall cells always share a full tile edge with zero gap.
-##
-## The server still validates every cell individually; this helper is shared
+## The server still validates every segment individually; this helper is shared
 ## planning math only.
 
 const DEFAULT_SPACING: float = 1.1
 const MIN_SPACING: float = 0.5
-## Hard cap on tile wall segments produced by one drag (matches the world and
+## Maximum center-to-center spacing for a gap-free free-angle wall line:
+## stone-tier walls/gates are 2.2 m wide (watchtower width), wooden palisades
+## stay 1.1 m; bridges/ditches may also chain at 2.2 m.
+const MAX_FREE_SPACING: float = 2.2
+## Wall/gate snap radius as a fraction of the candidate segment spacing
+## (0.8 * 2.2 = 1.76 m for stone, 0.88 m for wooden palisades).
+const WALL_SNAP_RADIUS_FACTOR: float = 0.8
+## Max center offset / lateral drift tolerated when recognizing collinear
+## flush wall neighbors for gate pairing and outer-end support checks.
+const WALL_JOIN_POSITION_TOLERANCE: float = 0.15
+## Min |dot| between local +X axes for two walls to count as collinear.
+const WALL_JOIN_AXIS_ALIGN_DOT: float = 0.996
+## OBB overlap growth used to detect any touching wall (corner/T/angled).
+const WALL_PAIR_TOUCH_SLOP: float = 0.08
+## Maximum spacing honored for bridge chains (long local +X footprint axis).
+const MAX_CHAIN_SPACING: float = 2.2
+## Hard cap on wall segments produced by one drag (matches the world and
 ## network codec batch cap).
 const MAX_SEGMENTS: int = 64
 ## Alias used by SkirmishWorld batching and integration tests.
 const MAX_WALL_LINE_SEGMENTS: int = MAX_SEGMENTS
 
 
-## True when [param definition] is a wall (blocks movement) and may be chained.
+## Explicit defensive tower ids (all share the 2.2 m square footprint of
+## stone-tier walls/gates so they can snap flush to walls and each other).
+const DEFENSIVE_TOWER_IDS: Array[StringName] = [
+	&"building.watchtower",
+	&"building.guard_tower",
+	&"building.ballista_tower",
+	&"building.grand_bastion",
+]
+
+
+## True when [param definition] is a wall/gate (blocks movement, not bridge or
+## ditch natural earthwork).
 static func is_wall(definition: Variant) -> bool:
+	if definition == null or _read_bridge(definition) or _read_ditch(definition):
+		return false
 	return SiegeRules.is_wall_definition(definition)
 
 
-## Reference spacing between consecutive tile wall centers: the shorter
-## footprint axis (1.1 m for tile walls), falling back to [constant DEFAULT_SPACING].
+## True for the defensive tower family (Watchtower, Guard Tower, Ballista
+## Tower, Grand Bastion), recognized by explicit stable id or the `tower` tag.
+## Bridges, ditches and walls/gates are never towers.
+static func is_defensive_tower(definition: Variant) -> bool:
+	if definition == null or is_wall(definition):
+		return false
+	if _read_bridge(definition) or _read_ditch(definition):
+		return false
+	var raw_id: Variant = null
+	var raw_tags: Variant = null
+	if definition is Object:
+		var obj: Object = definition as Object
+		raw_id = obj.get("building_id")
+		if raw_id == null:
+			raw_id = obj.get("id")
+		raw_tags = obj.get("tags")
+	elif definition is Dictionary:
+		var data: Dictionary = definition as Dictionary
+		raw_id = data.get("building_id", data.get("id", null))
+		raw_tags = data.get("tags", null)
+	if raw_id is StringName or raw_id is String:
+		if DEFENSIVE_TOWER_IDS.has(StringName(String(raw_id))):
+			return true
+	if raw_tags is Array:
+		for raw_tag: Variant in raw_tags as Array:
+			if raw_tag is StringName or raw_tag is String:
+				if StringName(String(raw_tag)) == &"tower":
+					return true
+	return false
+
+
+## True for definitions that participate in fortification auto-snap: walls,
+## gates and defensive towers. Bridges, ditches and ordinary buildings keep
+## free placement without snapping.
+static func is_snap_anchor(definition: Variant) -> bool:
+	return is_wall(definition) or is_defensive_tower(definition)
+
+
+## True when [param definition] may be placed as a chained line: walls, gates,
+## wooden bridges and ditches.
+static func is_chainable(definition: Variant) -> bool:
+	if definition == null:
+		return false
+	return is_wall(definition) or _read_bridge(definition) or _read_ditch(definition)
+
+
+## Reference spacing between consecutive chain centers along the chain axis:
+## long footprint axis for bridges/ditches, shorter footprint axis for
+## walls/gates (stone-tier walls/gates 2.2 m, wooden palisade 1.1 m), falling
+## back to [constant DEFAULT_SPACING].
 static func get_segment_spacing(definition: Variant) -> float:
+	if _read_bridge(definition) or _read_ditch(definition):
+		var long_footprint: Vector2 = _read_footprint(definition)
+		if long_footprint == Vector2.ZERO:
+			return MAX_CHAIN_SPACING
+		return maxf(
+			maxf(absf(long_footprint.x), absf(long_footprint.y)), MIN_SPACING
+		)
 	var footprint: Vector2 = _read_footprint(definition)
 	if footprint == Vector2.ZERO:
 		return DEFAULT_SPACING
@@ -142,9 +223,73 @@ static func plan_centers(
 	return centers
 
 
+## Wraps a free-placement yaw into [-PI, PI) radians. Non-finite values fall
+## back to 0.
+static func normalize_free_yaw(yaw: float) -> float:
+	if not is_finite(yaw):
+		return 0.0
+	var wrapped: float = fposmod(yaw + PI, TAU) - PI
+	if wrapped >= PI:
+		wrapped -= TAU
+	return wrapped
+
+
+## Full Godot rotation.y that aligns a structure's local +X axis with the XZ
+## direction [param direction], wrapped into [-PI, PI).
+static func get_free_yaw_for_direction(direction: Vector2) -> float:
+	if not is_finite(direction.x) or not is_finite(direction.y):
+		return 0.0
+	if direction.length_squared() <= 0.000001:
+		return 0.0
+	return normalize_free_yaw(atan2(-direction.y, direction.x))
+
+
+## Deterministic free-angle straight segments from [param start] to
+## [param end], inclusive, evenly distributed with center spacing never above
+## the requested spacing. Spacing is honored up to [constant MAX_CHAIN_SPACING]
+## (2.2 m; stone walls/gates and bridges/ditches, wooden walls pass 1.1 m).
+## Non-positive/non-finite
+## or oversized (> 2.2 m legacy sparse) requests fall back to
+## [constant DEFAULT_SPACING] (1.1 m); tiny values clamp to [constant MIN_SPACING].
+## Each entry is {"center": Vector3, "yaw": float} with full rotation.y aligning
+## local +X with the drag direction. Capped to [param max_segments] entries.
+static func plan_free_segments(
+	start: Vector3, end: Vector3, spacing: float, max_segments: int = MAX_SEGMENTS
+) -> Array[Dictionary]:
+	var limit: int = maxi(max_segments, 1)
+	var delta := Vector2(end.x - start.x, end.z - start.z)
+	var yaw: float = get_free_yaw_for_direction(delta)
+	if not start.is_finite() or not end.is_finite():
+		return []
+	var effective_spacing: float = spacing
+	if not is_finite(effective_spacing) or effective_spacing <= 0.0:
+		effective_spacing = DEFAULT_SPACING
+	elif effective_spacing > MAX_CHAIN_SPACING + 0.0001:
+		effective_spacing = DEFAULT_SPACING
+	effective_spacing = clampf(effective_spacing, MIN_SPACING, MAX_CHAIN_SPACING)
+	var distance: float = delta.length()
+	var result: Array[Dictionary] = []
+	if distance <= 0.0001 or limit == 1:
+		result.append({"center": start, "yaw": yaw})
+		return result
+	var steps: int = maxi(1, int(ceil(distance / effective_spacing - 0.0001)))
+	steps = mini(steps, limit - 1)
+	for index: int in range(steps + 1):
+		var t: float = float(index) / float(steps)
+		result.append({
+			"center": Vector3(
+				lerpf(start.x, end.x, t),
+				lerpf(start.y, end.y, t),
+				lerpf(start.z, end.z, t)
+			),
+			"yaw": yaw,
+		})
+	return result
+
+
 ## Folds an arbitrary yaw into the symmetric range of a square 1x1 tile
 ## footprint: [0, PI/2) radians (0..90 degrees). A square tile rotated by 90
-## degrees covers the exact same cell as 0 degrees.
+## degrees covers the exact same cell as 0 degrees. Legacy tile helper.
 static func normalize_wall_yaw(yaw: float) -> float:
 	if not is_finite(yaw):
 		return 0.0
@@ -213,6 +358,295 @@ static func plan_segments(
 			"yaw": get_cell_yaw(cells, index),
 		})
 	return result
+
+
+## Builds one descriptor for [method find_wall_snap] /
+## [method find_wall_gate_pair]. Schema: {"position": Vector3 (world XZ
+## center; Y ignored), "yaw": float (rotation.y, local +X = wall line axis),
+## "footprint": Vector2 (local X length along the line, local Z thickness)}.
+## Network/local callers may add arbitrary metadata keys; geometry helpers
+## only read position/yaw/footprint. Non-anchor descriptors (bridges/ditches/
+## ordinary buildings) must be filtered out by the caller; defensive towers are
+## valid descriptors with their 2.2 m square footprint.
+static func make_wall_snap_descriptor(
+	position: Vector3, yaw: float, footprint: Vector2
+) -> Dictionary:
+	return {"position": position, "yaw": normalize_free_yaw(yaw), "footprint": footprint}
+
+
+## Deterministic snap of a wall/gate/defensive-tower placement to nearby
+## existing walls/gates/towers. [param existing_wall_descriptors] is an Array
+## of descriptor Dictionaries (see [method make_wall_snap_descriptor]);
+## bridges/ditches/ordinary buildings must be excluded. Candidate snap targets
+## per existing descriptor (aligned axis/yaw, flush edges): continuing either
+## end of the line (walls snap flush to tower ends and towers flush to wall
+## ends), or a perpendicular T/branch against either long side (flush to a
+## perpendicular wall face or tower side). The nearest target within 0.8 *
+## candidate spacing wins; ties keep descriptor order. Returns {snapped: bool,
+## position: Vector3, yaw: float}; when snapped is false the input
+## position/yaw is preserved (yaw wrapped into [-PI, PI)). Pure and
+## side-effect free.
+static func find_wall_snap(
+	definition: Variant,
+	position: Vector3,
+	yaw: float,
+	existing_wall_descriptors: Array
+) -> Dictionary:
+	var requested_yaw: float = normalize_free_yaw(yaw)
+	var result: Dictionary = {"snapped": false, "position": position, "yaw": requested_yaw}
+	if definition == null or not is_snap_anchor(definition) or not position.is_finite():
+		return result
+	var footprint: Vector2 = _read_footprint(definition)
+	if footprint.x <= 0.0 or footprint.y <= 0.0:
+		footprint = Vector2(DEFAULT_SPACING, DEFAULT_SPACING)
+	var snap_radius: float = maxf(get_segment_spacing(definition), MIN_SPACING) * WALL_SNAP_RADIUS_FACTOR
+	var cand_half_x: float = absf(footprint.x) * 0.5
+	var best_distance: float = INF
+	var best_position: Vector3 = position
+	var best_yaw: float = requested_yaw
+	var input_xz := Vector2(position.x, position.z)
+	for raw_descriptor: Variant in existing_wall_descriptors:
+		if not (raw_descriptor is Dictionary):
+			continue
+		var descriptor: Dictionary = raw_descriptor as Dictionary
+		var other: Vector3 = _descriptor_position(descriptor)
+		var other_footprint: Vector2 = _descriptor_footprint(descriptor)
+		if not other.is_finite() or other_footprint.x <= 0.0 or other_footprint.y <= 0.0:
+			continue
+		var other_yaw: float = normalize_free_yaw(_descriptor_yaw(descriptor))
+		var axis := Vector2(cos(other_yaw), -sin(other_yaw))
+		var side := Vector2(sin(other_yaw), cos(other_yaw))
+		var other_half_x: float = absf(other_footprint.x) * 0.5
+		var other_half_z: float = absf(other_footprint.y) * 0.5
+		var other_xz := Vector2(other.x, other.z)
+		# End-to-end continuation targets (two ends) and T/branch side targets
+		# (perpendicular candidate flush against either long face).
+		var targets: Array[Dictionary] = [
+			{
+				"center": other_xz + axis * (other_half_x + cand_half_x),
+				"yaw": other_yaw,
+			},
+			{
+				"center": other_xz - axis * (other_half_x + cand_half_x),
+				"yaw": other_yaw,
+			},
+			{
+				"center": other_xz + side * (other_half_z + cand_half_x),
+				"yaw": get_free_yaw_for_direction(side),
+			},
+			{
+				"center": other_xz - side * (other_half_z + cand_half_x),
+				"yaw": get_free_yaw_for_direction(-side),
+			},
+		]
+		for target: Dictionary in targets:
+			var target_xz: Vector2 = target["center"] as Vector2
+			var distance: float = input_xz.distance_to(target_xz)
+			if distance > snap_radius + 0.0001 or distance >= best_distance:
+				continue
+			best_distance = distance
+			best_position = Vector3(target_xz.x, position.y, target_xz.y)
+			best_yaw = _closest_equivalent_yaw(float(target["yaw"]), requested_yaw)
+	if is_finite(best_distance):
+		return {"snapped": true, "position": best_position, "yaw": best_yaw}
+	return result
+
+
+## Returns the descriptor of the nearest collinear, flush wall neighbor of
+## [param selected_descriptor] on [param side] (+1 = local +X / ahead, -1 =
+## local -X / behind), or {} when none matches within join tolerance. Handles
+## mixed widths by comparing footprint local-X half extents; parallel axes
+## within [constant WALL_JOIN_AXIS_ALIGN_DOT] are accepted. Pure geometry.
+static func find_collinear_wall_neighbor(
+	selected_descriptor: Dictionary, candidate_descriptors: Array, side: float
+) -> Dictionary:
+	if side == 0.0 or not is_finite(side):
+		return {}
+	var selected_pos: Vector3 = _descriptor_position(selected_descriptor)
+	var selected_footprint: Vector2 = _descriptor_footprint(selected_descriptor)
+	if not selected_pos.is_finite() or selected_footprint.x <= 0.0 or selected_footprint.y <= 0.0:
+		return {}
+	var selected_yaw: float = normalize_free_yaw(_descriptor_yaw(selected_descriptor))
+	var axis := Vector2(cos(selected_yaw), -sin(selected_yaw))
+	var lateral_axis := Vector2(-axis.y, axis.x)
+	var sign_side: float = 1.0 if side > 0.0 else -1.0
+	var selected_half_x: float = absf(selected_footprint.x) * 0.5
+	var best: Dictionary = {}
+	var best_error: float = INF
+	for raw_candidate: Variant in candidate_descriptors:
+		if not (raw_candidate is Dictionary):
+			continue
+		var candidate: Dictionary = raw_candidate as Dictionary
+		var candidate_pos: Vector3 = _descriptor_position(candidate)
+		var candidate_footprint: Vector2 = _descriptor_footprint(candidate)
+		if (
+			not candidate_pos.is_finite()
+			or candidate_footprint.x <= 0.0 or candidate_footprint.y <= 0.0
+		):
+			continue
+		var candidate_yaw: float = normalize_free_yaw(_descriptor_yaw(candidate))
+		var candidate_axis := Vector2(cos(candidate_yaw), -sin(candidate_yaw))
+		if absf(axis.dot(candidate_axis)) < WALL_JOIN_AXIS_ALIGN_DOT:
+			continue
+		var delta := Vector2(candidate_pos.x - selected_pos.x, candidate_pos.z - selected_pos.z)
+		var along: float = delta.dot(axis) * sign_side
+		var lateral: float = absf(delta.dot(lateral_axis))
+		if along <= 0.0:
+			continue
+		var expected: float = selected_half_x + absf(candidate_footprint.x) * 0.5
+		var along_error: float = absf(along - expected)
+		if along_error > WALL_JOIN_POSITION_TOLERANCE + 0.0001:
+			continue
+		if lateral > WALL_JOIN_POSITION_TOLERANCE + 0.0001:
+			continue
+		var error: float = along_error + lateral
+		if error < best_error:
+			best_error = error
+			best = candidate
+	return best
+
+
+## Pure geometry for upgrading a wall into a two-wall gate. [param
+## neighbor_descriptors] must contain only walls eligible as the absorbed
+## neighbor (caller validates alive/completed/owner/tier); [param
+## support_descriptors] are all alive wall/gate descriptors used to verify a
+## remaining wall segment on BOTH outer ends so line endpoints can never
+## become gates. Priority: local +X (ahead/right) neighbor first, then local
+## -X; a valid pair needs an outer support wall beyond both occupied segments.
+## Returns {ok: bool, reason: StringName, neighbor: Dictionary, center: Vector3,
+## yaw: float}. Reasons: &"wall_endpoint", &"wall_pair_not_collinear",
+## &"wall_neighbor_missing" or &"ok".
+static func find_wall_gate_pair(
+	selected_position: Vector3,
+	selected_yaw: float,
+	selected_footprint: Vector2,
+	neighbor_descriptors: Array,
+	support_descriptors: Array
+) -> Dictionary:
+	var selected: Dictionary = make_wall_snap_descriptor(
+		selected_position, selected_yaw, selected_footprint
+	)
+	var endpoint_found: bool = false
+	for side: float in [1.0, -1.0]:
+		var neighbor: Dictionary = find_collinear_wall_neighbor(
+			selected, neighbor_descriptors, side
+		)
+		if neighbor.is_empty():
+			continue
+		var outer_away: Dictionary = find_collinear_wall_neighbor(
+			selected, support_descriptors, -side
+		)
+		var outer_beyond: Dictionary = find_collinear_wall_neighbor(
+			neighbor, support_descriptors, side
+		)
+		if outer_away.is_empty() or outer_beyond.is_empty():
+			endpoint_found = true
+			continue
+		var neighbor_pos: Vector3 = _descriptor_position(neighbor)
+		var center := Vector3(
+			(selected_position.x + neighbor_pos.x) * 0.5,
+			selected_position.y,
+			(selected_position.z + neighbor_pos.z) * 0.5
+		)
+		return {
+			"ok": true,
+			"reason": &"ok",
+			"neighbor": neighbor,
+			"center": center,
+			"yaw": normalize_free_yaw(selected_yaw),
+		}
+	if endpoint_found:
+		return {
+			"ok": false, "reason": &"wall_endpoint", "neighbor": {},
+			"center": selected_position, "yaw": normalize_free_yaw(selected_yaw),
+		}
+	if _has_touching_wall(selected, support_descriptors):
+		return {
+			"ok": false, "reason": &"wall_pair_not_collinear", "neighbor": {},
+			"center": selected_position, "yaw": normalize_free_yaw(selected_yaw),
+		}
+	return {
+		"ok": false, "reason": &"wall_neighbor_missing", "neighbor": {},
+		"center": selected_position, "yaw": normalize_free_yaw(selected_yaw),
+	}
+
+
+static func _has_touching_wall(
+	selected_descriptor: Dictionary, support_descriptors: Array
+) -> bool:
+	var position: Vector3 = _descriptor_position(selected_descriptor)
+	var footprint: Vector2 = _descriptor_footprint(selected_descriptor)
+	var yaw: float = _descriptor_yaw(selected_descriptor)
+	if not position.is_finite() or footprint.x <= 0.0 or footprint.y <= 0.0:
+		return false
+	var selected_obb: Dictionary = FootprintCollision.make_obb(
+		Vector2(position.x, position.z), footprint, normalize_free_yaw(yaw)
+	)
+	for raw_candidate: Variant in support_descriptors:
+		if not (raw_candidate is Dictionary):
+			continue
+		var candidate: Dictionary = raw_candidate as Dictionary
+		var candidate_pos: Vector3 = _descriptor_position(candidate)
+		var candidate_footprint: Vector2 = _descriptor_footprint(candidate)
+		if not candidate_pos.is_finite() or candidate_footprint.x <= 0.0 or candidate_footprint.y <= 0.0:
+			continue
+		if (
+			candidate_pos.distance_squared_to(position) <= 0.000001
+			and candidate_footprint.is_equal_approx(footprint)
+		):
+			continue
+		var candidate_obb: Dictionary = FootprintCollision.make_obb(
+			Vector2(candidate_pos.x, candidate_pos.z), candidate_footprint,
+			normalize_free_yaw(_descriptor_yaw(candidate))
+		)
+		if FootprintCollision.obb_overlap(selected_obb, candidate_obb, WALL_PAIR_TOUCH_SLOP):
+			return true
+	return false
+
+
+static func _closest_equivalent_yaw(base_yaw: float, requested_yaw: float) -> float:
+	var first: float = normalize_free_yaw(base_yaw)
+	var second: float = normalize_free_yaw(base_yaw + PI)
+	var first_diff: float = absf(wrapf(first - requested_yaw, -PI, PI))
+	var second_diff: float = absf(wrapf(second - requested_yaw, -PI, PI))
+	return first if first_diff <= second_diff else second
+
+
+static func _descriptor_position(descriptor: Dictionary) -> Vector3:
+	var raw: Variant = descriptor.get("position", descriptor.get("center", Vector3.INF))
+	if raw is Vector3:
+		return raw as Vector3
+	return Vector3.INF
+
+
+static func _descriptor_yaw(descriptor: Dictionary) -> float:
+	var raw: Variant = descriptor.get("yaw", 0.0)
+	if raw is float or raw is int:
+		return float(raw)
+	return 0.0
+
+
+static func _descriptor_footprint(descriptor: Dictionary) -> Vector2:
+	var raw: Variant = descriptor.get("footprint", Vector2.ZERO)
+	if raw is Vector2:
+		return raw as Vector2
+	return Vector2.ZERO
+
+
+static func _read_bridge(definition: Variant) -> bool:
+	if definition is Object:
+		return bool((definition as Object).get("is_bridge"))
+	if definition is Dictionary:
+		return bool((definition as Dictionary).get("is_bridge", false))
+	return false
+
+
+static func _read_ditch(definition: Variant) -> bool:
+	if definition is Object:
+		return bool((definition as Object).get("is_ditch"))
+	if definition is Dictionary:
+		return bool((definition as Dictionary).get("is_ditch", false))
+	return false
 
 
 static func _read_footprint(definition: Variant) -> Vector2:

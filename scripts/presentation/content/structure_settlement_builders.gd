@@ -13,6 +13,20 @@ const BLACKSMITH_PUFFS: Array[Vector3] = [Vector3(1.15, 5.08, -1.40), Vector3(1.
 const BLACKSMITH_COALS: Array[Vector3] = [Vector3(2.30, 0.10, 1.48), Vector3(2.48, 0.09, 1.32), Vector3(2.36, 0.22, 1.40)]
 const SHRINE_OFFSETS: Array[float] = [-1.15, 1.15]
 const SHRINE_FLOWER_BEDS: Array[Vector3] = [Vector3(-1.72, 0.0, 1.30), Vector3(1.72, 0.0, 1.30), Vector3(-1.78, 0.0, -0.90), Vector3(1.78, 0.0, -0.90)]
+## Resource Camp fallback retint: shares the signature olive-canvas/leather/
+## copper palette with the primary hall builder so neither path reads pale.
+const RESOURCE_CAMP_PALETTE_MAP: Dictionary = {
+	&"canvas": &"rc_canvas",
+	&"canvas_dark": &"rc_canvas_dark",
+	&"cloth_cream": &"rc_linen",
+	&"wood": &"rc_wood_light",
+	&"wood_dark": &"rc_wood",
+	&"wood_light": &"rc_wood_light",
+	&"plank_light": &"rc_wood_light",
+	&"cloth_brown": &"rc_leather",
+	&"leather_dark": &"rc_leather_dark",
+	&"gold": &"rc_copper",
+}
 
 
 static func build_campfire() -> Node3D:
@@ -223,6 +237,7 @@ static func build_resource_camp() -> Node3D:
 	PlaceholderPalette.sphere(root, &"iron_dark", 0.16, 0.24, Vector3(-1.36, 0.58, 2.58), Vector3.ZERO, 6, 3)
 	# Painted team banner medallion pinned to the tent canopy.
 	PlaceholderPalette.box(root, &"gold_bright", Vector3(0.34, 0.34, 0.06), Vector3(0.0, 2.34, 0.80), Vector3(30.0, 0.0, 45.0))
+	BuildingMaterialPalette.retint_model(root, RESOURCE_CAMP_PALETTE_MAP)
 	return root
 
 

@@ -320,7 +320,11 @@ static func _quad(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: V
 		surface.set_color(cols[idx].srgb_to_linear())
 		surface.add_vertex(pts[idx])
 ## Faceted rock blob. [param moss_top] mixes moss onto upward-facing faces.
-static func _add_rock_blob(surface: SurfaceTool, center: Vector3, radius: float, squash: Vector3, seed_i: int, col_bottom: Color, col_mid: Color, col_top: Color, jitter: float = 0.17, moss_top: bool = false) -> void:
+static func _add_rock_blob(surface: SurfaceTool, center: Vector3, radius: float, squash: Vector3, seed_i: int, col_bottom: Color, col_mid: Color, col_top: Color, jitter: float = 0.17, moss_top: bool = false, tint_rng: RandomNumberGenerator = null) -> void:
+	if tint_rng != null:
+		col_bottom = FoliageVariation.tint(col_bottom, tint_rng, 0.025, 0.14, 0.16)
+		col_mid = FoliageVariation.tint(col_mid, tint_rng, 0.025, 0.14, 0.16)
+		col_top = FoliageVariation.tint(col_top, tint_rng, 0.025, 0.14, 0.16)
 	var verts: Array[Vector3] = []
 	for raw: Vector3 in _ICO_RAW:
 		var n: Vector3 = raw.normalized()
@@ -458,7 +462,7 @@ static func _build_lake_dressing(container: Node3D, definition: MapDefinition, s
 			continue
 		var radius: float = rng.randf_range(0.26, 0.44)
 		var rock_y: float = definition.water_level + radius * 0.06
-		_add_rock_blob(rock_surface, Vector3(spot.x, rock_y, spot.y), radius, Vector3(1.15, 0.82, 0.95), rng.randi_range(0, 999), STONE_WET, STONE_MID, STONE_LIGHT, 0.18, true)
+		_add_rock_blob(rock_surface, Vector3(spot.x, rock_y, spot.y), radius, Vector3(1.15, 0.82, 0.95), rng.randi_range(0, 999), STONE_WET, STONE_MID, STONE_LIGHT, 0.18, true, rng)
 		# Companion stones hug each anchor boulder so shore rocks read as a
 		# clustered outcrop instead of isolated dots.
 		for companion: int in range(2):
@@ -470,11 +474,11 @@ static func _build_lake_dressing(container: Node3D, definition: MapDefinition, s
 			_add_rock_blob(
 				rock_surface, Vector3(c_spot.x, c_y, c_spot.y), c_radius,
 				Vector3(1.15, 0.68 if companion == 0 else 0.82, 0.98),
-				rng.randi_range(0, 999), STONE_WET, STONE_MID, STONE_LIGHT, 0.2, companion == 0
+				rng.randi_range(0, 999), STONE_WET, STONE_MID, STONE_LIGHT, 0.2, companion == 0, rng
 			)
 		var pebble_offset: Vector2 = spot + Vector2(rng.randf_range(-0.45, 0.45), rng.randf_range(-0.45, 0.45))
 		if TerrainShape.height_at(definition, pebble_offset.x, pebble_offset.y) < definition.water_level - 0.02:
-			_add_rock_blob(rock_surface, Vector3(pebble_offset.x, definition.water_level + 0.03, pebble_offset.y), radius * 0.45, Vector3(1.1, 0.7, 1.0), rng.randi_range(0, 999), STONE_WET, STONE_MID, STONE_LIGHT, 0.2, false)
+			_add_rock_blob(rock_surface, Vector3(pebble_offset.x, definition.water_level + 0.03, pebble_offset.y), radius * 0.45, Vector3(1.1, 0.7, 1.0), rng.randi_range(0, 999), STONE_WET, STONE_MID, STONE_LIGHT, 0.2, false, rng)
 		rock_count += 1
 	if rock_count > 0:
 		_add_mesh_node(container, "LakeRocks", rock_surface, vertex_material())
@@ -641,7 +645,7 @@ static func _add_pebble_cluster(surface: SurfaceTool, definition: MapDefinition,
 		var p: Vector2 = spot + offset
 		var radius: float = rng.randf_range(0.07, 0.16) if index > 0 else rng.randf_range(0.12, 0.2)
 		var ground: float = maxf(TerrainShape.height_at(definition, p.x, p.y), min_ground_y)
-		var col: Color = PEBBLE_MID.lerp(PEBBLE_LIGHT, rng.randf())
+		var col: Color = FoliageVariation.tint(PEBBLE_MID.lerp(PEBBLE_LIGHT, rng.randf()), rng, 0.025, 0.14, 0.16)
 		_add_rock_blob(surface, Vector3(p.x, ground + radius * 0.16, p.y), radius, Vector3(1.15, 0.55, 0.95), rng.randi_range(0, 999), _shade(col, 0.8), col, _shade(col, 1.1), 0.16, false)
 static func _build_river_banks(container: Node3D, definition: MapDefinition, spawns: Array[Vector2], centers: Array[Vector2], perps: Array[Vector2], halves: Array[float], _arcs: Array[float], rng: RandomNumberGenerator) -> void:
 	var surface := SurfaceTool.new()

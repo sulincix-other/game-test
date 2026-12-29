@@ -1,0 +1,158 @@
+class_name SkirmishDitchNavigation
+extends RefCounted
+## Ditch blocker/navigable-channel cache extracted from SkirmishWorldNavigation
+## to keep that facade within the project line budget.
+##
+## Ditches block land (sites and completed earthworks) and expose a navigable
+## water channel only for completed segments that SkirmishWorld marked as
+## water-filled (connected to static navigable water). Completed bridge decks
+## are handled by the caller (nav bridge blockers / land deck override).
+
+var _blocker_cache: Array[BuildingEntity] = []
+var _ditch_obbs: PackedFloat32Array = PackedFloat32Array()
+var _filled_cache: Array[BuildingEntity] = []
+var _filled_channel_obbs: PackedFloat32Array = PackedFloat32Array()
+
+
+func clear() -> void:
+	_blocker_cache.clear()
+	_ditch_obbs = PackedFloat32Array()
+	_filled_cache.clear()
+	_filled_channel_obbs = PackedFloat32Array()
+
+
+## Rebuilds the ditch caches from the live building list.
+func rebuild(buildings: Array[BuildingEntity]) -> void:
+	clear()
+	for building: BuildingEntity in buildings:
+		if not is_instance_valid(building) or not building.is_alive():
+			continue
+		var definition: BuildingDefinition = building.definition
+		if definition == null or not definition.is_ditch:
+			continue
+		_blocker_cache.append(building)
+		SkirmishBridgeRules.append_building_obb(_ditch_obbs, building)
+		if building.is_constructed() and building.is_ditch_water_filled():
+			_filled_cache.append(building)
+			DitchRules.append_channel_obb(_filled_channel_obbs, building)
+
+
+func blockers() -> Array[BuildingEntity]:
+	return _blocker_cache
+
+
+func blocker_obbs() -> PackedFloat32Array:
+	return _ditch_obbs
+
+
+func filled_channel_obbs() -> PackedFloat32Array:
+	return _filled_channel_obbs
+
+
+## True when a body circle of [param radius] at (x, z) overlaps a ditch OBB.
+func is_blocked(x: float, z: float, radius: float) -> bool:
+	if not is_finite(x) or not is_finite(z) or _ditch_obbs.is_empty():
+		return false
+	return flat_overlaps(_ditch_obbs, x, z, maxf(radius, 0.0))
+
+
+## True when (x, z) lies inside a filled ditch channel OBB, optionally shrunk
+## by [param inset] metres on every local axis.
+func is_in_filled_channel(x: float, z: float, inset: float = 0.0) -> bool:
+	if not is_finite(x) or not is_finite(z) or _filled_channel_obbs.is_empty():
+		return false
+	if inset <= 0.0:
+		return flat_overlaps(_filled_channel_obbs, x, z, 0.0)
+	var total: int = _filled_channel_obbs.size()
+	var i: int = 0
+	while i + 8 <= total:
+		var cx: float = _filled_channel_obbs[i]
+		var cz: float = _filled_channel_obbs[i + 1]
+		var hx: float = _filled_channel_obbs[i + 2] - inset
+		var hz: float = _filled_channel_obbs[i + 3] - inset
+		if hx > 0.0 and hz > 0.0:
+			var c: float = _filled_channel_obbs[i + 4]
+			var s: float = _filled_channel_obbs[i + 5]
+			var dx: float = x - cx
+			var dz: float = z - cz
+			var lx: float = dx * c - dz * s
+			var lz: float = dx * s + dz * c
+			if absf(lx) <= hx and absf(lz) <= hz:
+				return true
+		i += 8
+	return false
+
+
+## Ship water-surface Y at (x, z): mean ditch water surface height of every
+## filled channel OBB containing the point, or NAN when off filled ditch water.
+func water_y_at(x: float, z: float) -> float:
+	if not is_finite(x) or not is_finite(z) or _filled_cache.is_empty():
+		return NAN
+	var total: float = 0.0
+	var matches: int = 0
+	for index: int in range(_filled_cache.size()):
+		var building: BuildingEntity = _filled_cache[index]
+		var base: int = index * 8
+		if base + 8 > _filled_channel_obbs.size() or not is_instance_valid(building):
+			continue
+		if _flat_contains_point(_filled_channel_obbs, base, x, z):
+			total += DitchRules.water_surface_y(building.global_position.y)
+			matches += 1
+	if matches <= 0:
+		return NAN
+	return total / float(matches)
+
+
+func _flat_contains_point(flat: PackedFloat32Array, base: int, x: float, z: float) -> bool:
+	var cx: float = flat[base]
+	var cz: float = flat[base + 1]
+	var hx: float = flat[base + 2]
+	var hz: float = flat[base + 3]
+	var c: float = flat[base + 4]
+	var s: float = flat[base + 5]
+	var dx: float = x - cx
+	var dz: float = z - cz
+	var lx: float = dx * c - dz * s
+	var lz: float = dx * s + dz * c
+	return absf(lx) <= hx and absf(lz) <= hz
+
+
+## Exact point/body-circle vs stride-8 flattened OBB array (cx, cz, hx, hz,
+## cos, sin, aabb_extent_x, aabb_extent_z); matches FootprintCollision.
+static func flat_overlaps(flat: PackedFloat32Array, x: float, z: float, radius: float) -> bool:
+	if not is_finite(x) or not is_finite(z):
+		return true
+	if flat.is_empty():
+		return false
+	radius = maxf(radius, 0.0)
+	var total: int = flat.size()
+	var i: int = 0
+	while i + 8 <= total:
+		var cx: float = flat[i]
+		var cz: float = flat[i + 1]
+		var ext_x: float = flat[i + 6]
+		var ext_z: float = flat[i + 7]
+		if (
+			x >= cx - ext_x - radius and x <= cx + ext_x + radius
+			and z >= cz - ext_z - radius and z <= cz + ext_z + radius
+		):
+			var hx: float = flat[i + 2]
+			var hz: float = flat[i + 3]
+			var c: float = flat[i + 4]
+			var s: float = flat[i + 5]
+			var dx: float = x - cx
+			var dz: float = z - cz
+			var lx: float = dx * c - dz * s
+			var lz: float = dx * s + dz * c
+			if radius <= 0.0:
+				if absf(lx) <= hx and absf(lz) <= hz:
+					return true
+			else:
+				var qx: float = clampf(lx, -hx, hx)
+				var qz: float = clampf(lz, -hz, hz)
+				var ox: float = lx - qx
+				var oz: float = lz - qz
+				if ox * ox + oz * oz < radius * radius - FootprintCollision.EPSILON * 0.001:
+					return true
+		i += 8
+	return false

@@ -188,6 +188,20 @@ func _upgrade_error_message(reason: StringName, target_id: StringName = &"") -> 
 			return "Not enough resources to upgrade."
 		&"invalid_option":
 			return "That upgrade is not available for this building."
+		&"wall_endpoint":
+			return "A wall line endpoint cannot become a gate; a wall must remain on both sides."
+		&"wall_neighbor_missing":
+			return "A gate needs two adjacent walls in a straight line."
+		&"wall_pair_not_collinear":
+			return "The adjacent wall is not collinear; gates need two walls in a straight line."
+		&"wall_pair_not_owned":
+			return "Both walls in the gate pair must be yours."
+		&"wall_pair_not_same_tier":
+			return "Both walls in the gate pair must be the same wall tier."
+		&"wall_pair_incomplete":
+			return "Both walls in the gate pair must be completed."
+		&"wall_pair_busy":
+			return "That wall is already part of another upgrade."
 	return "Cannot upgrade that building."
 
 

@@ -26,8 +26,9 @@ extends RefCounted
 ##      mines drive the mid-game like AoE2 Arabia).
 ##    - 2 compact starter wood stacks per player on 1x1 tiles (80-110 wood
 ##      each, roughly 1.5-2 AoE2 tree yields); standing trees yield 95-135 by
-##      species. Biome tree counts/clump layout stay unchanged (3 woodlines +
-##      stragglers).
+##      species. The home opening (3 woodlines + stragglers + home piles)
+##      stays AoE2-like; mirrored neutral field extras, coverage gap-fill
+##      copses and tree-barrier chokepoints (density wave) populate the rest.
 ##    - Fish shoals yield 300 food each (down from 400) with a modestly
 ##      reduced shoal budget (see FISH_* below).
 
@@ -86,6 +87,63 @@ const WILD_GROVE_PAIR_BASE: Dictionary = {
 	&"duel": 1, &"four": 2, &"six": 3, &"eight": 5, &"huge": 8,
 }
 const WILD_ZONE_RADIUS_RANGE: Vector2 = Vector2(5.2, 6.2)
+
+# --- Density wave: adaptive extra resources, gap-fill and tree barriers ------
+## Field extras scale with map size preset bases, archetype resource_multiplier,
+## biome, available dry land and player count. Counts are pair-even so land-map
+## extras can be mirrored about the map centre for spawn fairness.
+const NEUTRAL_BERRY_PATCH_SIZE: int = 4
+const EXTRA_GOLD_CLUSTER_BASE: Dictionary = {
+	&"duel": 2, &"four": 2, &"six": 4, &"eight": 6, &"huge": 8,
+}
+const EXTRA_STONE_CLUSTER_BASE: Dictionary = {
+	&"duel": 2, &"four": 2, &"six": 4, &"eight": 4, &"huge": 6,
+}
+const EXTRA_BERRY_PATCH_BASE: Dictionary = {
+	&"duel": 2, &"four": 2, &"six": 4, &"eight": 6, &"huge": 8,
+}
+const EXTRA_DEER_HERD_BASE: Dictionary = {
+	&"duel": 2, &"four": 2, &"six": 4, &"eight": 4, &"huge": 6,
+}
+const EXTRA_BOAR_BASE: Dictionary = {
+	&"duel": 0, &"four": 2, &"six": 2, &"eight": 4, &"huge": 4,
+}
+const EXTRA_WOOD_STACK_BASE: Dictionary = {
+	&"duel": 2, &"four": 2, &"six": 4, &"eight": 4, &"huge": 6,
+}
+const GAP_FILL_TREE_BASE: Dictionary = {
+	&"duel": 64, &"four": 104, &"six": 160, &"eight": 216, &"huge": 288,
+}
+const BARRIER_TREE_BASE: Dictionary = {
+	&"duel": 28, &"four": 44, &"six": 64, &"eight": 88, &"huge": 128,
+}
+## Thick 2D forest blob budgets. Base woodlines reuse the biome home-tree
+## budget (zones * trees_per_zone + extra clumps) as 1-2 dense blobs per spawn;
+## edge forests are large blocks hugging map edges / wild forest zones; choke
+## forests are paired thick islands with deliberate pass corridors.
+const EDGE_FOREST_TREE_BASE: Dictionary = {
+	&"duel": 160, &"four": 260, &"six": 360, &"eight": 480, &"huge": 640,
+}
+const CHOKE_FOREST_TREE_BASE: Dictionary = {
+	&"duel": 96, &"four": 144, &"six": 224, &"eight": 288, &"huge": 384,
+}
+const EDGE_OCEAN_TREES_PER_ISLAND: int = 18
+const EDGE_BLOB_COUNT_BY_SIZE: Dictionary = {
+	&"duel": 4, &"four": 4, &"six": 6, &"eight": 6, &"huge": 8,
+}
+const FISH_FIELD_BONUS_BASE: Dictionary = {
+	&"duel": 2, &"four": 3, &"six": 5, &"eight": 7, &"huge": 10,
+}
+const BIOME_RESOURCE_SCALE: Dictionary = {
+	&"meadow": 1.0, &"forest": 1.12, &"swamp": 1.18, &"desert": 0.84,
+}
+const BIOME_TREE_SCALE: Dictionary = {
+	&"meadow": 1.0, &"forest": 1.12, &"swamp": 1.18, &"desert": 0.78,
+}
+const EXTRA_SPAWN_CLEARANCE_MARGIN: float = 10.5
+const BARRIER_PASS_GAP_MIN: float = 5.0
+const BARRIER_PASS_GAP_MAX: float = 9.5
+const BARRIER_SEGMENT_MIN_TREES: int = 4
 
 ## Archetype overrides for the extra scattered clumps (ocean land is crowded:
 ## sea and the shared island keep at most one clump so home resource rings stay
@@ -310,9 +368,17 @@ static func tree_profile(biome: StringName, archetype_id: StringName = &"mainlan
 			profile["stragglers"] = maxi(int(round(float(profile["stragglers"]) * density)), 0)
 			var scaled_clumps: Array = []
 			var source_clumps: Array = profile["extra_clumps"] as Array
-			var wanted_clumps: int = int(round(float(source_clumps.size()) * density))
-			for index: int in range(mini(wanted_clumps, source_clumps.size())):
-				scaled_clumps.append(int(source_clumps[index]))
+			var wanted_clumps: int = maxi(int(round(float(source_clumps.size()) * density)), 0)
+			if wanted_clumps <= source_clumps.size():
+				for index: int in range(wanted_clumps):
+					var raw_size: int = int(source_clumps[index])
+					if density < 0.95:
+						raw_size = maxi(2, int(round(float(raw_size) * maxf(density, 0.5))))
+					scaled_clumps.append(raw_size)
+			else:
+				var cap_count: int = mini(wanted_clumps, 8)
+				for index: int in range(cap_count):
+					scaled_clumps.append(int(source_clumps[index % source_clumps.size()]))
 			profile["extra_clumps"] = scaled_clumps
 	else:
 		if WATER_BIASED_ARCHETYPES.has(type_id):
@@ -482,7 +548,218 @@ static func fish_budget(definition: MapDefinition) -> int:
 	if config != null:
 		multiplier *= config.resource_multiplier
 	var neutral: int = neutral_island_count(definition)
-	return maxi(1, mini(fish_total(players, multiplier, neutral), fish_capacity(definition)))
+	var raw_total: int = fish_total(players, multiplier, neutral) + fish_field_bonus(definition)
+	return maxi(1, mini(raw_total, fish_capacity(definition)))
+
+
+## Approximate dry-land fraction of the playable bounds derived purely from
+## authored water/land fields (no sampling): ocean land-disc area, or bounds
+## minus lake/ponds/river. Deterministic and identical across layout, validator
+## and tests.
+static func land_area_factor(definition: MapDefinition) -> float:
+	if definition == null:
+		return 1.0
+	var bounds: Rect2 = definition.playable_bounds
+	var total_area: float = maxf(bounds.size.x * bounds.size.y, 0.001)
+	if definition.has_ocean():
+		var land_area: float = 0.0
+		for index: int in range(mini(definition.land_centers.size(), definition.land_radii.size())):
+			var r: float = definition.land_radii[index] * 0.93
+			land_area += PI * r * r
+		return clampf(land_area / total_area, 0.02, 1.0)
+	var water: float = 0.0
+	if definition.water_radius > 0.0:
+		water += PI * definition.water_radius * definition.water_radius * 0.93
+	for r2: float in definition.extra_water_radii:
+		water += PI * r2 * r2 * 0.93
+	if definition.river_points.size() >= 2:
+		var length: float = 0.0
+		for index: int in range(definition.river_points.size() - 1):
+			length += definition.river_points[index].distance_to(definition.river_points[index + 1])
+		water += length * definition.river_width * 0.85
+	return clampf(1.0 - water / total_area, 0.45, 1.0)
+
+
+static func _land_scale(definition: MapDefinition) -> float:
+	return sqrt(clampf(land_area_factor(definition) / 0.85, 0.02, 1.15))
+
+
+static func _config_multiplier(definition: MapDefinition) -> float:
+	var config: MapArchetypeConfig = MapArchetypeRegistry.get_config(definition.map_type_id)
+	return maxf(config.resource_multiplier, 0.1) if config != null else 1.0
+
+
+static func _config_forest_density(definition: MapDefinition) -> float:
+	var config: MapArchetypeConfig = MapArchetypeRegistry.get_config(definition.map_type_id)
+	return clampf(config.forest_density_multiplier, 0.5, 1.5) if config != null else 1.0
+
+
+## Scale for neutral field resource clusters: archetype resource_multiplier x
+## biome richness x dry-land availability x mild player factor.
+static func extra_resource_scale(definition: MapDefinition) -> float:
+	if definition == null:
+		return 1.0
+	var biome: StringName = normalize_biome(definition.biome)
+	var preset: Dictionary = MapSizePreset.get_preset(definition.map_size_id)
+	var capacity: int = maxi(int(preset["max_players"]), 2)
+	var players: int = clampi(definition.get_spawn_count(), 1, capacity)
+	var player_factor: float = 0.6 + 0.4 * float(players) / float(capacity)
+	var biome_scale: float = float(BIOME_RESOURCE_SCALE.get(biome, 1.0))
+	return _config_multiplier(definition) * biome_scale * _land_scale(definition) * player_factor
+
+
+## Scale for gap-fill and barrier tree budgets: biome tree richness x
+## archetype forest_density_multiplier x dry-land availability x area focus.
+static func tree_feature_scale(definition: MapDefinition) -> float:
+	if definition == null:
+		return 1.0
+	var biome: StringName = normalize_biome(definition.biome)
+	var preset: Dictionary = MapSizePreset.get_preset(definition.map_size_id)
+	var capacity: int = maxi(int(preset["max_players"]), 2)
+	var players: int = clampi(definition.get_spawn_count(), 1, capacity)
+	var player_factor: float = 0.75 + 0.25 * float(players) / float(capacity)
+	var biome_scale: float = float(BIOME_TREE_SCALE.get(biome, 1.0))
+	return biome_scale * _config_forest_density(definition) * _land_scale(definition) * player_factor
+
+
+static func _pair_even(value: float) -> int:
+	if value <= 1.0:
+		return 0 if value < 0.75 else 2
+	return maxi(2, int(round(value * 0.5)) * 2)
+
+
+static func _base_for(definition: MapDefinition, table: Dictionary) -> int:
+	var size_id: StringName = MapSizePreset.normalize(definition.map_size_id)
+	return int(table.get(size_id, 0))
+
+
+static func extra_gold_clusters(definition: MapDefinition) -> int:
+	return _pair_even(float(_base_for(definition, EXTRA_GOLD_CLUSTER_BASE)) * extra_resource_scale(definition))
+
+
+static func extra_stone_clusters(definition: MapDefinition) -> int:
+	return _pair_even(float(_base_for(definition, EXTRA_STONE_CLUSTER_BASE)) * extra_resource_scale(definition))
+
+
+static func extra_berry_patches(definition: MapDefinition) -> int:
+	return _pair_even(float(_base_for(definition, EXTRA_BERRY_PATCH_BASE)) * extra_resource_scale(definition))
+
+
+static func extra_deer_herds(definition: MapDefinition) -> int:
+	return _pair_even(float(_base_for(definition, EXTRA_DEER_HERD_BASE)) * extra_resource_scale(definition))
+
+
+static func extra_boars(definition: MapDefinition) -> int:
+	return _pair_even(float(_base_for(definition, EXTRA_BOAR_BASE)) * extra_resource_scale(definition))
+
+
+static func extra_wood_stacks(definition: MapDefinition) -> int:
+	return _pair_even(float(_base_for(definition, EXTRA_WOOD_STACK_BASE)) * extra_resource_scale(definition))
+
+
+static func gap_fill_tree_budget(definition: MapDefinition) -> int:
+	if definition == null:
+		return 0
+	var raw: float = float(_base_for(definition, GAP_FILL_TREE_BASE)) * tree_feature_scale(definition)
+	if raw < 10.0:
+		return 0
+	return maxi(12, int(round(raw / 2.0)) * 2)
+
+
+static func barrier_tree_budget(definition: MapDefinition) -> int:
+	# Legacy alias: thin barrier chains were replaced by thick choke forest
+	# island pairs; the choke budget is the validated strategic-forest budget.
+	return choke_forest_tree_budget(definition)
+
+
+static func fish_field_bonus(definition: MapDefinition) -> int:
+	if definition == null:
+		return 0
+	var raw: float = float(_base_for(definition, FISH_FIELD_BONUS_BASE)) * extra_resource_scale(definition)
+	return maxi(0, int(round(raw)))
+
+
+## Minimum spawn distance for neutral field extras so the AoE2-like home
+## opening ring stays untouched.
+static func extra_spawn_clearance(definition: MapDefinition, spawn: Vector2) -> float:
+	var margin: float = 8.0 if definition != null and definition.has_ocean() else EXTRA_SPAWN_CLEARANCE_MARGIN
+	var base_clear: float = effective_clearing_radius(definition, spawn) + margin
+	if definition != null and definition.has_ocean() and not is_small_island_spawn(definition, spawn):
+		return base_clear
+	return minf(base_clear, maxf(spawn_home_limit(definition, spawn) - 1.0, 0.0))
+
+
+## Base woodline blob tree budget: 1-2 thick medium blobs per spawn (biome
+## home-tree budget) plus one woodline blob per neutral ocean island.
+static func woodline_tree_budget(definition: MapDefinition) -> int:
+	if definition == null:
+		return 0
+	var profile: Dictionary = tree_profile(definition.biome, definition.map_type_id)
+	var players: int = maxi(definition.get_spawn_count(), 1)
+	var base_per_spawn: int = int(profile["zones"]) * int(profile["trees_per_zone"]) + _extra_clump_total(profile)
+	return base_per_spawn * players + int(profile["trees_per_zone"]) * neutral_island_count(definition)
+
+
+## Sparse deliberate straggler mini-copse budget (2-3 tree clumps near bases).
+static func straggler_tree_budget(definition: MapDefinition) -> int:
+	if definition == null:
+		return 0
+	var profile: Dictionary = tree_profile(definition.biome, definition.map_type_id)
+	var players: int = maxi(definition.get_spawn_count(), 1)
+	return maxi(int(profile["stragglers"]), 0) * players
+
+
+## Edge-anchored large forest block budget. Land maps scale with the existing
+## tree feature scale (biome x archetype density x land x player factor);
+## ocean maps place one coastal forest blob per island.
+static func edge_forest_tree_budget(definition: MapDefinition) -> int:
+	if definition == null:
+		return 0
+	if definition.has_ocean():
+		var islands: int = maxi(mini(definition.land_centers.size(), definition.land_radii.size()), 1)
+		var raw_ocean: float = float(islands * EDGE_OCEAN_TREES_PER_ISLAND) * tree_feature_scale(definition)
+		return maxi(islands * 8, int(round(raw_ocean)))
+	var raw: float = float(_base_for(definition, EDGE_FOREST_TREE_BASE)) * tree_feature_scale(definition)
+	if raw < 16.0:
+		return 0
+	return maxi(16, int(round(raw / 2.0)) * 2)
+
+
+## Mid-map choke forest budget: pairs of thick forest islands separated by a
+## deliberate pass corridor (land maps; ocean islands already act as chokes).
+static func choke_forest_tree_budget(definition: MapDefinition) -> int:
+	if definition == null or definition.has_ocean():
+		return 0
+	var raw: float = float(_base_for(definition, CHOKE_FOREST_TREE_BASE)) * tree_feature_scale(definition)
+	if raw < 32.0:
+		return 0
+	return maxi(32, int(round(raw / 2.0)) * 2)
+
+
+## Number of edge forest blocks to distribute the edge budget across.
+static func edge_forest_blob_count(definition: MapDefinition) -> int:
+	if definition == null:
+		return 0
+	if definition.has_ocean():
+		return maxi(mini(definition.land_centers.size(), definition.land_radii.size()), 1)
+	var size_id: StringName = MapSizePreset.normalize(definition.map_size_id)
+	var desired: int = int(EDGE_BLOB_COUNT_BY_SIZE.get(size_id, 4))
+	var budget: int = edge_forest_tree_budget(definition)
+	var max_blobs: int = maxi(1, budget / 12)
+	return maxi(1, mini(desired, max_blobs))
+
+
+## Number of choke forest groups (each group = two thick blobs + pass corridor).
+static func choke_group_count(definition: MapDefinition) -> int:
+	var budget: int = choke_forest_tree_budget(definition)
+	if budget <= 0:
+		return 0
+	var size_id: StringName = MapSizePreset.normalize(definition.map_size_id)
+	var desired: int = 2
+	if (size_id == &"six" or size_id == &"eight" or size_id == &"huge") and budget >= 160:
+		desired = 4
+	var max_groups: int = maxi(1, budget / 24)
+	return maxi(1, mini(desired, max_groups))
 
 
 ## Expected node counts for a definition (single source of truth for the
@@ -496,17 +773,16 @@ static func expected_counts(definition: MapDefinition) -> Dictionary:
 	var gold_clusters: int = contested_gold_clusters(players)
 	var stone_clusters: int = contested_stone_clusters(players)
 	var neutral_zones: int = neutral_island_count(definition)
-	var wild_zones: int = wild_forest_zone_count(definition, profile)
-	var wild_groves: int = wild_grove_count(definition, profile) * wild_grove_size(profile)
+	var extra_trees: int = gap_fill_tree_budget(definition) + choke_forest_tree_budget(definition)
 	return {
-		&"tree": (int(profile["zones"]) * players + neutral_zones + wild_zones) * int(profile["trees_per_zone"]) + (int(profile["stragglers"]) + _extra_clump_total(profile)) * players + wild_groves,
-		&"wood": WOOD_STACKS_PER_PLAYER * players,
-		&"berry": BERRY_PATCH_SIZE * players,
+		&"tree": woodline_tree_budget(definition) + straggler_tree_budget(definition) + edge_forest_tree_budget(definition) + extra_trees,
+		&"wood": WOOD_STACKS_PER_PLAYER * players + extra_wood_stacks(definition),
+		&"berry": BERRY_PATCH_SIZE * players + NEUTRAL_BERRY_PATCH_SIZE * extra_berry_patches(definition),
 		&"sheep": SHEEP_PER_PLAYER * players,
-		&"boar": BOARS_PER_PLAYER * players,
-		&"deer": DEER_HERD_SIZE * players,
-		&"gold": GOLD_HOME_CLUSTER * players + CONTESTED_GOLD_CLUSTER * gold_clusters,
-		&"stone": STONE_HOME_CLUSTER * players + CONTESTED_STONE_CLUSTER * stone_clusters,
+		&"boar": BOARS_PER_PLAYER * players + extra_boars(definition),
+		&"deer": DEER_HERD_SIZE * players + DEER_HERD_SIZE * extra_deer_herds(definition),
+		&"gold": GOLD_HOME_CLUSTER * players + CONTESTED_GOLD_CLUSTER * (gold_clusters + extra_gold_clusters(definition)),
+		&"stone": STONE_HOME_CLUSTER * players + CONTESTED_STONE_CLUSTER * (stone_clusters + extra_stone_clusters(definition)),
 		&"fish": fish_budget(definition),
 	}
 
@@ -521,7 +797,7 @@ static func tree_budget(definition: MapDefinition) -> int:
 static func gold_stock_bounds(definition: MapDefinition) -> Vector2i:
 	var players: int = maxi(definition.get_spawn_count(), 1)
 	var home: int = GOLD_HOME_CLUSTER * players
-	var contested: int = CONTESTED_GOLD_CLUSTER * contested_gold_clusters(players)
+	var contested: int = CONTESTED_GOLD_CLUSTER * (contested_gold_clusters(players) + extra_gold_clusters(definition))
 	var low: int = home * GOLD_HOME_AMOUNT.x + contested * GOLD_CONTESTED_AMOUNT.x
 	var high: int = home * GOLD_HOME_AMOUNT.y + contested * GOLD_CONTESTED_AMOUNT.y
 	return Vector2i(low, high)
@@ -530,7 +806,7 @@ static func gold_stock_bounds(definition: MapDefinition) -> Vector2i:
 static func stone_stock_bounds(definition: MapDefinition) -> Vector2i:
 	var players: int = maxi(definition.get_spawn_count(), 1)
 	var home: int = STONE_HOME_CLUSTER * players
-	var contested: int = CONTESTED_STONE_CLUSTER * contested_stone_clusters(players)
+	var contested: int = CONTESTED_STONE_CLUSTER * (contested_stone_clusters(players) + extra_stone_clusters(definition))
 	var low: int = home * STONE_HOME_AMOUNT.x + contested * STONE_CONTESTED_AMOUNT.x
 	var high: int = home * STONE_HOME_AMOUNT.y + contested * STONE_CONTESTED_AMOUNT.y
 	return Vector2i(low, high)

@@ -23,4 +23,6 @@ preview_features = PackedStringArray("Size-scaled archipelago", "Large settlemen
 base_strategy = &"sea"
 biome_id = &""
 extra_clump_cap = -1
-resource_multiplier = 1.0
+forest_radius_scale = 1.0
+forest_density_multiplier = 1.0
+resource_multiplier = 1.15

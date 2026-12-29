@@ -5,6 +5,37 @@ extends RefCounted
 ## Primitive-only, grounded at y=0 with the front facing +Z and every part
 ## inside the footprint envelope.
 
+## Signature palettes for Town Center and Resource Camp. Retinted after the
+## model (and its baked props) is assembled so every helper-generated part
+## shares the same distinct look without mutating shared palette materials.
+const TOWN_CENTER_PALETTE_MAP: Dictionary = {
+	&"plaster": &"tc_plaster_sand",
+	&"plaster_dark": &"tc_gable_earth",
+	&"stone": &"tc_stone_wall",
+	&"stone_light": &"tc_stone_trim",
+	&"stone_dark": &"tc_stone_dark",
+	&"roof_red": &"tc_roof_terracotta",
+	&"roof_rust": &"tc_roof_tile_dark",
+	&"roof_slate": &"tc_roof_slate",
+	&"wood_dark": &"tc_timber_umber",
+	&"wood": &"tc_timber_warm",
+	&"wood_light": &"tc_timber_light",
+}
+const RESOURCE_CAMP_PALETTE_MAP: Dictionary = {
+	&"canvas": &"rc_canvas",
+	&"canvas_dark": &"rc_canvas_dark",
+	&"moss": &"rc_moss_canvas",
+	&"wood": &"rc_wood_light",
+	&"wood_dark": &"rc_wood",
+	&"wood_light": &"rc_wood_light",
+	&"plank_light": &"rc_wood_light",
+	&"cloth_brown": &"rc_leather",
+	&"leather_dark": &"rc_leather_dark",
+	&"cloth_cream": &"rc_linen",
+	&"cloth_red": &"rc_rust_cloth",
+	&"gold": &"rc_copper",
+}
+
 static func handles(key: StringName) -> bool:
 	return key in [&"building.town_center", &"building.campfire", &"building.barracks", &"building.archery_range", &"building.stable", &"building.workshop", &"building.resource_camp", &"building.blacksmith", &"building.healing_shrine"]
 
@@ -434,7 +465,7 @@ static func build_stable() -> Node3D:
 static func build_resource_camp() -> Node3D:
 	var root := BuildingCoreKit.new_root("ResourceCampBuildingModel")
 	# Main ridge tent (back left).
-	BuildingCoreKit.add_gable_roof(root, Vector3(-0.38, 0.10, -0.52), 1.80, 2.00, 1.70, 0.0, &"canvas_dark", &"leather_dark", &"canvas", 2, 0.07, false)
+	BuildingCoreKit.add_gable_roof(root, Vector3(-0.38, 0.10, -0.52), 1.80, 2.00, 1.70, 0.0, &"canvas", &"leather_dark", &"canvas_dark", 2, 0.07, false)
 	PlaceholderPalette.cylinder(root, &"wood_dark", 0.05, 0.05, 1.76, Vector3(-0.38, 2.12, -0.48), Vector3(90.0, 0.0, 0.0), 7)
 	for endz: float in [0.38, -1.36]:
 		PlaceholderPalette.sphere(root, &"gold", 0.055, 0.11, Vector3(-0.38, 2.13, endz), Vector3.ZERO, 6, 2)
@@ -451,7 +482,7 @@ static func build_resource_camp() -> Node3D:
 		BuildingCoreKit.add_beam(root, &"cloth_brown", Vector3(-0.38 + side * 0.26, 2.42, 0.36), Vector3(-0.38 + side * 0.86, 0.05, 0.96), 0.024)
 		PlaceholderPalette.box(root, &"wood_dark", Vector3(0.07, 0.16, 0.07), Vector3(-0.38 + side * 0.86, 0.08, 0.96), Vector3(-16.0, 0.0, 0.0))
 	# Small pup tent (right rear) with dark opening and turned flaps.
-	BuildingCoreKit.add_gable_roof(root, Vector3(0.92, 0.08, -0.70), 0.84, 0.70, 0.94, 0.0, &"canvas_dark", &"leather_dark", &"cloth_brown", 1, 0.06, false)
+	BuildingCoreKit.add_gable_roof(root, Vector3(0.92, 0.08, -0.70), 0.84, 0.70, 0.94, 0.0, &"moss", &"leather_dark", &"cloth_brown", 1, 0.06, false)
 	PlaceholderPalette.prism(root, &"soot", Vector3(0.70, 0.60, 0.05), Vector3(0.92, 0.38, -0.22))
 	PlaceholderPalette.box(root, &"cloth_brown", Vector3(0.17, 0.46, 0.04), Vector3(0.82, 0.29, -0.19), Vector3(0.0, 0.0, 12.0))
 	PlaceholderPalette.box(root, &"cloth_brown", Vector3(0.17, 0.46, 0.04), Vector3(1.02, 0.29, -0.19), Vector3(0.0, 0.0, -12.0))
@@ -495,6 +526,7 @@ static func build_resource_camp() -> Node3D:
 	PlaceholderPalette.box(root, &"leather_dark", Vector3(0.16, 0.05, 0.16), Vector3(-1.26, 1.70, 0.82))
 	for tuft: Vector3 in [Vector3(0.28, 0.05, 0.52), Vector3(-0.06, 0.05, -1.36), Vector3(1.32, 0.05, -0.36), Vector3(0.20, 0.05, -0.98)]:
 		PlaceholderPalette.sphere(root, &"leaf_dark", 0.09, 0.14, tuft, Vector3.ZERO, 5, 2)
+	BuildingMaterialPalette.retint_model(root, RESOURCE_CAMP_PALETTE_MAP)
 	return root
 
 ## Blacksmith: compact stone smithy with slate roof, gold anvil crest on the
@@ -703,8 +735,8 @@ static func build_town_center() -> Node3D:
 	PlaceholderPalette.box(hall, &"stone_light", Vector3(1.48, 0.20, 0.30), Vector3(0.0, 2.02, 0.98))
 	for side2: float in [-1.0, 1.0]:
 		BuildingCoreKit.add_hanging_banner(hall, Vector3(side2 * 0.74, 2.34, 0.98), 0.28, 0.66, 0.0, &"diamond")
-	BuildingCoreKit.add_gable_roof(root, Vector3(0.0, 2.52, 1.05), 3.62, 1.22, 2.06, 0.0, &"roof_slate", &"wood_dark", &"stone_dark", 2, 0.10, true)
-	PlaceholderPalette.prism(root, &"plaster", Vector3(2.74, 0.92, 0.10), Vector3(0.0, 3.04, 2.04))
+	BuildingCoreKit.add_gable_roof(root, Vector3(0.0, 2.52, 1.05), 3.62, 1.22, 2.06, 0.0, &"roof_red", &"wood_dark", &"roof_rust", 2, 0.10, true)
+	PlaceholderPalette.prism(root, &"plaster_dark", Vector3(2.74, 0.92, 0.10), Vector3(0.0, 3.04, 2.04))
 	PlaceholderPalette.box(root, &"wood_dark", Vector3(2.90, 0.12, 0.14), Vector3(0.0, 2.58, 2.06))
 	PlaceholderPalette.box(root, &"wood_dark", Vector3(0.12, 0.98, 0.14), Vector3(0.0, 3.08, 2.06))
 	BuildingCoreKit.add_shield(root, Vector3(0.0, 3.12, 2.10), 0.28, 0.0, &"team_blue", &"boss")
@@ -735,4 +767,6 @@ static func build_town_center() -> Node3D:
 	# Flanking team flags at the front plinth corners (mirrored so flags stay in).
 	BuildingCoreKit.add_flag(root, Vector3(-2.02, 0.36, 1.92), 3.15, 0.46, 0.30, 180.0, &"diamond")
 	BuildingCoreKit.add_flag(root, Vector3(2.02, 0.36, 1.92), 3.15, 0.46, 0.30, 0.0, &"diamond")
+	PropBuilder.decorate(root, &"building.town_center")
+	BuildingMaterialPalette.retint_model(root, TOWN_CENTER_PALETTE_MAP)
 	return root

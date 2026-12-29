@@ -96,7 +96,7 @@ func _normalize_upgrade_option(raw: Dictionary) -> Dictionary:
 	var reason_code: StringName = StringName(str(raw_reason)) if raw_reason != null else &""
 	if reason_code == &"ok":
 		reason_code = &""
-	return {
+	var normalized: Dictionary = {
 		"option_id": option_id if option_id != &"" else target_id,
 		"target_id": target_id,
 		"name": target_name,
@@ -107,6 +107,16 @@ func _normalize_upgrade_option(raw: Dictionary) -> Dictionary:
 		"reason_text": str(raw.get("reason_text", "")).strip_edges(),
 		"legacy": false,
 	}
+	# Preserve optional pack-upgrade metadata (e.g. 2-wall gate pair wording)
+	# supplied by the authoritative world query so tile tooltips stay accurate.
+	for key: String in [
+		"description", "hint", "tooltip", "width_segments", "consumes_pair",
+		"consumes_adjacent_wall", "pair_entity_id", "pair_wall_id",
+		"requires_adjacent_pair",
+	]:
+		if raw.has(key):
+			normalized[key] = raw[key]
+	return normalized
 
 func _apply_upgrade_state(
 	building_entity_id: int,
@@ -218,6 +228,20 @@ func _is_active_upgrade_option(option: Dictionary) -> bool:
 
 func _lifecycle_block_text(reason: StringName) -> String:
 	match reason:
+		&"wall_endpoint":
+			return "Wall line endpoints cannot become a gate"
+		&"wall_pair_not_collinear":
+			return "Gate needs an adjacent wall in the same line"
+		&"wall_neighbor_missing":
+			return "Gate needs a completed adjacent wall of the same type"
+		&"wall_pair_not_owned":
+			return "Both walls in the gate pair must be yours"
+		&"wall_pair_not_same_tier":
+			return "Both walls in the gate pair must be the same wall tier"
+		&"wall_pair_incomplete":
+			return "Both walls in the gate pair must be completed"
+		&"wall_pair_busy":
+			return "That wall is already part of another upgrade"
 		&"match_over":
 			return "Match over"
 		&"not_owner":
@@ -255,6 +279,14 @@ func _upgrade_reason_text(reason_code: StringName, fallback_text: String = "") -
 		return "Finish construction first"
 	if reason_code == &"not_enough_resources":
 		return "Not enough resources"
+	if reason_code in [
+		&"wall_endpoint", &"wall_pair_not_collinear", &"wall_neighbor_missing",
+		&"wall_pair_not_owned", &"wall_pair_not_same_tier", &"wall_pair_incomplete",
+		&"wall_pair_busy",
+	]:
+		if not fallback_text.is_empty():
+			return fallback_text
+		return _lifecycle_block_text(reason_code)
 	if reason_code == &"":
 		return fallback_text
 	var described: String = SkirmishHudFormat.describe_reason(reason_code)

@@ -12,6 +12,8 @@ extends RefCounted
 
 ## Depth of the inset skirt below the building anchor (covers the steepest slope).
 const SKIRT_DEPTH: float = 1.0
+## Maximum adaptive wall/gate skirt depth for steep mountain-edge placement.
+const MAX_SKIRT_DEPTH: float = 6.0
 ## Default slab overhang around the larger of model bounds / definition footprint.
 const SLAB_MARGIN: float = 0.12
 ## Tighter overhang for wall segments so adjacent pieces stay visually continuous.
@@ -135,10 +137,13 @@ static func slab_half_extents(model_bounds: AABB, footprint: Vector2, margin: fl
 
 ## Builds the [code]Foundation[/code] node for a building model: a low-poly
 ## stone plinth whose slab top sits at [constant SLAB_TOP], with a darker inset
-## skirt reaching [constant SKIRT_DEPTH] below Y = 0 and four corner stones.
+## skirt reaching [param skirt_depth] below Y = 0 and four corner stones.
 ## Returns a deterministic Node3D with a single merged, vertex-coloured mesh
 ## (84 triangles) so it costs one draw call and no physics body.
-static func build_foundation(model_bounds: AABB, footprint: Vector2, margin: float = SLAB_MARGIN) -> Node3D:
+static func build_foundation(
+	model_bounds: AABB, footprint: Vector2, margin: float = SLAB_MARGIN,
+	skirt_depth: float = SKIRT_DEPTH
+) -> Node3D:
 	var root := Node3D.new()
 	root.name = FOUNDATION_NODE_NAME
 	var half: Vector2 = slab_half_extents(model_bounds, footprint, margin)
@@ -179,7 +184,10 @@ static func build_foundation(model_bounds: AABB, footprint: Vector2, margin: flo
 	# Skirt: darker, inset from the slab edge, reaching SKIRT_DEPTH below Y = 0.
 	var skirt_half := Vector2(maxf(half.x - SKIRT_INSET, MIN_SKIRT_HALF_EXTENT), maxf(half.y - SKIRT_INSET, MIN_SKIRT_HALF_EXTENT))
 	var skirt_top: float = slab_bottom + SKIRT_TOP_OVERLAP
-	var skirt_bottom: float = -SKIRT_DEPTH
+	var safe_depth: float = skirt_depth
+	if not is_finite(safe_depth) or safe_depth <= 0.0:
+		safe_depth = SKIRT_DEPTH
+	var skirt_bottom: float = -maxf(safe_depth, SLAB_THICKNESS)
 	_append_box(
 		surface,
 		Vector3(0.0, (skirt_top + skirt_bottom) * 0.5, 0.0),

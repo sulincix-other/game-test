@@ -8,7 +8,7 @@ building_id = &"building.great_wall"
 display_name = "Great Wall"
 model_key = &"building.great_wall"
 max_health = 660.0
-footprint = Vector2(1.1, 1.1)
+footprint = Vector2(2.2, 2.2)
 wood_cost = 0
 stone_cost = 5
 gold_cost = 3
@@ -31,5 +31,21 @@ vision_range = 6.0
 role_summary = "Great wall that converts into a Great Gate or Grand Bastion."
 prerequisite_buildings = Array[StringName]([&"building.reinforced_wall"])
 upgrade_options = Array[StringName]([&"building.grand_bastion"])
+upgrade_cost_overrides = {
+&"building.great_gate": {
+"wood": 10,
+"stone": 6,
+"gold": 1
+},
+&"building.grand_bastion": {
+"wood": 130,
+"stone": 450,
+"gold": 17
+}
+}
+upgrade_time_overrides = {
+&"building.great_gate": 4.5,
+&"building.grand_bastion": 68.0
+}
 siege_only_attack = true
 tags = Array[StringName]([&"wall", &"fortification", &"building"])

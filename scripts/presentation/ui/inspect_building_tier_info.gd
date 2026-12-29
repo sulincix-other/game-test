@@ -89,12 +89,18 @@ static func construction_rows(definition: BuildingDefinition, display_name: Stri
 	rows.append(_row("Tier path", " → ".join(path_names), "In-place upgrade chain for each building instance."))
 	var next_def: BuildingDefinition = _next_tier_definition(definition)
 	if next_def != null:
+		var next_cost: Dictionary = BuildingUpgradeRules.get_upgrade_cost(
+			definition, next_def, next_def.building_id
+		)
+		var next_time: float = BuildingUpgradeRules.get_upgrade_time(
+			definition, next_def, next_def.building_id
+		)
 		rows.append(_row(
 			"Next tier",
 			"%s · %s · %s s" % [
 				_building_display_name(next_def),
-				InspectContentFormat.format_cost(next_def.get_cost()),
-				InspectContentFormat.fmt(next_def.build_time_seconds),
+				InspectContentFormat.format_cost(next_cost),
+				InspectContentFormat.fmt(next_time),
 			],
 			"Upgrade in place to Tier %s; keeps every lower-tier unit." % roman(next_def.tier_level)
 		))

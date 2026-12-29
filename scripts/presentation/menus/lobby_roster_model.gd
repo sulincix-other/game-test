@@ -10,8 +10,8 @@ extends RefCounted
 ##
 ## Server-supported room settings keys (see docs/integration/skirmish_rooms.md):
 ## map_size, seed, team_mode, slots, add_ai, remove_ai, cycle_team. Extended
-## match-rule keys (map type, starting age, fog, auto-attack, territory) are
-## sanitized here as well and only sent over the wire when the room state
+## match-rule keys (map type, starting age, starting resources, fog,
+## auto-attack, territory) are sanitized here as well and only sent over the wire when the room state
 ## advertises them (see [method supported_settings_keys]); otherwise the lobby
 ## keeps them as local host preferences and reports them as unsupported.
 
@@ -26,7 +26,8 @@ const SERVER_SETTINGS_KEYS: Array[String] = [
 	"add_ai", "remove_ai", "cycle_team",
 ]
 const EXTENDED_SETTINGS_KEYS: Array[String] = [
-	"map_type_id", "starting_age_id", "fog_of_war_enabled", "fog_start_explored",
+	"map_type_id", "starting_age_id", "starting_resources_multiplier",
+	"fog_of_war_enabled", "fog_start_explored",
 	"auto_attack_enabled", "territory_enabled", "score_target",
 ]
 const RULE_TOGGLE_KEYS: Array[String] = [
@@ -218,6 +219,11 @@ static func starting_age_options() -> Array[Dictionary]:
 		options.append({"id": String(age_id), "label": GameSettings.get_starting_age_label(age_id)})
 	return options
 
+static func starting_resources_options() -> Array[Dictionary]:
+	var options: Array[Dictionary] = []
+	for multiplier: float in GameSettings.STARTING_RESOURCES_MULTIPLIERS: options.append({"id": String(GameSettings.get_starting_resources_name(multiplier)), "multiplier": multiplier, "label": GameSettings.get_starting_resources_label(multiplier)})
+	return options
+
 static func map_type_options() -> Array[Dictionary]:
 	var options: Array[Dictionary] = []
 	for map_type_id: StringName in MapArchetypeRegistry.get_ids():
@@ -310,11 +316,7 @@ static func build_view(
 	}
 
 static func state_text(state_name: String) -> String:
-	if state_name == "in_match":
-		return "Match in progress"
-	if state_name == "finished":
-		return "Match finished — ready up for a rematch"
-	return EMPTY_ROOM_TEXT if state_name == "empty" else "Waiting for players"
+	return "Match in progress" if state_name == "in_match" else ("Match finished — ready up for a rematch" if state_name == "finished" else (EMPTY_ROOM_TEXT if state_name == "empty" else "Waiting for players"))
 
 # --- Slot rows -----------------------------------------------------------------
 
@@ -426,9 +428,7 @@ static func _build_slot_row(
 		"can_transfer_host": bool(moderation.get("can_transfer_host", false)), "transfer_tooltip": String(moderation.get("transfer_tooltip", "")),
 	}
 
-static func _peer_is_host(room_state: Dictionary, peer_id: int) -> bool:
-	var host_peer: int = int(room_state.get("host_peer_id", room_state.get("owner_peer_id", 0)))
-	return host_peer > 0 and host_peer == peer_id
+static func _peer_is_host(room_state: Dictionary, peer_id: int) -> bool: return int(room_state.get("host_peer_id", room_state.get("owner_peer_id", 0))) > 0 and int(room_state.get("host_peer_id", room_state.get("owner_peer_id", 0))) == peer_id
 
 static func _build_local(
 	row: Dictionary, _room_state: Dictionary, _roster: MatchRoster, local_slot: int, host: bool,
@@ -473,6 +473,7 @@ static func _build_rules(
 ) -> Dictionary:
 	var map_type_id: StringName = _rule_map_type(room_state, local_rules)
 	var age_id: StringName = _rule_starting_age(room_state, local_rules)
+	var resources_multiplier: float = _rule_starting_resources(room_state, local_rules)
 	var options: Variant = room_state.get("match_options", {})
 	var option_map: Dictionary = options as Dictionary if options is Dictionary else {}
 	var toggles: Array[Dictionary] = []
@@ -492,6 +493,9 @@ static func _build_rules(
 			"id": String(option["id"]), "label": String(option["label"]),
 			"selected": String(age_id) == String(option["id"]),
 		})
+	var resource_options: Array[Dictionary] = []
+	for option: Dictionary in starting_resources_options():
+		resource_options.append({"id": String(option["id"]), "label": String(option["label"]), "multiplier": float(option["multiplier"]), "selected": is_equal_approx(float(option["multiplier"]), resources_multiplier)})
 	var type_options: Array[Dictionary] = []
 	for option: Dictionary in map_type_options():
 		type_options.append({
@@ -510,6 +514,10 @@ static func _build_rules(
 		"starting_age_label": GameSettings.get_starting_age_label(age_id),
 		"starting_age_options": age_options,
 		"starting_age_supported": supported.has("starting_age_id"),
+		"starting_resources_multiplier": resources_multiplier,
+		"starting_resources_label": GameSettings.get_starting_resources_label(resources_multiplier),
+		"starting_resources_options": resource_options,
+		"starting_resources_supported": supported.has("starting_resources_multiplier"),
 		"toggles": toggles,
 		"fog_of_war_enabled": _rule_bool(room_state, local_rules, "fog_of_war_enabled"),
 		"fog_start_explored": _rule_bool(room_state, local_rules, "fog_start_explored"),
@@ -537,9 +545,7 @@ static func _has_any_extended_key(option_map: Dictionary) -> bool:
 			return true
 	return false
 
-static func _rule_source(room_state: Dictionary) -> Dictionary:
-	var options: Variant = room_state.get("match_options", null)
-	return options as Dictionary if options is Dictionary else {}
+static func _rule_source(room_state: Dictionary) -> Dictionary: return room_state.get("match_options", {}) as Dictionary if room_state.get("match_options", {}) is Dictionary else {}
 
 static func _rule_map_type(room_state: Dictionary, local_rules: Dictionary) -> StringName:
 	var raw: Variant = local_rules.get("map_type_id", room_state.get("map_type_id", _rule_source(room_state).get("map_type_id", DEFAULT_MAP_TYPE_ID)))
@@ -549,14 +555,15 @@ static func _rule_starting_age(room_state: Dictionary, local_rules: Dictionary) 
 	var raw: Variant = local_rules.get("starting_age_id", room_state.get("starting_age_id", _rule_source(room_state).get("starting_age_id", String(DEFAULT_STARTING_AGE_ID))))
 	return GameSettings.normalize_starting_age_id(raw)
 
+static func _rule_starting_resources(room_state: Dictionary, local_rules: Dictionary) -> float:
+	var raw: Variant = local_rules.get("starting_resources_multiplier", room_state.get("starting_resources_multiplier", _rule_source(room_state).get("starting_resources_multiplier", GameSettings.STARTING_RESOURCES_DEFAULT_MULTIPLIER)))
+	return GameSettings.normalize_starting_resources_multiplier(raw)
+
 static func _rule_bool(room_state: Dictionary, local_rules: Dictionary, key: String) -> bool:
 	var default_value: bool = bool(RULE_TOGGLE_DEFAULTS.get(key, false))
-	if local_rules.has(key):
-		return bool(local_rules[key])
-	if room_state.has(key):
-		return bool(room_state[key])
-	var source: Dictionary = _rule_source(room_state)
-	return bool(source.get(key, default_value))
+	if local_rules.has(key): return bool(local_rules[key])
+	if room_state.has(key): return bool(room_state[key])
+	return bool(_rule_source(room_state).get(key, default_value))
 
 static func _rule_int(
 	room_state: Dictionary, local_rules: Dictionary, key: String, default_value: int, minimum: int, maximum: int
@@ -750,9 +757,7 @@ static func _find_player(room_state: Dictionary, slot: int) -> Dictionary:
 	return {}
 
 static func _to_int(raw: Variant, fallback: int) -> int:
-	if raw is int or raw is float:
-		return int(raw)
-	return String(raw).to_int() if raw is String and String(raw).is_valid_int() else fallback
+	return int(raw) if raw is int or raw is float else (String(raw).to_int() if raw is String and String(raw).is_valid_int() else fallback)
 
 ## Friendly text for a MatchRoster.validate()/validate_for_start() issue, or ""
 ## when the issue is a readiness-only message handled elsewhere.
@@ -847,6 +852,8 @@ static func build_settings_request(
 			return _request_extended(supported, "map_type_id", _sanitize_map_type(args.get("map_type_id", null)))
 		&"starting_age":
 			return _request_extended(supported, "starting_age_id", _sanitize_starting_age(args.get("starting_age_id", null)))
+		&"starting_resources":
+			return _request_extended(supported, "starting_resources_multiplier", _sanitize_starting_resources(args.get("starting_resources_multiplier", null)))
 		&"rule":
 			return _request_rule(supported, String(args.get("key", "")), args.get("value", null))
 		&"territory_config":
@@ -940,10 +947,8 @@ static func _request_territory_config(supported: Array, args: Dictionary) -> Dic
 	var unsupported: Array[String] = []
 	var score_raw: Variant = args.get("score_target", DEFAULT_SCORE_TARGET)
 	var score_target: int = clampi(_to_int(score_raw, DEFAULT_SCORE_TARGET), MIN_SCORE_TARGET, MAX_SCORE_TARGET)
-	if supported.has("score_target"):
-		patch["score_target"] = score_target
-	else:
-		unsupported.append("score_target")
+	if supported.has("score_target"): patch["score_target"] = score_target
+	else: unsupported.append("score_target")
 	return {"ok": true, "patch": patch, "unsupported": unsupported, "error": ""}
 
 static func _sanitize_map_type(raw: Variant) -> Variant:
@@ -956,6 +961,8 @@ static func _sanitize_map_type(raw: Variant) -> Variant:
 
 static func _sanitize_starting_age(raw: Variant) -> Variant:
 	return String(GameSettings.normalize_starting_age_id(raw)) if (raw is String or raw is StringName) and GameSettings.is_valid_starting_age_id(raw) else null
+
+static func _sanitize_starting_resources(raw: Variant) -> Variant: return float(GameSettings.normalize_starting_resources_multiplier(raw)) if GameSettings.is_valid_starting_resources_multiplier(raw) else null
 
 static func _request_ok(patch: Dictionary) -> Dictionary:
 	return {"ok": true, "patch": patch, "unsupported": [] as Array[String], "error": ""}

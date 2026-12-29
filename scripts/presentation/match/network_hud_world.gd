@@ -685,7 +685,10 @@ func get_upgrade_cancel_preview(player_id: int, building_entity_id: int) -> Dict
 		var target_id: StringName = building.get_upgrade_target_id()
 		var target: BuildingDefinition = get_upgrade_target_definition(building_entity_id, target_id)
 		if target != null:
-			var cost: Dictionary = _lifecycle_cost(target.get_cost())
+			var source_def: BuildingDefinition = building.definition as BuildingDefinition
+			var cost: Dictionary = _lifecycle_cost(BuildingUpgradeRules.get_upgrade_cost(
+				source_def, target, target_id
+			))
 			result["ok"] = true
 			result["reason"] = &"ok"
 			result["target_id"] = target_id

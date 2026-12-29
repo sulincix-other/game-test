@@ -12,8 +12,9 @@ const MAX_TIER_LEVEL: int = 3
 @export var display_name: String = ""
 @export var model_key: StringName = &""
 @export_range(1.0, 10000.0, 1.0) var max_health: float = 400.0
-## Axis-aligned XZ footprint in metres. Non-wall/gate buildings must be whole
-## multiples of BuildGrid.TILE_SIZE (1.1 m); walls/gates are exempt.
+## Axis-aligned XZ footprint in metres. Ordinary buildings must be whole
+## multiples of BuildGrid.TILE_SIZE (1.1 m); free-placed walls/gates/bridges
+## are exempt from the tile lattice.
 @export var footprint: Vector2 = Vector2(2.2, 2.2)
 @export_range(0, 10000, 1) var wood_cost: int = 0
 @export_range(0, 10000, 1) var stone_cost: int = 0
@@ -58,6 +59,13 @@ const MAX_TIER_LEVEL: int = 3
 ## Additional in-place upgrade target ids offered after [member upgrades_to]
 ## (e.g. a wall converting either to a gate or to a tower).
 @export var upgrade_options: Array[StringName] = []
+## Optional source-specific upgrade cost override keyed by offered target id
+## (e.g. a wall->gate pair crediting the absorbed neighbor wall). Missing kinds
+## default to zero; see BuildingUpgradeRules.
+@export var upgrade_cost_overrides: Dictionary = {}
+## Optional source-specific upgrade duration override (seconds) keyed by offered
+## target id; must be finite and greater than zero.
+@export var upgrade_time_overrides: Dictionary = {}
 ## True for gate buildings: closed unless a friendly unit approaches; opened
 ## gates let every unit (including enemies) pass.
 @export var is_gate: bool = false
@@ -76,9 +84,14 @@ const MAX_TIER_LEVEL: int = 3
 ## True for shoreline buildings (Dock): placement requires a still water shore
 ## (lake, pond/oasis pool or ocean coast; rivers are not navigable).
 @export var requires_water: bool = false
-## True for neutral wooden pier bridges placed on navigable water: they block
-## ships and are ownerless once constructed (still destructible).
+## True for neutral wooden bridges buildable on water or land: land units walk
+## over their constructed deck while ships are blocked; ownerless once
+## constructed (still destructible).
 @export var is_bridge: bool = false
+## True for diggable neutral ditches: free-placed chainable earthworks that
+## block land, fill with navigable water when connected to a still-water shore
+## and become walkable when spanned by a completed wooden bridge deck.
+@export var is_ditch: bool = false
 ## Armor class used by the damage matrix; legacy default fortified.
 @export var armor_type: StringName = &"fortified"
 ## Combat damage school for tower/defensive attacks; legacy default slash.
@@ -158,6 +171,7 @@ func validate() -> PackedStringArray:
 		if seen_upgrade_options.has(option):
 			errors.append("upgrade_options contains duplicate id '%s'." % String(option))
 		seen_upgrade_options[option] = true
+	errors.append_array(BuildingUpgradeRules.validate_overrides(self))
 	if is_gate:
 		if not blocks_movement:
 			errors.append("gates must have blocks_movement = true.")
@@ -171,6 +185,13 @@ func validate() -> PackedStringArray:
 			errors.append("gate_trigger_radius must be greater than zero.")
 	if siege_only_attack and not blocks_movement:
 		errors.append("siege_only_attack is only valid for walls and gates.")
+	if is_ditch:
+		if not blocks_movement:
+			errors.append("ditches must have blocks_movement = true.")
+		if is_bridge:
+			errors.append("a building cannot be both a ditch and a bridge.")
+		if is_gate:
+			errors.append("a ditch cannot be a gate.")
 	if role_summary.strip_edges().is_empty():
 		errors.append("role_summary must not be empty.")
 	var seen_prerequisites: Dictionary = {}
@@ -328,12 +349,13 @@ func get_footprint_radius() -> float:
 	return maxf(footprint.x, footprint.y) * 0.5
 
 
-## Whole tile footprint for tile-grid buildings; Vector2i.ZERO for walls/gates.
+## Whole tile footprint for tile-grid buildings.
 func get_footprint_tiles() -> Vector2i:
 	return BuildGrid.get_definition_tiles(self)
 
 
-## True when this building is exempt from the tile grid (walls and gates).
+## True when this building is free-placed and exempt from the tile grid
+## (walls, gates and wooden bridges).
 func is_tile_exempt() -> bool:
 	return BuildGrid.is_exempt(self)
 

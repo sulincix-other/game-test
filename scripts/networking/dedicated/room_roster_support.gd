@@ -14,6 +14,7 @@ const ERROR_CAPACITY_EXCEEDED: StringName = &"capacity_exceeded"
 const MAX_SETTINGS_KEYS: int = 32
 const OPTION_DEFAULTS: Dictionary = {
 	"starting_age_id": "age.outpost",
+	"starting_resources_multiplier": 1.0,
 	"map_type_id": "mainland",
 	"fog_of_war_enabled": false,
 	"fog_start_explored": false,
@@ -37,9 +38,11 @@ const SETTING_NUMBER_OPTIONS: Dictionary = {
 	"territory_score_target": "score_target",
 	"match_time_limit_seconds": "match_time_limit_seconds",
 	"score_target": "score_target",
+	"starting_resources_multiplier": "starting_resources_multiplier",
 }
 const OPTION_SETTING_KEYS: Array[String] = [
-	"starting_age_id", "map_type_id", "fog_of_war_enabled", "fog_start_explored",
+	"starting_age_id", "starting_resources_multiplier", "map_type_id",
+	"fog_of_war_enabled", "fog_start_explored",
 	"auto_attack_enabled", "heroes_enabled", "combat_morale_enabled",
 	"territory_enabled", "territory_time_limit", "territory_score_target",
 	"match_time_limit_seconds", "score_target",
@@ -58,6 +61,9 @@ static func public_match_options(room: Dictionary) -> Dictionary:
 			if result.has(key):
 				result[key] = (stored as Dictionary)[raw_key]
 	result["match_time_limit_seconds"] = TerritoryVictoryRules.UNLIMITED_TIME_LIMIT
+	result["starting_resources_multiplier"] = GameSettings.normalize_starting_resources_multiplier(
+		result.get("starting_resources_multiplier", GameSettings.STARTING_RESOURCES_DEFAULT_MULTIPLIER)
+	)
 	return result
 
 
@@ -97,7 +103,11 @@ static func sanitize_option_patch(fields: Dictionary) -> Dictionary:
 			if not is_finite(numeric):
 				return {"ok": false}
 			var option_key: String = String(SETTING_NUMBER_OPTIONS[setting_key])
-			if option_key == "match_time_limit_seconds":
+			if option_key == "starting_resources_multiplier":
+				if not GameSettings.is_valid_starting_resources_multiplier(raw):
+					return {"ok": false}
+				options[option_key] = GameSettings.normalize_starting_resources_multiplier(raw)
+			elif option_key == "match_time_limit_seconds":
 				# Compatibility keys territory_time_limit / match_time_limit_seconds
 				# accept 0 or legacy positive limits and are always coerced to the
 				# unlimited 0.0 sentinel; negative values stay invalid.
@@ -387,6 +397,7 @@ static func build_summary(room: Dictionary) -> Dictionary:
 		"size_id": String(roster.size_id) if roster != null else "duel",
 		"created_order": int(room.get("created_order", 0)),
 		"starting_age_id": String(options.get("starting_age_id", "age.outpost")),
+		"starting_resources_multiplier": float(GameSettings.normalize_starting_resources_multiplier(options.get("starting_resources_multiplier", 1.0))),
 		"map_type_id": String(options.get("map_type_id", "mainland")),
 		"fog_of_war_enabled": bool(options.get("fog_of_war_enabled", false)),
 		"heroes_enabled": bool(options.get("heroes_enabled", false)),

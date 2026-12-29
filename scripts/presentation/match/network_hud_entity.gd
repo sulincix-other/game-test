@@ -313,9 +313,17 @@ func get_selection_radius() -> float:
 			var footprint: Vector2 = (definition as BuildingDefinition).footprint
 			return maxf(maxf(footprint.x, footprint.y) * 0.5, 0.7)
 		return 1.1
-	if is_hero():
-		return 0.6
-	return 0.45
+	var model_key: StringName = StringName(String(entry.get("def_id", &"")))
+	var role: StringName = &""
+	var naval: bool = is_naval()
+	if definition is UnitDefinition:
+		var unit_definition: UnitDefinition = definition as UnitDefinition
+		if not String(unit_definition.model_key).is_empty():
+			model_key = unit_definition.model_key
+		role = unit_definition.role
+	return UnitSelectionRadiusRules.selection_radius_for(
+		model_key, role, naval, is_hero()
+	)
 
 
 func is_field() -> bool:

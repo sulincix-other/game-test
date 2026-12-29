@@ -8,7 +8,7 @@ building_id = &"building.stone_wall"
 display_name = "Stone Wall"
 model_key = &"building.stone_wall"
 max_health = 260.0
-footprint = Vector2(1.1, 1.1)
+footprint = Vector2(2.2, 2.2)
 wood_cost = 0
 stone_cost = 3
 gold_cost = 0
@@ -27,5 +27,19 @@ vision_range = 6.0
 role_summary = "Stone wall that converts into a Stone Gate or Watchtower."
 prerequisite_buildings = Array[StringName]([&"building.wooden_wall"])
 upgrade_options = Array[StringName]([&"building.watchtower"])
+upgrade_cost_overrides = {
+&"building.stone_gate": {
+"wood": 8,
+"stone": 2
+},
+&"building.watchtower": {
+"wood": 20,
+"stone": 80
+}
+}
+upgrade_time_overrides = {
+&"building.stone_gate": 3.0,
+&"building.watchtower": 14.0
+}
 siege_only_attack = true
 tags = Array[StringName]([&"wall", &"fortification", &"building"])

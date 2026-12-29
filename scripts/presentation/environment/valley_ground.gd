@@ -21,190 +21,7 @@ const TRAIL_POINTS: Array[Vector2] = [
 const SPAWN_CLEARING_RADIUS: float = 3.6
 const WATER_SUBMERGED_TINT: Color = Color("#3c5c56")
 
-const SHADER_CODE: String = """
-shader_type spatial;
-render_mode diffuse_lambert, specular_schlick_ggx;
-
-uniform int pattern_id = 0;
-uniform float pattern_strength : hint_range(0.0, 1.0) = 0.3;
-uniform float ripple_strength : hint_range(0.0, 1.0) = 0.0;
-uniform float grain_strength : hint_range(0.0, 1.0) = 0.0;
-uniform float freckle_strength : hint_range(0.0, 1.0) = 0.0;
-uniform float litter_strength : hint_range(0.0, 1.0) = 0.0;
-uniform float wetness : hint_range(0.0, 1.0) = 0.0;
-uniform float moss_strength : hint_range(0.0, 1.0) = 0.0;
-uniform float roughness_base : hint_range(0.0, 1.0) = 0.95;
-uniform float specular_base : hint_range(0.0, 1.0) = 0.3;
-uniform vec4 tint_light : source_color = vec4(0.85, 0.9, 0.55, 1.0);
-uniform vec4 tint_accent : source_color = vec4(0.45, 0.6, 0.3, 1.0);
-uniform vec4 tint_dark : source_color = vec4(0.2, 0.26, 0.18, 1.0);
-
-varying vec3 world_pos;
-
-float g_hash(vec2 p) {
-	vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
-	p3 += dot(p3, p3.yzx + 33.33);
-	return fract((p3.x + p3.y) * p3.z);
-}
-
-float g_noise(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	vec2 u = f * f * (3.0 - 2.0 * f);
-	float a = g_hash(i);
-	float b = g_hash(i + vec2(1.0, 0.0));
-	float c = g_hash(i + vec2(0.0, 1.0));
-	float d = g_hash(i + vec2(1.0, 1.0));
-	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-}
-
-float g_fbm(vec2 p) {
-	return g_noise(p) * 0.62 + g_noise(p * 2.03 + vec2(3.1, 7.4)) * 0.38;
-}
-
-void vertex() {
-	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-}
-
-void fragment() {
-	vec3 base = COLOR.rgb;
-	vec2 p = world_pos.xz;
-	float foot = max(length(fwidth(p)), 0.0005);
-	vec3 col = base;
-	float rough = roughness_base;
-	float spec = specular_base;
-
-	if (pattern_id == 0) {
-		float drift = g_fbm(p * 0.13 + vec2(1.7, 4.2));
-		float broad = g_fbm(p * 0.048 + vec2(9.3, 2.1));
-		float warm_patch = smoothstep(0.42, 0.72, g_fbm(p * 0.075 + vec2(4.4, 8.6)));
-		float cool_patch = smoothstep(0.46, 0.76, g_fbm(p * 0.064 + vec2(12.7, 3.9)));
-		float sun_sweep = smoothstep(0.50, 0.80, g_fbm(p * 0.058 + vec2(19.2, 6.5)));
-		// Broad painterly grass colour zones (no per-pixel speckle): hand-painted
-		// warm/cool fields with soft organic borders and a golden-hour light sweep.
-		vec3 grass = mix(vec3(0.055, 0.185, 0.055), vec3(0.135, 0.30, 0.085), smoothstep(0.26, 0.74, drift));
-		grass = mix(grass, vec3(0.33, 0.33, 0.10), warm_patch * 0.32);
-		grass = mix(grass, vec3(0.05, 0.20, 0.12), cool_patch * 0.30);
-		grass = mix(grass, vec3(0.37, 0.35, 0.13), sun_sweep * 0.18);
-		grass *= mix(0.84, 1.13, broad);
-		// Authored camp clearings and trails arrive through warm vertex colours;
-		// they are feathered against noise so earth meets grass organically.
-		float earthy_raw = smoothstep(-0.015, 0.062, base.r - base.g);
-		float boundary_n = g_fbm(p * 0.36 + vec2(5.3, 8.8));
-		float earthiness = smoothstep(0.24, 0.66, earthy_raw * 0.86 + boundary_n * 0.34 - 0.04);
-		float lum = 0.86 + 0.16 * dot(base, vec3(0.35, 0.55, 0.2));
-		float dirt_detail = g_fbm(p * 0.27 + vec2(8.1, 1.7));
-		vec3 dirt = mix(vec3(0.27, 0.20, 0.105), vec3(0.41, 0.32, 0.165), dirt_detail);
-		dirt *= mix(0.86, 1.12, broad);
-		col = mix(grass * lum, dirt * lum, earthiness);
-		// Distinct small dirt/earth wear patches: soft centre, feathered rim and
-		// a faint sunlit edge so they read as trampled ground, not noise.
-		float soil_field = g_fbm(p * 0.095 + vec2(15.4, 2.7)) * 0.76 + g_fbm(p * 0.24 + vec2(3.9, 11.2)) * 0.24;
-		float soil_zone = smoothstep(0.60, 0.72, soil_field) * (1.0 - earthiness);
-		float soil_rim = smoothstep(0.54, 0.60, soil_field) * (1.0 - smoothstep(0.60, 0.67, soil_field)) * (1.0 - earthiness);
-		col = mix(col, col * 1.12 + vec3(0.02, 0.018, 0.008), soil_rim * pattern_strength * 0.45);
-		vec3 soil = mix(vec3(0.24, 0.17, 0.09), vec3(0.37, 0.28, 0.145), dirt_detail) * mix(0.9, 1.1, broad);
-		col = mix(col, soil, clamp(soil_zone * pattern_strength * 0.62, 0.0, 0.55));
-		// Soft wind-combed grass shading: elongated low-frequency washes replace
-		// blade streaks and tip/dot stipple so the meadow stays painterly at zoom.
-		vec2 rp = vec2(p.x * 0.82 - p.y * 0.57, p.x * 0.57 + p.y * 0.82);
-		float comb = g_fbm(vec2(rp.x * 0.34, rp.y * 0.82) + vec2(5.1, 2.7));
-		float comb_light = smoothstep(0.48, 0.78, comb) * pattern_strength * (1.0 - earthiness * 0.8);
-		col = mix(col, col * vec3(1.10, 1.06, 0.88) + tint_light.rgb * 0.035, comb_light * 0.55);
-		float swale = g_fbm(p * 0.21 + vec2(6.4, 2.2));
-		col *= mix(0.93, 1.06, swale);
-		float clump = 1.0 - smoothstep(0.34, 0.58, g_fbm(p * 0.30 + vec2(5.1, 2.7)));
-		col *= mix(1.0, 0.90, clump * pattern_strength * 0.7);
-	} else if (pattern_id == 1) {
-		// Painterly forest floor: deep moss greens and warm duff drifts replace
-		// raw per-triangle vertex colours while authored trails stay earthy.
-		float drift = g_fbm(p * 0.13 + vec2(3.7, 8.2));
-		float broad = g_fbm(p * 0.05 + vec2(6.1, 1.9));
-		float duff_patch = smoothstep(0.4, 0.72, g_fbm(p * 0.095 + vec2(11.4, 4.6)));
-		float moss_patch = smoothstep(0.42, 0.74, g_fbm(p * 0.075 + vec2(2.8, 9.5)));
-		vec3 moss = mix(vec3(0.042, 0.115, 0.05), vec3(0.1, 0.205, 0.075), smoothstep(0.3, 0.72, drift));
-		moss = mix(moss, tint_accent.rgb * 0.5, moss_patch * 0.26);
-		vec3 duff = mix(vec3(0.15, 0.1, 0.048), vec3(0.24, 0.165, 0.08), g_fbm(p * 0.27 + vec2(5.9, 2.4)));
-		float duff_mix = clamp(duff_patch * (0.38 + 0.34 * pattern_strength), 0.0, 0.78);
-		vec3 floor_col = mix(moss, duff, duff_mix);
-		float earthy_raw = smoothstep(-0.005, 0.085, base.r - base.g);
-		float boundary_n = g_fbm(p * 0.43 + vec2(5.3, 8.8));
-		float earthiness = smoothstep(0.32, 0.7, earthy_raw * 0.8 + boundary_n * 0.34 - 0.04);
-		float lum = 0.84 + 0.18 * dot(base, vec3(0.4, 0.5, 0.2));
-		vec3 dirt = mix(vec3(0.2, 0.145, 0.07), vec3(0.32, 0.24, 0.12), g_fbm(p * 0.3 + vec2(8.1, 1.7)));
-		dirt *= mix(0.86, 1.12, broad);
-		col = mix(floor_col * lum, dirt * lum, earthiness);
-		// Soft dappled canopy light pools.
-		float dapple = g_fbm(p * 0.075 + vec2(0.7, 0.1));
-		col *= mix(0.88, 1.13, smoothstep(0.3, 0.72, dapple));
-		// Leaf-litter drifts: warped, clustered warm flecks that thin out with
-		// distance and vanish on trails instead of a uniform polka-dot grid.
-		vec2 lp = vec2(p.x * 0.9 - p.y * 0.44, p.x * 0.44 + p.y * 0.9) * 2.1;
-		lp += vec2(g_fbm(p * 0.5 + vec2(3.2, 7.1)), g_fbm(p * 0.5 + vec2(8.6, 1.3))) * 1.35;
-		vec2 li = floor(lp);
-		vec2 lf = fract(lp);
-		float lh = g_hash(li + vec2(17.3, 5.1));
-		float lh2 = g_hash(li + vec2(3.7, 29.4));
-		float cluster = smoothstep(0.46, 0.7, g_fbm(p * 0.21 + vec2(11.0, 4.5)));
-		float present = step(mix(0.94, 0.55, cluster), lh);
-		vec2 ljit = vec2(0.26 + 0.48 * lh2, 0.26 + 0.48 * g_hash(li + vec2(9.1, 2.2)));
-		float lrad = 0.12 + 0.1 * lh2;
-		float leaf_fade = 1.0 - smoothstep(0.28, 0.8, foot * 2.4);
-		float leaf = (1.0 - smoothstep(lrad * 0.45, lrad, length(lf - ljit))) * present * cluster * leaf_fade * (1.0 - earthiness);
-		vec3 leaf_col = mix(tint_light.rgb, tint_dark.rgb * 1.5 + vec3(0.07, 0.05, 0.02), step(0.55, lh2));
-		col = mix(col, leaf_col, leaf * litter_strength * 0.62);
-		// Damp hollows with a faint sheen.
-		float damp = smoothstep(0.5, 0.74, g_fbm(p * 0.29 + vec2(8.1, 1.4)));
-		col *= mix(1.0, 0.8, damp * wetness * pattern_strength);
-		rough = mix(roughness_base, 0.6, damp * wetness * 0.5);
-	} else if (pattern_id == 2) {
-		col *= mix(0.94, 1.06, g_fbm(p * 0.075 + vec2(2.2, 6.4)));
-		col = mix(col, tint_accent.rgb, smoothstep(0.55, 0.85, g_fbm(p * 0.16 + vec2(9.0, 3.3))) * 0.16);
-		float warp = g_fbm(p * 0.11 + vec2(4.7, 1.9)) * 2.2 + sin(p.y * 0.31 + p.x * 0.17) * 0.32;
-		float lateral = p.x * 0.74 + p.y * 0.67;
-		float along = lateral + warp * 0.55 + g_fbm(p * 0.36 + vec2(1.3, 8.8)) * 0.28;
-		float phase = along * 5.1;
-		float ripple_fade = 1.0 - smoothstep(0.55, 1.5, fwidth(phase));
-		float r = sin(phase);
-		float crest = smoothstep(0.10, 0.88, r);
-		float trough = smoothstep(0.10, 0.88, -r);
-		float fine_r = sin(phase * 2.0 + 0.7);
-		col = mix(col, col * 1.09 + tint_light.rgb * 0.055, clamp(crest + smoothstep(0.3, 0.9, fine_r) * 0.25, 0.0, 1.0) * ripple_strength * ripple_fade * 0.72);
-		col = mix(col, col * 0.82 + tint_dark.rgb * 0.03, trough * ripple_strength * ripple_fade * 0.6);
-		// Soft wind-combed sand sheen and broad dune drifts (no high-frequency
-		// stipple): elongated fbm bands keep the desert reading as painted sand.
-		float wind_band = g_fbm(vec2(p.x * 0.18 + p.y * 0.09, p.y * 0.42) + vec2(3.1, 8.4));
-		float g_light = smoothstep(0.52, 0.80, wind_band);
-		float g_shadow = 1.0 - smoothstep(0.22, 0.48, wind_band);
-		col = mix(col, tint_light.rgb, g_light * grain_strength * 0.16);
-		col = mix(col, col * 0.90, g_shadow * grain_strength * 0.22);
-		float dune_drift = g_fbm(p * 0.045 + vec2(9.7, 2.6));
-		col *= mix(0.94, 1.07, dune_drift);
-	} else {
-		float pool_noise = g_fbm(p * 0.16 + vec2(3.3, 7.7)) * 0.6 + g_fbm(p * 0.34 + vec2(6.1, 1.2)) * 0.4;
-		float pool = smoothstep(0.44, 0.60, pool_noise);
-		float pool_rim = smoothstep(0.36, 0.44, pool_noise) * (1.0 - smoothstep(0.44, 0.52, pool_noise));
-		col = mix(col, tint_dark.rgb, pool * pattern_strength * 0.82);
-		col = mix(col, col * 0.72 + tint_accent.rgb * 0.04, pool_rim * pattern_strength * 0.6);
-		rough = mix(roughness_base, 0.30, pool * wetness);
-		spec = mix(specular_base, 0.44, pool * wetness);
-		float algae_n = g_fbm(p * 0.25 + vec2(13.0, 2.4)) * 0.75 + g_fbm(p * 0.62 + vec2(4.4, 9.1)) * 0.25;
-		float algae = smoothstep(0.50, 0.72, algae_n) * (1.0 - pool * 0.85);
-		col = mix(col, col * vec3(0.86, 1.0, 0.76) + tint_accent.rgb * 0.10, algae * moss_strength * 0.55);
-		float film_fade = 1.0 - smoothstep(0.22, 0.7, foot * 4.6);
-		float film = g_noise(p * 4.6 + vec2(1.7, 6.3)) * 0.62 + g_noise(p * 8.3 + vec2(8.8, 2.2)) * 0.38;
-		float film_cluster = smoothstep(0.40, 0.66, g_fbm(p * 0.31 + vec2(21.0, 5.2)));
-		float scum = smoothstep(0.60, 0.74, film) * film_cluster * film_fade;
-		col = mix(col, tint_light.rgb, scum * freckle_strength * 0.38);
-		vec2 rp = vec2(p.x * 0.82 - p.y * 0.57, p.x * 0.57 + p.y * 0.82);
-		float swirl = g_noise(vec2(rp.x * 0.9, rp.y * 0.3) + vec2(0.6, 2.1));
-		col *= mix(0.94, 1.05, swirl);
-	}
-	ALBEDO = col;
-	ROUGHNESS = rough;
-	SPECULAR = spec;
-}
-"""
+const TERRAIN_SHADER_PATH: String = "res://scripts/presentation/environment/biome_terrain.gdshader"
 
 static var _palettes: Dictionary = {}
 static var _specs: Dictionary = {}
@@ -263,6 +80,11 @@ static func apply_cached_presentation(map: Node3D, definition: Object) -> Node3D
 	var palette: Dictionary = (_palettes[biome] as Dictionary) as Dictionary
 	map.set_meta(&"biome_id", biome)
 	map.set_meta(&"biome_palette", palette)
+	# Cached scenes may carry a shared/static material from another seed: rebind
+	# the FastNoiseLite look-up textures for this map's definition.
+	var terrain: MeshInstance3D = _find_terrain_mesh(map)
+	if terrain != null and terrain.material_override is ShaderMaterial:
+		_configure_material(terrain.material_override as ShaderMaterial, palette, _seed_value(definition))
 	_apply_environment_tint(map, biome, palette)
 	return map
 
@@ -395,7 +217,7 @@ static func _restyle_terrain(map: Node3D, definition: Object, biome: StringName,
 	var terrain: MeshInstance3D = _find_terrain_mesh(map)
 	if terrain == null or not (terrain.mesh is ArrayMesh):
 		return
-	terrain.material_override = _material_for(biome, palette)
+	terrain.material_override = _material_for(biome, palette, _seed_value(definition))
 	var array_mesh: ArrayMesh = terrain.mesh as ArrayMesh
 	if array_mesh.get_surface_count() == 0:
 		return
@@ -558,13 +380,19 @@ static func _value_noise(x: float, z: float, phase: float) -> float:
 static func _hash01(value: float) -> float:
 	return fposmod(sin(value) * 43758.5453, 1.0)
 
-# --- Pattern material (analytic world-space shader) -------------------------
+# --- Pattern material (FastNoiseLite texture-driven biome shader) -----------
 
-static func _material_for(biome: StringName, palette: Dictionary) -> Material:
+static func _seed_value(definition: Object) -> int:
+	if definition == null:
+		return 0
+	return int(definition.get("terrain_seed"))
+
+
+static func _material_for(biome: StringName, palette: Dictionary, seed_value: int = 0) -> Material:
 	_ensure_catalog()
 	if _materials.has(biome):
 		var cached: Material = _materials[biome] as Material
-		_configure_material(cached, palette)
+		_configure_material(cached, palette, seed_value)
 		return cached
 	var shader: Shader = _get_shader()
 	var material: Material
@@ -580,10 +408,10 @@ static func _material_for(biome: StringName, palette: Dictionary) -> Material:
 		fallback.metallic = 0.0
 		material = fallback
 	_materials[biome] = material
-	_configure_material(material, palette)
+	_configure_material(material, palette, seed_value)
 	return material
 
-static func _configure_material(material: Material, palette: Dictionary) -> void:
+static func _configure_material(material: Material, palette: Dictionary, seed_value: int = 0) -> void:
 	var pattern: Dictionary = palette["pattern"] as Dictionary
 	if material is ShaderMaterial:
 		var sm: ShaderMaterial = material as ShaderMaterial
@@ -600,6 +428,21 @@ static func _configure_material(material: Material, palette: Dictionary) -> void
 		sm.set_shader_parameter("tint_light", pattern["tint_light"] as Color)
 		sm.set_shader_parameter("tint_accent", pattern["tint_accent"] as Color)
 		sm.set_shader_parameter("tint_dark", pattern["tint_dark"] as Color)
+		var terrain: Dictionary = palette["terrain"] as Dictionary
+		sm.set_shader_parameter("terrain_dry", terrain["dry"] as Color)
+		sm.set_shader_parameter("terrain_lush", terrain["lush"] as Color)
+		sm.set_shader_parameter("terrain_earth", terrain["earth"] as Color)
+		sm.set_shader_parameter("terrain_trail", terrain["trail"] as Color)
+		sm.set_shader_parameter("terrain_rock", terrain["rock"] as Color)
+		sm.set_shader_parameter("terrain_submerged", terrain["submerged"] as Color)
+		# Dedicated headless servers skip procedural texture generation.
+		if GraphicsSettingsApplier.is_headless():
+			sm.set_shader_parameter("noise_ready", 0.0)
+		else:
+			var textures: Dictionary = TerrainNoiseLut.get_textures(seed_value)
+			sm.set_shader_parameter("biome_noise", textures["biome"] as Texture2D)
+			sm.set_shader_parameter("detail_noise", textures["detail"] as Texture2D)
+			sm.set_shader_parameter("noise_ready", 1.0)
 	elif material is StandardMaterial3D:
 		var std: StandardMaterial3D = material as StandardMaterial3D
 		std.vertex_color_use_as_albedo = true
@@ -608,11 +451,9 @@ static func _configure_material(material: Material, palette: Dictionary) -> void
 static func _get_shader() -> Shader:
 	if _shader != null:
 		return _shader
-	if SHADER_CODE.strip_edges().is_empty():
+	if not ResourceLoader.exists(TERRAIN_SHADER_PATH):
 		return null
-	var shader := Shader.new()
-	shader.code = SHADER_CODE
-	_shader = shader
+	_shader = load(TERRAIN_SHADER_PATH) as Shader
 	return _shader
 
 # --- Water, backdrop and environment tinting --------------------------------

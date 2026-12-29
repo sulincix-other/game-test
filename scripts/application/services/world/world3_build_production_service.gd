@@ -60,33 +60,30 @@ func request_build(
 func _resolve_wall_line_yaws(
 	definition: BuildingDefinition, positions: Array[Vector3], yaws: Array
 ) -> Array[float]:
-	if definition != null and not definition.blocks_movement:
+	if definition != null and not WallLinePlanner.is_chainable(definition):
 		return []
 	var resolved: Array[float] = []
 	for index: int in range(positions.size()):
 		if index < yaws.size():
 			var raw_yaw: Variant = yaws[index]
 			if raw_yaw is float or raw_yaw is int:
-				var axis_yaw: float = WallLinePlanner.normalize_tile_yaw(float(raw_yaw))
-				resolved.append(WallLinePlanner.normalize_wall_yaw(axis_yaw))
+				resolved.append(WallLinePlanner.normalize_free_yaw(float(raw_yaw)))
 				continue
 		var position: Vector3 = positions[index]
-		var tile_yaw: float = 0.0
+		var line_yaw: float = 0.0
 		var has_direction: bool = false
 		if index > 0:
 			var prev: Vector3 = positions[index - 1]
-			if Vector2(position.x - prev.x, position.z - prev.z).length_squared() > 0.0001:
-				tile_yaw = WallLinePlanner.get_tile_step_yaw(
-					BuildGrid.get_tile_at(prev), BuildGrid.get_tile_at(position)
-				)
+			var to_current := Vector2(position.x - prev.x, position.z - prev.z)
+			if to_current.length_squared() > 0.0001:
+				line_yaw = WallLinePlanner.get_free_yaw_for_direction(to_current)
 				has_direction = true
 		if not has_direction and index + 1 < positions.size():
 			var next: Vector3 = positions[index + 1]
-			if Vector2(next.x - position.x, next.z - position.z).length_squared() > 0.0001:
-				tile_yaw = WallLinePlanner.get_tile_step_yaw(
-					BuildGrid.get_tile_at(position), BuildGrid.get_tile_at(next)
-				)
-		resolved.append(WallLinePlanner.normalize_wall_yaw(tile_yaw))
+			var to_next := Vector2(next.x - position.x, next.z - position.z)
+			if to_next.length_squared() > 0.0001:
+				line_yaw = WallLinePlanner.get_free_yaw_for_direction(to_next)
+		resolved.append(WallLinePlanner.normalize_free_yaw(line_yaw))
 	return resolved
 
 
@@ -105,7 +102,7 @@ func request_build_wall_line(
 		_world._emit_feedback(player_id, "Drag across the ground to plan a wall line.", true)
 		return result
 	var definition: BuildingDefinition = _world.get_building_definition(building_id)
-	if definition == null or not SiegeRules.is_wall_definition(definition):
+	if definition == null or not WallLinePlanner.is_chainable(definition):
 		result.reason = &"not_wall"
 		_world._emit_feedback(player_id, "Only walls can be placed as a line.", true)
 		return result
@@ -137,23 +134,22 @@ func request_build_wall_line(
 	var last_reason: StringName = &"blocked"
 	var stopped_for_resources: bool = false
 	var limit: int = mini(positions.size(), SkirmishWorld.MAX_WALL_LINE_SEGMENTS)
-	# Snap every requested center to its 1x1 tile cell first (the same lattice
-	# the client planner and can_place_building use).
-	var snapped_positions: Array[Vector3] = []
+	# Free-angle walls keep their exact requested centers and full yaws; there
+	# is no tile snapping or cell-adjacency requirement.
+	var free_positions: Array[Vector3] = []
 	for raw_position: Vector3 in positions:
-		snapped_positions.append(BuildGrid.snap_for_definition(definition, raw_position))
-	var resolved_yaws: Array[float] = _resolve_wall_line_yaws(definition, snapped_positions, yaws)
+		free_positions.append(BuildGrid.snap_for_definition(definition, raw_position))
+	var resolved_yaws: Array[float] = _resolve_wall_line_yaws(definition, free_positions, yaws)
+	# Snap line endpoints/segments against walls/gates/defensive towers that
+	# already existed before this batch (not against sibling segments
+	# mid-batch: the planner already spaces those gap-free).
+	var snap_descriptors: Array = _world.get_wall_snap_descriptors()
 	for index: int in range(limit):
-		var position: Vector3 = snapped_positions[index]
-		if index > 0:
-			var prev_cell: Vector2i = BuildGrid.get_tile_at(snapped_positions[index - 1])
-			var cell: Vector2i = BuildGrid.get_tile_at(position)
-			if not WallLinePlanner.are_cells_edge_adjacent(prev_cell, cell):
-				# Skip disconnected points; still build every valid segment.
-				last_reason = &"not_contiguous"
-				continue
+		var position: Vector3 = free_positions[index]
 		var segment_yaw: float = resolved_yaws[index] if index < resolved_yaws.size() else 0.0
-		var validation: Dictionary = _world.can_place_building(player_id, building_id, position, true, segment_yaw)
+		var validation: Dictionary = _world.can_place_building(
+			player_id, building_id, position, true, segment_yaw, false, snap_descriptors
+		)
 		if not bool(validation["ok"]):
 			last_reason = StringName(validation.get("reason", &"blocked"))
 			if last_reason == &"not_enough_resources":
@@ -268,17 +264,31 @@ func _continue_wall_chains(workers: Array[SkirmishUnitEntity], completed_id: int
 func _definition_blocks_land_units(definition: BuildingDefinition) -> bool:
 	if definition == null:
 		return false
-	return not definition.requires_water and not definition.is_field()
+	# Bridges are walked over by land units; only ships are blocked.
+	return not definition.requires_water and not definition.is_field() and not definition.is_bridge
 
 
 func _building_blocks_land_units(building: BuildingEntity) -> bool:
 	if building == null or not is_instance_valid(building):
 		return false
-	if not building.is_alive() or not building.is_constructed():
+	if not building.is_alive():
 		return false
 	var definition: BuildingDefinition = building.definition
+	if definition == null:
+		return false
+	if definition.is_ditch:
+		# Ditch construction sites and completed earthworks always block land
+		# (until a completed bridge deck covers them).
+		return true
+	if definition.is_bridge:
+		# Bridge construction sites block land until completion; completed
+		# bridges become walkable decks.
+		return not building.is_constructed()
 	if not _definition_blocks_land_units(definition):
 		return false
+	if not building.is_constructed():
+		# Fresh ordinary/wall/gate sites are solid immediately.
+		return true
 	if definition.blocks_movement:
 		if definition.is_gate and _world.is_gate_open(building.entity_id):
 			return false
@@ -305,6 +315,9 @@ func _collect_solid_blockers() -> Array[BuildingEntity]:
 		if is_instance_valid(building):
 			blockers.append(building)
 	for building: BuildingEntity in _world._navigation.wall_blockers():
+		if is_instance_valid(building):
+			blockers.append(building)
+	for building: BuildingEntity in _world._navigation.ditch_blockers():
 		if is_instance_valid(building):
 			blockers.append(building)
 	return blockers
@@ -369,6 +382,13 @@ func _push_unit_out_of_solid_buildings(
 				obb = obbs[index] as Dictionary
 			else:
 				obb = _world.get_building_obb(building)
+			if (
+				building.definition != null and building.definition.is_ditch
+				and _world.is_position_on_bridge_deck(current.x, current.y, margin)
+			):
+				# Completed wooden bridge decks are walkable over ditch blockers;
+				# never push a unit off the deck because of the ditch underneath.
+				continue
 			if FootprintCollision.circle_overlap(obb, current, margin):
 				overlapping = building
 				break
@@ -673,6 +693,8 @@ func can_upgrade_building_to(
 		return {"ok": false, "reason": &"repair_in_progress"}
 	if building.definition == null:
 		return {"ok": false, "reason": &"no_upgrade"}
+	if _world._wall_gate_upgrade.is_reserved_as_gate_neighbor(building_entity_id) or _world._wall_gate_pairs.has(building_entity_id):
+		return {"ok": false, "reason": &"wall_pair_busy"}
 	var options: Array[StringName] = building.definition.get_upgrade_target_ids()
 	if options.is_empty():
 		return {"ok": false, "reason": &"no_upgrade"}
@@ -686,11 +708,29 @@ func can_upgrade_building_to(
 		return {"ok": false, "reason": &"invalid_option"}
 	if not _world.is_building_unlocked(player_id, target.building_id):
 		return {"ok": false, "reason": &"age_locked", "target_id": wanted}
+	var pair_extra: Dictionary = {}
+	if target.is_gate and WallLinePlanner.is_wall(building.definition):
+		var pair: Dictionary = _world._wall_gate_upgrade.validate_wall_gate_pair(player_id, building, target)
+		if not bool(pair.get("ok", false)):
+			return {
+				"ok": false, "reason": pair.get("reason", &"wall_neighbor_missing") as StringName,
+				"target_id": wanted,
+			}
+		pair_extra = {
+			"neighbor_id": int(pair.get("neighbor_id", 0)),
+			"pair_center": pair.get("center", Vector3.ZERO) as Vector3,
+			"pair_yaw": float(pair.get("yaw", 0.0)),
+		}
 	if check_affordability:
 		var inventory: ResourceInventory = _world._economies.get(player_id) as ResourceInventory
-		if inventory == null or not inventory.can_afford_cost(target.get_cost()):
+		var upgrade_cost: Dictionary = BuildingUpgradeRules.get_upgrade_cost(
+			building.definition, target, wanted
+		)
+		if inventory == null or not inventory.can_afford_cost(upgrade_cost):
 			return {"ok": false, "reason": &"not_enough_resources", "target_id": wanted}
-	return {"ok": true, "reason": &"ok", "target_id": wanted}
+	var ok_result: Dictionary = {"ok": true, "reason": &"ok", "target_id": wanted}
+	ok_result.merge(pair_extra, true)
+	return ok_result
 
 
 func can_upgrade_building(player_id: int, building_entity_id: int) -> Dictionary:
@@ -712,8 +752,12 @@ func get_upgrade_options(building_entity_id: int, player_id: int = 0) -> Array[D
 		var available: bool = bool(validation.get("ok", false))
 		var reason: StringName = &"" if available else StringName(validation.get("reason", &"no_upgrade"))
 		var reason_text: String = "" if available else _world._upgrade_error_message(reason, target.building_id)
-		var cost: Dictionary = target.get_cost()
-		var duration: float = target.build_time_seconds
+		var cost: Dictionary = BuildingUpgradeRules.get_upgrade_cost(
+			building.definition, target, target_id
+		)
+		var duration: float = BuildingUpgradeRules.get_upgrade_time(
+			building.definition, target, target_id
+		)
 		result.append({
 			"option_id": target_id,
 			"target_id": target_id,
@@ -745,7 +789,12 @@ func request_upgrade_building(
 	var building: BuildingEntity = _world.get_building_by_id(building_entity_id)
 	var target: BuildingDefinition = _world.get_upgrade_target_definition(building_entity_id, resolved_target_id)
 	var inventory: ResourceInventory = _world._economies.get(player_id) as ResourceInventory
-	var upgrade_cost: Dictionary = _world._cost_snapshot(target.get_cost()) if target != null else {}
+	var upgrade_cost: Dictionary = (
+		_world._cost_snapshot(BuildingUpgradeRules.get_upgrade_cost(
+			building.definition, target, resolved_target_id
+		))
+		if target != null else {}
+	)
 	if inventory == null or target == null or not inventory.spend_cost(upgrade_cost):
 		return {"ok": false, "reason": &"not_enough_resources"}
 	var old_name: String = building.get_display_name()
@@ -753,5 +802,17 @@ func request_upgrade_building(
 		inventory.refund_cost(upgrade_cost)
 		return {"ok": false, "reason": &"already_upgrading"}
 	_world._upgrade_paid_costs[building_entity_id] = upgrade_cost.duplicate(true)
+	if target.is_gate and building.definition != null and WallLinePlanner.is_wall(building.definition):
+		var pair: Dictionary = _world._wall_gate_upgrade.validate_wall_gate_pair(player_id, building, target)
+		if not bool(pair.get("ok", false)):
+			building.cancel_upgrade()
+			_world._upgrade_paid_costs.erase(building_entity_id)
+			inventory.refund_cost(upgrade_cost)
+			return {"ok": false, "reason": pair.get("reason", &"wall_neighbor_missing") as StringName}
+		_world._wall_gate_pairs[building_entity_id] = {
+			"neighbor_id": int(pair.get("neighbor_id", 0)),
+			"center": pair.get("center", building.global_position) as Vector3,
+			"yaw": float(pair.get("yaw", building.get_yaw())),
+		}
 	_world._emit_feedback(player_id, "Upgrading %s to %s." % [old_name, target.display_name], false)
 	return {"ok": true, "reason": &"ok"}

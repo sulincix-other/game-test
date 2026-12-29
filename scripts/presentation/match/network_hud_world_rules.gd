@@ -679,12 +679,15 @@ func get_upgrade_target_definition(building_entity_id: int, target_id: StringNam
 	return get_building_definition(wanted)
 
 func get_upgrade_cost(building_entity_id: int, target_id: StringName = &"") -> Dictionary:
+	var building: NetworkHudEntity = get_building_by_id(building_entity_id)
 	var target: BuildingDefinition = get_upgrade_target_definition(building_entity_id, target_id)
-	return target.get_cost() if target != null else {"wood": 0, "stone": 0, "gold": 0}
-
+	var source: BuildingDefinition = building.definition as BuildingDefinition if building != null and building.definition is BuildingDefinition else null
+	return BuildingUpgradeRules.get_upgrade_cost(source, target, target.building_id) if target != null else {"wood": 0, "stone": 0, "gold": 0}
 func get_upgrade_time(building_entity_id: int, target_id: StringName = &"") -> float:
+	var building: NetworkHudEntity = get_building_by_id(building_entity_id)
 	var target: BuildingDefinition = get_upgrade_target_definition(building_entity_id, target_id)
-	return target.build_time_seconds if target != null else 0.0
+	var source: BuildingDefinition = building.definition as BuildingDefinition if building != null and building.definition is BuildingDefinition else null
+	return BuildingUpgradeRules.get_upgrade_time(source, target, target.building_id) if target != null else 0.0
 
 func can_upgrade_building_to(
 	player_id: int, building_entity_id: int, target_id: StringName = &"", check_affordability: bool = true
@@ -713,9 +716,27 @@ func can_upgrade_building_to(
 		return {"ok": false, "reason": &"invalid_option", "target_id": wanted}
 	if not is_building_unlocked(player_id, target.building_id):
 		return {"ok": false, "reason": &"age_locked", "target_id": wanted}
-	if check_affordability and not _can_afford(player_id, target.get_cost()):
+	var pair_extra: Dictionary = {}
+	var wall_def: BuildingDefinition = building.definition as BuildingDefinition
+	if target.is_gate and WallLinePlanner.is_wall(wall_def):
+		var pair: Dictionary = WallChainGhostPreview.validate_mirror_building_gate_pair(
+			_mirror, player_id, building.entry, wall_def, building.get_yaw()
+		)
+		if not bool(pair.get("ok", false)):
+			return {"ok": false, "reason": pair.get("reason", &"wall_neighbor_missing") as StringName, "target_id": wanted}
+		pair_extra = {"neighbor_id": int(pair.get("neighbor_id", 0)),
+			"pair_center": pair.get("center", Vector3.ZERO) as Vector3, "pair_yaw": float(pair.get("yaw", 0.0))}
+	if check_affordability and not _can_afford(player_id, BuildingUpgradeRules.get_upgrade_cost(wall_def, target, wanted)):
 		return {"ok": false, "reason": &"not_enough_resources", "target_id": wanted}
-	return {"ok": true, "reason": &"ok", "target_id": wanted}
+	var ok_result: Dictionary = {"ok": true, "reason": &"ok", "target_id": wanted}
+	ok_result.merge(pair_extra, true)
+	return ok_result
+
+func get_wall_gate_upgrade_preview(player_id: int, building_entity_id: int, check_affordability: bool = true) -> Dictionary:
+	return WallChainGhostPreview.mirror_wall_gate_upgrade_preview(self, player_id, building_entity_id, check_affordability)
+
+func can_upgrade_wall_to_gate(player_id: int, building_entity_id: int, check_affordability: bool = true) -> Dictionary:
+	return WallChainGhostPreview.mirror_can_upgrade_wall_to_gate(self, player_id, building_entity_id, check_affordability)
 
 func can_upgrade_building(player_id: int, building_entity_id: int) -> Dictionary:
 	return can_upgrade_building_to(player_id, building_entity_id, &"", true)
@@ -735,10 +756,9 @@ func get_upgrade_options(building_entity_id: int, player_id: int = 0) -> Array[D
 		var reason: StringName = &"" if available else StringName(String(validation.get("reason", &"no_upgrade")))
 		var reason_text: String = "" if available else _upgrade_error_message(reason)
 		result.append({
-			"option_id": target_id, "target_id": target_id,
-			"name": target.display_name, "display_name": target.display_name,
-			"cost": target.get_cost(), "time": target.build_time_seconds,
-			"time_seconds": target.build_time_seconds,
+			"option_id": target_id, "target_id": target_id, "name": target.display_name, "display_name": target.display_name,
+			"cost": BuildingUpgradeRules.get_upgrade_cost(building.definition as BuildingDefinition, target, target_id),
+			"time": BuildingUpgradeRules.get_upgrade_time(building.definition as BuildingDefinition, target, target_id), "time_seconds": BuildingUpgradeRules.get_upgrade_time(building.definition as BuildingDefinition, target, target_id),
 			"available": available, "reason": reason, "reason_text": reason_text,
 		})
 	return result
@@ -763,6 +783,9 @@ func _upgrade_error_message(reason: StringName) -> String:
 			return "An upgrade is already in progress."
 		&"repair_in_progress":
 			return "A repair crew is working on this building."
+		&"wall_endpoint", &"wall_neighbor_missing", &"wall_pair_not_collinear", &"wall_pair_not_owned", \
+				&"wall_pair_not_same_tier", &"wall_pair_incomplete", &"wall_pair_busy":
+			return SkirmishHudFormat.describe_reason(reason)
 	return "Cannot upgrade that building."
 
 # --- Hero skills / recall / production / worker helpers -------------------------

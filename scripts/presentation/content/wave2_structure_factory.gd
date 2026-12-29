@@ -9,9 +9,9 @@ extends RefCounted
 static func build(key: StringName) -> Node3D:
 	match key:
 		&"building.farm":
-			return BuildingWave2ModelsA.build_farm()
+			return PropBuilder.decorate(BuildingWave2ModelsA.build_farm(), &"building.farm")
 		&"building.mill":
-			return BuildingWave2ModelsA.build_mill()
+			return PropBuilder.decorate(BuildingWave2ModelsA.build_mill(), &"building.mill")
 		&"building.hunting_lodge":
 			return BuildingWave2ModelsA.build_hunting_lodge()
 		&"building.grand_armory":
@@ -21,7 +21,7 @@ static func build(key: StringName) -> Node3D:
 		&"building.bazaar":
 			return BuildingWave2ModelsC.build_bazaar()
 		&"building.great_wall":
-			# 2.12 m authored great wall chunk fitted into one 1.1 m tile cell.
+			# 2.12 m authored great wall chunk fitted into the 2.2 m watchtower-width cell.
 			return BuildingCoreFortFactory.fit_tile_cell(
 				BuildingWave2ModelsC.build_great_wall(), BuildingCoreFortFactory.GREAT_WALL_TILE_FIT
 			)

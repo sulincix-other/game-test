@@ -71,6 +71,8 @@ static func build(key: StringName) -> Node3D:
 			return Wave2StructureFactory.build(key)
 		&"building.dawnspire_sanctum", &"building.forgehold", &"building.wardengrove_lodge", &"building.caravanserai":
 			return NationStructureFactory.build(key)
+		&"building.castle", &"building.grand_castle":
+			return CastleModelFactory.build()
 		_:
 			push_warning("StructureModelFactory: unknown structure key '%s'." % String(key))
 			return null

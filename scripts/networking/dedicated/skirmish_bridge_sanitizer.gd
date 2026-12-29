@@ -55,6 +55,7 @@ static func sanitize_room_summary(source: Dictionary) -> Dictionary:
 		"size_id": size_id,
 		"created_order": maxi(_safe_int(source.get("created_order", 0), 0), 0),
 		"starting_age_id": RoomRegistry.sanitize_text(_safe_text(source.get("starting_age_id", "age.outpost"), "age.outpost", "age.outpost"), 32, "age.outpost"),
+		"starting_resources_multiplier": float(GameSettings.normalize_starting_resources_multiplier(source.get("starting_resources_multiplier", 1.0))),
 		"map_type_id": RoomRegistry.sanitize_text(_safe_text(source.get("map_type_id", "mainland"), "mainland", "mainland"), 32, "mainland"),
 		"fog_of_war_enabled": bool(source.get("fog_of_war_enabled", false)),
 		"heroes_enabled": bool(source.get("heroes_enabled", false)),
@@ -69,7 +70,8 @@ static func sanitize_settings(raw: Dictionary) -> Dictionary:
 	var allowed: Array[String] = [
 		"map_size", "size_id", "seed", "team_mode", "slots",
 		"add_ai", "remove_ai", "cycle_team",
-		"starting_age_id", "map_type_id", "fog_of_war_enabled", "fog_start_explored",
+		"starting_age_id", "starting_resources_multiplier", "map_type_id",
+		"fog_of_war_enabled", "fog_start_explored",
 		"auto_attack_enabled", "heroes_enabled", "combat_morale_enabled",
 		"territory_enabled", "territory_time_limit", "territory_score_target",
 		"match_time_limit_seconds", "score_target",
@@ -104,6 +106,12 @@ static func sanitize_settings(raw: Dictionary) -> Dictionary:
 		if age_text.is_empty():
 			return {}
 		out["starting_age_id"] = age_text
+	if out.has("starting_resources_multiplier"):
+		if not GameSettings.is_valid_starting_resources_multiplier(out["starting_resources_multiplier"]):
+			return {}
+		out["starting_resources_multiplier"] = GameSettings.normalize_starting_resources_multiplier(
+			out["starting_resources_multiplier"]
+		)
 	# Compatibility time-limit keys accept finite numerics >= 0 (0 or legacy
 	# positive limits); RoomRosterSupport coerces them to unlimited (0.0).
 	for key: String in ["territory_time_limit", "match_time_limit_seconds"]:

@@ -95,6 +95,8 @@ func read_world_state() -> void:
 
 
 func refresh_selection_card() -> void:
+	if _match._selection != null and _match._selection.has_method("prune_invalid"):
+		_match._selection.prune_invalid()
 	_match._selection_presenter.refresh_selection_card(
 		_match._hud, _match._world, _match._selection, bool(_match._match_over), _match._counter_hints,
 		int(_match.LOCAL_PLAYER_ID), int(_match.ENEMY_PLAYER_ID)
@@ -153,9 +155,31 @@ func update_build_hint() -> void:
 		var reason_text: String = ""
 		if build_placer.has_preview() and not build_placer.is_preview_valid():
 			reason_text = "  ·  %s" % SkirmishHudFormat.describe_reason(build_placer.get_last_reason())
+		elif build_placer.has_preview() and build_placer.is_preview_snapped():
+			reason_text = "  ·  snapped to nearby wall"
 		var instruction: String = "left-click valid ground, right-click / Esc cancels"
 		if build_placer.is_wall_placement():
-			instruction = "left-click one wall or drag a line, right-click / Esc cancels"
+			var line_kind: String = "wall/gate"
+			if WallChainGhostPreview.is_ditch_definition(definition):
+				line_kind = "ditch"
+			elif definition != null and definition is Object and bool((definition as Object).get("is_bridge")):
+				line_kind = "bridge"
+			if line_kind == "ditch":
+				instruction = (
+					"left-click to place or drag a ditch line (start at water edge to fill; bridge over it to cross); "
+					+ "mouse wheel rotates single placement; right-click / Esc cancels"
+				)
+			elif line_kind == "bridge":
+				instruction = (
+					"left-click to place or drag a bridge line end-to-end like walls; "
+					+ "mouse wheel rotates single placement; right-click / Esc cancels"
+				)
+			else:
+				instruction = (
+					"left-click to place or drag a wall/gate/bridge/ditch line (walls/gates snap flush to nearby walls; "
+					+ "stone+ walls are 2.2 m wide like watchtowers, wooden walls 1.1 m with no gate); "
+					+ "mouse wheel rotates single placement; right-click / Esc cancels"
+				)
 			var chain_positions: Array[Vector3] = build_placer.get_chain_positions()
 			if not chain_positions.is_empty():
 				var valid_count: int = 0
@@ -167,9 +191,9 @@ func update_build_hint() -> void:
 					var cost_now: Variant = definition.call("get_cost")
 					if cost_now is Dictionary:
 						unit_wood = int((cost_now as Dictionary).get("wood", 0))
-				instruction = "drag a line: %d tiles (%d valid · %d wood) · LMB place · RMB/Esc cancels" % [
-					chain_positions.size(), valid_count, unit_wood * valid_count,
-				]
+				instruction = (
+					"drag a %s line: %d segments (%d valid · %d wood) · LMB place · RMB/Esc cancels"
+				) % [line_kind, chain_positions.size(), valid_count, unit_wood * valid_count]
 		hud.set_build_hint("Placing %s (%s) — %s%s  ·  Workers ready: %d" % [
 			display_name, cost_text, instruction, reason_text, worker_count,
 		])

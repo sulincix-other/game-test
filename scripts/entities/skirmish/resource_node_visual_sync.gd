@@ -7,7 +7,13 @@ extends RefCounted
 
 ## Creates the VisualRoot + selection indicator once and syncs carried visuals.
 static func ensure_visuals(node: ResourceNodeEntity) -> void:
-	if node == null or node._visual_root != null:
+	if node == null:
+		return
+	if node._visual_root != null:
+		# Position may have been assigned after setup(); re-sync variation once
+		# the node is inside the tree (deterministic from quantized position).
+		if node.is_inside_tree():
+			_apply_resource_variation(node)
 		return
 	var root := Node3D.new()
 	root.name = "VisualRoot"
@@ -120,8 +126,19 @@ static func rebuild_model(node: ResourceNodeEntity) -> void:
 		node._visual_root.add_child(model)
 	else:
 		node._visual_root.add_child(ResourceNodeFallbackModel.build(node.resource_kind, node._stage))
+	_apply_resource_variation(node)
 	apply_owner_tint(node)
 	node.visual_rebuilt.emit(node)
+
+
+## Presentation-only deterministic yaw/scale/tone for trees and stone-type
+## resource nodes; resets saplings/logs/stumps/regrowth to identity.
+static func _apply_resource_variation(node: ResourceNodeEntity) -> void:
+	if node == null or node._visual_root == null:
+		return
+	MapForestVisuals.apply_resource_variation(
+		node._visual_root, node.resource_kind, node._stage, node.position, node.variant
+	)
 
 
 ## Rest offset for the visual root: fish shoals sink below the water surface so

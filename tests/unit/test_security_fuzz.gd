@@ -512,6 +512,11 @@ func test_bridge_sanitizer_settings_room_summary_and_chat_entries() -> void:
 	for score_key: String in ["territory_score_target", "score_target"]:
 		for value: Variant in [NAN, INF, -INF, -1, 0, "5", true, null]:
 			_assert_settings_rejected({score_key: value}, "%s=%s" % [score_key, str(value)])
+	for value: Variant in [-1, 2, 3.5, 0.25, 501, NAN, INF, -INF, "5", "5x", true, null]:
+		_assert_settings_rejected({"starting_resources_multiplier": value}, "starting_resources_multiplier=%s" % str(value))
+	for value: Variant in [0, 0.5, 1, 5, 50, 500]:
+		var mult_clean: Dictionary = SkirmishBridgeSanitizer.sanitize_settings({"starting_resources_multiplier": value})
+		assert_almost_eq(float(mult_clean.get("starting_resources_multiplier", -1.0)), float(value), 0.000001)
 	for slot_key: String in ["remove_ai", "cycle_team"]:
 		for slot_value: Variant in [0, 9, -1, "abc", "1.5", 1.0, true, null]:
 			_assert_settings_rejected({slot_key: slot_value}, "%s=%s" % [slot_key, str(slot_value)])
@@ -567,7 +572,12 @@ func test_bridge_sanitizer_settings_room_summary_and_chat_entries() -> void:
 	assert_eq(first["created_order"], 0)
 	assert_eq(first["size_id"], "duel", "invalid size falls back to valid 2-player map size")
 	assert_eq(first["starting_age_id"], "bad")
+	assert_almost_eq(float(first.get("starting_resources_multiplier", -1.0)), 1.0, 0.000001)
 	assert_eq(first["map_type_id"], "x".repeat(32))
+	assert_almost_eq(float(SkirmishBridgeSanitizer.sanitize_room_summary(
+		{"room_id": "room-7", "starting_resources_multiplier": 5})["starting_resources_multiplier"]), 5.0, 0.000001)
+	assert_almost_eq(float(SkirmishBridgeSanitizer.sanitize_room_summary(
+		{"room_id": "room-8", "starting_resources_multiplier": 7})["starting_resources_multiplier"]), 1.0, 0.000001)
 	assert_eq(first["player_names"], ["A".repeat(24), "Player", "B C", "D E"] as Array)
 	var second: Dictionary = cleaned_list[1] as Dictionary
 	assert_eq(second["room_id"], "room-4")

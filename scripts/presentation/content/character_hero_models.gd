@@ -123,8 +123,8 @@ static func build_rogue() -> Node3D:
 	PlaceholderPalette.box(root, &"leather", Vector3(0.14, 0.18, 0.12), Vector3(-0.30, 0.80, 0.02))
 	PlaceholderPalette.box(root, &"gold", Vector3(0.08, 0.08, 0.05), Vector3(0.30, 0.88, 0.11))
 	# Splayed arms with pouched sleeves, purple armbands and twin daggers.
-	var arm_left: Node3D = CharacterBase.add_arm(root, "ArmLeft", -1.0, Vector3(-35.0, 0.0, -60.0), &"rogue_mid", &"rogue_dark")
-	var arm_right: Node3D = CharacterBase.add_arm(root, "ArmRight", 1.0, Vector3(-35.0, 0.0, 60.0), &"rogue_mid", &"rogue_dark")
+	var arm_left: Node3D = CharacterBase.add_arm(root, "ArmLeft", -1.0, Vector3(-28.0, 0.0, -26.0), &"rogue_mid", &"rogue_dark")
+	var arm_right: Node3D = CharacterBase.add_arm(root, "ArmRight", 1.0, Vector3(-28.0, 0.0, 26.0), &"rogue_mid", &"rogue_dark")
 	CharacterBase.add_twin_arm_box(arm_left, arm_right, &"royal_purple", Vector3(0.20, 0.10, 0.20), Vector3(0.0, -0.22, 0.0))
 	CharacterGear.add_dagger(arm_left, Vector3(0.0, -0.64, 0.02), Vector3(0.0, 0.0, 8.0))
 	CharacterGear.add_dagger(arm_right, Vector3(0.0, -0.64, 0.02), Vector3(0.0, 0.0, -8.0))

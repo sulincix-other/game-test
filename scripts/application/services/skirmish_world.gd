@@ -111,6 +111,8 @@ const STARTING_WOOD: int = 200
 const STARTING_STONE: int = 100
 const STARTING_GOLD: int = 50
 const STARTING_FOOD: int = 100
+## Upper bound for any single starting resource stack after multiplier scaling.
+const MAX_STARTING_RESOURCE_AMOUNT: int = 2000000000
 const STARTING_WORKERS: int = 2
 const STARTING_MILITIA: int = 1
 ## Trader-specialized Workers may only deposit at these completed own buildings.
@@ -165,6 +167,7 @@ const World3TickServiceRuntime = preload("res://scripts/application/services/wor
 const World3EconomyServiceRuntime = preload("res://scripts/application/services/world/world3_economy_service.gd")
 const World3LifecycleServiceRuntime = preload("res://scripts/application/services/world/world3_lifecycle_service.gd")
 const World3BuildProductionServiceRuntime = preload("res://scripts/application/services/world/world3_build_production_service.gd")
+const WallGateUpgradeServiceRuntime = preload("res://scripts/application/services/world/wall_gate_upgrade_service.gd")
 const World3WorkerOrdersServiceRuntime = preload("res://scripts/application/services/world/world3_worker_orders_service.gd")
 const World3CommandServiceRuntime = preload("res://scripts/application/services/world/world3_command_service.gd")
 const UNDER_ATTACK_ALERT_COOLDOWN: float = 6.0
@@ -205,6 +208,10 @@ const ROUTE_CELL_SIZE: float = 0.3
 ## Building placement may not sit on mountain skirts/slopes steeper than this.
 const MAX_BUILDING_SLOPE_DEGREES: float = 22.0
 const MOUNTAIN_BUILDING_CLEARANCE: float = 0.75
+## Free-placed walls/gates may overlap water/cliff edges to seal gaps, but the
+## center must stay out of deep water and deep inside a mountain core.
+const WALL_CENTER_WATER_INSET: float = 0.15
+const WALL_CENTER_MOUNTAIN_INSET: float = 0.25
 const MOVE_STALL_REPATH_SECONDS: float = 0.5
 const MOVE_STALL_STOP_SECONDS: float = 1.6
 const MOVE_STALL_PROGRESS_DISTANCE: float = 0.35
@@ -387,6 +394,7 @@ var _match_options: Dictionary = {
 	"fog_start_explored": false,
 	"heroes_enabled": false,
 	"starting_age_id": "age.outpost",
+	"starting_resources_multiplier": 1.0,
 }
 ## Idle auto-attack runtime (typed records, visibility caches, idle buffer).
 var _auto_attack_runtime: AutoAttackRuntime = null
@@ -400,6 +408,8 @@ var _move_stall_time: Dictionary = {}
 ## worker entity_id -> Array[int] of wall site ids built in sequence after a
 ## chained wall-line placement (front = site the worker is currently building).
 var _wall_chain_queues: Dictionary = {}
+## Pending wall->gate pair upgrades: selected wall id -> {neighbor_id, center, yaw}.
+var _wall_gate_pairs: Dictionary = {}
 ## Blockers, natural-obstacle grid and grid route planners/caches.
 var _navigation: NavigationService = null
 ## unit entity_id -> cached attack-route approach state.
@@ -467,6 +477,7 @@ var _world3_ticks: World3TickServiceRuntime = null
 var _world3_economy: World3EconomyServiceRuntime = null
 var _world3_lifecycle: World3LifecycleServiceRuntime = null
 var _world3_build_production: World3BuildProductionServiceRuntime = null
+var _wall_gate_upgrade: WallGateUpgradeServiceRuntime = null
 var _world3_worker_orders: World3WorkerOrdersServiceRuntime = null
 var _world3_command: World3CommandServiceRuntime = null
 ## Passive-income breakdown cache per player, versioned for safe invalidation.
@@ -509,6 +520,8 @@ func _init() -> void:
 	_world3_lifecycle.configure(self)
 	_world3_build_production = World3BuildProductionServiceRuntime.new()
 	_world3_build_production.configure(self)
+	_wall_gate_upgrade = WallGateUpgradeServiceRuntime.new()
+	_wall_gate_upgrade.configure(self)
 	_world3_worker_orders = World3WorkerOrdersServiceRuntime.new()
 	_world3_worker_orders.configure(self)
 	_world3_command = World3CommandServiceRuntime.new()
@@ -625,10 +638,12 @@ func configure(
 		# New match/configure starts with fresh research state (no leaked transport bonuses).
 		_technology_service.configure(TechnologyTree.new(_technology_definitions))
 	_wall_breach_states.clear()
+	_wall_gate_pairs.clear()
 	_fallen_heroes.clear()
 	_sapling_planters.clear()
 	if _hero_rpg_service != null:
 		_hero_rpg_service.reset()
+	_match_options["starting_resources_multiplier"] = GameSettings.STARTING_RESOURCES_DEFAULT_MULTIPLIER
 	set_match_options(match_options)
 	_player_nations.clear()
 	_nations_active = false
@@ -901,7 +916,29 @@ func set_match_options(options: Dictionary) -> void:
 			resolved_age = requested_age
 		_match_options["starting_age_id"] = String(resolved_age)
 		_apply_starting_age(resolved_age)
+	if _has_option(options, "starting_resources_multiplier"):
+		_match_options["starting_resources_multiplier"] = GameSettings.normalize_starting_resources_multiplier(
+			_option_value(options, "starting_resources_multiplier")
+		)
 	_invalidate_passive_income()
+
+
+## Configured starting-resources multiplier (always an allowed value; 1.0 when
+## unset/legacy options were passed).
+func get_starting_resources_multiplier() -> float:
+	return GameSettings.normalize_starting_resources_multiplier(
+		_match_options.get("starting_resources_multiplier", GameSettings.STARTING_RESOURCES_DEFAULT_MULTIPLIER)
+	)
+
+
+## Deterministic starting-grant scaling for one resource stack: rounds half
+## away from zero (`roundi`) and clamps to 0..[constant MAX_STARTING_RESOURCE_AMOUNT].
+static func scale_starting_resource_amount(base_amount: int, multiplier: float) -> int:
+	var factor: float = GameSettings.normalize_starting_resources_multiplier(multiplier)
+	var scaled: float = float(maxi(base_amount, 0)) * factor
+	if not is_finite(scaled):
+		return 0
+	return clampi(roundi(scaled), 0, MAX_STARTING_RESOURCE_AMOUNT)
 
 
 func _has_option(options: Dictionary, key: String) -> bool:
@@ -1013,6 +1050,7 @@ func start_match() -> void:
 	_passive_income_version += 1
 	_invalidate_routes()
 	_wall_chain_queues.clear()
+	_wall_gate_pairs.clear()
 	_wall_breach_states.clear()
 	_sapling_planters.clear()
 	_transport.reset()
@@ -1040,6 +1078,7 @@ func start_match() -> void:
 	var initial_age: StringName = StringName(String(_match_options.get("starting_age_id", "")))
 	if SkirmishContentRegistry.get_age_definition(initial_age) != null:
 		_apply_starting_age(initial_age)
+	var starting_multiplier: float = get_starting_resources_multiplier()
 	for player_id: int in _active_player_ids:
 		var bonus_wood: int = 0
 		var bonus_stone: int = 0
@@ -1052,9 +1091,13 @@ func start_match() -> void:
 				bonus_stone = nation.get_starting_resource_bonus(&"stone")
 				bonus_gold = nation.get_starting_resource_bonus(&"gold")
 				bonus_food = nation.get_starting_resource_bonus(&"food")
+		# The multiplier scales the full grant (base + nation bonus) so 0x is
+		# always zero and 1x reproduces the legacy totals exactly.
 		var inventory := ResourceInventory.new(
-			STARTING_WOOD + bonus_wood, STARTING_STONE + bonus_stone,
-			STARTING_GOLD + bonus_gold, STARTING_FOOD + bonus_food
+			scale_starting_resource_amount(STARTING_WOOD + bonus_wood, starting_multiplier),
+			scale_starting_resource_amount(STARTING_STONE + bonus_stone, starting_multiplier),
+			scale_starting_resource_amount(STARTING_GOLD + bonus_gold, starting_multiplier),
+			scale_starting_resource_amount(STARTING_FOOD + bonus_food, starting_multiplier)
 		)
 		inventory.changed.connect(_on_inventory_changed.bind(player_id))
 		_economies[player_id] = inventory
@@ -1686,21 +1729,95 @@ func _spawn_resource_node(
 
 ## Ground anchor for a building footprint: highest of 9 footprint samples (centre,
 ## 4 corners, 4 edge midpoints). The Foundation skirt (1.0 m) covers the rest.
+## Wooden bridges sit at water_level over water, at the terrain anchor on land,
+## and at max(water_level, ground samples) when the footprint mixes both so
+## the deck always clears the surface below it.
+func _footprint_ground_heights(
+	map_definition: MapDefinition, position: Vector3, footprint: Vector2, yaw: float
+) -> PackedFloat32Array:
+	var heights := PackedFloat32Array()
+	var half: Vector2 = footprint * 0.5
+	var c: float = cos(yaw)
+	var s: float = sin(yaw)
+	for local_x: float in [-half.x, 0.0, half.x]:
+		for local_z: float in [-half.y, 0.0, half.y]:
+			var wx: float = position.x + local_x * c + local_z * s
+			var wz: float = position.z - local_x * s + local_z * c
+			heights.append(TerrainShape.height_at(map_definition, wx, wz))
+	return heights
+
+
+## Wall/gate skirt depth: reaches the lowest footprint terrain below the
+## median wall anchor so downhill slopes never show a gap while flat ground
+## keeps the standard foundation depth.
+func _foundation_skirt_depth_for(
+	definition: BuildingDefinition, position: Vector3, yaw: float, anchor_y: float
+) -> float:
+	if (
+		definition == null or definition.is_bridge or definition.is_ditch
+		or not definition.blocks_movement
+	):
+		return BuildingGrounding.SKIRT_DEPTH
+	var map_definition: MapDefinition = get_map_definition()
+	if map_definition == null:
+		return BuildingGrounding.SKIRT_DEPTH
+	var heights: PackedFloat32Array = _footprint_ground_heights(
+		map_definition, position, definition.footprint, yaw
+	)
+	var min_ground: float = anchor_y
+	for height: float in heights:
+		min_ground = minf(min_ground, height)
+	return clampf(
+		maxf(BuildingGrounding.SKIRT_DEPTH, anchor_y - min_ground + 0.35),
+		BuildingGrounding.SKIRT_DEPTH, BuildingGrounding.MAX_SKIRT_DEPTH
+	)
+
+
 func _building_anchor_y(definition: BuildingDefinition, position: Vector3, yaw: float = 0.0) -> float:
-	if definition != null and definition.is_bridge:
-		return get_water_level()
 	var map_definition: MapDefinition = get_map_definition()
 	if definition == null or map_definition == null:
 		return _ground_height_at(position.x, position.z)
 	var footprint: Vector2 = definition.footprint
-	if is_zero_approx(yaw):
+	var is_bridge: bool = definition.is_bridge
+	if definition.is_ditch:
+		# Ditches anchor to the median land sample of their footprint (water
+		# samples at the shoreline are ignored) so the trench/banks stay visible
+		# and the water surface sits just above the bank-side ground.
+		var ditch_heights: PackedFloat32Array = PackedFloat32Array()
+		var half_d: Vector2 = footprint * 0.5
+		var cd: float = cos(yaw)
+		var sd: float = sin(yaw)
+		for local_x: float in [-half_d.x, 0.0, half_d.x]:
+			for local_z: float in [-half_d.y, 0.0, half_d.y]:
+				var wx: float = position.x + local_x * cd + local_z * sd
+				var wz: float = position.z - local_x * sd + local_z * cd
+				if TerrainShape.is_water(map_definition, wx, wz, 0.0):
+					continue
+				ditch_heights.append(TerrainShape.height_at(map_definition, wx, wz))
+		if ditch_heights.is_empty():
+			return TerrainShape.height_at(map_definition, position.x, position.z)
+		ditch_heights.sort()
+		return ditch_heights[ditch_heights.size() / 2]
+	if definition.blocks_movement and not is_bridge:
+		# Walls/gates use the median footprint height so uphill terrain embeds
+		# the wall into mountain cliffs instead of lifting the whole segment onto
+		# a tall plinth; the adaptive foundation skirt seals the downhill side.
+		var wall_heights: PackedFloat32Array = _footprint_ground_heights(
+			map_definition, position, footprint, yaw
+		)
+		wall_heights.sort()
+		return wall_heights[wall_heights.size() / 2]
+	if is_zero_approx(yaw) and not is_bridge:
 		return BuildingGrounding.sample_anchor_y(map_definition, position, footprint)
-	# Rotated walls/gates sample their true OBB corners and edge midpoints so
-	# no corner sinks under sloped terrain.
+	# Rotated bridges sample their true OBB corners and edge midpoints so the
+	# deck clears sloped shores.
 	var half: Vector2 = footprint * 0.5
 	var c: float = cos(yaw)
 	var s: float = sin(yaw)
 	var anchor: float = TerrainShape.height_at(map_definition, position.x, position.z)
+	var bridge_over_water: bool = is_bridge and TerrainShape.is_water(
+		map_definition, position.x, position.z, 0.0
+	)
 	for local_x: float in [-half.x, 0.0, half.x]:
 		for local_z: float in [-half.y, 0.0, half.y]:
 			if is_zero_approx(local_x) and is_zero_approx(local_z):
@@ -1708,16 +1825,25 @@ func _building_anchor_y(definition: BuildingDefinition, position: Vector3, yaw: 
 			var wx: float = position.x + local_x * c + local_z * s
 			var wz: float = position.z - local_x * s + local_z * c
 			anchor = maxf(anchor, TerrainShape.height_at(map_definition, wx, wz))
+			if (
+				is_bridge and not bridge_over_water
+				and TerrainShape.is_water(map_definition, wx, wz, 0.0)
+			):
+				bridge_over_water = true
+	if is_bridge:
+		if bridge_over_water:
+			return maxf(get_water_level(), anchor)
+		return anchor
 	return anchor
 
 
-## Effective placement yaw: only movement-blocking structures (walls and gates)
-## may rotate; ordinary buildings always face 0. Square wall footprints fold
-## into [0, 90] degrees.
+## Effective placement yaw: every placed building keeps its full normalized
+## rotation.y (free rotation for ordinary buildings, walls, gates, towers,
+## bridges and ditches).
 func _normalize_building_yaw(definition: BuildingDefinition, yaw: float) -> float:
-	if definition == null or not definition.blocks_movement:
+	if definition == null:
 		return 0.0
-	return WallLinePlanner.normalize_wall_yaw(yaw)
+	return WallLinePlanner.normalize_free_yaw(yaw)
 
 
 ## Placement OBB for a definition at [param position] / [param yaw].
@@ -1746,23 +1872,39 @@ func _spawn_building(
 	if definition == null or not is_finite(position.x) or not is_finite(position.z):
 		return null
 	var effective_yaw: float = _normalize_building_yaw(definition, yaw)
+	var anchor_y: float = _building_anchor_y(definition, position, effective_yaw)
+	if definition.is_bridge:
+		anchor_y = _bridge_anchor_clear_of_filled_ditches(
+			definition, position, effective_yaw, anchor_y
+		)
 	var building := BuildingEntity.new()
+	building.foundation_skirt_depth = _foundation_skirt_depth_for(
+		definition, position, effective_yaw, anchor_y
+	)
 	var building_entity_id: int = _next_entity_id
 	_next_entity_id += 1
 	var stats: Dictionary = _resolve_building_stats_for(player_id, definition)
 	building.setup(building_entity_id, definition, player_id, constructed, stats)
-	if definition.is_bridge and constructed:
+	if constructed and (definition.is_bridge or definition.is_ditch):
 		building.owner_player_id = 0
+		building.mark_natural_feature()
 	building.rotation.y = effective_yaw
-	building.position = Vector3(position.x, _building_anchor_y(definition, position, effective_yaw), position.z)
+	building.position = Vector3(position.x, anchor_y, position.z)
+	if definition.is_ditch and constructed:
+		building.set_ditch_water_filled(false)
 	if definition.is_field():
 		building.ensure_field_state(constructed)
 		building.apply_field_visual(building.get_field_state().get_state())
 	building.get_state().died.connect(_on_building_died.bind(building))
 	_register_entity(building, building_entity_id)
 	_initialize_gate_state(building)
-	if constructed and _definition_blocks_land_units(definition):
+	var blocks_land: bool = _definition_blocks_land_units(definition) or definition.is_bridge or definition.is_ditch
+	if blocks_land:
 		_invalidate_routes()
+		if not constructed:
+			_push_units_out_of_completed_wall(building)
+	if definition.is_ditch:
+		_recompute_ditch_water_state()
 	return building
 
 
@@ -1964,7 +2106,10 @@ func _spawn_unit_with_definition(
 	var spawn_spot: Vector3 = _resolve_unit_spawn_position(
 		_clamp_to_bounds(position, MOVE_BOUNDS_INSET), definition
 	)
-	var spawn_y: float = get_water_level() if definition.is_naval() else _ground_height_at(spawn_spot.x, spawn_spot.z)
+	var spawn_y: float = (
+		get_naval_water_y_at(spawn_spot.x, spawn_spot.z) if definition.is_naval()
+		else get_land_ground_y(spawn_spot.x, spawn_spot.z)
+	)
 	unit.position = Vector3(spawn_spot.x, spawn_y, spawn_spot.z)
 	# Bind the navigation service directly: identical blocker predicate with one
 	# less facade dispatch on every movement step.
@@ -2065,6 +2210,107 @@ func _ground_height_at(x: float, z: float) -> float:
 	)
 
 
+## World Y of the constructed wooden bridge deck surface under (x, z), or NAN
+## when the point is not on a completed alive bridge deck.
+func get_bridge_deck_y_at(x: float, z: float) -> float:
+	return _navigation.get_bridge_deck_y_at(x, z)
+
+
+## True when (x, z) lies on a constructed alive wooden bridge deck (optional
+## [param margin] expands the deck OBB, e.g. unit radius shoulder checks).
+func is_position_on_bridge_deck(x: float, z: float, margin: float = 0.0) -> bool:
+	return _navigation.is_position_on_bridge_deck(x, z, margin)
+
+
+## Raises a bridge anchor so its walkable deck clears the water surface of any
+## completed water-filled ditch the bridge spans.
+func _bridge_anchor_clear_of_filled_ditches(
+	definition: BuildingDefinition, position: Vector3, yaw: float, anchor_y: float
+) -> float:
+	if definition == null or not definition.is_bridge:
+		return anchor_y
+	var bridge_obb: Dictionary = _definition_obb(definition, position, yaw)
+	var result: float = anchor_y
+	for other: BuildingEntity in _building_entities:
+		if not is_instance_valid(other) or not other.is_alive() or other.definition == null:
+			continue
+		if not other.definition.is_ditch or not other.is_constructed():
+			continue
+		if not other.is_ditch_water_filled():
+			continue
+		var ditch_obb: Dictionary = get_building_obb(other)
+		if not FootprintCollision.obb_overlap(bridge_obb, ditch_obb, 0.0):
+			continue
+		var ditch_surface: float = DitchRules.water_surface_y(other.global_position.y)
+		result = maxf(
+			result, ditch_surface - WoodenBridgeModel.DECK_SURFACE_Y + 0.03
+		)
+	return result
+
+
+## Recomputes water fill for all ditch connected components from scratch.
+## Completed components touching static navigable water fill; dry components
+## stay dry; unfinished sites never fill. Toggles visuals and invalidates
+## routes when any ditch changed fill state. Returns true when state changed.
+func _recompute_ditch_water_state() -> bool:
+	if _map == null or _building_entities.is_empty():
+		return false
+	var map_definition: MapDefinition = get_map_definition()
+	if map_definition == null:
+		return false
+	var entries: Array[Dictionary] = []
+	var ditches: Array[BuildingEntity] = []
+	for building: BuildingEntity in _building_entities:
+		if not is_instance_valid(building) or not building.is_alive() or building.definition == null:
+			continue
+		if not building.definition.is_ditch:
+			continue
+		entries.append({
+			"id": building.entity_id,
+			"obb": _definition_obb(building.definition, building.global_position, building.get_yaw()),
+			"completed": building.is_constructed(),
+		})
+		ditches.append(building)
+	if ditches.is_empty():
+		return false
+	var flags: Dictionary = DitchRules.compute_filled_flags(entries, map_definition)
+	var changed: bool = false
+	for building: BuildingEntity in ditches:
+		var filled: bool = bool(flags.get(building.entity_id, false))
+		if building.is_ditch_water_filled() != filled:
+			building.set_ditch_water_filled(filled)
+			changed = true
+	if changed:
+		_invalidate_routes()
+	return changed
+
+
+## True when (x, z) is inside the ship-navigable channel of a completed
+## water-filled ditch (optional [param inset] shrinks the channel test).
+func is_position_in_filled_ditch_channel(x: float, z: float, inset: float = 0.0) -> bool:
+	return _navigation.is_position_in_filled_ditch_channel(x, z, inset)
+
+
+## Water surface Y under (x, z) for ships: filled ditch channel surface when
+## inside a ditch channel (ditch anchor + DitchRules.WATER_SURFACE_OFFSET),
+## otherwise the world water level.
+func get_naval_water_y_at(x: float, z: float) -> float:
+	var ditch_y: float = _navigation.get_ditch_water_y_at(x, z)
+	if is_finite(ditch_y):
+		return ditch_y
+	return get_water_level()
+
+
+## Standing Y for a land unit at (x, z): bridge deck top when on a constructed
+## bridge, otherwise terrain height. Workers, heroes and land units share this
+## snap via [method snap_unit_to_ground].
+func get_land_ground_y(x: float, z: float) -> float:
+	var deck_y: float = _navigation.get_bridge_deck_y_at(x, z)
+	if is_finite(deck_y):
+		return deck_y
+	return _ground_height_at(x, z)
+
+
 # --- Water / forest helpers -------------------------------------------------
 
 ## Authored [MapDefinition] backing the current map, or null when unavailable.
@@ -2086,8 +2332,13 @@ func has_water() -> bool:
 
 
 ## True when (x, z) is any gameplay water (lake, ponds, ocean or river, fords
-## excluded). Positive [param margin] shrinks usable water.
+## excluded) or a completed water-filled ditch channel. Positive [param margin]
+## shrinks usable static water; ditch channel margin shrinks the channel too.
 func is_water_position(x: float, z: float, margin: float = 0.0) -> bool:
+	if _map != null and _navigation.is_position_in_filled_ditch_channel(
+		x, z, maxf(margin - SHIP_WATER_MARGIN, 0.0)
+	):
+		return true
 	var definition: MapDefinition = get_map_definition()
 	if definition == null:
 		return false
@@ -2095,8 +2346,15 @@ func is_water_position(x: float, z: float, margin: float = 0.0) -> bool:
 
 
 ## True when (x, z) is navigable ship water (lake, ponds or ocean; rivers are
-## too narrow for ships). Positive [param margin] shrinks usable water.
+## too narrow for ships) or a completed water-filled ditch channel connected to
+## navigable water. Positive [param margin] shrinks usable water; the ditch
+## channel already reflects ship width, so only margin beyond the ship water
+## margin shrinks it further.
 func is_naval_water_position(x: float, z: float, margin: float = 0.0) -> bool:
+	if _map != null and _navigation.is_position_in_filled_ditch_channel(
+		x, z, maxf(margin - SHIP_WATER_MARGIN, 0.0)
+	):
+		return true
 	var definition: MapDefinition = get_map_definition()
 	if definition == null:
 		return false
@@ -2425,6 +2683,13 @@ func get_selectables() -> Array[Node3D]:
 		if is_instance_valid(entity) and bool(entity.call("is_selectable")):
 			result.append(entity)
 	return result
+
+
+## Selectable entities eligible for right-click/attack target picking.
+## Completed natural wooden bridges are excluded so clicks over them resolve to
+## ground move orders; construction sites remain selectable/attackable as sites.
+func get_attack_targets() -> Array[Node3D]:
+	return get_selectables()
 
 
 func get_entity_by_id(id: int) -> Node3D:
@@ -3083,8 +3348,8 @@ func _order_unit_move_with_route(
 	var no_path: bool = bool(route.get("no_path", false))
 	var final_target: Vector3 = _route_target_vector(route, resolved)
 	final_target.y = (
-		get_water_level() if domain == &"naval"
-		else _ground_height_at(final_target.x, final_target.z)
+		get_naval_water_y_at(final_target.x, final_target.z) if domain == &"naval"
+		else get_land_ground_y(final_target.x, final_target.z)
 	)
 	unit.order_move(final_target)
 	var raw_waypoints: Variant = route.get("waypoints", null)
@@ -3474,22 +3739,49 @@ func _circle_overlaps_building(building: BuildingEntity, xz: Vector2, radius: fl
 	return _placement_service.circle_overlaps_building(building, xz, radius, clearance)
 
 
-## Side-effect-free placement validation on the AoE2 tile grid.
-## Every building snaps to whole [constant BuildGrid.TILE_SIZE] tiles before
-## validation; walls/gates are 1x1 tile cells snapped to tile centers (1.1 m)
-## and may still rotate via [param yaw] (line placement emits axis-aligned
-## yaws only). Returns {ok, reason, missing_prerequisites, position, yaw};
-## [code]position[/code]/[code]yaw[/code] are the authoritative snapped values.
+## Side-effect-free placement validation. Every building keeps the exact
+## position and full normalized yaw (no tile grid); walls, gates and defensive
+## towers snap flush to nearby fortifications. Returns {ok, reason,
+## missing_prerequisites, position, yaw}; [code]position[/code]/[code]yaw[/code]
+## are the authoritative values.
 func can_place_building(
 	player_id: int,
 	building_id: StringName,
 	position: Vector3,
 	include_cost: bool = true,
 	yaw: float = 0.0,
-	skip_capability_check: bool = false
+	skip_capability_check: bool = false,
+	wall_snap_descriptors: Array = []
 ) -> Dictionary:
 	return _placement_service.can_place_building(
-		player_id, building_id, position, include_cost, yaw, skip_capability_check
+		player_id, building_id, position, include_cost, yaw,
+		skip_capability_check, wall_snap_descriptors
+	)
+
+
+## Descriptors of every alive wall/gate/defensive tower (any owner; construction
+## sites included, bridges/ditches/ordinary buildings excluded) for
+## WallLinePlanner.find_wall_snap / local-network snapping mirrors.
+func get_wall_snap_descriptors(exclude_building_id: int = 0) -> Array[Dictionary]:
+	return _placement_service.collect_wall_snap_descriptors(exclude_building_id)
+
+
+## Pure authoritative wall/tower snap query for a building definition id. When
+## [param wall_descriptors] is empty the world's alive walls/gates/towers are used.
+func find_wall_snap(
+	building_id: StringName,
+	position: Vector3,
+	yaw: float = 0.0,
+	wall_descriptors: Array = []
+) -> Dictionary:
+	var definition: BuildingDefinition = get_building_definition(building_id)
+	if definition == null:
+		return {
+			"snapped": false, "position": position,
+			"yaw": WallLinePlanner.normalize_free_yaw(yaw)
+		}
+	return _placement_service.find_wall_snap_for_definition(
+		definition, position, yaw, wall_descriptors
 	)
 
 
@@ -3502,25 +3794,22 @@ func request_build(
 ) -> Dictionary:
 	return _world3_build_production.request_build(player_id, worker_ids, building_id, position, yaw)
 
-## Per-segment wall yaws for a tile line batch: explicit [param yaws] entries
-## win but are rounded to a right angle (tile cells never rotate diagonally);
-## otherwise each segment follows its snapped tile step (previous -> current
-## when available, else current -> next). Square 1x1 cells fold 90° to 0°.
+## Per-segment wall yaws for a free-angle wall line batch: explicit [param yaws]
+## entries keep their full normalized rotation.y; otherwise each segment follows
+## the line direction (previous -> current when available, else current -> next).
 func _resolve_wall_line_yaws(
 	definition: BuildingDefinition, positions: Array[Vector3], yaws: Array
 ) -> Array[float]:
 	return _world3_build_production._resolve_wall_line_yaws(definition, positions, yaws)
 
 
-## Places a chained line of tile wall construction sites (1x1 tile cells).
-## Every requested center snaps to its 1.1 m tile cell first; cells are then
-## validated/paid in order and placement stops at the FIRST invalid cell
-## (blocked, duplicate/occupied, out-of-bounds, non-adjacent or insufficient
-## resources). Only a contiguous prefix starting at index 0 is placed, so a
-## wall line never has interior holes; an invalid first cell rejects the whole
-## batch. Selected workers start on the first sites and keep building their
-## share of the line via _wall_chain_queues as each segment completes.
-## Returns {"ok", "reason", "placed", "placed_count", "skipped", "spent"}.
+## Places a line of free-angle wall construction sites at their exact requested
+## positions/yaws (no tile snap or cell-adjacency requirement). Each segment is
+## validated/paid in order; failing segments are skipped while valid ones build
+## and resource exhaustion stops the tail. Selected workers start on the first
+## sites and keep building their share via _wall_chain_queues as each segment
+## completes. Returns {"ok", "reason", "placed", "placed_count", "skipped",
+## "spent"}.
 func request_build_wall_line(
 	player_id: int,
 	worker_ids: Array[int],
@@ -3553,8 +3842,9 @@ func _definition_blocks_land_units(definition: BuildingDefinition) -> bool:
 
 
 ## True when [param building] is currently a solid land obstacle: alive,
-## completed, non-water/non-field, and for walls/gates neither open nor
-## breached. Unfinished construction sites are walkable until completion.
+## non-water/non-field; fresh construction sites block immediately, and for
+## completed walls/gates neither open nor breached. Completed bridges are
+## walkable decks (not land obstacles).
 func _building_blocks_land_units(building: BuildingEntity) -> bool:
 	return _world3_build_production._building_blocks_land_units(building)
 
@@ -3693,6 +3983,25 @@ func can_upgrade_building(player_id: int, building_entity_id: int) -> Dictionary
 ## back to the building owner for read-only callers.
 func get_upgrade_options(building_entity_id: int, player_id: int = 0) -> Array[Dictionary]:
 	return _world3_build_production.get_upgrade_options(building_entity_id, player_id)
+
+
+## Detailed wall->gate pair preview for HUD/UX (paired neighbor id, merged
+## gate center/yaw, cost and rejection reason when invalid).
+func get_wall_gate_upgrade_preview(
+	player_id: int, building_entity_id: int, check_affordability: bool = true
+) -> Dictionary:
+	return _wall_gate_upgrade.get_wall_gate_upgrade_preview(
+		player_id, building_entity_id, check_affordability
+	)
+
+
+## Gate-pair validation helper (same verdict as upgrade validation).
+func can_upgrade_wall_to_gate(
+	player_id: int, building_entity_id: int, check_affordability: bool = true
+) -> Dictionary:
+	return _wall_gate_upgrade.can_upgrade_wall_to_gate(
+		player_id, building_entity_id, check_affordability
+	)
 
 
 ## Starts an in-place upgrade to [param target_id] (empty = primary/first
@@ -4289,8 +4598,8 @@ func _replan_unit_route(unit: SkirmishUnitEntity) -> bool:
 	)
 	var final_target: Vector3 = _route_target_vector(route, resolved)
 	final_target.y = (
-		get_water_level() if domain == &"naval"
-		else _ground_height_at(final_target.x, final_target.z)
+		get_naval_water_y_at(final_target.x, final_target.z) if domain == &"naval"
+		else get_land_ground_y(final_target.x, final_target.z)
 	)
 	var raw_waypoints: Variant = route.get("waypoints", null)
 	var typed: Array[Vector3] = []
@@ -5047,20 +5356,27 @@ func _find_nearest_hostile_unit(
 # --- Internal hooks used by worker service and runtime entities -------------
 
 ## True when a unit body of [param radius] centred at (x, z) overlaps a solid
-## wall or gate OBB (own and enemy walls both block; open gates let everyone
-## pass; unfinished and breached walls do not block). Ordinary buildings are
-## handled by is_position_blocked_by_building.
+## wall or gate OBB (own and enemy walls and unfinished sites block; open gates
+## let everyone pass; breached constructed walls do not block). Ordinary
+## buildings are handled by is_position_blocked_by_building.
 func is_position_blocked_by_wall(x: float, z: float, radius: float = UNIT_BODY_RADIUS) -> bool:
 	return _navigation.is_position_blocked_by_wall(x, z, radius)
 
 
-## True when a unit body overlaps a completed solid ordinary land building
-## footprint (Town Center, house, barracks, camps, towers, ...; exact OBB incl.
-## yaw). Dock/Shipyard, Fields and unfinished construction sites are excluded.
+## True when a unit body overlaps a solid ordinary land building footprint
+## (Town Center, house, barracks, camps, towers, unfinished sites and bridge
+## sites; exact OBB incl. yaw). Dock/Shipyard and Fields are excluded.
 func is_position_blocked_by_building(
 	x: float, z: float, radius: float = UNIT_BODY_RADIUS
 ) -> bool:
 	return _navigation.is_position_blocked_by_building(x, z, radius)
+
+
+## True when a unit body overlaps a ditch footprint (site or completed).
+func is_position_blocked_by_ditch(
+	x: float, z: float, radius: float = UNIT_BODY_RADIUS
+) -> bool:
+	return _navigation.is_position_blocked_by_ditch(x, z, radius)
 
 
 func _ensure_building_blocker_caches() -> void:
@@ -5180,18 +5496,26 @@ func _snap_unit_to_ground_at(unit: SkirmishUnitEntity, pos: Vector3) -> void:
 	var unit_definition: UnitDefinition = unit.definition
 	var is_naval: bool = unit_definition != null and unit_definition.movement_domain == &"naval"
 	if is_naval:
-		var water_y: float = _cached_water_level if _map != null else 0.0
+		var water_y: float = (
+			get_naval_water_y_at(clamped_x, clamped_z) if _map != null
+			else _navigation.get_ditch_water_y_at(clamped_x, clamped_z)
+		)
+		if not is_finite(water_y):
+			water_y = _cached_water_level if _map != null else 0.0
 		unit.global_position = Vector3(clamped_x, water_y, clamped_z)
 	else:
-		var definition: MapDefinition = _cached_map_definition if _map != null else null
-		var ground_y: float = 0.0
-		if definition != null:
-			var half: Vector2 = definition.ground_size * 0.5
-			ground_y = TerrainShape.height_at(
-				definition,
-				clampf(clamped_x, -half.x, half.x),
-				clampf(clamped_z, -half.y, half.y)
-			)
+		var deck_y: float = _navigation.get_bridge_deck_y_at(clamped_x, clamped_z)
+		var ground_y: float = deck_y
+		if not is_finite(ground_y):
+			var definition: MapDefinition = _cached_map_definition if _map != null else null
+			ground_y = 0.0
+			if definition != null:
+				var half: Vector2 = definition.ground_size * 0.5
+				ground_y = TerrainShape.height_at(
+					definition,
+					clampf(clamped_x, -half.x, half.x),
+					clampf(clamped_z, -half.y, half.y)
+				)
 		unit.global_position = Vector3(clamped_x, ground_y, clamped_z)
 	unit.mark_ground_anchor(clamped_x, clamped_z)
 
@@ -5806,8 +6130,10 @@ func _is_enemy_attack_target(target: Node3D, player_id: int) -> bool:
 		return false
 	if target is BuildingEntity:
 		var target_building: BuildingEntity = target as BuildingEntity
-		if target_building.definition != null and target_building.definition.is_bridge:
-			return target_building.is_alive()
+		if target_building.is_natural_feature():
+			# Completed natural bridges are not direct attack targets; they only
+			# take non-targeted area/splash damage.
+			return false
 		var building_owner: int = target_building.owner_player_id
 		if building_owner == 0 or building_owner == player_id:
 			return false

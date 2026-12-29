@@ -32,6 +32,7 @@ const DEFAULT_VALUES: Dictionary = {
 	&"fog_of_war_enabled": true,
 	&"fog_start_explored": false,
 	&"starting_age_id": "age.outpost",
+	&"starting_resources_multiplier": 1.0,
 	&"master_volume": 100,
 	&"music_volume": 100,
 	&"sfx_volume": 100,
@@ -56,6 +57,7 @@ const KEYS: Array[StringName] = [
 	&"fog_of_war_enabled",
 	&"fog_start_explored",
 	&"starting_age_id",
+	&"starting_resources_multiplier",
 	&"master_volume",
 	&"music_volume",
 	&"sfx_volume",
@@ -72,6 +74,7 @@ const MATCH_OPTION_KEYS: Array[StringName] = [
 	&"fog_of_war_enabled",
 	&"fog_start_explored",
 	&"starting_age_id",
+	&"starting_resources_multiplier",
 ]
 
 ## Persisted setup-only "Starting Age" rule: one of [constant STARTING_AGE_IDS]
@@ -89,6 +92,22 @@ const STARTING_AGE_LABELS: Dictionary = {
 	&"age.castle": "Castle Age",
 	&"age.imperial": "Imperial Age",
 }
+
+## Persisted setup-only "Starting Resources" rule: multiplies each player's
+## total starting grant (wood/stone/gold/food, base + nation bonus). Stored as
+## one of [constant STARTING_RESOURCES_MULTIPLIERS] (1.0 = Standard, the legacy
+## balance). Lives in KEYS / DEFAULT_VALUES / MATCH_OPTION_KEYS like Starting
+## Age; unknown/missing values fall back to 1.0x.
+const STARTING_RESOURCES_KEY: StringName = &"starting_resources_multiplier"
+const STARTING_RESOURCES_DEFAULT_MULTIPLIER: float = 1.0
+const STARTING_RESOURCES_MULTIPLIERS: Array[float] = [0.0, 0.5, 1.0, 5.0, 50.0, 500.0]
+const STARTING_RESOURCES_NAMES: Array[StringName] = [
+	&"none", &"low", &"standard", &"high", &"extreme", &"maximum",
+]
+const STARTING_RESOURCES_LABELS: Array[String] = [
+	"0x (None)", "0.5x (Low)", "1x (Standard)", "5x (High)", "50x (Extreme)", "500x (Maximum)",
+]
+const STARTING_RESOURCES_EPSILON: float = 0.000001
 
 ## Non-persisted territory rule defaults (P0-04). These are never written to
 ## settings.cfg and never appear in KEYS/DEFAULT_VALUES/get_snapshot, so the
@@ -307,6 +326,7 @@ static func get_match_options(include_territory: bool = false, include_combat: b
 		"fog_of_war_enabled": bool(_values.get(&"fog_of_war_enabled", true)),
 		"fog_start_explored": bool(_values.get(&"fog_start_explored", false)),
 		"starting_age_id": String(get_starting_age_id()),
+		"starting_resources_multiplier": float(get_starting_resources_multiplier()),
 	}
 	if include_territory:
 		var territory: Dictionary = get_territory_match_options()
@@ -365,6 +385,87 @@ static func is_starting_age_key(key: StringName) -> bool:
 	return key == STARTING_AGE_KEY
 
 
+## Current validated starting-resources multiplier (always one of
+## [constant STARTING_RESOURCES_MULTIPLIERS]; Standard 1.0x by default).
+static func get_starting_resources_multiplier() -> float:
+	_ensure_defaults()
+	return normalize_starting_resources_multiplier(
+		_values.get(STARTING_RESOURCES_KEY, STARTING_RESOURCES_DEFAULT_MULTIPLIER)
+	)
+
+
+## True when [param value] is a numeric (int/float) finite value matching one
+## of [constant STARTING_RESOURCES_MULTIPLIERS]. Strings/NaN/negative/unknown
+## values are rejected so network payloads and JSON sanitizers fail closed.
+static func is_valid_starting_resources_multiplier(value: Variant) -> bool:
+	if typeof(value) != TYPE_INT and typeof(value) != TYPE_FLOAT:
+		return false
+	var numeric: float = float(value)
+	if not is_finite(numeric):
+		return false
+	for allowed: float in STARTING_RESOURCES_MULTIPLIERS:
+		if absf(numeric - allowed) <= STARTING_RESOURCES_EPSILON:
+			return true
+	return false
+
+
+## Normalizes [param value] to one of [constant STARTING_RESOURCES_MULTIPLIERS]:
+## accepts exact numeric ints/floats plus case-insensitive text forms ("5",
+## "5x", "0.5×", "standard", ...). Anything else falls back to Standard 1.0x.
+static func normalize_starting_resources_multiplier(value: Variant) -> float:
+	if typeof(value) == TYPE_INT or typeof(value) == TYPE_FLOAT:
+		var numeric: float = float(value)
+		if is_finite(numeric):
+			for allowed: float in STARTING_RESOURCES_MULTIPLIERS:
+				if absf(numeric - allowed) <= STARTING_RESOURCES_EPSILON:
+					return allowed
+		return STARTING_RESOURCES_DEFAULT_MULTIPLIER
+	if typeof(value) == TYPE_STRING or typeof(value) == TYPE_STRING_NAME:
+		var text: String = String(value).strip_edges().to_lower()
+		if text.ends_with("x") or text.ends_with("×"):
+			text = text.substr(0, text.length() - 1).strip_edges()
+		for index: int in range(STARTING_RESOURCES_NAMES.size()):
+			if String(STARTING_RESOURCES_NAMES[index]) == text:
+				return STARTING_RESOURCES_MULTIPLIERS[index]
+		if text.is_valid_float():
+			return normalize_starting_resources_multiplier(text.to_float())
+	return STARTING_RESOURCES_DEFAULT_MULTIPLIER
+
+
+## 0..5 index of [param value] (null = current setting) in
+## [constant STARTING_RESOURCES_MULTIPLIERS]; unknown values map to Standard.
+static func get_starting_resources_choice_index(value: Variant = null) -> int:
+	var resolved: float = (
+		get_starting_resources_multiplier() if value == null
+		else normalize_starting_resources_multiplier(value)
+	)
+	for index: int in range(STARTING_RESOURCES_MULTIPLIERS.size()):
+		if is_equal_approx(STARTING_RESOURCES_MULTIPLIERS[index], resolved):
+			return index
+	return 2
+
+
+## Multiplier at clamped choice [param index] (0..5).
+static func get_starting_resources_multiplier_at_index(index: int) -> float:
+	return STARTING_RESOURCES_MULTIPLIERS[clampi(index, 0, STARTING_RESOURCES_MULTIPLIERS.size() - 1)]
+
+
+## Stable name for [param value] ("none", "low", "standard", "high",
+## "extreme", "maximum"); null = current setting.
+static func get_starting_resources_name(value: Variant = null) -> StringName:
+	return STARTING_RESOURCES_NAMES[get_starting_resources_choice_index(value)]
+
+
+## Display label for [param value] ("1x (Standard)" etc.); null = current.
+static func get_starting_resources_label(value: Variant = null) -> String:
+	return STARTING_RESOURCES_LABELS[get_starting_resources_choice_index(value)]
+
+
+## True when [param key] is the persisted starting-resources setup rule.
+static func is_starting_resources_key(key: StringName) -> bool:
+	return key == STARTING_RESOURCES_KEY
+
+
 ## Applies display-only settings to the engine. Safe no-op on headless servers
 ## and during automated tests.
 static func apply_to_engine() -> void:
@@ -411,7 +512,7 @@ static func is_toggle_key(key: StringName) -> bool:
 		key == &"vsync_enabled" or key == &"camera_edge_pan"
 		or key == &"show_controls_in_match" or key == &"start_hud_visible"
 		or key == &"reduced_motion"
-		or (MATCH_OPTION_KEYS.has(key) and key != STARTING_AGE_KEY)
+		or (MATCH_OPTION_KEYS.has(key) and key != STARTING_AGE_KEY and key != STARTING_RESOURCES_KEY)
 	)
 
 
@@ -555,6 +656,8 @@ static func _sanitize(key: StringName, value: Variant) -> Variant:
 			return fallback
 		&"starting_age_id":
 			return String(normalize_starting_age_id(value))
+		&"starting_resources_multiplier":
+			return normalize_starting_resources_multiplier(value)
 		&"ui_scale":
 			if typeof(value) == TYPE_INT or typeof(value) == TYPE_FLOAT:
 				var scale_value: float = float(value)

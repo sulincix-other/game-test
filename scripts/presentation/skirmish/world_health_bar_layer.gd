@@ -262,77 +262,59 @@ func clear_all() -> void:
 ## The camera used for the most recent projection pass (null before first tick).
 func get_active_camera() -> Camera3D:
 	return _last_camera if _last_camera != null and is_instance_valid(_last_camera) else null
-
 func get_paint_canvas() -> Control:
 	_ensure_canvas()
 	return _canvas
-
 func get_layer_index() -> int:
 	return layer
-
 func get_clock() -> float:
 	return _clock
-
 func get_tracked_entity_count() -> int:
 	return _entries.size()
-
 ## Bars currently drawn (projected on screen with alpha above the cutoff).
 func get_drawn_bar_count() -> int:
 	return _drawn_bars.size()
-
 ## Alias used by tests/automation: how many bars are on screen right now.
 func get_visible_bar_count() -> int:
 	return _drawn_bars.size()
-
 ## True while [param entity_id] has a bar drawn this tick.
 func has_bar(entity_id: int) -> bool:
 	return _bar_index.has(entity_id)
-
 ## Fade alpha of a tracked bar (0 when never shown / already hidden).
 func get_bar_alpha(entity_id: int) -> float:
 	var entry: Entry = _entries.get(entity_id) as Entry
 	return entry.alpha if entry != null else 0.0
-
 ## True when [param entity_id] is tracked and its rules say it needs a bar.
 func is_bar_needed(entity_id: int) -> bool:
 	var entry: Entry = _entries.get(entity_id) as Entry
 	return entry != null and entry.needed
-
 func get_bar_ids() -> Array[int]:
 	var ids: Array[int] = []
 	for bar: BarDraw in _drawn_bars:
 		ids.append(bar.entity_id)
 	ids.sort()
 	return ids
-
 func get_bar_rect(entity_id: int) -> Rect2:
 	var bar: BarDraw = _bar_index.get(entity_id) as BarDraw
 	return bar.rect if bar != null else Rect2()
-
 func get_bar_screen_anchor(entity_id: int) -> Vector2:
 	var bar: BarDraw = _bar_index.get(entity_id) as BarDraw
 	return bar.anchor_screen if bar != null else Vector2.ZERO
-
 func get_bar_fill_ratio(entity_id: int) -> float:
 	var bar: BarDraw = _bar_index.get(entity_id) as BarDraw
 	return bar.fill_ratio if bar != null else 0.0
-
 func get_bar_fill_color(entity_id: int) -> Color:
 	var bar: BarDraw = _bar_index.get(entity_id) as BarDraw
 	return bar.fill_color if bar != null else Color(0.0, 0.0, 0.0, 0.0)
-
 func get_bar_secondary_kind(entity_id: int) -> StringName:
 	var bar: BarDraw = _bar_index.get(entity_id) as BarDraw
 	return bar.secondary_kind if bar != null else &""
-
 func get_bar_secondary_progress(entity_id: int) -> float:
 	var bar: BarDraw = _bar_index.get(entity_id) as BarDraw
 	return bar.secondary_progress if bar != null else 0.0
-
 func get_bar_priority(entity_id: int) -> float:
 	var bar: BarDraw = _bar_index.get(entity_id) as BarDraw
 	return bar.priority if bar != null else -1.0
-
 ## True when the paint surface is allowed to draw (pause menu hides it).
 func is_canvas_visible() -> bool:
 	return _canvas != null and _canvas.visible and _display_enabled
@@ -450,7 +432,8 @@ func _collect_observations(
 		var kind: StringName = entry.kind if entry != null else _entity_kind(entity)
 		if kind != HealthBarRules.KIND_UNIT and kind != HealthBarRules.KIND_BUILDING:
 			continue
-		if not _entity_alive(entity):
+		if not _entity_alive(entity) or _is_natural_feature(entity):
+			if entry != null: _drop_entry(entity_id)
 			continue
 		alive_ids[entity_id] = true
 		if not _entity_visible(entity):
@@ -592,6 +575,10 @@ func _observe_into(
 		entry.is_worker = _read_is_worker(entity)
 		entry.is_naval = _read_is_naval(entity)
 		entry.is_hero = _read_is_hero(entity)
+		var defn: Variant = entity.get("definition")
+		if defn is Resource:
+			obs.model_key = StringName(str((defn as Resource).get("model_key")))
+			obs.unit_role = StringName(str((defn as Resource).get("role")))
 		entry.static_cached = true
 	# Unit-specific fields.
 	obs.selection_radius = entry.selection_radius
@@ -599,6 +586,7 @@ func _observe_into(
 	obs.is_naval = entry.is_naval
 	obs.is_hero = entry.is_hero
 	obs.is_local_hero = obs.is_hero and obs.owner_player_id == _player_id
+	obs.hero_mounted = obs.is_hero and _world != null and is_instance_valid(_world) and _world.has_method("is_hero_mounted") and bool(_world.call("is_hero_mounted", obs.owner_player_id))
 	obs.in_attack_task = false
 	obs.attack_cooldown_active = false
 	if entry.has_task_getter:
@@ -651,6 +639,10 @@ func _entity_alive(entity: Node3D) -> bool:
 	if entity.has_method("is_alive"):
 		return bool(entity.call("is_alive"))
 	return true
+
+
+func _is_natural_feature(entity: Node3D) -> bool:
+	return entity.has_method("is_natural_feature") and bool(entity.call("is_natural_feature"))
 
 func _entity_visible(entity: Node3D) -> bool:
 	if _world == null or not is_instance_valid(_world):
@@ -818,7 +810,8 @@ func _build_bar_draw(
 		anchor_height = _building_anchor_height(entry, obs, entity, footprint)
 	else:
 		anchor_height = HealthBarRules.unit_anchor_height(
-			obs.selection_radius, obs.is_naval, obs.is_hero
+			obs.selection_radius, obs.is_naval, obs.is_hero,
+			obs.model_key, obs.unit_role, obs.hero_mounted
 		)
 	var world_anchor: Vector3 = entity.global_position + Vector3(0.0, anchor_height, 0.0)
 	var camera_distance: float = camera.global_position.distance_to(world_anchor)

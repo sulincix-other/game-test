@@ -46,6 +46,11 @@ func _run_attack_step() -> void:
 		if not _ai._retreating:
 			_ai._retreating = true
 			_ai._retreat_cooldown = _ai.RETREAT_REGROUP_SECONDS
+			if _ai._assault_engaged:
+				_ai._attack_failed_waves = mini(_ai._attack_failed_waves + 1, 4)
+				_ai._attack_wave_cooldown = maxf(
+					_ai._attack_wave_cooldown, 12.0 + 4.0 * float(_ai._attack_failed_waves)
+				)
 			_ai._assault_engaged = false
 			_ai._army_peak_value = _current_army_value()
 		_execute_retreat(fighters, hero_ids, plan, home_position)
@@ -86,15 +91,36 @@ func _run_attack_step() -> void:
 		_execute_home_defense(fighters, home_position, hotspot)
 		_handle_attack_ships(ships)
 		return
+	# Reset wave-failure memory once the previous target is gone (destroyed).
+	if _ai._attack_last_target_id > 0:
+		var previous: Node3D = _ai._world.get_building_by_id(_ai._attack_last_target_id)
+		if previous == null:
+			previous = _ai._world.get_unit_by_id(_ai._attack_last_target_id)
+		if previous == null or not is_instance_valid(previous) or not previous.is_inside_tree():
+			_ai._attack_failed_waves = 0
+			_ai._attack_wave_cooldown = 0.0
+			_ai._attack_last_target_id = 0
 	# A squad reduced to a single survivor still commits when the AI has lost
-	# its settlement heart or all workers; otherwise two lone survivors would
-	# idle forever in a cleaned-up endgame. Heroes never attack alone.
+	# its settlement heart or all workers; heroes never attack alone.
 	var endgame_fallback: bool = _ai._get_own_town_center() == null or _ai._own_workers().is_empty()
-	var commit_fighters: bool = fighters.size() >= _ai.MIN_ATTACK_ARMY
+	var min_force: int = AiProgressionRules.min_attack_force(
+		_ai._own_age_order(), _ai._elapsed, _ai.MIN_ATTACK_ARMY, _ai._attack_failed_waves
+	)
+	var commit_fighters: bool = fighters.size() >= min_force
 	if not commit_fighters and fighters.size() >= 1:
 		commit_fighters = _ai._assault_engaged or endgame_fallback
 	if fighters.is_empty():
+		if _ai._assault_engaged:
+			_ai._attack_failed_waves = mini(_ai._attack_failed_waves + 1, 4)
+			_ai._attack_wave_cooldown = maxf(
+				_ai._attack_wave_cooldown, 10.0 + 3.0 * float(_ai._attack_failed_waves)
+			)
 		_ai._assault_engaged = false
+	if (
+		commit_fighters and not _ai._assault_engaged and not endgame_fallback
+		and _ai._attack_wave_cooldown > 0.0
+	):
+		commit_fighters = false
 	# Profile attack timings/advantage gate NEW waves (ongoing assaults keep
 	# streaming reinforcements; endgame fallback bypasses the gate).
 	if commit_fighters and not _ai._assault_engaged and not endgame_fallback and _ai._profile != null:
@@ -103,14 +129,12 @@ func _run_attack_step() -> void:
 	var attacked_this_step: bool = false
 	if commit_fighters:
 		var target: Node3D = _pick_attack_target()
-		var target_is_town_center: bool = (
-			target is BuildingEntity and target.get("definition") != null
-			and (target.get("definition") as BuildingDefinition).building_id == &"building.town_center"
-		)
-		if target_is_town_center and _ai._tc_too_tough and fighters.size() < _ai.TOWN_CENTER_ASSAULT_MIN_FIGHTERS:
-			target = null
+		if target == null and _ai._assault_engaged:
+			# Target became unreachable/cooled down: regroup instead of
+			# reissuing the same failed attack order every cycle.
+			_ai._assault_engaged = false
+			_ai._attack_wave_cooldown = maxf(_ai._attack_wave_cooldown, 8.0)
 		if target != null:
-			attacked_this_step = true
 			_ai._assault_engaged = true
 			_request_combat_stance(attack_group, CombatStance.AGGRESSIVE)
 			var target_id: int = int(target.get("entity_id"))
@@ -121,54 +145,89 @@ func _run_attack_step() -> void:
 			var target_max_health: float = (
 				float(target.call("get_max_health")) if target.has_method("get_max_health") else 0.0
 			)
-			var same_target: bool = target_id == _ai._attack_last_target_id
-			var unmoved: bool = (
-				same_target and _ai._attack_last_centroid.is_finite()
-				and _ai._planar_distance(centroid, _ai._attack_last_centroid) < 0.5
+			if target_id != _ai._attack_last_target_id:
+				_ai._attack_target_since = _ai._elapsed
+				_ai._assault_wave_fighters = attack_group.size()
+			var health_ratio: float = (
+				target_health / maxf(target_max_health, 1.0) if target_health >= 0.0 else -1.0
 			)
-			var undamaged: bool = (
-				same_target and _ai._attack_last_target_health >= 0.0 and target_health >= 0.0
-				and target_health >= _ai._attack_last_target_health - 0.01
-			)
-			if (
-				target_is_town_center and same_target and target_max_health > 0.0
-				and target_health > 0.0 and _ai._attack_last_target_health > target_health
-				and target_health >= target_max_health * 0.97
-				and _ai._planar_distance(centroid, target.global_position) <= _ai.ATTACK_APPROACH_DISTANCE
-				and _ai._attack_last_centroid.is_finite()
-				and _ai._planar_distance(_ai._attack_last_centroid, target.global_position) <= _ai.ATTACK_APPROACH_DISTANCE
-				and _ai._attack_last_target_health - target_health < target_max_health * 0.05
-			):
-				_ai._tc_too_tough = true
-			# Route only the far part of the squad toward a building while
-			# fighters already in range keep their attack order; moving the
-			# whole group every cycle used to cancel attacks whenever a new
-			# reinforcement spawned at home.
-			if (unmoved and undamaged):
-				_ai._world.request_move(_ai._player_id, attack_group, target.global_position)
-			elif target is BuildingEntity:
-				var near_ids: Array[int] = []
-				var far_ids: Array[int] = []
-				for entity_id: int in attack_group:
-					var fighter: SkirmishUnitEntity = _ai._world.get_unit_by_id(entity_id)
-					if fighter == null or not fighter.is_alive():
-						continue
-					if (
-						_ai._planar_distance(fighter.global_position, target.global_position)
-						<= _ai.ATTACK_APPROACH_DISTANCE
-					):
-						near_ids.append(entity_id)
-					else:
-						far_ids.append(entity_id)
-				if not near_ids.is_empty():
-					_ai._world.request_attack(_ai._player_id, near_ids, target_id)
-				if not far_ids.is_empty():
-					_ai._world.request_move(_ai._player_id, far_ids, target.global_position)
-			else:
-				_ai._world.request_attack(_ai._player_id, attack_group, target_id)
-			_ai._attack_last_target_id = target_id
-			_ai._attack_last_target_health = target_health
-			_ai._attack_last_centroid = centroid
+			if health_ratio >= 0.0 and target_id > 0:
+				if _ai._action_memory.update_target_progress(target_id, health_ratio, _ai._elapsed):
+					# No meaningful damage in the progress window: cool down this
+					# target and pick a softer one / regroup for a bigger wave.
+					if target is BuildingEntity and target.get("definition") != null \
+							and (target.get("definition") as BuildingDefinition).building_id == &"building.town_center":
+						_ai._tc_too_tough = true
+					_ai._assault_engaged = false
+					_ai._attack_wave_cooldown = maxf(_ai._attack_wave_cooldown, 14.0)
+					target = null
+			if target != null:
+				attacked_this_step = true
+				var same_target: bool = target_id == _ai._attack_last_target_id
+				var unmoved: bool = (
+					same_target and _ai._attack_last_centroid.is_finite()
+					and _ai._planar_distance(centroid, _ai._attack_last_centroid) < 0.5
+				)
+				var undamaged: bool = (
+					same_target and _ai._attack_last_target_health >= 0.0 and target_health >= 0.0
+					and target_health >= _ai._attack_last_target_health - 0.01
+				)
+				if (
+					target is BuildingEntity and target.get("definition") != null
+					and (target.get("definition") as BuildingDefinition).building_id == &"building.town_center"
+					and same_target and target_max_health > 0.0 and target_health > 0.0
+					and _ai._attack_last_target_health > target_health
+					and target_health >= target_max_health * 0.97
+					and _ai._planar_distance(centroid, target.global_position) <= _ai.ATTACK_APPROACH_DISTANCE
+					and _ai._attack_last_centroid.is_finite()
+					and _ai._planar_distance(_ai._attack_last_centroid, target.global_position) <= _ai.ATTACK_APPROACH_DISTANCE
+					and _ai._attack_last_target_health - target_health < target_max_health * 0.05
+				):
+					_ai._tc_too_tough = true
+					_ai._action_memory.cooldown_target(target_id, _ai._elapsed, 60.0)
+				if unmoved and undamaged:
+					_move_ids_toward(attack_group, target.global_position, target_id)
+				elif target is BuildingEntity:
+					var near_ids: Array[int] = []
+					var far_ids: Array[int] = []
+					for entity_id: int in attack_group:
+						var fighter: SkirmishUnitEntity = _ai._world.get_unit_by_id(entity_id)
+						if fighter == null or not fighter.is_alive():
+							continue
+						if (
+							fighter.get_task() == SkirmishUnitEntity.TASK_ATTACK
+							and fighter.get_task_target_id() == target_id
+						):
+							continue
+						if (
+							_ai._planar_distance(fighter.global_position, target.global_position)
+							<= _ai.ATTACK_APPROACH_DISTANCE
+						):
+							near_ids.append(entity_id)
+						else:
+							far_ids.append(entity_id)
+					if not near_ids.is_empty():
+						_ai._world.request_attack(_ai._player_id, near_ids, target_id)
+					if not far_ids.is_empty():
+						_move_ids_toward(far_ids, target.global_position, 0)
+				else:
+					var fresh_ids: Array[int] = []
+					for entity_id: int in attack_group:
+						var fighter: SkirmishUnitEntity = _ai._world.get_unit_by_id(entity_id)
+						if fighter == null or not fighter.is_alive():
+							continue
+						if (
+							fighter.get_task() == SkirmishUnitEntity.TASK_ATTACK
+							and fighter.get_task_target_id() == target_id
+						):
+							continue
+						fresh_ids.append(entity_id)
+					if not fresh_ids.is_empty():
+						_ai._world.request_attack(_ai._player_id, fresh_ids, target_id)
+				_ai._attack_last_target_id = target_id
+				_ai._attack_last_target_health = target_health
+				_ai._attack_last_centroid = centroid
+				_ai._assault_wave_fighters = maxi(_ai._assault_wave_fighters, attack_group.size())
 	_handle_attack_ships(ships)
 	if not attacked_this_step:
 		_try_contest_capture_site(fighters, home_position, threat_level)
@@ -493,80 +552,157 @@ func _pick_naval_attack_target() -> Node3D:
 func _hostiles_defenseless(hostiles: Array[int]) -> bool:
 	for hostile_id: int in hostiles:
 		for unit: SkirmishUnitEntity in _ai._hostile_units(hostile_id):
-			if unit.is_alive() and not unit.is_worker():
+			if not unit.is_alive() or unit.is_worker():
+				continue
+			if not _is_target_observable(unit):
 				return false
+			return false
 		for building: BuildingEntity in _ai._hostile_buildings(hostile_id):
 			if building.definition == null:
 				continue
+			if not _is_target_observable(building):
+				return false
 			if building.definition.building_id != &"building.town_center":
 				return false
 	return true
+
+
+func _move_ids_toward(ids: Array[int], target_position: Vector3, attack_target_id: int) -> void:
+	var move_ids: Array[int] = []
+	for entity_id: int in ids:
+		var unit: SkirmishUnitEntity = _ai._world.get_unit_by_id(entity_id)
+		if unit == null or not unit.is_alive():
+			continue
+		if (
+			unit.get_task() == SkirmishUnitEntity.TASK_MOVE
+			and _ai._planar_distance(unit.get_move_target(), target_position) <= 1.5
+		):
+			continue
+		if (
+			attack_target_id > 0
+			and unit.get_task() == SkirmishUnitEntity.TASK_ATTACK
+			and unit.get_task_target_id() == attack_target_id
+		):
+			continue
+		move_ids.append(entity_id)
+	if not move_ids.is_empty():
+		_ai._world.request_move(_ai._player_id, move_ids, target_position)
+
+
+func _is_target_observable(entity: Node3D) -> bool:
+	if entity == null or not is_instance_valid(entity) or not entity.is_inside_tree():
+		return false
+	if not _ai._world.is_fog_enabled() or not _ai._world.has_method("is_entity_visible_to"):
+		return true
+	return bool(_ai._world.is_entity_visible_to(_ai._player_id, entity))
+
+
+func _target_is_usable(target: Node3D) -> bool:
+	if target == null or not is_instance_valid(target):
+		return false
+	if not _is_target_observable(target):
+		return false
+	return not _ai._action_memory.is_target_cooled_down(int(target.get("entity_id")), _ai._elapsed)
+
+
+func _nearest_hostile_unit(
+	hostiles: Array[int], origin: Vector3, workers_only: bool, allow_workers: bool
+) -> Node3D:
+	var best: Node3D = null
+	var best_distance: float = INF
+	for hostile_id: int in hostiles:
+		for unit: SkirmishUnitEntity in _ai._hostile_units(hostile_id):
+			if unit == null or not unit.is_alive() or unit.is_naval():
+				continue
+			if unit.is_worker():
+				if not allow_workers:
+					continue
+			elif workers_only:
+				continue
+			if not _target_is_usable(unit):
+				continue
+			var distance: float = _ai._planar_distance(unit.global_position, origin)
+			if distance < best_distance:
+				best_distance = distance
+				best = unit
+	return best
+
+
+func _nearest_hostile_building(
+	hostiles: Array[int], origin: Vector3, include_soft: bool, include_tc: bool
+) -> Node3D:
+	var best: Node3D = null
+	var best_priority: int = 99
+	var best_distance: float = INF
+	for hostile_id: int in hostiles:
+		for building: BuildingEntity in _ai._hostile_buildings(hostile_id):
+			if building == null or not building.is_alive() or building.definition == null:
+				continue
+			if not _target_is_usable(building):
+				continue
+			var is_tc: bool = building.definition.building_id == &"building.town_center"
+			if is_tc and not include_tc:
+				continue
+			if not is_tc and not include_soft:
+				continue
+			var priority: int = 1
+			if is_tc:
+				priority = 3
+			elif _is_military_production(building.definition.building_id):
+				priority = 0
+			var distance: float = _ai._planar_distance(building.global_position, origin)
+			if priority < best_priority or (priority == best_priority and distance < best_distance):
+				best_priority = priority
+				best_distance = distance
+				best = building
+	return best
+
+
+func _is_military_production(building_id: StringName) -> bool:
+	var text: String = String(building_id)
+	return (
+		text.contains("barracks") or text.contains("archery_range")
+		or text.contains("stable") or text.contains("siege_foundry")
+		or text.contains("command_post")
+	)
 
 
 func _pick_attack_target() -> Node3D:
 	var hostiles: Array[int] = _ai._hostile_player_ids()
 	var assaulting: bool = _can_assault_town_center()
 	var defenseless: bool = _hostiles_defenseless(hostiles)
-	if assaulting or defenseless:
-		for hostile_id: int in hostiles:
-			for building: BuildingEntity in _ai._hostile_buildings(hostile_id):
-				if building.definition != null and building.definition.building_id == &"building.town_center":
-					return building
-	var best: Node3D = null
-	var best_distance: float = INF
 	var origin: Vector3 = _ai._get_own_town_center_position()
+	if not assaulting and not defenseless:
+		# Pre-gate: fight visible hostile military units only.
+		return _nearest_hostile_unit(hostiles, origin, false, false)
+	# Clear visible defenders first so workers/buildings are not attacked
+	# while the enemy army is still free to hit the wave.
+	var defender: Node3D = _nearest_hostile_unit(hostiles, origin, false, false)
+	if defender != null:
+		return defender
 	if assaulting:
-		# Post-gate: cut the economy first (workers) so a rebuilt Town Center
-		# cannot be sustained, then the army, then remaining structures.
-		for hostile_id: int in hostiles:
-			for unit: SkirmishUnitEntity in _ai._hostile_units(hostile_id):
-				if not unit.is_alive() or not unit.is_worker():
-					continue
-				var worker_distance: float = _ai._planar_distance(unit.global_position, origin)
-				if worker_distance < best_distance:
-					best_distance = worker_distance
-					best = unit
-		if best != null:
-			return best
-		for hostile_id: int in hostiles:
-			for unit: SkirmishUnitEntity in _ai._hostile_units(hostile_id):
-				if not unit.is_alive():
-					continue
-				var unit_distance: float = _ai._planar_distance(unit.global_position, origin)
-				if unit_distance < best_distance:
-					best_distance = unit_distance
-					best = unit
-		if best != null:
-			return best
-		for hostile_id: int in hostiles:
-			for building: BuildingEntity in _ai._hostile_buildings(hostile_id):
-				if building.definition != null and building.definition.building_id == &"building.town_center":
-					continue
-				var building_distance: float = _ai._planar_distance(building.global_position, origin)
-				if building_distance < best_distance:
-					best_distance = building_distance
-					best = building
-		return best
+		# Post-gate: cut economy workers first, then soft production/economy
+		# buildings; only hit the Town Center when the wave can actually hurt
+		# it (or it is the last remaining target and not on no-progress cooldown).
+		var worker_target: Node3D = _nearest_hostile_unit(hostiles, origin, true, true)
+		if worker_target != null:
+			return worker_target
+	var soft_building: Node3D = _nearest_hostile_building(hostiles, origin, true, false)
+	if soft_building != null:
+		return soft_building
 	if defenseless:
-		# Only workers remain: hunt them to complete the elimination.
-		for hostile_id: int in hostiles:
-			for unit: SkirmishUnitEntity in _ai._hostile_units(hostile_id):
-				if not unit.is_alive():
-					continue
-				var unit_distance: float = _ai._planar_distance(unit.global_position, origin)
-				if unit_distance < best_distance:
-					best_distance = unit_distance
-					best = unit
-		return best
-	# Pre-gate: fight hostile military units only. Workers, production and
-	# outlying structures are left alone so both sides can age up before the
-	# assault gate opens.
-	for hostile_id: int in hostiles:
-		for unit: SkirmishUnitEntity in _ai._hostile_units(hostile_id):
-			if not unit.is_alive() or unit.is_worker() or unit.is_naval():
-				continue
-			var unit_distance: float = _ai._planar_distance(unit.global_position, origin)
-			if unit_distance < best_distance:
-				best_distance = unit_distance
-				best = unit
-	return best
+		var last_unit: Node3D = _nearest_hostile_unit(hostiles, origin, false, true)
+		if last_unit != null:
+			return last_unit
+	var town_center: Node3D = _nearest_hostile_building(hostiles, origin, false, true)
+	if town_center == null:
+		return null
+	var fighter_count: int = _ai._count_fighters()
+	var required_force: int = _too_tough_required_force()
+	if _ai._tc_too_tough and fighter_count < required_force:
+		return null
+	return town_center
+
+
+func _too_tough_required_force() -> int:
+	return _ai.TOWN_CENTER_ASSAULT_MIN_FIGHTERS + 4 + mini(_ai._attack_failed_waves, 4) * 2

@@ -47,11 +47,8 @@ const DEER_HERD_SIZE: int = GEN_CONFIG.DEER_HERD_SIZE
 const CLUSTER_LINK_SPACING: float = GEN_CONFIG.CLUSTER_LINK_SPACING
 const CLUSTER_MAX_SPACING: float = GEN_CONFIG.CLUSTER_MAX_SPACING
 const FISH_COUNT: int = GEN_CONFIG.FISH_COUNT
-# Meadow duel total (2 players): trees 152 (6 base woodlines + 2 wild
-# woodland zones = 8 zones x 16 + 12 stragglers + 2 wild grove pairs x 6),
-# wood 4 (2 per spawn on 1x1 tiles), berry 12, sheep 16, boar 4, deer 6,
-# gold 8 (2x3 home + 1x2 contested nodes), stone 6 (2x2 home + 1x2 contested
-# nodes), fish 6.
+# Legacy pre-density-wave meadow duel total (kept as a compatibility alias;
+# live animated counts come from MapBiomeProfile.expected_counts).
 const NODE_TOTAL: int = GEN_CONFIG.NODE_TOTAL
 const EXTRA_CLUMP_NEAR_WATER_MAX: float = GEN_CONFIG.EXTRA_CLUMP_NEAR_WATER_MAX
 const EXTRA_CLUMP_NEAR_WATER_MIN: float = GEN_CONFIG.EXTRA_CLUMP_NEAR_WATER_MIN

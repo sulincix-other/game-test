@@ -68,20 +68,48 @@ const BUILDING_BAR_MIN_SCALED_WIDTH: float = 48.0
 const BUILDING_BAR_MAX_SCALED_WIDTH: float = 96.0
 
 ## World anchor heights in metres above the entity origin (terrain/water y).
-const UNIT_ANCHOR_HEIGHT: float = 2.55
-const UNIT_LARGE_ANCHOR_HEIGHT: float = 3.05
+## Tuned to the scaled placeholder visuals in [ModelScalePolicy]:
+## - humanoid headgear tops ~1.5-2.0 m (spears/banners may reach higher)
+## - mounted riders / siege engines ~2.2-3.0 m tall
+## - heroes ~2.14-2.20 m body (mounted hero rises to 2.7 m)
+## - ships per hull/mast key ~1.9-4.4 m top (see NAVAL_ANCHOR_HEIGHTS)
+const UNIT_ANCHOR_HEIGHT: float = 2.1
+const UNIT_LARGE_ANCHOR_HEIGHT: float = 2.95
+const BEAST_ANCHOR_HEIGHT: float = 1.6
 const NAVAL_ANCHOR_HEIGHT: float = 2.9
-const HERO_ANCHOR_HEIGHT: float = 3.25
-## Large-unit threshold on selection radius (cavalry/siege use 0.8, foot 0.55).
+const HERO_ANCHOR_HEIGHT: float = 2.45
+const HERO_MOUNTED_ANCHOR_HEIGHT: float = 2.7
+## Per-key naval anchor heights above the waterline: scaled mast top plus
+## ~0.2-0.4 m clearance (fishing boat 1.91 m top .. flagship 4.44 m top).
+const NAVAL_ANCHOR_HEIGHTS: Dictionary = {
+	&"unit.fishing_boat": 2.3,
+	&"unit.scout_skiff": 2.6,
+	&"unit.fire_ship": 2.6,
+	&"unit.ram_ship": 2.8,
+	&"unit.turtle_ship": 3.05,
+	&"unit.transport_ship": 3.3,
+	&"unit.war_galley": 3.4,
+	&"unit.ballista_galley": 3.4,
+	&"unit.merchant_cog": 3.7,
+	&"unit.bombard_galleon": 4.45,
+	&"unit.flagship": 4.63,
+}
+## Large-unit threshold on selection radius (mounted/siege >= 0.9, foot 0.55;
+## naval radii 0.9-2.1 are matched by the naval branch before this check).
 const LARGE_UNIT_RADIUS: float = 0.7
 ## Clearance above a building's measured visual top (metres) so the bar floats
 ## above the roof instead of crossing it in the RTS projection.
-const BUILDING_VISUAL_MARGIN: float = 1.1
+const BUILDING_VISUAL_MARGIN: float = 0.9
 ## Building fallback anchor when no visual AABB is available (metres).
-const BUILDING_FALLBACK_BASE_HEIGHT: float = 3.4
-const BUILDING_FALLBACK_PER_FOOTPRINT: float = 0.85
-const BUILDING_MIN_ANCHOR_HEIGHT: float = 3.2
+const BUILDING_FALLBACK_BASE_HEIGHT: float = 2.6
+const BUILDING_FALLBACK_PER_FOOTPRINT: float = 0.8
+const BUILDING_MIN_ANCHOR_HEIGHT: float = 1.9
 const BUILDING_MAX_ANCHOR_HEIGHT: float = 9.5
+## Unit bar base width grows with radius above this reference (mounted/siege
+## stay 44 px; capital ships reach ~53 px before zoom/clamp).
+const UNIT_LARGE_BAR_WIDTH_REFERENCE_RADIUS: float = 1.0
+const UNIT_RADIUS_BAR_WIDTH_GAIN: float = 8.0
+const UNIT_LARGE_BAR_BASE_MAX: float = 56.0
 
 
 ## Read-only snapshot of one entity used to decide and size its bar.
@@ -115,6 +143,10 @@ class Observation:
 	var hero_mode_active: bool = false
 	var selection_radius: float = 0.55
 	var is_naval: bool = false
+	## Unit visual identity used for scaled per-key anchor resolution.
+	var model_key: StringName = &""
+	var unit_role: StringName = &""
+	var hero_mounted: bool = false
 
 	func duplicate_observation() -> Observation:
 		var copy: Observation = Observation.new()
@@ -142,6 +174,9 @@ class Observation:
 		copy.hero_mode_active = hero_mode_active
 		copy.selection_radius = selection_radius
 		copy.is_naval = is_naval
+		copy.model_key = model_key
+		copy.unit_role = unit_role
+		copy.hero_mounted = hero_mounted
 		return copy
 
 
@@ -338,13 +373,21 @@ static func zoom_scale(camera_distance: float) -> float:
 	return lerpf(ZOOM_NEAR_SCALE, ZOOM_FAR_SCALE, t)
 
 
-## Pixel width for a soldier bar (large units = radius >= 0.7, heroes wider).
+## Pixel width for a soldier bar (large units = radius >= 0.7, heroes wider,
+## capital ships slightly wider than escorts).
 static func unit_bar_width(selection_radius: float, is_hero: bool, zoom: float) -> float:
 	var base: float = UNIT_BAR_WIDTH
 	if is_hero:
 		base = HERO_BAR_WIDTH
 	elif selection_radius >= LARGE_UNIT_RADIUS:
-		base = UNIT_LARGE_BAR_WIDTH
+		var radius_extra: float = maxf(
+			selection_radius - UNIT_LARGE_BAR_WIDTH_REFERENCE_RADIUS, 0.0
+		)
+		base = clampf(
+			UNIT_LARGE_BAR_WIDTH + radius_extra * UNIT_RADIUS_BAR_WIDTH_GAIN,
+			UNIT_LARGE_BAR_WIDTH,
+			UNIT_LARGE_BAR_BASE_MAX
+		)
 	return clampf(base * zoom, UNIT_BAR_MIN_WIDTH, UNIT_BAR_MAX_WIDTH)
 
 
@@ -391,16 +434,33 @@ static func is_point_visible(
 
 
 ## World anchor height above a unit's origin (head height / above ship mast).
+## [param model_key] and [param role] resolve scaled per-kind/per-ship heights;
+## when absent, [param selection_radius] classifies large units as fallback.
 static func unit_anchor_height(
 	selection_radius: float,
 	is_naval: bool,
-	is_hero: bool
+	is_hero: bool,
+	model_key: StringName = &"",
+	role: StringName = &"",
+	is_mounted: bool = false
 ) -> float:
-	if is_hero:
+	if is_hero or ModelScalePolicy.HERO_KEYS.has(model_key):
+		if is_mounted or role == &"cavalry":
+			return HERO_MOUNTED_ANCHOR_HEIGHT
 		return HERO_ANCHOR_HEIGHT
-	if is_naval:
+	if is_naval or role == &"naval" or ModelScalePolicy.is_naval_key(model_key):
+		if NAVAL_ANCHOR_HEIGHTS.has(model_key):
+			return float(NAVAL_ANCHOR_HEIGHTS[model_key])
 		return NAVAL_ANCHOR_HEIGHT
-	if selection_radius >= LARGE_UNIT_RADIUS:
+	if ModelScalePolicy.BEAST_KEYS.has(model_key):
+		return BEAST_ANCHOR_HEIGHT
+	if (
+		ModelScalePolicy.MOUNTED_KEYS.has(model_key)
+		or ModelScalePolicy.SIEGE_KEYS.has(model_key)
+		or role == &"cavalry"
+		or role == &"siege"
+		or selection_radius >= LARGE_UNIT_RADIUS
+	):
 		return UNIT_LARGE_ANCHOR_HEIGHT
 	return UNIT_ANCHOR_HEIGHT
 

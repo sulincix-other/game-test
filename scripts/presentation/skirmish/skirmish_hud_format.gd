@@ -43,6 +43,7 @@ const BUILDING_ORDER: Array[StringName] = [
 	&"building.siege_foundry",
 	&"building.command_post",
 	&"building.university",
+	&"building.castle",
 	&"building.dock",
 	&"building.field",
 ]
@@ -60,7 +61,6 @@ const BUILDING_DISPLAY_NAMES: Dictionary = {
 	&"building.wooden_wall": "Wooden Wall",
 	&"building.stone_wall": "Stone Wall",
 	&"building.reinforced_wall": "Reinforced Wall",
-	&"building.wooden_gate": "Wooden Gate",
 	&"building.stone_gate": "Stone Gate",
 	&"building.reinforced_gate": "Reinforced Gate",
 	&"building.great_gate": "Great Gate",
@@ -72,6 +72,8 @@ const BUILDING_DISPLAY_NAMES: Dictionary = {
 	&"building.command_post": "Command Post",
 	&"building.university": "University",
 	&"building.grand_bastion": "Grand Bastion",
+	&"building.castle": "Castle",
+	&"building.grand_castle": "Grand Castle",
 	&"building.dock": "Dock",
 	&"building.wooden_bridge": "Wooden Bridge",
 	&"building.field": "Field",
@@ -501,6 +503,20 @@ static func describe_reason(reason: StringName) -> String:
 			return "That building is already upgrading."
 		&"no_upgrade":
 			return "That building has no upgrade."
+		&"wall_endpoint":
+			return "Wall line endpoints cannot become a gate."
+		&"wall_pair_not_collinear":
+			return "Gate needs an adjacent wall in the same line."
+		&"wall_neighbor_missing":
+			return "Gate needs a completed adjacent wall of the same type."
+		&"wall_pair_not_owned":
+			return "Both walls in the gate pair must be yours."
+		&"wall_pair_not_same_tier":
+			return "Both walls in the gate pair must be the same wall tier."
+		&"wall_pair_incomplete":
+			return "Both walls in the gate pair must be completed."
+		&"wall_pair_busy":
+			return "That wall is already part of another upgrade."
 		&"heroes_disabled":
 			return "Heroes are not enabled in this match."
 		&"hero_alive":

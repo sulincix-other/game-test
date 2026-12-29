@@ -394,6 +394,7 @@ static func _append_scree(
 		var base := Vector3(spot.x, TerrainShape.height_at(definition, spot.x, spot.y) - rock_height * 0.18, spot.y)
 		var tone: Color = SCREE_DARK.lerp(ROCK_WARM, rng.randf_range(0.15, 0.75))
 		tone = tone.lerp(ROCK_SLATE, rng.randf_range(0.0, 0.35))
+		tone = FoliageVariation.tint(tone, rng, 0.022, 0.14, 0.15)
 		_append_rock(surface, base, rock_radius, rock_height, rng.randf_range(0.0, TAU), tone, 5 + placed % 2)
 		placed += 1
 	return placed
@@ -427,6 +428,8 @@ static func _append_crags(
 		if top_height >= SNOW_MIN_HEIGHT and ground_y + shard_height >= snow_line + 0.4:
 			var snow_t: float = clampf((ground_y + shard_height - snow_line) / maxf(peak_y - snow_line, 0.5), 0.15, 1.0)
 			high = high.lerp(SNOW_TINT, snow_t * 0.35)
+		low = FoliageVariation.tint(low, rng, 0.02, 0.12, 0.13)
+		high = FoliageVariation.tint(high, rng, 0.02, 0.10, 0.10)
 		var base := Vector3(spot.x, ground_y - shard_height * 0.3, spot.y)
 		_append_spire(
 			surface, base, shard_radius, shard_height, rng.randf_range(0.0, TAU),
@@ -458,7 +461,7 @@ static func _append_hill_pines(
 		if definition.has_mountains() and TerrainShape.mountain_distance(definition, spot.x, spot.y) < 2.0:
 			continue
 		var base := Vector3(spot.x, TerrainShape.height_at(definition, spot.x, spot.y) - 0.05, spot.y)
-		_append_pine(surface, base, rng.randf_range(0.8, 1.18), rng.randf_range(0.0, TAU), rng.randf_range(0.0, 1.0))
+		_append_pine(surface, base, FoliageVariation.scale(rng), FoliageVariation.yaw(rng), rng.randf_range(0.0, 1.0), rng)
 		placed += 1
 	return placed
 
@@ -579,7 +582,7 @@ static func _append_spire(
 
 
 ## Small low-poly pine: five-sided trunk and three stacked six-sided cones.
-static func _append_pine(surface: SurfaceTool, base: Vector3, scale: float, yaw: float, tint: float) -> void:
+static func _append_pine(surface: SurfaceTool, base: Vector3, scale: float, yaw: float, tint: float, rng: RandomNumberGenerator) -> void:
 	var sides: int = 5
 	var trunk_bottom: Array[Vector3] = []
 	var trunk_top: Array[Vector3] = []
@@ -594,12 +597,13 @@ static func _append_pine(surface: SurfaceTool, base: Vector3, scale: float, yaw:
 		outward.y = 0.0
 		_tri_facing(surface, trunk_bottom[side], trunk_bottom[next], trunk_top[next], trunk_dark, TRUNK_COLOR, TRUNK_COLOR, outward)
 		_tri_facing(surface, trunk_bottom[side], trunk_top[next], trunk_top[side], trunk_dark, TRUNK_COLOR, TRUNK_COLOR, outward)
+	var pine_tint: Color = FoliageVariation.tint(PINE_DARK.lerp(PINE_LIGHT, tint), rng, 0.028, 0.16, 0.14)
 	for tier: int in range(3):
 		var cone_sides: int = 6
 		var cone_base_y: float = (0.82 + float(tier) * 0.9) * scale
 		var cone_radius: float = (1.02 - float(tier) * 0.24) * scale
 		var cone_height: float = 1.5 * scale
-		var cone_color: Color = PINE_DARK.lerp(PINE_LIGHT, tint).lightened(float(tier) * 0.07)
+		var cone_color: Color = pine_tint.lightened(float(tier) * 0.07)
 		var cone_dark: Color = cone_color.darkened(0.16)
 		var apex: Vector3 = base + Vector3(cos(yaw) * 0.05, cone_base_y + cone_height, sin(yaw) * 0.05)
 		for side: int in range(cone_sides):

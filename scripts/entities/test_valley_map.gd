@@ -40,6 +40,8 @@ const COLLISION_SUBDIVISION: int = 3
 const FORESTS_SCRIPT_PATH: String = "res://scripts/presentation/environment/valley_forests.gd"
 const GROUND_SCRIPT_PATH: String = "res://scripts/presentation/environment/valley_ground.gd"
 const WATER_SCRIPT_PATH: String = "res://scripts/presentation/environment/valley_water.gd"
+const TERRAIN_PRESENTATION_SCRIPT_PATH: String = "res://scripts/presentation/environment/procedural_terrain_controller.gd"
+const TERRAIN_PRESENTATION_NODE: String = "ProceduralTerrain"
 const LEGACY_WATER_NODES: Array[String] = ["WaterSurface", "RiverSurface", "FordMarkers", "RidgeRocks"]
 const FALLBACK_FOREST_MIN_TREES: int = 10
 const FALLBACK_FOREST_MAX_TREES: int = 16
@@ -140,6 +142,7 @@ func rebuild_for_definition_stepped(new_definition: MapDefinition, report: Calla
 		_clear_generated()
 		if _restore_from_prepared(cached_scene):
 			_apply_cached_ground()
+			_attach_terrain_presentation()
 			_report_build_step(report, 1.0, "Battlefield ready")
 			map_ready.emit()
 			return
@@ -155,6 +158,7 @@ func rebuild_for_definition_stepped(new_definition: MapDefinition, report: Calla
 		var step: Callable = steps[index]
 		if step.is_valid():
 			step.call()
+	_attach_terrain_presentation()
 	_report_build_step(report, 1.0, "Battlefield ready")
 	map_ready.emit()
 
@@ -305,6 +309,7 @@ func _rebuild_all(cache_key: int = 0) -> void:
 		_clear_generated()
 		if _restore_from_prepared(cached_scene):
 			_apply_cached_ground()
+			_attach_terrain_presentation()
 			return
 		MapPreparedCache.remove(cache_key)
 	_clear_generated()
@@ -321,6 +326,7 @@ func _rebuild_all(cache_key: int = 0) -> void:
 	_bake_navigation()
 	_apply_biome_ground()
 	MapPreparedCache.prewarm(cache_key, self)
+	_attach_terrain_presentation()
 
 
 func _restore_from_prepared(scene: PackedScene) -> bool:
@@ -427,6 +433,28 @@ func _apply_biome_ground() -> void:
 		if String(entry.get("name", "")) == "apply_to_map":
 			ground_script.call("apply_to_map", self, definition)
 			return
+
+
+## Additive presentation hook after terrain/biome build: procedural grass/rock
+## ground cover and building ground patches (visual only, not cached, no
+## gameplay/navigation change).
+func _attach_terrain_presentation() -> void:
+	if definition == null or not ResourceLoader.exists(TERRAIN_PRESENTATION_SCRIPT_PATH):
+		return
+	var existing: Node = get_node_or_null(NodePath(TERRAIN_PRESENTATION_NODE))
+	if existing != null:
+		remove_child(existing)
+		existing.free()
+	var script: GDScript = load(TERRAIN_PRESENTATION_SCRIPT_PATH) as GDScript
+	if script == null:
+		return
+	var controller: Node = script.new() as Node
+	if controller == null:
+		return
+	controller.name = TERRAIN_PRESENTATION_NODE
+	add_child(controller)
+	if controller.has_method("configure"):
+		controller.call("configure", self, definition)
 
 
 # --- Terrain ----------------------------------------------------------------

@@ -6,13 +6,26 @@ extends PanelContainer
 ## [HeroModeOverlay] at 10 Hz. Each slot shows its keycap hint, procedural
 ## ability glyph, skill name ("Dismount" while mounted), cooldown / ready /
 ## blocked state and a thin cooldown-recovery strip. Ready slots use a bright
-## brass frame; blocked slots dim. Never requests skills or mutates gameplay.
+## brass frame; blocked slots dim. [method set_compact_mode] switches to the
+## compact bottom-right corner tray (key + icon + state on top, full-width name
+## below) so skill indicators stay legible without a large panel. Never
+## requests skills or mutates gameplay.
 
 const SLOT_COUNT: int = 4
 const KEY_HINTS: Array[String] = ["1", "2", "3", "4"]
 const READY_EPSILON: float = 0.05
 const SLOT_SEPARATION: int = 8
 const SLOT_MIN_HEIGHT: float = 56.0
+const DEFAULT_KEY_BADGE_SIZE: float = 18.0
+const DEFAULT_ICON_SIZE: float = 30.0
+const COMPACT_SLOT_SEPARATION: int = 6
+const COMPACT_SLOT_MIN_WIDTH: float = 104.0
+const COMPACT_SLOT_MIN_HEIGHT: float = 44.0
+const COMPACT_KEY_BADGE_SIZE: float = 16.0
+const COMPACT_ICON_SIZE: float = 22.0
+const COMPACT_CONTENT_MARGIN_H: float = 4.0
+const COMPACT_CONTENT_MARGIN_TOP: float = 3.0
+const COMPACT_CONTENT_MARGIN_BOTTOM: float = 2.0
 
 const READY_BG := Color(0.105, 0.138, 0.178, 0.97)
 const READY_BORDER := Color(0.945, 0.815, 0.505, 0.92)
@@ -28,6 +41,7 @@ const COOLDOWN_TEXT_COLOR := Color(0.930, 0.800, 0.520, 1.0)
 const MUTED_COLOR := Color(0.660, 0.710, 0.770, 0.96)
 
 var _slots: Array[PanelContainer] = []
+var _key_badges: Array[PanelContainer] = []
 var _key_labels: Array[Label] = []
 var _name_labels: Array[Label] = []
 var _state_labels: Array[Label] = []
@@ -36,14 +50,38 @@ var _strips: Array[SlotCooldownStrip] = []
 var _ability_ids: Array[StringName] = []
 var _state_texts: Array[String] = []
 var _ready_flags: Array[bool] = []
+var _slot_kinds: Array[StringName] = []
+var _row: HBoxContainer = null
 var _signature: String = ""
 var _built: bool = false
+var _compact: bool = false
 var _slot_styles: Dictionary = {}
 var _key_badge_style: StyleBoxFlat = null
+var _last_entries: Array[Dictionary] = []
+var _last_mounted: bool = false
+var _has_entries_data: bool = false
 
 
 func _ready() -> void:
 	_ensure_built()
+
+
+## Switches between the roomy in-card tray and the compact bottom-right tray.
+func set_compact_mode(enabled: bool) -> void:
+	if _compact == enabled:
+		return
+	_compact = enabled
+	if not _built:
+		_ensure_built()
+		return
+	_build_slot_styles()
+	_rebuild_row()
+	if _has_entries_data:
+		update_entries(_last_entries, _last_mounted)
+
+
+func is_compact_mode() -> bool:
+	return _compact
 
 
 ## True when at least one slot is currently shown.
@@ -102,6 +140,9 @@ func get_slot_key_text(slot: int) -> String:
 ## Applies the world's ordered skill entries (max four) and mounted state.
 func update_entries(entries: Array[Dictionary], mounted: bool) -> void:
 	_ensure_built()
+	_last_entries = entries.duplicate(true)
+	_last_mounted = mounted
+	_has_entries_data = true
 	var ids: Array[StringName] = []
 	var states: Array[String] = []
 	var readies: Array[bool] = []
@@ -138,6 +179,7 @@ func update_entries(entries: Array[Dictionary], mounted: bool) -> void:
 	_ability_ids = ids
 	_state_texts = states
 	_ready_flags = readies
+	_slot_kinds = kinds
 	var signature: String = ";".join(sig_parts)
 	if signature == _signature:
 		return
@@ -150,9 +192,7 @@ func update_entries(entries: Array[Dictionary], mounted: bool) -> void:
 			continue
 		var kind: StringName = kinds[slot]
 		var ready_now: bool = readies[slot]
-		var style_key: String = String(kind)
-		if _slot_styles.has(style_key):
-			slot_panel.add_theme_stylebox_override("panel", _slot_styles[style_key] as StyleBoxFlat)
+		_apply_slot_style(slot_panel, kind)
 		_icons[slot].texture = SkirmishHudIcons.get_icon(_icon_key_for(ids[slot]))
 		if ready_now:
 			_icons[slot].modulate = Color(1.0, 1.0, 1.0, 1.0)
@@ -213,13 +253,19 @@ func _make_slot_style(bg: Color, border: Color, bottom_width: int) -> StyleBoxFl
 	style.border_color = border
 	style.set_border_width_all(1)
 	style.border_width_bottom = bottom_width
-	style.set_corner_radius_all(7)
+	style.set_corner_radius_all(6 if _compact else 7)
 	style.anti_aliasing = true
-	style.content_margin_left = 6.0
-	style.content_margin_right = 6.0
-	style.content_margin_top = 4.0
-	style.content_margin_bottom = 3.0
+	style.content_margin_left = COMPACT_CONTENT_MARGIN_H if _compact else 6.0
+	style.content_margin_right = COMPACT_CONTENT_MARGIN_H if _compact else 6.0
+	style.content_margin_top = COMPACT_CONTENT_MARGIN_TOP if _compact else 4.0
+	style.content_margin_bottom = COMPACT_CONTENT_MARGIN_BOTTOM if _compact else 3.0
 	return style
+
+
+func _apply_slot_style(slot_panel: PanelContainer, kind: StringName) -> void:
+	var key: String = String(kind)
+	if _slot_styles.has(key):
+		slot_panel.add_theme_stylebox_override("panel", _slot_styles[key] as StyleBoxFlat)
 
 
 func _ensure_built() -> void:
@@ -230,91 +276,173 @@ func _ensure_built() -> void:
 	name = "SkillBar"
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_theme_stylebox_override("panel", StyleBoxEmpty.new())
-	var row := HBoxContainer.new()
-	row.name = "Slots"
-	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	row.add_theme_constant_override("separation", SLOT_SEPARATION)
-	add_child(row)
+	_rebuild_row()
+
+
+func _rebuild_row() -> void:
+	if _row != null and is_instance_valid(_row):
+		remove_child(_row)
+		_row.queue_free()
+	_row = null
+	_slots.clear()
+	_key_badges.clear()
+	_key_labels.clear()
+	_name_labels.clear()
+	_state_labels.clear()
+	_icons.clear()
+	_strips.clear()
+	_slot_kinds.clear()
+	_signature = ""
+	_row = HBoxContainer.new()
+	_row.name = "Slots"
+	_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_row.add_theme_constant_override("separation", COMPACT_SLOT_SEPARATION if _compact else SLOT_SEPARATION)
+	add_child(_row)
 	for slot_index: int in range(SLOT_COUNT):
-		var slot_panel := PanelContainer.new()
-		slot_panel.name = "SkillSlot%d" % slot_index
-		slot_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		slot_panel.custom_minimum_size = Vector2(0.0, SLOT_MIN_HEIGHT)
-		slot_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		slot_panel.add_theme_stylebox_override("panel", _slot_styles["blocked"] as StyleBoxFlat)
-		slot_panel.visible = false
-		row.add_child(slot_panel)
-		var column := VBoxContainer.new()
-		column.name = "Column"
-		column.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		column.add_theme_constant_override("separation", 2)
-		slot_panel.add_child(column)
-		var main_row := HBoxContainer.new()
-		main_row.name = "MainRow"
-		main_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		main_row.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		main_row.add_theme_constant_override("separation", 5)
-		column.add_child(main_row)
-		var key_badge := PanelContainer.new()
-		key_badge.name = "KeyBadge"
-		key_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		key_badge.custom_minimum_size = Vector2(18.0, 18.0)
-		key_badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		key_badge.add_theme_stylebox_override("panel", _key_badge_style)
-		main_row.add_child(key_badge)
-		var key_label := Label.new()
-		key_label.name = "Key"
-		key_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		key_label.text = KEY_HINTS[slot_index]
-		key_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		key_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		key_label.add_theme_font_override("font", WarsOfZurnaTheme.font(&"strong"))
-		key_label.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(11))
-		key_label.add_theme_color_override("font_color", READY_TEXT_COLOR)
-		key_badge.add_child(key_label)
-		var icon := TextureRect.new()
-		icon.name = "Icon"
-		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		icon.custom_minimum_size = Vector2(30.0, 30.0)
-		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		icon.texture = SkirmishHudIcons.get_icon(&"action.hero")
-		main_row.add_child(icon)
-		var text_column := VBoxContainer.new()
-		text_column.name = "Text"
-		text_column.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		text_column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		text_column.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		text_column.add_theme_constant_override("separation", 0)
-		main_row.add_child(text_column)
-		var name_label := Label.new()
-		name_label.name = "Title"
-		name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		name_label.clip_text = true
-		name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		name_label.add_theme_font_override("font", WarsOfZurnaTheme.font(&"strong"))
-		name_label.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(12))
-		name_label.add_theme_color_override("font_color", TEXT_COLOR)
-		text_column.add_child(name_label)
-		var state_label := Label.new()
-		state_label.name = "State"
-		state_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		state_label.add_theme_font_override("font", WarsOfZurnaTheme.font(&"body"))
-		state_label.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(11))
-		state_label.add_theme_color_override("font_color", MUTED_COLOR)
-		text_column.add_child(state_label)
-		var strip := SlotCooldownStrip.new()
-		strip.name = "CooldownStrip"
-		column.add_child(strip)
-		_slots.append(slot_panel)
-		_key_labels.append(key_label)
-		_name_labels.append(name_label)
-		_state_labels.append(state_label)
-		_icons.append(icon)
-		_strips.append(strip)
+		if _compact:
+			_build_compact_slot(slot_index)
+		else:
+			_build_regular_slot(slot_index)
+
+
+func _make_slot_panel(slot_index: int) -> PanelContainer:
+	var slot_panel := PanelContainer.new()
+	slot_panel.name = "SkillSlot%d" % slot_index
+	slot_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	slot_panel.custom_minimum_size = Vector2(
+		COMPACT_SLOT_MIN_WIDTH if _compact else 0.0,
+		COMPACT_SLOT_MIN_HEIGHT if _compact else SLOT_MIN_HEIGHT
+	)
+	slot_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slot_panel.add_theme_stylebox_override("panel", _slot_styles["blocked"] as StyleBoxFlat)
+	slot_panel.visible = false
+	_row.add_child(slot_panel)
+	_slots.append(slot_panel)
+	return slot_panel
+
+
+func _make_key_badge(slot_index: int, font_size: int) -> PanelContainer:
+	var key_badge := PanelContainer.new()
+	key_badge.name = "KeyBadge"
+	key_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var badge_size: float = COMPACT_KEY_BADGE_SIZE if _compact else DEFAULT_KEY_BADGE_SIZE
+	key_badge.custom_minimum_size = Vector2(badge_size, badge_size)
+	key_badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	key_badge.add_theme_stylebox_override("panel", _key_badge_style)
+	var key_label := Label.new()
+	key_label.name = "Key"
+	key_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	key_label.text = KEY_HINTS[slot_index]
+	key_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	key_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	key_label.add_theme_font_override("font", WarsOfZurnaTheme.font(&"strong"))
+	key_label.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(font_size))
+	key_label.add_theme_color_override("font_color", READY_TEXT_COLOR)
+	key_badge.add_child(key_label)
+	_key_badges.append(key_badge)
+	_key_labels.append(key_label)
+	return key_badge
+
+
+func _make_icon() -> TextureRect:
+	var icon := TextureRect.new()
+	icon.name = "Icon"
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var icon_size: float = COMPACT_ICON_SIZE if _compact else DEFAULT_ICON_SIZE
+	icon.custom_minimum_size = Vector2(icon_size, icon_size)
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	icon.texture = SkirmishHudIcons.get_icon(&"action.hero")
+	_icons.append(icon)
+	return icon
+
+
+func _make_name_label(font_size: int) -> Label:
+	var name_label := Label.new()
+	name_label.name = "Title"
+	name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_label.clip_text = true
+	name_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	name_label.add_theme_font_override("font", WarsOfZurnaTheme.font(&"strong"))
+	name_label.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(font_size))
+	name_label.add_theme_color_override("font_color", TEXT_COLOR)
+	_name_labels.append(name_label)
+	return name_label
+
+
+func _make_state_label(font_size: int) -> Label:
+	var state_label := Label.new()
+	state_label.name = "State"
+	state_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	state_label.clip_text = true
+	state_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	state_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	state_label.add_theme_font_override("font", WarsOfZurnaTheme.font(&"body"))
+	state_label.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(font_size))
+	state_label.add_theme_color_override("font_color", MUTED_COLOR)
+	_state_labels.append(state_label)
+	return state_label
+
+
+func _build_compact_slot(slot_index: int) -> void:
+	var slot_panel: PanelContainer = _make_slot_panel(slot_index)
+	var column := VBoxContainer.new()
+	column.name = "Column"
+	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	column.add_theme_constant_override("separation", 1)
+	slot_panel.add_child(column)
+	# Row 1: keycap + glyph + cooldown/ready state on one compact line.
+	var top_row := HBoxContainer.new()
+	top_row.name = "MainRow"
+	top_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_row.add_theme_constant_override("separation", 3)
+	column.add_child(top_row)
+	top_row.add_child(_make_key_badge(slot_index, 10))
+	top_row.add_child(_make_icon())
+	var state_label: Label = _make_state_label(10)
+	state_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	state_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	top_row.add_child(state_label)
+	# Row 2: full-width skill name so long titles stay readable.
+	var name_label: Label = _make_name_label(11)
+	column.add_child(name_label)
+	var strip := SlotCooldownStrip.new()
+	strip.name = "CooldownStrip"
+	column.add_child(strip)
+	_strips.append(strip)
+
+
+func _build_regular_slot(slot_index: int) -> void:
+	var slot_panel: PanelContainer = _make_slot_panel(slot_index)
+	var column := VBoxContainer.new()
+	column.name = "Column"
+	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	column.add_theme_constant_override("separation", 2)
+	slot_panel.add_child(column)
+	var main_row := HBoxContainer.new()
+	main_row.name = "MainRow"
+	main_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	main_row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	main_row.add_theme_constant_override("separation", 5)
+	column.add_child(main_row)
+	main_row.add_child(_make_key_badge(slot_index, 11))
+	main_row.add_child(_make_icon())
+	var text_column := VBoxContainer.new()
+	text_column.name = "Text"
+	text_column.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	text_column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	text_column.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	text_column.add_theme_constant_override("separation", 0)
+	main_row.add_child(text_column)
+	text_column.add_child(_make_name_label(12))
+	text_column.add_child(_make_state_label(11))
+	var strip := SlotCooldownStrip.new()
+	strip.name = "CooldownStrip"
+	column.add_child(strip)
+	_strips.append(strip)
 
 
 class SlotCooldownStrip:

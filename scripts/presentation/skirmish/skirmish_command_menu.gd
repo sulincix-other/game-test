@@ -23,10 +23,10 @@ const ROW_SEPARATION: int = 10
 const CONTENT_SEPARATION: int = 1
 const STATUS_ROW_HEIGHT: float = 14.0
 const MINIMAP_BAND_RESERVED: float = 250.0
-const SOFT_TEXT := Color(0.729, 0.780, 0.839, 0.96)
-const MAIN_TEXT := Color(0.945, 0.925, 0.875, 1.0)
-const GOLD_TEXT := Color(0.961, 0.855, 0.612, 1.0)
-const MUTED_TEXT := Color(0.62, 0.68, 0.75, 0.92)
+const SOFT_TEXT := Color(0.855, 0.800, 0.686, 0.97)
+const MAIN_TEXT := Color(0.957, 0.933, 0.878, 1.0)
+const GOLD_TEXT := Color(0.969, 0.878, 0.639, 1.0)
+const MUTED_TEXT := Color(0.741, 0.686, 0.584, 0.95)
 
 var _view: Dictionary = {}
 var _hovered_tile_id: String = ""
@@ -69,6 +69,7 @@ func _ready() -> void:
 	_ensure_styles()
 	add_theme_stylebox_override("panel", _styles["panel"])
 	_build_ui()
+	HudThemeFrameOverlay.attach(self, Color(HudThemeTokens.GOLD_SOFT.r, HudThemeTokens.GOLD_SOFT.g, HudThemeTokens.GOLD_SOFT.b, 0.56), 5, true)
 	WarsOfZurnaTheme.bind_text_size_refresh(self)
 	resized.connect(_on_menu_resized)
 	_apply_view()
@@ -106,8 +107,8 @@ func _make_bar(node_name: String, height: float, fill: Color) -> ProgressBar:
 	bar.max_value = 1.0
 	bar.value = 1.0
 	bar.custom_minimum_size = Vector2(0.0, height)
-	var bg := SkirmishCommandMenuStyles.make_flat(Color(0.035, 0.045, 0.063, 0.95), Color(0.792, 0.635, 0.353, 0.35), 1.0, 3)
-	var fg := SkirmishCommandMenuStyles.make_flat(fill, Color(0.0, 0.0, 0.0, 0.0), 0.0, 2)
+	var bg: StyleBoxFlat = HudThemeTokens.bar_track_box()
+	var fg: StyleBoxFlat = HudThemeTokens.bar_fill_box(fill, 2)
 	bar.add_theme_stylebox_override("background", bg)
 	bar.add_theme_stylebox_override("fill", fg)
 	return bar
@@ -128,6 +129,8 @@ func _make_icon_button(node_name: String, icon_key: StringName, tooltip: String,
 	button.add_theme_stylebox_override("pressed", _styles["icon_pressed"])
 	button.add_theme_stylebox_override("disabled", _styles["icon_disabled"])
 	button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	HudThemeFrameOverlay.attach(button, Color(HudThemeTokens.GOLD_SOFT.r, HudThemeTokens.GOLD_SOFT.g, HudThemeTokens.GOLD_SOFT.b, 0.58), 3, false)
+	HudThemeMotion.attach(button)
 	return button
 
 
@@ -586,6 +589,7 @@ func _rebuild_section_panels(sections: Array[Dictionary]) -> void:
 		panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		_sections_row.add_child(panel)
 		panel.configure(_styles, _label_font(), Callable(self, "_resolve_icon_texture"), Callable(self, "_tile_render_texture"))
+		_decorate_section_panel(panel)
 		panel.focus_requested.connect(_on_section_focus_requested)
 		panel.page_step_requested.connect(_on_section_page_step)
 		panel.tile_pressed.connect(_on_tile_button_pressed)
@@ -593,6 +597,18 @@ func _rebuild_section_panels(sections: Array[Dictionary]) -> void:
 		panel.tile_hovered.connect(_on_tile_hovered)
 		panel.tile_unhovered.connect(_on_tile_unhovered)
 		_section_panels[section_id] = panel
+
+
+func _decorate_section_panel(panel: SkirmishCommandSectionPanel) -> void:
+	if panel == null:
+		return
+	var accent: Color = Color(HudThemeTokens.GOLD_SOFT.r, HudThemeTokens.GOLD_SOFT.g, HudThemeTokens.GOLD_SOFT.b, 0.50)
+	if panel.header_button != null:
+		HudThemeFrameOverlay.attach(panel.header_button, accent, 3, false)
+		HudThemeMotion.attach(panel.header_button, 1.015, 0.985)
+	for pager: Button in [panel.pager_prev, panel.pager_next]:
+		if pager != null:
+			HudThemeMotion.attach(pager, 1.03, 0.97)
 
 
 func _apply_sections() -> void:

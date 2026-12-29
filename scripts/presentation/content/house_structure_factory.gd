@@ -41,7 +41,7 @@ static func build() -> Node3D:
 	_add_windows(root)
 	_add_yard_details(root)
 	_add_fence(root)
-	return root
+	return PropBuilder.decorate(root, &"building.house")
 
 
 # --- Yard base ---------------------------------------------------------------

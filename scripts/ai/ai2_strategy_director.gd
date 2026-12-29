@@ -215,11 +215,9 @@ func _run_economy_step() -> void:
 		_ai._try_train_ships()
 		return
 	var saving_required: bool = _is_saving_for_required_building()
-	# _try_research preserves the next age's cost reserve internally; a too-tough
-	# target also switches to economy/tech mode while a required structure is
-	# pending. Otherwise required structures keep priority on the wood bank.
-	if not saving_required or _ai._tc_too_tough:
-		_ai._try_research()
+	# Research runs every decision; _try_research itself protects the pending
+	# required building and the age bank per-resource instead of a coarse gate.
+	_ai._try_research()
 	if not saving_required:
 		_ai._try_upgrade_production_buildings()
 	# Units/workers keep training while banking for a required building: its
@@ -266,13 +264,12 @@ func _is_saving_for_age() -> bool:
 	return true
 
 
-## Allows at most one Castle-or-later research while the AI is saving for the
-## next age, so late-age hoarding does not leave the technology tree untouched.
+## Kept for API compatibility: research during age saving is now decided
+## per-resource by [_try_research] (non-age-resource techs only), so it is no
+## longer limited to a single "first tech ever" fallback.
 func _should_take_saving_research() -> bool:
 	var age_definition: AgeDefinition = _ai._world.get_current_age_definition(_ai._player_id)
-	if age_definition == null or age_definition.order < 3:
-		return false
-	return _ai._world.get_researched_technologies(_ai._player_id).is_empty()
+	return age_definition != null and age_definition.order >= 2
 
 
 ## Starts an age advance once the next age is unlocked/affordable while keeping
@@ -320,35 +317,53 @@ func _try_research() -> void:
 	# Resources cannot change until a request succeeds (success returns below),
 	# so read the player snapshot once instead of per priority candidate.
 	var resources: Dictionary = _ai._world.get_player_resources(_ai._player_id)
+	var advancing: bool = _ai._world.is_advancing_age(_ai._player_id)
+	var saving_age: bool = _ai._is_saving_for_age() and not advancing
+	var age_cost: Dictionary = _ai._world.get_age_advance_cost(_ai._player_id) if saving_age else {}
+	var age_order: int = _own_age_order()
+	var pending_cost: Dictionary = {}
+	if _is_saving_for_required_building():
+		var pending_id: StringName = _ai._required_building_for_next_age()
+		var resolved_pending: StringName = _ai._resolve_prerequisite_building(pending_id)
+		var pending_def: BuildingDefinition = _ai._world.get_building_definition(resolved_pending)
+		if pending_def != null:
+			pending_cost = pending_def.get_cost()
 	for tech_id: StringName in _ai.RESEARCH_PRIORITY:
 		if not available.has(tech_id):
+			continue
+		var key: String = "research:%s" % String(tech_id)
+		if _ai._action_memory.is_blocked(key, _ai._elapsed):
 			continue
 		var definition: TechnologyDefinition = _ai._world.get_technology_definition(tech_id)
 		if definition == null:
 			continue
 		var cost: Dictionary = definition.get_cost()
-		if int(resources.get("wood", 0)) - int(cost.get("wood", 0)) < _ai.RESEARCH_RESERVE_WOOD:
+		if not _ai._can_afford_cost(cost, resources):
 			continue
-		if int(resources.get("stone", 0)) < int(cost.get("stone", 0)):
+		if not pending_cost.is_empty() and not AiProgressionRules.cost_preserves_pending_building(
+			cost, resources, pending_cost
+		):
 			continue
-		if int(resources.get("gold", 0)) - int(cost.get("gold", 0)) < _ai.RESEARCH_RESERVE_GOLD:
-			continue
-		if int(resources.get("food", 0)) - int(cost.get("food", 0)) < _ai.RESEARCH_RESERVE_FOOD:
-			continue
-		if not _ai._can_spend_preserving_age(cost):
-			# A heavily fortified target switches the AI to economy/tech mode:
-			# its first research may dip into the age bank, then the age reserve
-			# applies again so repeated techs never stall the Castle/Imperial bank.
-			# Castle-or-later saving allows at most one fallback research when
-			# no technology has completed yet (no idle hoarding tech tree).
-			var fallback_research: bool = (
-				(_ai._tc_too_tough and _ai._world.get_researched_technologies(_ai._player_id).is_empty())
-				or _should_take_saving_research()
-			)
-			if not fallback_research:
-				continue
-		if bool(_ai._world.request_research(_ai._player_id, tech_id).get("ok", false)):
+		if saving_age:
+			# Free non-age-resource techs (fraction 1.0). Otherwise allow one
+			# optional saving-age research per age as long as spending keeps at
+			# least 60% of the age bank intact (bounded age delay, no tech drought).
+			if not AiProgressionRules.can_spend_keeping_age_fraction(
+				resources, cost, age_cost, 1.0
+			):
+				if _ai._saving_research_age_order >= age_order:
+					continue
+				if not AiProgressionRules.can_spend_keeping_age_fraction(
+					resources, cost, age_cost, 0.6
+				):
+					continue
+		var result: Dictionary = _ai._world.request_research(_ai._player_id, tech_id)
+		if bool(result.get("ok", false)):
+			_ai._action_memory.record_success(key)
+			if saving_age:
+				_ai._saving_research_age_order = age_order
 			return
+		_ai._action_memory.record_failure(key, _ai._elapsed, String(result.get("reason", "")))
 
 
 ## First required building of the next age that has neither a completed

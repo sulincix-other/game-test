@@ -29,9 +29,11 @@ const OPTION_DEFAULTS: Dictionary = {
 	"fog_of_war_enabled": true,
 	"fog_start_explored": false,
 	"starting_age_id": "age.outpost",
+	"starting_resources_multiplier": 1.0,
 }
 const OPTION_KEYS: Array[StringName] = [
 	&"auto_attack_enabled", &"fog_of_war_enabled", &"fog_start_explored", &"starting_age_id",
+	&"starting_resources_multiplier",
 ]
 
 ## Raw choices from the selection screen (&"" or &"random" means random roll).
@@ -106,10 +108,11 @@ static func sanitize_seed(p_seed: int) -> int:
 	return mini(p_seed, MatchRoster.MAX_SEED)
 
 
-## Pure copy of the setup-only match options: the three rule booleans plus the
-## validated starting age id String. Missing, wrong-type or unknown entries
-## fall back to [constant OPTION_DEFAULTS] (starting age -> "age.outpost").
-## Extra keys are dropped.
+## Pure copy of the setup-only match options: the three rule booleans, the
+## validated starting age id String and the numeric starting resources
+## multiplier float. Missing, wrong-type, non-finite or unknown entries fall
+## back to [constant OPTION_DEFAULTS] (starting age -> "age.outpost", starting
+## resources -> 1.0). Extra keys are dropped.
 static func sanitize_options(p_options: Dictionary) -> Dictionary:
 	var clean: Dictionary = {}
 	for key: StringName in OPTION_KEYS:
@@ -124,6 +127,11 @@ static func sanitize_options(p_options: Dictionary) -> Dictionary:
 				clean[text_key] = String(GameSettings.normalize_starting_age_id(raw))
 			else:
 				clean[text_key] = String(OPTION_DEFAULTS.get(text_key, "age.outpost"))
+		elif key == GameSettings.STARTING_RESOURCES_KEY:
+			if GameSettings.is_valid_starting_resources_multiplier(raw):
+				clean[text_key] = GameSettings.normalize_starting_resources_multiplier(raw)
+			else:
+				clean[text_key] = float(OPTION_DEFAULTS.get(text_key, 1.0))
 		elif typeof(raw) == TYPE_BOOL:
 			clean[text_key] = raw
 		else:

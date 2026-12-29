@@ -285,11 +285,59 @@ const SPECS: Dictionary = {
 }
 
 
+## Chimney-top anchors (model-root local space) for the pooled GPUParticles3D
+## smoke emitters owned by [MatchAmbientFxController]. Each entry: "pos"
+## (Vector3 at the chimney mouth), "scale" (plume size multiplier) and "phase"
+## (deterministic pulse/seed offset). Kept apart from SPECS so the ambient
+## animator contract (motion nodes/decor) stays untouched.
+const CHIMNEYS: Dictionary = {
+	&"building.town_center": [
+		{"pos": Vector3(-1.18, 3.64, 0.43), "scale": 1.25, "phase": 0.0},
+		{"pos": Vector3(1.18, 3.64, 0.43), "scale": 1.25, "phase": 1.7},
+	],
+	&"building.house": [
+		{"pos": Vector3(0.44, 3.72, -0.42), "scale": 0.95, "phase": 0.6},
+	],
+	&"building.blacksmith": [
+		{"pos": Vector3(-0.78, 3.94, -0.84), "scale": 1.05, "phase": 1.2},
+	],
+	&"building.forgehold": [
+		{"pos": Vector3(0.74, 4.68, -0.72), "scale": 1.2, "phase": 0.9},
+	],
+	&"building.barracks": [
+		{"pos": Vector3(1.02, 4.08, -0.80), "scale": 1.0, "phase": 2.1},
+	],
+	&"building.workshop": [
+		{"pos": Vector3(-0.96, 3.84, -0.86), "scale": 0.95, "phase": 1.4},
+	],
+}
+
+
 ## Spec dictionary for [param building_id] (empty when none is authored).
 static func get_spec(building_id: StringName) -> Dictionary:
 	if SPECS.has(building_id):
 		return SPECS[building_id] as Dictionary
 	return {}
+
+
+## Chimney-top anchors for [param building_id] (empty array when the building
+## has no smoking chimney). Entries are model-root local {"pos", "scale", "phase"}.
+static func get_chimneys(building_id: StringName) -> Array:
+	return CHIMNEYS.get(building_id, []) as Array
+
+
+## True when [param building_id] has at least one authored chimney anchor.
+static func has_chimney(building_id: StringName) -> bool:
+	return CHIMNEYS.has(building_id)
+
+
+## Sorted list of every building id with authored chimney smoke anchors.
+static func get_chimney_building_ids() -> Array[StringName]:
+	var ids: Array[StringName] = []
+	for key: Variant in CHIMNEYS.keys():
+		ids.append(key as StringName)
+	ids.sort()
+	return ids
 
 
 ## True when a curated spec exists for [param building_id].

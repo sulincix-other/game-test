@@ -15,6 +15,7 @@ func _setup_resource_column() -> void:
 	_host._column_gold_icon.texture = SkirmishHudIcons.get_icon(&"resource.gold")
 	_host._column_food_icon.texture = SkirmishHudIcons.get_icon(&"resource.food")
 	_host._column_population_icon.texture = SkirmishHudIcons.get_icon(&"resource.population")
+	_attach_resource_badges()
 	_host._resource_rows = {
 		&"wood": {"row": _host._resource_row_wood, "value": _host._column_wood_value},
 		&"stone": {"row": _host._resource_row_stone, "value": _host._column_stone_value},
@@ -41,6 +42,18 @@ func _setup_resource_column() -> void:
 		_host._local_player_id, Callable(_host, "_can_show_resource_tooltips"),
 		Callable(_host, "get_viewport_size")
 	)
+
+func _attach_resource_badges() -> void:
+	var badges: Array[Array] = [
+		[_host._resource_row_wood, _host._column_wood_icon, "ColumnWoodBadge"],
+		[_host._resource_row_stone, _host._column_stone_icon, "ColumnStoneBadge"],
+		[_host._resource_row_gold, _host._column_gold_icon, "ColumnGoldBadge"],
+		[_host._resource_row_food, _host._column_food_icon, "ColumnFoodBadge"],
+		[_host._column_population_icon.get_parent() as Control, _host._column_population_icon, "ColumnPopulationBadge"],
+	]
+	for entry: Array in badges:
+		HudThemeResourceBadge.attach_to_row(entry[0] as Control, entry[1] as TextureRect, str(entry[2]))
+
 
 func update_resources(wood: int, stone: int, gold: int, food: int = -1) -> void:
 	var next_wood: int = maxi(wood, 0)

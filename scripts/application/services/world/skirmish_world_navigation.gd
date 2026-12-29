@@ -5,8 +5,11 @@ extends RefCounted
 ## do not rescan buildings or obstacles.
 
 const RouteBlockMask = preload("res://scripts/domain/world/route_block_mask.gd")
+const WallPassageRules = preload("res://scripts/application/services/world/skirmish_wall_passage_rules.gd")
 
 var _world: SkirmishWorld = null
+## Ditch land-blocker + filled navigable-channel cache (extracted helper).
+var _ditch: SkirmishDitchNavigation = SkirmishDitchNavigation.new()
 ## Quantized route result caches (default radius land/naval); cleared whenever
 ## the dynamic blocker version changes.
 var _land_route_cache: Dictionary = {}
@@ -32,11 +35,19 @@ var _route_blocker_version: int = 0
 ## is_position_blocked_by_building (both feed is_position_blocked_for_unit).
 var _wall_blocker_cache: Array[BuildingEntity] = []
 var _building_blocker_cache: Array[BuildingEntity] = []
+## Constructed alive wooden bridges: land-walkable decks and naval blockers.
+var _bridge_blocker_cache: Array[BuildingEntity] = []
 var _wall_blocker_cache_version: int = -1
 ## Flattened cached OBB data for fast collision + route mask rasterisation.
 var _wall_blocker_obbs: PackedFloat32Array = PackedFloat32Array()
 var _building_blocker_obbs: PackedFloat32Array = PackedFloat32Array()
+var _hard_land_blocker_obbs: PackedFloat32Array = PackedFloat32Array()
 var _all_blocker_obbs: PackedFloat32Array = PackedFloat32Array()
+## Physical bridge footprints (block ships) and slightly grown walkable decks.
+var _bridge_obbs: PackedFloat32Array = PackedFloat32Array()
+var _bridge_deck_obbs: PackedFloat32Array = PackedFloat32Array()
+var _naval_blocker_obbs: PackedFloat32Array = PackedFloat32Array()
+var _wall_portals: Array[Dictionary] = []
 ## Exact precomputed route masks per planner key + cached natural obstacle data.
 var _route_block_masks: Dictionary = {}
 var _route_obstacle_flat: PackedFloat32Array = PackedFloat32Array()
@@ -80,10 +91,7 @@ var _terrain_last_cell_x: int = -1
 var _terrain_last_cell_z: int = -1
 var _terrain_last_state: int = 0
 
-
-func configure(world: SkirmishWorld) -> void:
-	_world = world
-
+func configure(world: SkirmishWorld) -> void: _world = world
 
 ## Clears planner caches at configure() boundaries (blocker version persists).
 func reset_for_configure() -> void:
@@ -100,6 +108,8 @@ func reset_for_configure() -> void:
 	_default_naval_route_version = -1
 	_route_obstacle_flat_version = -1
 	_wall_blocker_cache_version = -1
+	_wall_portals.clear()
+	_ditch.clear()
 	_obstacle_cell_flat.clear()
 	_obstacle_cell_flat_version = -1
 	_obstacle_present = PackedByteArray()
@@ -111,17 +121,13 @@ func reset_for_configure() -> void:
 	_terrain_last_cell_z = -1
 	_terrain_last_state = 0
 
-
-func blocker_version() -> int:
-	return _route_blocker_version
-
+func blocker_version() -> int: return _route_blocker_version
 
 ## Bumps the dynamic route-blocker version and clears cached land/naval paths.
 func invalidate_routes() -> void:
 	_route_blocker_version += 1
 	_land_route_cache.clear()
 	_naval_route_cache.clear()
-
 
 func find_unit_route(
 	from: Vector2, to: Vector2, radius: float = SkirmishWorld.UNIT_BODY_RADIUS,
@@ -140,8 +146,12 @@ func find_unit_route(
 				"target": Vector3(to.x, 0.0, to.y),
 				"waypoints": [] as Array[Vector3],
 			}
-	return planner.find_path(from, to)
-
+	var route: Dictionary = planner.find_path(from, to)
+	if domain == &"land" and bool(route.get("no_path", false)) and not _wall_portals.is_empty():
+		var via: Dictionary = WallPassageRules.find_stitched_route(planner, _wall_portals, from, to, radius)
+		if not via.is_empty():
+			return via
+	return route
 
 ## Exact positive certificate for RoutePlanner.find_path's straight-line clear
 ## fast path: walks the RouteBlockMask cells crossed by the segment with a DDA
@@ -239,9 +249,7 @@ func plan_naval_route(from: Vector2, to: Vector2) -> Array[Vector3]:
 func can_naval_reach(from: Vector2, to: Vector2) -> bool:
 	if _world._map == null:
 		return false
-	var route: Dictionary = find_unit_route(
-		from, to, SkirmishWorld.UNIT_BODY_RADIUS, &"naval"
-	)
+	var route: Dictionary = find_unit_route(from, to, SkirmishWorld.UNIT_BODY_RADIUS, &"naval")
 	return bool(route.get("ok", false)) and not bool(route.get("no_path", false))
 
 
@@ -308,16 +316,11 @@ func _get_route_planner(radius: float, domain: StringName) -> RoutePlanner:
 
 func _create_route_block_mask(radius: float, domain: StringName) -> RouteBlockMask:
 	var mask := RouteBlockMask.new()
-	mask.configure(
-		_world.get_map_definition(), _world.get_bounds(), SkirmishWorld.ROUTE_CELL_SIZE,
-		SkirmishWorld.MOVE_BOUNDS_INSET, radius, domain, SkirmishWorld.SHIP_WATER_MARGIN
-	)
+	mask.configure(_world.get_map_definition(), _world.get_bounds(), SkirmishWorld.ROUTE_CELL_SIZE, SkirmishWorld.MOVE_BOUNDS_INSET, radius, domain, SkirmishWorld.SHIP_WATER_MARGIN)
 	return mask
 
 
-func _create_route_planner(
-	mask: RouteBlockMask, radius: float, domain: StringName
-) -> RoutePlanner:
+func _create_route_planner(mask: RouteBlockMask, radius: float, domain: StringName) -> RoutePlanner:
 	var planner := RoutePlanner.new()
 	planner.configure(radius, domain, Callable(mask, "is_point_blocked"))
 	return planner
@@ -342,11 +345,15 @@ func _ensure_route_block_mask(key: String, radius: float, domain: StringName) ->
 
 
 func _refresh_route_block_mask(
-	mask: RouteBlockMask, _radius: float, _domain: StringName
+	mask: RouteBlockMask, _radius: float, domain: StringName
 ) -> PackedByteArray:
 	ensure_building_blocker_caches()
 	_ensure_route_obstacle_flat()
-	return mask.get_cells(_route_blocker_version, _route_obstacle_flat, _all_blocker_obbs)
+	if domain == &"naval":
+		# Bridges/walls/buildings block ships; water-filled ditch channels carve
+		# navigable water under them (never dry ditches), bridges still block.
+		return mask.get_cells(_route_blocker_version, _route_obstacle_flat, _naval_blocker_obbs, PackedFloat32Array(), _ditch.filled_channel_obbs())
+	return mask.get_cells(_route_blocker_version, _route_obstacle_flat, _all_blocker_obbs, _bridge_deck_obbs)
 
 
 func _ensure_route_obstacle_flat() -> void:
@@ -409,10 +416,7 @@ func _plan_cached_route(
 	return result
 
 
-## True when a unit body of [param radius] centred at (x, z) overlaps a solid
-## wall or gate OBB (own and enemy walls both block; open gates let everyone
-## pass; unfinished and breached walls do not block). Ordinary buildings are
-## handled by is_position_blocked_by_building.
+## True when a unit body overlaps a solid wall/gate OBB (open gates pass).
 func is_position_blocked_by_wall(
 	x: float, z: float, radius: float = SkirmishWorld.UNIT_BODY_RADIUS
 ) -> bool:
@@ -420,9 +424,7 @@ func is_position_blocked_by_wall(
 	return _blocked_by_obb_flat(_wall_blocker_obbs, x, z, radius)
 
 
-## True when a unit body overlaps a completed solid ordinary land building
-## footprint (Town Center, house, barracks, camps, towers, ...; exact OBB incl.
-## yaw). Dock/Shipyard, Fields and unfinished construction sites are excluded.
+## True when a unit body overlaps a solid ordinary building or bridge-site OBB.
 func is_position_blocked_by_building(
 	x: float, z: float, radius: float = SkirmishWorld.UNIT_BODY_RADIUS
 ) -> bool:
@@ -430,64 +432,21 @@ func is_position_blocked_by_building(
 	return _blocked_by_obb_flat(_building_blocker_obbs, x, z, radius)
 
 
-## Exact circle/point vs flattened OBB cache (stride 8: cx, cz, hx, hz,
-## cos, sin, aabb_extent_x, aabb_extent_z); matches FootprintCollision.
+## True when a unit body overlaps a ditch OBB (bridge decks override this).
+func is_position_blocked_by_ditch(
+	x: float, z: float, radius: float = SkirmishWorld.UNIT_BODY_RADIUS
+) -> bool:
+	ensure_building_blocker_caches()
+	return _ditch.is_blocked(x, z, radius)
+
+
+func ditch_blockers() -> Array[BuildingEntity]:
+	return _ditch.blockers()
+
+
+## Exact circle/point vs flattened OBB cache (delegates to shared static helper).
 func _blocked_by_obb_flat(obbs: PackedFloat32Array, x: float, z: float, radius: float) -> bool:
-	if not is_finite(x) or not is_finite(z):
-		return true
-	if obbs.is_empty():
-		return false
-	var safe_radius: float = maxf(radius, 0.0)
-	var total: int = obbs.size()
-	var i: int = 0
-	while i < total:
-		var cx: float = obbs[i]
-		var cz: float = obbs[i + 1]
-		var ext_x: float = obbs[i + 6]
-		var ext_z: float = obbs[i + 7]
-		if (
-			x >= cx - ext_x - safe_radius and x <= cx + ext_x + safe_radius
-			and z >= cz - ext_z - safe_radius and z <= cz + ext_z + safe_radius
-		):
-			var hx: float = obbs[i + 2]
-			var hz: float = obbs[i + 3]
-			var c: float = obbs[i + 4]
-			var s: float = obbs[i + 5]
-			var dx: float = x - cx
-			var dz: float = z - cz
-			var lx: float = dx * c - dz * s
-			var lz: float = dx * s + dz * c
-			if safe_radius <= 0.0:
-				if absf(lx) <= hx and absf(lz) <= hz:
-					return true
-			else:
-				var qx: float = clampf(lx, -hx, hx)
-				var qz: float = clampf(lz, -hz, hz)
-				var ox: float = lx - qx
-				var oz: float = lz - qz
-				if ox * ox + oz * oz < safe_radius * safe_radius - FootprintCollision.EPSILON * 0.001:
-					return true
-		i += 8
-	return false
-
-
-func _append_building_obb(flat: PackedFloat32Array, building: BuildingEntity) -> void:
-	var footprint: Vector2 = building.definition.footprint if building.definition != null else Vector2(2.2, 2.2)
-	var yaw: float = building.get_yaw()
-	var angle: float = yaw if is_finite(yaw) else 0.0
-	var c: float = cos(angle)
-	var s: float = sin(angle)
-	var half: Vector2 = Vector2(absf(footprint.x), absf(footprint.y)) * 0.5
-	var ac: float = absf(c)
-	var as_: float = absf(s)
-	flat.append(building.global_position.x)
-	flat.append(building.global_position.z)
-	flat.append(half.x)
-	flat.append(half.y)
-	flat.append(c)
-	flat.append(s)
-	flat.append(half.x * ac + half.y * as_)
-	flat.append(half.x * as_ + half.y * ac)
+	return SkirmishDitchNavigation.flat_overlaps(obbs, x, z, radius)
 
 
 func ensure_building_blocker_caches() -> void:
@@ -499,43 +458,69 @@ func ensure_building_blocker_caches() -> void:
 func _rebuild_wall_blocker_cache() -> void:
 	_wall_blocker_cache.clear()
 	_building_blocker_cache.clear()
+	_bridge_blocker_cache.clear()
 	_wall_blocker_obbs = PackedFloat32Array()
 	_building_blocker_obbs = PackedFloat32Array()
+	_hard_land_blocker_obbs = PackedFloat32Array()
+	_bridge_obbs = PackedFloat32Array()
+	_bridge_deck_obbs = PackedFloat32Array()
 	_wall_blocker_cache_version = _route_blocker_version
+	_ditch.rebuild(_world._building_entities)
 	for building: BuildingEntity in _world._building_entities:
-		if not is_instance_valid(building) or not building.is_alive() or not building.is_constructed():
+		if not is_instance_valid(building) or not building.is_alive():
 			continue
 		var definition: BuildingDefinition = building.definition
-		if definition == null:
+		if definition == null or definition.is_ditch:
+			# Ditches are cached by SkirmishDitchNavigation (separate land
+			# blocker + water-filled ship channel arrays).
+			continue
+		if definition.is_bridge:
+			if not building.is_constructed():
+				# Fresh bridge sites block land units until completion.
+				_building_blocker_cache.append(building)
+				SkirmishBridgeRules.append_building_obb(_building_blocker_obbs, building)
+				continue
+			# Constructed bridges: land units walk over the deck (never a land
+			# blocker) while ships collide with the physical footprint.
+			_bridge_blocker_cache.append(building)
+			SkirmishBridgeRules.append_building_obb(_bridge_obbs, building)
+			SkirmishBridgeRules.append_building_obb(
+				_bridge_deck_obbs, building, WoodenBridgeModel.DECK_WALK_MARGIN
+			)
 			continue
 		if definition.blocks_movement:
 			# Open gates let every unit pass, including enemies; closed/opening/
-			# closing gates block everyone. Breached walls/gates never block.
-			if definition.is_gate and _world.is_gate_open(building.entity_id):
-				continue
-			if not SiegeRules.blocks_movement(
-				definition, building.get_health(), building.get_max_health()
-			):
-				continue
+			# closing gates and all unfinished wall/gate sites block everyone.
+			if building.is_constructed():
+				if definition.is_gate and _world.is_gate_open(building.entity_id):
+					continue
+				if not SiegeRules.blocks_movement(
+					definition, building.get_health(), building.get_max_health()
+				):
+					continue
 			_wall_blocker_cache.append(building)
-			_append_building_obb(_wall_blocker_obbs, building)
+			SkirmishBridgeRules.append_building_obb(_wall_blocker_obbs, building)
 		elif _world._definition_blocks_land_units(definition):
+			# Ordinary land buildings block from site placement onward.
 			_building_blocker_cache.append(building)
-			_append_building_obb(_building_blocker_obbs, building)
-	_all_blocker_obbs = _wall_blocker_obbs.duplicate()
-	_all_blocker_obbs.append_array(_building_blocker_obbs)
+			SkirmishBridgeRules.append_building_obb(_building_blocker_obbs, building)
+	_hard_land_blocker_obbs = _wall_blocker_obbs.duplicate()
+	_hard_land_blocker_obbs.append_array(_building_blocker_obbs)
+	_all_blocker_obbs = _hard_land_blocker_obbs.duplicate()
+	_all_blocker_obbs.append_array(_ditch.blocker_obbs())
+	# Ships collide with walls/ordinary buildings/unfinished bridge sites and
+	# completed bridge footprints, never with ditch earthworks themselves.
+	_naval_blocker_obbs = _hard_land_blocker_obbs.duplicate()
+	_naval_blocker_obbs.append_array(_bridge_obbs)
+	_wall_portals = WallPassageRules.find_portals(_wall_blocker_obbs)
 
 
-func wall_blockers() -> Array[BuildingEntity]:
-	return _wall_blocker_cache
-
-
-func building_blockers() -> Array[BuildingEntity]:
-	return _building_blocker_cache
+func wall_blockers() -> Array[BuildingEntity]: return _wall_blocker_cache
+func building_blockers() -> Array[BuildingEntity]: return _building_blocker_cache
 
 
 func has_building_blockers() -> bool:
-	return not _building_blocker_cache.is_empty() or not _wall_blocker_cache.is_empty()
+	return not (_building_blocker_cache.is_empty() and _wall_blocker_cache.is_empty() and _ditch.blockers().is_empty())
 
 
 ## Unified movement blocker for [param domain]: land units are blocked by
@@ -548,15 +533,32 @@ func is_position_blocked_for_unit(
 ) -> bool:
 	if _wall_blocker_cache_version != _route_blocker_version:
 		_rebuild_wall_blocker_cache()
-	if _blocked_by_obb_flat(_all_blocker_obbs, x, z, radius):
-		return true
 	var definition: MapDefinition = _world._cached_map_definition
 	if domain == &"naval":
+		if _blocked_by_obb_flat(_naval_blocker_obbs, x, z, radius):
+			return true
+		if _ditch.is_in_filled_channel(x, z):
+			# Filled ditch channels connected to navigable water are ship water.
+			return false
 		if definition == null:
 			return true
 		return not TerrainShape.is_naval_water(
 			definition, x, z, SkirmishWorld.SHIP_WATER_MARGIN
 		)
+	if _blocked_by_obb_flat(_hard_land_blocker_obbs, x, z, radius):
+		return true
+	if SkirmishDitchNavigation.flat_overlaps(_bridge_deck_obbs, x, z, 0.0):
+		# Constructed bridge decks are walkable land over water, land and
+		# ditches (deck walkability takes priority over the ditch blocker).
+		return false
+	if _ditch.is_blocked(x, z, radius):
+		# A unit body overlapping the bridge deck shoulder is supported by the
+		# deck instead of colliding with the ditch OBB expanded by unit radius.
+		if not _bridge_deck_obbs.is_empty() and _blocked_by_obb_flat(
+			_bridge_deck_obbs, x, z, radius
+		):
+			return false
+		return true
 	if is_position_blocked_by_natural_obstacle(x, z, radius):
 		return true
 	if definition == null:
@@ -750,9 +752,7 @@ func _ensure_obstacle_cell_flat() -> void:
 ## True when (x, z) falls inside a mountain core expanded by [param radius].
 func is_mountain_blocked(x: float, z: float, radius: float = 0.0) -> bool:
 	var definition: MapDefinition = _world.get_map_definition()
-	if definition == null:
-		return false
-	return TerrainShape.is_terrain_blocked(definition, x, z, -maxf(radius, 0.0))
+	return definition != null and TerrainShape.is_terrain_blocked(definition, x, z, -maxf(radius, 0.0))
 
 
 func clear_natural_obstacle_grid() -> void:
@@ -944,17 +944,40 @@ func resolve_land_move_destination(
 	target: Vector3, radius: float = SkirmishWorld.UNIT_BODY_RADIUS
 ) -> Vector3:
 	var desired := Vector2(target.x, target.z)
-	var resolved: Vector3 = resolve_reachable_destination(
-		desired, desired, radius, &"land"
-	)
+	var resolved: Vector3 = resolve_reachable_destination(desired, desired, radius, &"land")
 	return Vector3(resolved.x, target.y, resolved.z)
 
 
 func is_land_destination_blocked(x: float, z: float, radius: float) -> bool:
-	return (
-		is_position_blocked_by_wall(x, z, radius)
-		or is_position_blocked_by_building(x, z, radius)
-		or is_position_blocked_by_natural_obstacle(x, z, radius)
-		or _world.is_water_position(x, z, -0.25)
-		or is_mountain_blocked(x, z, radius)
-	)
+	return is_position_blocked_for_unit(x, z, radius, &"land")
+
+
+## True when (x, z) lies on a constructed alive bridge deck (with walk margin),
+## optionally grown by [param margin] more (e.g. unit radius for shoulder checks).
+func is_position_on_bridge_deck(x: float, z: float, margin: float = 0.0) -> bool:
+	if _wall_blocker_cache_version != _route_blocker_version:
+		_rebuild_wall_blocker_cache()
+	return SkirmishDitchNavigation.flat_overlaps(_bridge_deck_obbs, x, z, maxf(margin, 0.0))
+
+
+## Deck surface Y for the constructed bridge at (x, z), or NAN when off deck.
+func get_bridge_deck_y_at(x: float, z: float) -> float:
+	if _wall_blocker_cache_version != _route_blocker_version:
+		_rebuild_wall_blocker_cache()
+	if _bridge_blocker_cache.is_empty():
+		return NAN
+	return SkirmishBridgeRules.deck_y_at(_bridge_deck_obbs, _bridge_blocker_cache, x, z)
+
+
+## True inside a completed water-filled ditch channel OBB ([param inset] shrinks).
+func is_position_in_filled_ditch_channel(x: float, z: float, inset: float = 0.0) -> bool:
+	if _wall_blocker_cache_version != _route_blocker_version:
+		_rebuild_wall_blocker_cache()
+	return _ditch.is_in_filled_channel(x, z, inset)
+
+
+## Ship surface Y inside filled ditch channels (ditch anchor + water offset); NAN off.
+func get_ditch_water_y_at(x: float, z: float) -> float:
+	if _wall_blocker_cache_version != _route_blocker_version:
+		_rebuild_wall_blocker_cache()
+	return _ditch.water_y_at(x, z)

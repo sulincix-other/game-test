@@ -98,6 +98,32 @@ func toggle(entity: Variant) -> void:
 	selection_changed.emit()
 
 
+## Toggles every allowed entity in [param entities] (Shift box select):
+## selected entries leave, unselected entries join up to [constant MAX_SELECTION].
+## Duplicate entries in the input list and invalid/freed entities are ignored.
+func toggle_many(entities: Array) -> void:
+	prune_invalid()
+	var seen: Dictionary = {}
+	var changed: bool = false
+	for entity: Variant in entities:
+		if not _is_entity_allowed(entity):
+			continue
+		if seen.has(entity):
+			continue
+		seen[entity] = true
+		var index: int = _selected.find(entity)
+		if index >= 0:
+			_selected.remove_at(index)
+			_set_highlight(entity, false)
+			changed = true
+		elif _selected.size() < MAX_SELECTION:
+			_selected.append(entity)
+			_set_highlight(entity, true)
+			changed = true
+	if changed:
+		selection_changed.emit()
+
+
 ## Removes a single entity if selected (used when it dies or is removed).
 func deselect(entity: Variant) -> void:
 	var index: int = _selected.find(entity)
@@ -236,23 +262,43 @@ func get_owned_worker_ids(player_id: int) -> Array[int]:
 	return collect_entity_ids(get_owned_workers(player_id))
 
 
+## All selected owned constructed buildings that can train `unit_id`
+## (any constructed buildings when `unit_id` is empty), de-duplicated by entity
+## id and kept in selection order. Used for multi-building train dispatch.
+func get_owned_training_buildings(player_id: int, unit_id: StringName = &"") -> Array:
+	var result: Array = []
+	var seen_ids: Dictionary = {}
+	for entity: Variant in get_owned_buildings(player_id):
+		if not _is_valid_object(entity) or not entity.has_method("is_constructed"):
+			continue
+		if not bool(entity.call("is_constructed")):
+			continue
+		if unit_id != &"" and not building_trains(entity, unit_id):
+			continue
+		var raw_id: Variant = entity.get("entity_id")
+		var entity_id: int = int(raw_id) if raw_id != null else 0
+		if entity_id > 0:
+			if seen_ids.has(entity_id):
+				continue
+			seen_ids[entity_id] = true
+		result.append(entity)
+	return result
+
+
 ## First selected owned constructed building that can train `unit_id`
 ## (any constructed building when `unit_id` is empty).
 func find_owned_constructed_building(player_id: int, unit_id: StringName = &"") -> Variant:
-	for entity: Variant in get_owned_buildings(player_id):
-		if not bool(entity.is_constructed()):
-			continue
-		if unit_id == &"":
-			return entity
-		if _building_trains(entity, unit_id):
-			return entity
-	return null
+	var matches: Array = get_owned_training_buildings(player_id, unit_id)
+	return matches[0] if not matches.is_empty() else null
 
 
-static func _building_trains(building: Variant, unit_id: StringName) -> bool:
-	if not _is_valid_object(building):
+## True when [param building]'s definition lists [param unit_id] in `trains`.
+static func building_trains(building: Variant, unit_id: StringName) -> bool:
+	if not _is_valid_object(building) or not building.has_method("get_definition"):
 		return false
-	var definition: Variant = building.get_definition()
+	if unit_id == &"":
+		return true
+	var definition: Variant = building.call("get_definition")
 	if definition == null:
 		return false
 	var trains: Variant = definition.get("trains")
@@ -262,6 +308,10 @@ static func _building_trains(building: Variant, unit_id: StringName) -> bool:
 		if StringName(str(entry)) == unit_id:
 			return true
 	return false
+
+
+static func _building_trains(building: Variant, unit_id: StringName) -> bool:
+	return building_trains(building, unit_id)
 
 
 func _clear_highlights() -> void:

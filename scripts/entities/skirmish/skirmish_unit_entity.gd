@@ -449,9 +449,14 @@ func set_economy_multipliers(gather_rate_multiplier: float, build_speed_multipli
 
 
 func get_selection_radius() -> float:
-	if definition != null and (definition.role == &"cavalry" or definition.role == &"siege"):
-		return 0.8
-	return 0.55
+	if definition == null:
+		return UnitSelectionRadiusRules.HUMANOID_RADIUS
+	return UnitSelectionRadiusRules.selection_radius_for(
+		definition.model_key,
+		definition.role,
+		definition.is_naval(),
+		has_meta(&"is_hero")
+	)
 
 
 func is_selectable() -> bool:
@@ -876,6 +881,13 @@ func _refresh_specialization_gear() -> void:
 		return
 	_specialization_gear = Node3D.new()
 	_specialization_gear.name = "SpecializationGear"
+	# Gear offsets/meshes are authored in legacy unit-local units; follow the
+	# factory root scale so hats, helmets, mallets and markers sit on the model.
+	var gear_scale: float = (
+		ModelScalePolicy.get_character_scale(definition.model_key)
+		if definition != null else 1.0
+	)
+	_specialization_gear.scale = Vector3.ONE * gear_scale
 	_visual_root.add_child(_specialization_gear)
 	match _specialization.specialization_id:
 		&"worker.farmer":

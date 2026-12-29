@@ -341,9 +341,18 @@ func handle_building_completed(building: BuildingEntity) -> void:
 	_world._push_units_out_of_completed_wall(building)
 	_world._continue_wall_chains(chain_builders, building.entity_id)
 	if building.definition != null and building.definition.is_bridge:
-		# Bridges belong to nobody once finished (neutral, but destructible).
+		# Bridges belong to nobody once finished: neutral, non-selectable
+		# natural features that remain destructible with authoritative health.
 		building.owner_player_id = 0
 		building.set_selected(false)
+		building.mark_natural_feature()
+	elif building.definition != null and building.definition.is_ditch:
+		# Completed ditches become ownerless neutral earthworks; water fill is
+		# recomputed from connected components after natural conversion.
+		building.owner_player_id = 0
+		building.set_selected(false)
+		building.mark_natural_feature()
+		_world._recompute_ditch_water_state()
 	_world._emit_population_changed(completion_owner)
 	if building.is_field():
 		if building.get_field_state() == null:
@@ -367,6 +376,10 @@ func _on_unit_died(unit: SkirmishUnitEntity) -> void:
 	_world._clear_command_layer(unit.entity_id)
 	_world._blocked_attack_time.erase(unit.entity_id)
 	_world._wall_chain_queues.erase(unit.entity_id)
+	_world._move_stall_time.erase(unit.entity_id)
+	_world._attack_route_targets.erase(unit.entity_id)
+	_world._unit_formations.erase(unit.entity_id)
+	_world._order_queues.erase(unit.entity_id)
 	_world._transport.on_unit_removed(unit.entity_id)
 	_world._detach_worker_from_repairs(unit.entity_id, &"worker_died")
 	_world._combat_resolver.remove_unit(unit.entity_id)
@@ -411,6 +424,11 @@ func _on_building_died(building: BuildingEntity) -> void:
 	var building_owner_id: int = building.owner_player_id
 	var building_position: Vector3 = building.global_position
 	_world._invalidate_routes()
+	if (
+		building.definition != null and building.definition.is_bridge
+		and building.is_constructed()
+	):
+		_relocate_units_from_destroyed_bridge(building)
 	_world._wall_breach_states.erase(building.entity_id)
 	_world._gate_states.erase(building.entity_id)
 	_world._gate_progress.erase(building.entity_id)
@@ -428,6 +446,10 @@ func _on_building_died(building: BuildingEntity) -> void:
 	building.cancel_upgrade()
 	building.set_selected(false)
 	_world._unregister_entity(building.entity_id, building)
+	if building.definition != null and building.definition.is_ditch:
+		# Removing a ditch segment can split a water-filled chain into dry
+		# inland components; recompute after unregistering the dead segment.
+		_world._recompute_ditch_water_state()
 	_world.entity_removed.emit(building.entity_id)
 	if building.owner_player_id > 0:
 		_world._emit_population_changed(building.owner_player_id)
@@ -437,6 +459,7 @@ func _on_building_died(building: BuildingEntity) -> void:
 	)
 	var owner_id: int = building.owner_player_id
 	building.queue_free()
+	_world._wall_gate_upgrade.handle_entity_removed(building.entity_id)
 	_world._refresh_eliminations_and_victory()
 	# Legacy no-roster 2-player matches keep the original town-center-destruction
 	# victory rule so existing 2p behavior stays identical. Roster/team worlds
@@ -445,6 +468,104 @@ func _on_building_died(building: BuildingEntity) -> void:
 		var legacy_winner: int = _world.get_opposing_player_id(owner_id)
 		if legacy_winner > 0:
 			_world._end_match(legacy_winner)
+
+
+func _relocate_units_from_destroyed_bridge(bridge: BuildingEntity) -> void:
+	var obb: Dictionary = _world.get_building_obb(bridge)
+	var map_definition: MapDefinition = _world.get_map_definition()
+	var spans_water: bool = _bridge_footprint_spans_water(map_definition, bridge)
+	var radius: float = SkirmishWorld.UNIT_BODY_RADIUS
+	for unit: SkirmishUnitEntity in _world._unit_entities.duplicate():
+		if not is_instance_valid(unit) or not unit.is_alive() or unit.is_naval():
+			continue
+		var ux: float = unit.global_position.x
+		var uz: float = unit.global_position.z
+		if not FootprintCollision.point_in_obb(
+			obb, Vector2(ux, uz), WoodenBridgeModel.DECK_WALK_MARGIN
+		):
+			continue
+		if (
+			spans_water and map_definition != null
+			and TerrainShape.is_water(map_definition, ux, uz, 0.0)
+		):
+			_drown_unit_on_destroyed_bridge(unit)
+			continue
+		var safe: Vector2 = _nearest_safe_land_for_relocation(Vector2(ux, uz), radius)
+		unit.order_stop()
+		unit.set_move_via([] as Array[Vector3])
+		unit.global_position = Vector3(
+			safe.x, _world.get_land_ground_y(safe.x, safe.y), safe.y
+		)
+		_world.clamp_entity_to_bounds(unit, SkirmishWorld.MOVE_BOUNDS_INSET)
+		_world.snap_unit_to_ground(unit)
+
+
+## True when any center/corner/edge sample of the bridge footprint lies on
+## water (pre-removal state). Purely land bridges always return false so their
+## deck units can never drown.
+func _bridge_footprint_spans_water(
+	map_definition: MapDefinition, bridge: BuildingEntity
+) -> bool:
+	if map_definition == null or bridge == null or bridge.definition == null:
+		return false
+	var center: Vector3 = bridge.global_position
+	var footprint: Vector2 = bridge.definition.footprint
+	var half: Vector2 = footprint * 0.5
+	var yaw: float = bridge.get_yaw()
+	var c: float = cos(yaw)
+	var s: float = sin(yaw)
+	for local_x: float in [-half.x, 0.0, half.x]:
+		for local_z: float in [-half.y, 0.0, half.y]:
+			var wx: float = center.x + local_x * c + local_z * s
+			var wz: float = center.z - local_x * s + local_z * c
+			if TerrainShape.is_water(map_definition, wx, wz, 0.0):
+				return true
+	return false
+
+
+## Kills a land unit left over water when its bridge collapses through the
+## authoritative unit death flow (no attacker -> no kill credit/hero XP).
+func _drown_unit_on_destroyed_bridge(unit: SkirmishUnitEntity) -> void:
+	if unit == null or not is_instance_valid(unit) or not unit.is_alive():
+		return
+	var state: UnitState = unit.get_state()
+	if state == null or not state.is_alive():
+		return
+	unit.order_stop()
+	unit.set_move_via([] as Array[Vector3])
+	state.apply_damage(unit.get_health() + 1.0)
+
+
+func _nearest_safe_land_for_relocation(origin: Vector2, radius: float) -> Vector2:
+	var bounds: Rect2 = _world.get_bounds()
+	var inset: float = SkirmishWorld.MOVE_BOUNDS_INSET
+	var inner: Rect2 = bounds.grow(-inset) if bounds.size.x > 0.0 and bounds.size.y > 0.0 else Rect2()
+	if _is_relocation_land_point(origin, radius, inner):
+		return origin
+	var max_radius: float = maxf(bounds.size.x, bounds.size.y) * 0.75
+	var ring: int = 1
+	while float(ring) * 0.4 <= max_radius:
+		var r: float = float(ring) * 0.4
+		var steps: int = 24
+		for step: int in range(steps):
+			var angle: float = TAU * float(step) / float(steps)
+			var candidate := Vector2(origin.x + cos(angle) * r, origin.y + sin(angle) * r)
+			if _is_relocation_land_point(candidate, radius, inner):
+				return candidate
+		ring += 1
+	# Fallback: any ceiled passable point (should only happen on invalid maps).
+	var resolved: Vector3 = _world.resolve_reachable_destination(
+		origin, origin, radius, &"land"
+	)
+	return Vector2(resolved.x, resolved.z)
+
+
+func _is_relocation_land_point(point: Vector2, radius: float, inner: Rect2) -> bool:
+	if inner.size.x > 0.0 and inner.size.y > 0.0 and not inner.has_point(point):
+		return false
+	if _world.is_position_blocked_for_unit(point.x, point.y, radius, &"land"):
+		return false
+	return not _world.is_position_on_bridge_deck(point.x, point.y)
 
 
 func _clear_builders_of(building_entity_id: int) -> void:

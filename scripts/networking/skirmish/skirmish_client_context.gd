@@ -88,6 +88,9 @@ static func is_valid_match_options(options: Dictionary) -> bool:
 					return false
 				if SkirmishContentRegistry.get_age_definition(StringName(String(value))) == null:
 					return false
+			"starting_resources_multiplier":
+				if not GameSettings.is_valid_starting_resources_multiplier(value):
+					return false
 			"fog_of_war_enabled", "fog_start_explored", "auto_attack_enabled", "heroes_enabled", "combat_morale_enabled", "territory_enabled":
 				if typeof(value) != TYPE_BOOL:
 					return false

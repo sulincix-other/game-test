@@ -223,6 +223,7 @@ var _onboarding_hints: HUD_ONBOARDING_HINT_SCRIPT = HUD_ONBOARDING_HINT_SCRIPT.n
 var _world: Node3D = null
 var _building_thumbnails: IconThumbnailCache = null
 var _hud_visible: bool = true
+var _hero_mode_hud_active: bool = false
 var _input_blocked: bool = false
 var _controls_visible: bool = false
 var _map_name_text: String = DEFAULT_MAP_SUBTITLE
@@ -510,6 +511,17 @@ func set_hud_visible(visible_now: bool) -> void:
 func toggle_hud() -> bool:
 	return _visibility().toggle_hud()
 func is_hud_visible() -> bool: return _hud_visible
+## Hero camera mode hides only the bottom RTS band (minimap, command menu,
+## resource stack, idle-worker button and queue strips); top-bar indicators stay
+## readable. Manual HUD visibility (_hud_visible) is never overwritten and the
+## exact prior bottom-band visibility is restored on exit.
+func set_hero_mode_hud_active(active: bool) -> void:
+	_visibility().set_hero_mode_hud_active(active)
+func is_hero_mode_hud_active() -> bool: return _hero_mode_hud_active
+func is_hero_mode_bottom_hud_hidden() -> bool:
+	return _visibility().is_hero_mode_bottom_hud_hidden()
+func get_hero_mode_bottom_hud_restore_state() -> Dictionary:
+	return _visibility().get_hero_mode_bottom_hud_restore_state()
 func get_hud_root() -> Control: return _root
 func get_hud_hidden_hint() -> Control: return _hud_hidden_hint
 func get_hud_hidden_hint_text() -> String: return HUD_HIDDEN_HINT_TEXT
@@ -1147,4 +1159,4 @@ func get_onboarding_hint_text() -> String:
 	return _onboarding_hints.get_hint_text()
 func get_onboarding_hint_pill() -> Control:
 	return _onboarding_hints.get_pill()
-func _sync_onboarding_hint_view() -> void: _onboarding_hints.sync_visible(_hud_visible, _input_blocked)
+func _sync_onboarding_hint_view() -> void: _onboarding_hints.sync_visible(_hud_visible and not _hero_mode_hud_active, _input_blocked)

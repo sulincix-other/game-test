@@ -34,6 +34,8 @@ func _cached_placement_is_valid(building_id: StringName, cached: Vector3) -> boo
 	var definition: BuildingDefinition = _ai._world.get_building_definition(building_id)
 	if definition == null:
 		return false
+	if _placement_is_rejected(building_id, cached, definition):
+		return false
 	if building_id == _ai.FIELD_BUILDING_ID:
 		return _cached_field_placement_in_live_aura(cached, definition)
 	if definition.requires_field_aura():
@@ -150,12 +152,18 @@ func _find_placement_uncached(building_id: StringName) -> Vector3:
 	var center: Vector3 = camp.global_position if camp != null else _ai._home_position
 	var center_radius: float = camp.get_footprint_radius() if camp != null else _ai._town_center_footprint_radius()
 	var spacing_obbs: Array[Dictionary] = _own_building_spacing_obbs()
+	var start_step: int = int(_ai._placement_rotation.get(building_id, 0)) % _ai.PLACEMENT_ANGLE_STEPS
 	for ring_extra: float in _ai.PLACEMENT_RADII:
 		var radius: float = center_radius + definition.get_footprint_radius() + ring_extra
-		for step: int in range(_ai.PLACEMENT_ANGLE_STEPS):
+		for offset: int in range(_ai.PLACEMENT_ANGLE_STEPS):
+			var step: int = AiProgressionRules.rotated_angle_step(
+				start_step, offset, _ai.PLACEMENT_ANGLE_STEPS
+			)
 			var angle: float = TAU * float(step) / float(_ai.PLACEMENT_ANGLE_STEPS)
 			var candidate := Vector3(center.x + cos(angle) * radius, 0.0, center.z + sin(angle) * radius)
 			if not bounds.has_point(Vector2(candidate.x, candidate.z)):
+				continue
+			if _placement_is_rejected(building_id, candidate, definition):
 				continue
 			var check: Dictionary = _ai._world.can_place_building(
 				_ai._player_id, building_id, candidate, false, 0.0, true
@@ -166,6 +174,15 @@ func _find_placement_uncached(building_id: StringName) -> Vector3:
 				continue
 			return candidate
 	return Vector3(INF, 0.0, 0.0)
+
+
+func _placement_is_rejected(
+	building_id: StringName, candidate: Vector3, definition: BuildingDefinition
+) -> bool:
+	if definition == null:
+		return false
+	var snapped: Vector3 = BuildGrid.snap_for_definition(definition, candidate)
+	return _ai._action_memory.is_placement_rejected(building_id, snapped, _ai._elapsed)
 
 
 func _own_building_spacing_obbs() -> Array[Dictionary]:
@@ -219,15 +236,21 @@ func _find_placement_in_aura(anchor: Vector3, definition: BuildingDefinition, au
 	# Center distance is what PassiveIncomeRules measures; keep a grid-snap
 	# safety margin inside the aura while searching wider rings.
 	var max_distance: float = aura_radius - _ai.FARM_FIELD_AURA_MARGIN
+	var start_step: int = int(_ai._placement_rotation.get(definition.building_id, 0)) % _ai.PLACEMENT_ANGLE_STEPS
 	for ring_distance: float in [2.5, 3.2, 3.9, 4.6, 5.3, 6.0, 6.7]:
 		if ring_distance > max_distance:
 			continue
-		for step: int in range(_ai.PLACEMENT_ANGLE_STEPS):
+		for offset: int in range(_ai.PLACEMENT_ANGLE_STEPS):
+			var step: int = AiProgressionRules.rotated_angle_step(
+				start_step, offset, _ai.PLACEMENT_ANGLE_STEPS
+			)
 			var angle: float = TAU * float(step) / float(_ai.PLACEMENT_ANGLE_STEPS)
 			var candidate := Vector3(
 				anchor.x + cos(angle) * ring_distance, 0.0, anchor.z + sin(angle) * ring_distance
 			)
 			if not bounds.has_point(Vector2(candidate.x, candidate.z)):
+				continue
+			if _placement_is_rejected(definition.building_id, candidate, definition):
 				continue
 			var check: Dictionary = _ai._world.can_place_building(
 				_ai._player_id, definition.building_id, candidate, false, 0.0, true

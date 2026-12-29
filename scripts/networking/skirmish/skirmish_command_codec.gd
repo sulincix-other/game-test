@@ -13,6 +13,8 @@ const MAX_ID: int = 2147483647
 const MAX_WALL_SEGMENTS: int = 64
 const MAX_POSITIONS: int = 64
 const MAX_DIRECTION: float = 4.0
+## Yaw values are validated as finite numbers within +/-360 (radians or degrees).
+const MAX_YAW_ABS: float = 360.0
 ## Required keys per action (request_id + action are always required).
 const ACTION_FIELDS: Dictionary = {
 	&"move": ["entity_ids", "destination"],
@@ -62,6 +64,7 @@ const ACTION_OPTIONAL: Dictionary = {
 	&"attack_move": ["formation", "queued"],
 	&"patrol": ["formation", "queued"],
 	&"cancel_queued_order": ["index"],
+	&"build": ["yaw"],
 	&"build_wall_line": ["yaws"],
 	&"upgrade_building": ["target_id"],
 	&"cancel_production": ["index"],
@@ -147,6 +150,7 @@ static func _fill_fields(action: StringName, fields: Dictionary, out: Dictionary
 			return (
 				_put_ids(fields, out, "worker_ids") and _put_text_id(fields, out, "building_id")
 				and _put_vector(fields, out, "position", MAX_COORD)
+				and _put_optional_yaw(fields, out, "yaw")
 			)
 		&"build_wall_line":
 			return _fill_wall_line(fields, out)
@@ -308,14 +312,34 @@ static func _fill_wall_line(fields: Dictionary, out: Dictionary) -> bool:
 		if raw_yaws.size() > MAX_WALL_SEGMENTS:
 			return false
 		for item: Variant in raw_yaws:
-			if typeof(item) != TYPE_FLOAT and typeof(item) != TYPE_INT:
+			var yaw: Variant = _valid_yaw(item)
+			if yaw == null:
 				return false
-			var yaw: float = float(item)
-			if not is_finite(yaw) or absf(yaw) > 360.0:
-				return false
-			yaws.append(yaw)
+			yaws.append(yaw as float)
 	out["yaws"] = yaws
 	return true
+
+
+## Optional build yaw: omitted defaults to 0.0; malformed/non-finite/out-of-range
+## values reject the whole command.
+static func _put_optional_yaw(fields: Dictionary, out: Dictionary, key: String) -> bool:
+	var yaw: float = 0.0
+	if fields.has(key):
+		var parsed: Variant = _valid_yaw(fields[key])
+		if parsed == null:
+			return false
+		yaw = parsed as float
+	out[key] = yaw
+	return true
+
+
+static func _valid_yaw(raw: Variant) -> Variant:
+	if typeof(raw) != TYPE_FLOAT and typeof(raw) != TYPE_INT:
+		return null
+	var yaw: float = float(raw)
+	if not is_finite(yaw) or absf(yaw) > MAX_YAW_ABS:
+		return null
+	return yaw
 
 
 static func _fill_hero_move(fields: Dictionary, out: Dictionary) -> bool:

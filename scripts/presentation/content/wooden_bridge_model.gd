@@ -1,8 +1,17 @@
 class_name WoodenBridgeModel
 extends RefCounted
-## Low-poly neutral wooden pier bridge built over water (ownerless structure).
+## Low-poly neutral wooden bridge buildable over water or land (ownerless).
 ## Deck spans local X (2.2 m) with planks, cross-beams, piles reaching below
 ## the waterline and low rope rails; no team colors or gameplay state.
+## Top plank surface sits at y = 0.1975 (0.16 + 0.075 / 2); land units stand on
+## the shared gameplay deck height defined here.
+
+## Deck walking surface height above the building anchor (top plank ~0.1975).
+const DECK_SURFACE_Y: float = 0.2
+## Small passable margin around the 1.1 m wide deck so a unit body fits and
+## routing cells do not clip the rotated bridge corners.
+const DECK_WALK_MARGIN: float = 0.2
+
 
 static func build() -> Node3D:
 	var root := Node3D.new()

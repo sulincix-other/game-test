@@ -33,6 +33,7 @@ var _tip_index: int = 0
 var _tip_timer: float = 0.0
 var _progress: float = -1.0
 var _shader_warmup: ShaderWarmupService = null
+var _icon_prewarm: HudIconPrewarm = null
 var _first_frame_probed: bool = false
 
 
@@ -60,7 +61,29 @@ func _ready() -> void:
 			"shadowsEnabled": GraphicsSettingsApplier.are_shadows_enabled(quality),
 			"loadingOverlayLazy": true,
 		})
+		# Render HUD icon tile sprites dynamically into process memory in the
+		# background (after the first idle frames so main-menu boot stays fast).
+		call_deferred(&"_start_icon_prewarm")
 	set_process(true)
+
+
+## Starts the persistent background icon prewarm on rendered clients only;
+## headless/dedicated runs never create the node.
+func _start_icon_prewarm() -> void:
+	if _icon_prewarm != null and is_instance_valid(_icon_prewarm):
+		return
+	if GraphicsSettingsApplier.is_headless() or not IconThumbnailCache.is_renderer_available():
+		return
+	_icon_prewarm = HudIconPrewarm.new()
+	_icon_prewarm.name = "HudIconPrewarm"
+	_icon_prewarm.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(_icon_prewarm)
+	_icon_prewarm.start_prewarm()
+
+
+## Background icon prewarm node (null on headless or before startup idle).
+func get_icon_prewarm() -> HudIconPrewarm:
+	return _icon_prewarm if _icon_prewarm != null and is_instance_valid(_icon_prewarm) else null
 
 
 func _process(delta: float) -> void:

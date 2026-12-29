@@ -41,11 +41,10 @@ const DEER_HERD_SIZE: int = MapBiomeProfile.DEER_HERD_SIZE
 const CLUSTER_LINK_SPACING: float = 2.26
 const CLUSTER_MAX_SPACING: float = 2.8
 const FISH_COUNT: int = MapBiomeProfile.FISH_MIN_TOTAL
-# Meadow duel total (2 players): trees 152 (6 base woodlines + 2 wild
-# woodland zones = 8 zones x 16 + 12 stragglers + 2 wild grove pairs x 6),
-# wood 4 (2 per spawn on 1x1 tiles), berry 12, sheep 16, boar 4, deer 6,
-# gold 8 (2x3 home + 1x2 contested nodes), stone 6 (2x2 home + 1x2 contested
-# nodes), fish 6.
+# Legacy baseline alias (pre-density-wave meadow duel total). Live totals come
+# from MapBiomeProfile.expected_counts(definition): the home opening keeps the
+# legacy 152-tree / 2-wood-stack / AoE2-style counts and adds mirrored neutral
+# field extras, gap-fill copses and tree-barrier chokepoints.
 const NODE_TOTAL: int = 214
 const EXTRA_CLUMP_NEAR_WATER_MAX: float = 7.0
 const EXTRA_CLUMP_NEAR_WATER_MIN: float = 0.7

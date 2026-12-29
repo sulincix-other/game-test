@@ -7,20 +7,44 @@ extends RefCounted
 
 const LAND_INSET: float = 1.2
 const NODE_SPACING: float = 2.0
-## Standing trees sit on the 1x1 tile lattice (MapBiomeProfile.TILE_SIZE
-## 1.1 m): adjacent cells are one tile apart and every tree owns a unique
-## 1.1 x 1.1 m footprint cell. Trees keep NODE_SPACING (2.0 m) from non-tree
-## resource nodes; non-tree clusters keep CLUSTER_LINK_SPACING.
-const TREE_SPACING: float = MapBiomeProfile.TILE_SIZE
+## Standing trees are continuous world points sampled with density-adaptive
+## Poisson-disc spacing: dense forest interior keeps roughly TREE_DENSE_RADIUS
+## (~1.1 m) while soft low-density edges relax up to TREE_EDGE_RADIUS (~2.6 m).
+## TREE_MIN_SPACING is the validator invariant (hard floor plus tolerance);
+## TREE_HARD_FLOOR is the generator relaxation floor. Trees keep NODE_SPACING
+## (2.0 m) from non-tree resources and TREE_WOOD_SPACING from wood stacks,
+## which keep their unique 1.1 m tile cell lattice.
+const TREE_MIN_SPACING: float = 1.0
+const TREE_SPACING: float = TREE_MIN_SPACING
+const TREE_HARD_FLOOR: float = 1.02
+const TREE_DENSE_RADIUS: float = 1.10
+const TREE_EDGE_RADIUS: float = 2.60
+const TREE_WOOD_SPACING: float = 1.10
+## Extra spawn-clearing padding for standing trees so buildable clearing
+## fractions keep a safety margin above the 0.80 open-space threshold.
+const TREE_SPAWN_CLEARANCE_PAD: float = 0.65
+## Extra spawn-clearing padding for non-tree home resources (keeps clearing
+## rim nodes outside the house-footprint blocking band for >= 0.80 open).
+const NODE_SPAWN_CLEARANCE_PAD: float = 0.55
+## Canopy / blocking radius and diameter (matches NaturalObstacleRules 0.55 m).
+const TREE_FOOTPRINT_RADIUS: float = MapBiomeProfile.TILE_SIZE * 0.5
+## Centre inset that keeps every canopy corner sample inside the inner margin.
+const TREE_FOOTPRINT_MARGIN: float = TREE_FOOTPRINT_RADIUS * 1.41421356 + 0.02
+const TREE_BLOCK_DIAMETER: float = MapBiomeProfile.TILE_SIZE
+## Steep-slope guard near mountains (hills stay <= ~19 deg by construction).
+const TREE_MAX_SLOPE_DEG: float = 22.0
+const TREE_MAX_SLOPE_RANGE: float = 8.0
 const CLUSTER_LINK_SPACING: float = 2.26
 const STRAGGLER_ZONE_MARGIN: float = 0.8
 const ZONE_TREES_PER_ZONE: int = 8
 const MAX_GROVE_REACH: float = 2.6
-const GRID_CELL: float = 2.6
+const GRID_CELL: float = 3.0
 const TREE_CELL_HALF: float = MapBiomeProfile.TILE_SIZE * 0.5
-## Anchor search radius (in tile cells) around a forest zone centre for the
-## grid-aligned choppable woodline block.
+## Legacy anchor-search radius constant kept for compatibility.
 const ZONE_ANCHOR_SEARCH: int = 2
+## Bumped whenever the deterministic layout algorithm or density schema changes
+## so [MapPreparedCache]-style fingerprint caches invalidate honestly.
+const LAYOUT_SCHEMA_VERSION: int = 3
 
 static var last_failure: String = ""
 const LAYOUT_CACHE_LIMIT: int = 6
@@ -30,6 +54,7 @@ static var _layout_cache_order: Array[int] = []
 
 static func _definition_fingerprint(definition: MapDefinition) -> int:
 	return hash([
+		LAYOUT_SCHEMA_VERSION,
 		definition.terrain_seed, definition.biome, definition.map_size_id, definition.map_type_id,
 		definition.playable_bounds, definition.ground_size,
 		definition.spawn_points, definition.spawn_position, definition.opposing_spawn,
@@ -123,16 +148,11 @@ static func _build_uncached(definition: MapDefinition, zones: Array[Dictionary])
 		ctx.spawn_limits_node.append(_spawn_limit(ctx, spawns[spawn_index], false))
 	last_failure = ""
 	var profile: Dictionary = MapBiomeProfile.tree_profile(definition.biome, definition.map_type_id)
-	if not _place_zone_trees(ctx, profile):
-		last_failure = "zone_trees"
-		return []
-	if not _place_stragglers(ctx, profile, expected):
-		last_failure = "stragglers"
-		return []
 	var ocean: bool = definition.has_ocean()
-	if ocean and not _place_contested(ctx, expected, ring_radius):
-		# Ocean maps are cramped: stake the shared contested ring before home
-		# clusters fill the remaining land around each spawn.
+	# 1) Every mandatory home/contested resource cluster is staked first so
+	# thick forest blobs mask around berries, sheep, mines, wood, deer and boar
+	# instead of starving cramped islands of their home rings.
+	if not _place_contested(ctx, expected, ring_radius):
 		last_failure = "contested"
 		return []
 	if not _place_berries(ctx, expected):
@@ -150,18 +170,26 @@ static func _build_uncached(definition: MapDefinition, zones: Array[Dictionary])
 	if not _place_deer_and_boar(ctx, expected):
 		last_failure = "deer_boar"
 		return []
-	if not ocean:
-		if not _place_contested(ctx, expected, ring_radius):
-			last_failure = "contested"
-			return []
-	# Scattered tree clumps are placed after every mandatory home resource so
-	# they fill leftover pockets instead of blocking berry/sheep/gold rings on
-	# cramped islands.
-	if not _place_extra_clumps(ctx, profile, expected):
-		last_failure = "extra_clumps"
+	# 2) Thick 2D forest blobs: base woodlines -> straggler mini-copses ->
+	# edge-anchored large forest blocks -> mid-map choke forest island pairs ->
+	# coverage-gap mid forest patches.
+	if not _place_woodline_blobs(ctx, profile):
+		last_failure = "woodline_blobs"
 		return []
-	if not _place_wild_groves(ctx, profile, expected):
-		last_failure = "wild_groves"
+	if not _place_straggler_copses(ctx, profile):
+		last_failure = "straggler_copses"
+		return []
+	if not _place_edge_forests(ctx, profile):
+		last_failure = "edge_forests"
+		return []
+	if not _place_choke_forests(ctx, expected):
+		last_failure = "choke_forests"
+		return []
+	if not _place_mid_forests(ctx):
+		last_failure = "mid_forests"
+		return []
+	if not _place_extra_resources(ctx, expected):
+		last_failure = "extra_resources"
 		return []
 	if not _place_fish(ctx, expected, float(preset["resource_multiplier"])):
 		last_failure = "fish"
@@ -200,6 +228,9 @@ class LayoutContext:
 	var island_layout: bool = false
 	var plain_radius: float = 0.0
 	var allowed_bounds: Rect2 = Rect2()
+	var density_land_cache: Dictionary = {}
+	var forest_field: MapForestDensity.DensityField = null
+	var blob_counter: int = 0
 
 
 static func _is_small_island(ctx: LayoutContext, spawn: Vector2) -> bool:
@@ -237,12 +268,18 @@ static func _adapt_band(ctx: LayoutContext, spawn: Vector2, band: Vector2, reser
 
 ## Distance kept clear around [param spawn]; small islands relax tree
 ## clearance so the compact woodline ring still fits on tiny spawn islands.
-static func _spawn_limit(ctx: LayoutContext, spawn: Vector2, for_tree: bool) -> float:
-	var clearing: float = _spawn_clearing(ctx, spawn) + MapBiomeProfile.NODE_CLEARING_MARGIN
-	if _is_small_island(ctx, spawn) and for_tree:
+static func tree_spawn_clearance(definition: MapDefinition, spawn: Vector2) -> float:
+	var clearing: float = MapBiomeProfile.effective_clearing_radius(definition, spawn) + MapBiomeProfile.NODE_CLEARING_MARGIN
+	if MapBiomeProfile.is_small_island_spawn(definition, spawn):
 		return 2.2
-	clearing = maxf(clearing, 2.4 if for_tree else 2.8)
-	return clearing
+	return maxf(clearing + TREE_SPAWN_CLEARANCE_PAD, 2.4)
+
+
+static func _spawn_limit(ctx: LayoutContext, spawn: Vector2, for_tree: bool) -> float:
+	if for_tree:
+		return tree_spawn_clearance(ctx.definition, spawn)
+	var clearing: float = _spawn_clearing(ctx, spawn) + MapBiomeProfile.NODE_CLEARING_MARGIN
+	return maxf(clearing + NODE_SPAWN_CLEARANCE_PAD, 2.8)
 
 
 const GRID_KEY_BIAS: int = 32768
@@ -265,9 +302,10 @@ static func _grid_add(ctx: LayoutContext, point: Vector2, for_tree: bool = false
 ## True when [param point] keeps [param spacing] from every node in [param grid].
 static func _grid_spacing_ok(grid: Dictionary, point: Vector2, spacing: float) -> bool:
 	var base: int = _grid_key(int(floor(point.x / GRID_CELL)), int(floor(point.y / GRID_CELL)))
-	for dx: int in range(-1, 2):
+	var cell_range: int = maxi(1, int(ceil(spacing / GRID_CELL)))
+	for dx: int in range(-cell_range, cell_range + 1):
 		var row_base: int = base + dx * GRID_KEY_STRIDE
-		for dy: int in range(-1, 2):
+		for dy: int in range(-cell_range, cell_range + 1):
 			var bucket: Variant = grid.get(row_base + dy, null)
 			if bucket == null:
 				continue
@@ -794,6 +832,38 @@ static func _place_sea_contested(
 			if _try_cluster_at(ctx, anchor, count, kind, amount, false):
 				return true
 	return false
+
+
+static func _place_extra_resources(ctx: LayoutContext, expected: Dictionary) -> bool:
+	return MapDensityResources.place_extra_resources(ctx, expected)
+
+
+static func _place_gap_fill_groves(ctx: LayoutContext, expected: Dictionary) -> bool:
+	return MapDensityResources.place_gap_fill_groves(ctx, expected)
+
+
+static func _place_barriers(ctx: LayoutContext, expected: Dictionary) -> bool:
+	return MapTreeBarriers.place_barriers(ctx, expected)
+
+
+static func _place_woodline_blobs(ctx: LayoutContext, profile: Dictionary) -> bool:
+	return MapWoodlineBlobs.place_woodline_blobs(ctx, profile)
+
+
+static func _place_straggler_copses(ctx: LayoutContext, profile: Dictionary) -> bool:
+	return MapWoodlineBlobs.place_straggler_copses(ctx, profile)
+
+
+static func _place_edge_forests(ctx: LayoutContext, profile: Dictionary) -> bool:
+	return MapEdgeForests.place_edge_forests(ctx, profile)
+
+
+static func _place_choke_forests(ctx: LayoutContext, expected: Dictionary) -> bool:
+	return MapTreeBarriers.place_barriers(ctx, expected)
+
+
+static func _place_mid_forests(ctx: LayoutContext) -> bool:
+	return MapEdgeForests.place_mid_forests(ctx)
 
 
 static func _place_fish(ctx: LayoutContext, expected: Dictionary, multiplier: float) -> bool:

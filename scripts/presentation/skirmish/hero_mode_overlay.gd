@@ -18,16 +18,17 @@ const GOLD_COLOR := Color(0.961, 0.855, 0.612, 1.0)
 const TEXT_COLOR := Color(0.945, 0.925, 0.875, 1.0)
 const MUTED_COLOR := Color(0.690, 0.740, 0.800, 0.96)
 const CARD_BG_COLOR := Color(0.039, 0.055, 0.080, 0.965)
-const CARD_HEIGHT_FULL: float = 215.0
-const CARD_RANGED_ROW: float = 19.0
-const CARD_BOTTOM_MARGIN: float = 14.0
-const CARD_WIDTH: float = 800.0
+## Compact bottom-left hero card (crest + identity + health + range + controls).
+const HERO_CARD_WIDTH: float = 400.0
+const HERO_CARD_LEFT_MARGIN: float = 16.0
+const HERO_CARD_BOTTOM_MARGIN: float = 16.0
+## Compact bottom-right skill tray dock (kept clear of the centre view).
+const SKILL_DOCK_WIDTH: float = 480.0
+const SKILL_DOCK_RIGHT_MARGIN: float = 16.0
+const SKILL_DOCK_BOTTOM_MARGIN: float = 16.0
 const TOAST_SECONDS: float = 1.5
 const POLL_INTERVAL: float = 0.1
 const ATTACK_FLASH_SECONDS: float = 0.22
-const RECALL_TEXT_FORMAT: String = "%s has fallen — recall at the Town Center"
-const RECALL_NO_TC_TEXT_FORMAT: String = "%s has fallen — build a Town Center to recall"
-const RECALL_COST_ORDER: Array[StringName] = [&"gold", &"food", &"wood", &"stone"]
 const CONTROLS_TEXT: String = "WASD Move  ·  Mouse Look  ·  RMB Aim  ·  LMB Shoot / Strike  ·  Shift Sprint  ·  T Back to RTS"
 const AIM_CHIP_TEXT: String = "Aim: RMB  ·  Shoot: LMB"
 const RANGED_MISS_TOAST_INTERVAL_SECONDS: float = 0.6
@@ -52,6 +53,7 @@ var _controls_label: Label = null
 var _ranged_status_label: Label = null
 var _aim_chip_panel: PanelContainer = null
 var _aim_chip_label: Label = null
+var _skill_dock: PanelContainer = null
 var _skill_bar: HeroSkillBar = null
 var _mounted_chip_panel: PanelContainer = null
 var _mounted_chip_label: Label = null
@@ -199,7 +201,53 @@ func get_ranged_aim_marker_screen_position() -> Vector2:
 ## True while the hero-mode skill bar (keys 1-4) is on screen with slots.
 func is_skill_bar_visible() -> bool:
 	_ensure_built()
-	return _hero_root != null and _hero_root.visible and _skill_bar != null and _skill_bar.is_bar_visible()
+	return (
+		_hero_root != null and _hero_root.visible
+		and _skill_dock != null and _skill_dock.visible
+		and _skill_bar != null and _skill_bar.is_bar_visible()
+	)
+
+
+## Compact hero identity/health card shown at bottom-left in hero mode.
+func get_hero_card() -> Control:
+	_ensure_built()
+	return _hero_card
+
+
+## Bottom-right dock that hosts the compact hero skill tray.
+func get_skill_dock() -> Control:
+	_ensure_built()
+	return _skill_dock
+
+
+func get_skill_bar() -> HeroSkillBar:
+	_ensure_built()
+	return _skill_bar
+
+
+## Global on-screen rect of the hero card (zero when not built).
+func get_hero_card_rect() -> Rect2:
+	_ensure_built()
+	return _hero_card.get_global_rect() if _hero_card != null else Rect2()
+
+
+## Global on-screen rect of the bottom-right skill dock (zero when not built).
+func get_skill_dock_rect() -> Rect2:
+	_ensure_built()
+	return _skill_dock.get_global_rect() if _skill_dock != null else Rect2()
+
+
+## True when the skill tray is docked to the bottom-right corner of the viewport.
+func is_skill_tray_bottom_right() -> bool:
+	_ensure_built()
+	if _skill_dock == null:
+		return false
+	return (
+		is_equal_approx(_skill_dock.anchor_left, 1.0)
+		and is_equal_approx(_skill_dock.anchor_right, 1.0)
+		and is_equal_approx(_skill_dock.anchor_top, 1.0)
+		and is_equal_approx(_skill_dock.anchor_bottom, 1.0)
+	)
 
 
 ## Ability ids shown in the skill bar slots, in HUD order (keys 1..4).
@@ -432,6 +480,7 @@ func _update_skill_bar(hero: SkirmishUnitEntity) -> void:
 				if item is Dictionary and entries.size() < HeroSkillBar.SLOT_COUNT:
 					entries.append(item as Dictionary)
 	_skill_bar.update_entries(entries, _is_mounted())
+	_set_visible_if_changed(_skill_dock, _skill_bar.is_bar_visible())
 
 
 func _update_mounted_chip() -> void:
@@ -476,11 +525,9 @@ func _update_identity_meta(hero: SkirmishUnitEntity) -> void:
 
 
 func _update_card_height(ranged_visible: bool) -> void:
+	# The card is bottom-left anchored with grow_vertical = BEGIN, so its height
+	# follows the content (range row + wrapped controls) automatically.
 	_ranged_row_visible = ranged_visible
-	if _hero_card == null:
-		return
-	var height: float = CARD_HEIGHT_FULL if ranged_visible else maxf(CARD_HEIGHT_FULL - CARD_RANGED_ROW, 0.0)
-	_hero_card.offset_top = -(CARD_BOTTOM_MARGIN + height)
 
 
 func _update_ranged_status(hero: SkirmishUnitEntity) -> void:
@@ -598,96 +645,11 @@ func _is_local_hero_fallen() -> bool:
 
 
 func _build_recall_notice_text() -> String:
-	var recall: Dictionary = _get_can_recall_hero()
-	var reason: StringName = _get_recall_reason(recall)
-	if reason == &"hero_alive" or reason == &"no_fallen_hero" or reason == &"heroes_disabled" \
-			or reason == &"match_over" or reason == &"eliminated":
-		return ""
-	var hero_name: String = _get_fallen_hero_name(recall)
-	if reason == &"town_center_required":
-		return RECALL_NO_TC_TEXT_FORMAT % hero_name
-	var text: String = RECALL_TEXT_FORMAT % hero_name
-	var cost_text: String = _format_recall_cost(_get_recall_cost(recall))
-	if not cost_text.is_empty():
-		text += " (%s)" % cost_text
-	if reason == &"not_enough_resources":
-		var missing_text: String = _format_recall_cost(_get_recall_missing(recall))
-		if missing_text.is_empty():
-			text += " — not enough resources"
-		else:
-			text += " — need %s" % missing_text
-	return text
-
-
-func _get_can_recall_hero() -> Dictionary:
-	if _world == null or not is_instance_valid(_world) or not _world.has_method("can_recall_hero"):
-		return {}
-	var raw: Variant = _world.call("can_recall_hero", _local_player_id)
-	if raw is Dictionary:
-		return raw as Dictionary
-	return {}
-
-
-func _get_recall_reason(recall: Dictionary) -> StringName:
-	var raw: Variant = recall.get("reason", &"")
-	if raw is StringName:
-		return raw as StringName
-	if raw is String:
-		return StringName(raw as String)
-	return &""
-
-
-func _get_recall_cost(recall: Dictionary) -> Dictionary:
-	var raw: Variant = recall.get("cost", null)
-	if raw is Dictionary and not (raw as Dictionary).is_empty():
-		return raw as Dictionary
-	if _world != null and is_instance_valid(_world) and _world.has_method("get_hero_recall_cost"):
-		var world_cost: Variant = _world.call("get_hero_recall_cost", _local_player_id)
-		if world_cost is Dictionary:
-			return world_cost as Dictionary
-	return {}
-
-
-func _get_recall_missing(recall: Dictionary) -> Dictionary:
-	var raw: Variant = recall.get("missing", null)
-	if raw is Dictionary:
-		return raw as Dictionary
-	return {}
-
-
-## Compact cost text in a fixed order, omitting zero/negative amounts.
-func _format_recall_cost(cost: Dictionary) -> String:
-	var parts: Array[String] = []
-	for key: StringName in RECALL_COST_ORDER:
-		var raw: Variant = cost.get(key, null)
-		if raw == null:
-			raw = cost.get(String(key), null)
-		if raw == null:
-			continue
-		var amount: int = roundi(float(raw))
-		if amount > 0:
-			parts.append("%d %s" % [amount, String(key)])
-	return ", ".join(parts)
-
-
-func _get_fallen_hero_name(recall: Dictionary) -> String:
-	var recall_name: String = String(recall.get("hero_name", ""))
-	if not recall_name.is_empty():
-		_last_hero_name = recall_name
-		return recall_name
-	var definition_name: String = _get_hero_definition_name()
-	if not definition_name.is_empty():
-		_last_hero_name = definition_name
-		return definition_name
-	return _last_hero_name if not _last_hero_name.is_empty() else "Hero"
-
-
-func _get_hero_definition_name() -> String:
-	if _world != null and is_instance_valid(_world) and _world.has_method("get_player_hero_definition"):
-		var definition: HeroDefinition = _world.call("get_player_hero_definition", _local_player_id) as HeroDefinition
-		if definition != null:
-			return definition.display_name
-	return ""
+	var notice: Dictionary = HeroRecallNotice.build_text(_world, _local_player_id, _last_hero_name)
+	var resolved_name: String = String(notice.get("hero_name", ""))
+	if not resolved_name.is_empty():
+		_last_hero_name = resolved_name
+	return String(notice.get("text", ""))
 
 func _make_style(
 	bg: Color, border: Color, radius: int, margins: Array[float],
@@ -711,7 +673,8 @@ func _build_styles() -> Dictionary:
 	var toast := _make_style(Color(0.047, 0.067, 0.094, 0.96), Color(0.930, 0.800, 0.500, 0.85), 10, [20.0, 20.0, 8.0, 8.0], 9, 3.0, 3)
 	var chip := _make_style(Color(0.047, 0.063, 0.090, 0.95), Color(1.0, 0.80, 0.32, 0.82), 13, [12.0, 12.0, 4.0, 4.0], 4)
 	var mounted := _make_style(Color(0.200, 0.155, 0.060, 0.95), Color(0.945, 0.815, 0.505, 0.82), 6, [8.0, 8.0, 2.0, 2.0])
-	return {"card": card, "notice": notice, "toast": toast, "chip": chip, "mounted": mounted}
+	var dock := _make_style(Color(0.039, 0.055, 0.080, 0.86), Color(0.858, 0.714, 0.420, 0.46), 10, [6.0, 6.0, 5.0, 5.0], 6, 2.0)
+	return {"card": card, "notice": notice, "toast": toast, "chip": chip, "mounted": mounted, "dock": dock}
 
 
 func _ensure_built() -> void:
@@ -825,13 +788,19 @@ func _build_hero_hud(styles: Dictionary) -> void:
 	_hero_card.name = "HeroCard"
 	_hero_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hero_card.add_theme_stylebox_override("panel", styles["card"] as StyleBoxFlat)
-	_hero_card.anchor_left = 0.5
-	_hero_card.anchor_right = 0.5
+	# Compact bottom-left card: the bottom RTS band is hidden in hero mode, so
+	# crest + health sit in the free corner and the centre view stays clear.
+	_hero_card.anchor_left = 0.0
+	_hero_card.anchor_right = 0.0
 	_hero_card.anchor_top = 1.0
 	_hero_card.anchor_bottom = 1.0
-	_hero_card.offset_left = -CARD_WIDTH * 0.5
-	_hero_card.offset_right = CARD_WIDTH * 0.5
-	_hero_card.offset_bottom = -CARD_BOTTOM_MARGIN
+	_hero_card.offset_left = HERO_CARD_LEFT_MARGIN
+	_hero_card.offset_right = HERO_CARD_LEFT_MARGIN + HERO_CARD_WIDTH
+	_hero_card.offset_top = -HERO_CARD_BOTTOM_MARGIN
+	_hero_card.offset_bottom = -HERO_CARD_BOTTOM_MARGIN
+	_hero_card.grow_horizontal = Control.GROW_DIRECTION_END
+	_hero_card.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_hero_card.custom_minimum_size = Vector2(HERO_CARD_WIDTH, 0.0)
 	_hero_root.add_child(_hero_card)
 	_update_card_height(false)
 	var column := VBoxContainer.new()
@@ -947,20 +916,41 @@ func _build_hero_hud(styles: Dictionary) -> void:
 	var divider := HeroCardDivider.new()
 	divider.name = "Divider"
 	column.add_child(divider)
-	_skill_bar = HeroSkillBar.new()
-	_skill_bar.name = "SkillBar"
-	_skill_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	column.add_child(_skill_bar)
 	_controls_label = Label.new()
 	_controls_label.name = "Controls"
 	_controls_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_controls_label.text = CONTROLS_TEXT
 	_controls_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_controls_label.clip_text = true
+	_controls_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_controls_label.add_theme_font_override("font", WarsOfZurnaTheme.font(&"body"))
-	_controls_label.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(12))
+	_controls_label.add_theme_font_size_override("font_size", WarsOfZurnaTheme.scale_font_size(11))
 	_controls_label.add_theme_color_override("font_color", MUTED_COLOR)
 	column.add_child(_controls_label)
+
+	# Compact skill tray docked at the bottom-right corner, independent of the
+	# hero card so it never covers the centre view or the crest/health block.
+	_skill_dock = PanelContainer.new()
+	_skill_dock.name = "SkillDock"
+	_skill_dock.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_skill_dock.add_theme_stylebox_override("panel", styles["dock"] as StyleBoxFlat)
+	_skill_dock.anchor_left = 1.0
+	_skill_dock.anchor_right = 1.0
+	_skill_dock.anchor_top = 1.0
+	_skill_dock.anchor_bottom = 1.0
+	_skill_dock.offset_left = -(SKILL_DOCK_WIDTH + SKILL_DOCK_RIGHT_MARGIN)
+	_skill_dock.offset_right = -SKILL_DOCK_RIGHT_MARGIN
+	_skill_dock.offset_top = -SKILL_DOCK_BOTTOM_MARGIN
+	_skill_dock.offset_bottom = -SKILL_DOCK_BOTTOM_MARGIN
+	_skill_dock.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_skill_dock.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_skill_dock.custom_minimum_size = Vector2(SKILL_DOCK_WIDTH, 0.0)
+	_skill_dock.visible = false
+	_hero_root.add_child(_skill_dock)
+	_skill_bar = HeroSkillBar.new()
+	_skill_bar.name = "SkillBar"
+	_skill_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_skill_bar.set_compact_mode(true)
+	_skill_dock.add_child(_skill_bar)
 
 	_toast_panel = PanelContainer.new()
 	_toast_panel.name = "HeroToast"

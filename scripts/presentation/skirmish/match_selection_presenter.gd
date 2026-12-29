@@ -6,9 +6,16 @@ extends RefCounted
 
 const QUERIES: GDScript = preload("res://scripts/presentation/skirmish/match_presentation_queries.gd")
 const WORKER_PANEL: GDScript = preload("res://scripts/presentation/skirmish/match_worker_panel_presenter.gd")
+const MULTI_SELECTION: GDScript = preload("res://scripts/presentation/skirmish/hud_multi_selection_presenter.gd")
 
 var _counter_hint_cache_key: String = ""
 var _counter_hint_cache_text: String = ""
+
+
+static func _is_natural_feature(entity: Variant) -> bool:
+	if entity == null or typeof(entity) != TYPE_OBJECT or not is_instance_valid(entity):
+		return false
+	return entity.has_method("is_natural_feature") and bool(entity.call("is_natural_feature"))
 
 
 func invalidate_counter_cache() -> void:
@@ -32,6 +39,8 @@ func refresh_selection_card(
 		hud.hide_upgrade_option()
 		return
 	var selected: Array = selection.get_selected()
+	if selected.size() == 1 and _is_natural_feature(selected[0]):
+		selected.clear()
 	if selected.is_empty():
 		hud.set_selection_context({"empty": true})
 		hud.set_selection_chips([], 0)
@@ -40,6 +49,11 @@ func refresh_selection_card(
 	var own_units: Array = selection.get_owned_units(local_player_id)
 	var own_worker_ids: Array = selection.get_owned_worker_ids(local_player_id)
 	var has_own_worker: bool = not own_worker_ids.is_empty()
+	var own_buildings: Array = selection.get_owned_buildings(local_player_id)
+	if selected.size() > 1 and own_buildings.size() == selected.size():
+		hud.hide_upgrade_option()
+		MULTI_SELECTION.apply_local_card(hud, world, own_buildings, local_player_id)
+		return
 	if own_units.size() > 1:
 		hud.hide_upgrade_option()
 		apply_multi_selection_card(hud, world, own_units, has_own_worker, local_player_id)

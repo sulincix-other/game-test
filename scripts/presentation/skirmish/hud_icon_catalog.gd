@@ -50,7 +50,8 @@ const KNOWN_KEYS: Array[StringName] = [
 	&"building.stone_wall", &"building.reinforced_wall",
 	&"building.market", &"building.tavern", &"building.siege_foundry",
 	&"building.command_post", &"building.university", &"building.grand_bastion",
-	&"building.dock", &"building.wooden_bridge",
+	&"building.castle", &"building.grand_castle",
+	&"building.dock", &"building.wooden_bridge", &"building.ditch",
 	# Resources.
 	&"resource.wood", &"resource.stone", &"resource.gold", &"resource.food",
 	&"resource.population", &"resource.berry", &"resource.sheep",
@@ -95,7 +96,7 @@ const KNOWN_KEYS: Array[StringName] = [
 	&"building.barracks_veteran", &"building.barracks_elite",
 	&"building.archery_range_veteran", &"building.archery_range_elite",
 	&"building.stable_veteran", &"building.stable_elite",
-	&"building.wooden_gate", &"building.stone_gate",
+	&"building.stone_gate",
 	&"building.reinforced_gate", &"building.great_gate",
 ]
 

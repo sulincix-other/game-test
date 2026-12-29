@@ -7,10 +7,12 @@ extends RefCounted
 
 const HATCH_TEXTURE_SIZE: int = 32
 const GLOW_DEFAULT_ENERGY: float = 0.4
+const SELECTION_RING_SHADER_PATH: String = "res://scripts/presentation/effects/selection_ring.gdshader"
 
 static var _textures: Dictionary = {}
 static var _materials: Dictionary = {}
 static var _meshes: Dictionary = {}
+static var _selection_ring_shader: Shader = null
 
 
 ## Clears cached meshes/textures/materials (tests and teardown only).
@@ -62,6 +64,50 @@ static func get_cue_material(color: Color, emission_energy: float = GLOW_DEFAULT
 		mat.emission_energy_multiplier = emission_energy
 	_materials[key] = mat
 	return mat
+
+
+## Cached soft-glow selection ring material backed by
+## [code]selection_ring.gdshader[/code]. [param ring_radius], [param half_width]
+## and [param half_height] describe the mesh cross-section in local space
+## (TorusMesh centreline/tube radius, or 1.0 / bar half-width for the dash ring)
+## so the shader can feather both rims and pulse gently with TIME. Pure
+## presentation; caches per colour + geometry + phase so entities share
+## materials.
+static func get_selection_ring_material(
+	color: Color,
+	ring_radius: float,
+	half_width: float,
+	half_height: float,
+	phase: float = 0.0,
+	energy: float = 1.35,
+	alpha_scale: float = 1.0,
+	edge_softness: float = 0.78
+) -> ShaderMaterial:
+	var key: String = "ring|%s|%.3f|%.4f|%.4f|%.2f|%.2f|%.2f|%.2f" % [
+		color.to_html(true), ring_radius, half_width, half_height, phase, energy, alpha_scale, edge_softness
+	]
+	var cached: ShaderMaterial = _materials.get(key) as ShaderMaterial
+	if cached != null:
+		return cached
+	var mat := ShaderMaterial.new()
+	mat.resource_name = "selection_ring_%s" % color.to_html(true)
+	mat.shader = _get_selection_ring_shader()
+	mat.set_shader_parameter(&"ring_color", color)
+	mat.set_shader_parameter(&"ring_radius", ring_radius)
+	mat.set_shader_parameter(&"ring_half_width", half_width)
+	mat.set_shader_parameter(&"ring_half_height", half_height)
+	mat.set_shader_parameter(&"glow_energy", energy)
+	mat.set_shader_parameter(&"edge_softness", edge_softness)
+	mat.set_shader_parameter(&"pulse_phase", phase)
+	mat.set_shader_parameter(&"base_alpha", alpha_scale)
+	_materials[key] = mat
+	return mat
+
+
+static func _get_selection_ring_shader() -> Shader:
+	if _selection_ring_shader == null:
+		_selection_ring_shader = load(SELECTION_RING_SHADER_PATH) as Shader
+	return _selection_ring_shader
 
 
 ## Flat ground emblem mesh for a team shape token ("circle", "triangle",

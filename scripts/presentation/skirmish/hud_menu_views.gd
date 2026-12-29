@@ -3,6 +3,8 @@ extends RefCounted
 ## assembly, worker/build/multi/card/log/stance/controls views. Presentation
 ## only; reads host HUD state and world read-only queries through _host.
 
+const MULTI_BUILDING_VIEW: GDScript = preload("res://scripts/presentation/skirmish/hud_multi_building_view.gd")
+
 const COMBAT_LOG_CATEGORY_COLORS: Dictionary = {
 	&"combat": Color(0.95, 0.62, 0.45, 1.0),
 	&"building": Color(0.86, 0.82, 0.58, 1.0),
@@ -69,7 +71,7 @@ func _build_menu_view(context: StringName = &"") -> Dictionary:
 		if not _host._selection_present:
 			view["header"] = _host._build_mode_header(&"action.help", "Help", "Controls", "Keys and mouse shortcuts")
 		return _fill_controls_view(view)
-	if context == &"worker" or context == &"building" or context == &"multi":
+	if context == &"worker" or context == &"building" or context == &"building_multi" or context == &"multi":
 		return _build_sectioned_view(context, view)
 	if context == &"hero":
 		if _host._is_own_hero_selected() and not _host._hero_skill_entries().is_empty():
@@ -90,6 +92,8 @@ func _build_sectioned_view(context: StringName, view: Dictionary) -> Dictionary:
 		&"building":
 			info = _host._selected_building_info()
 			tabs = _host._building_tabs(info)
+		&"building_multi":
+			tabs = _host._menu_state().multi_building_tabs(_host._menu_state().multi_building_infos())
 		&"multi":
 			tabs = [
 				_host._make_tab(&"units", &"action.focus", "Units"),
@@ -112,7 +116,7 @@ func _build_sectioned_view(context: StringName, view: Dictionary) -> Dictionary:
 	elif context == &"card":
 		active = &"orders" if _host._active_tab == &"orders" else &"info"
 	elif not ids.has(active) or (active == &"controls" and not _host._controls_visible):
-		active = ids[0]
+		active = &"" if ids.is_empty() else ids[0]
 	var saved_tab: StringName = _host._active_tab
 	var all_sections: Array[Dictionary] = []
 	var visible_sections: Array[Dictionary] = []
@@ -139,6 +143,8 @@ func _build_sectioned_view(context: StringName, view: Dictionary) -> Dictionary:
 				filled = _fill_worker_view(section_view)
 			&"building":
 				filled = _host._fill_building_view(section_view)
+			&"building_multi":
+				filled = MULTI_BUILDING_VIEW.new(_host)._fill_multi_building_view(section_view)
 			&"multi":
 				filled = _fill_multi_view(section_view)
 			&"hero":

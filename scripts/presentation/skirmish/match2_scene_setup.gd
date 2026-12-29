@@ -119,6 +119,13 @@ func stage_init_core() -> bool:
 	_match.add_child(_match._income_aura_layer)
 	_match._relic_visual_layer = RelicPickupVisualLayer.new()
 	_match.add_child(_match._relic_visual_layer)
+	# Presentation-only pooled ambient VFX (chimney smoke + worker dust). It
+	# discovers the match world lazily through the match node, so no other
+	# bindings/signals change.
+	var ambient_fx := MatchAmbientFxController.new()
+	ambient_fx.name = "MatchAmbientFx"
+	_match.add_child(ambient_fx)
+	ambient_fx.setup(_match)
 
 	_match._selection.selection_changed.connect(Callable(_match, "_on_selection_changed"))
 	_match._build_placer.placement_mode_changed.connect(Callable(_match, "_on_placement_mode_changed"))

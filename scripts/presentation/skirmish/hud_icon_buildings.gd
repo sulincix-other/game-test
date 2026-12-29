@@ -158,16 +158,6 @@ static func _draw_building(img: Image, key: String) -> void:
 			_draw_building(img, "building.stable")
 			_rect(img, 33, 39, 11, 3, GOLD)
 			_disc(img, 38, 33, 3.0, GOLD)
-		"building.wooden_gate":
-			_rect(img, 8, 10, 32, 32, WOOD)
-			_rect(img, 13, 17, 9, 21, WOOD.lightened(0.15))
-			_rect(img, 26, 17, 9, 21, WOOD.lightened(0.15))
-			_frame(img, 8, 10, 32, 32, DARK, 2)
-			_line(img, Vector2(24, 12), Vector2(24, 40), DARK, 2.0)
-			_rect(img, 8, 8, 5, 6, WOOD.darkened(0.2))
-			_rect(img, 35, 8, 5, 6, WOOD.darkened(0.2))
-			_disc(img, 20, 28, 2.2, GOLD)
-			_disc(img, 28, 28, 2.2, GOLD)
 		"building.stone_gate":
 			_rect(img, 6, 12, 36, 30, STONE)
 			_frame(img, 6, 12, 36, 30, DARK, 2)
@@ -206,6 +196,37 @@ static func _draw_building(img: Image, key: String) -> void:
 			_line(img, Vector2(21, 26), Vector2(21, 42), GOLD, 1.8)
 			_line(img, Vector2(27, 26), Vector2(27, 42), GOLD, 1.8)
 			_disc(img, 24, 13, 3.0, GOLD)
+		"building.castle":
+			# Stone keep between two round slate-roofed towers, battlemented, dark gate and blue pennant.
+			_rect(img, 4, 21, 11, 23, STONE)
+			_rect(img, 33, 21, 11, 23, STONE)
+			_frame(img, 4, 21, 11, 23, DARK, 2)
+			_frame(img, 33, 21, 11, 23, DARK, 2)
+			_poly(img, PackedVector2Array([Vector2(3, 21), Vector2(9, 11), Vector2(16, 21)]), SLATE)
+			_poly(img, PackedVector2Array([Vector2(32, 21), Vector2(39, 11), Vector2(45, 21)]), SLATE)
+			_rect(img, 14, 18, 20, 26, STONE)
+			_frame(img, 14, 18, 20, 26, DARK, 2)
+			for merlon_x: int in range(15, 33, 6):
+				_rect(img, merlon_x, 13, 4, 6, STONE)
+			_poly(img, PackedVector2Array([Vector2(16, 15), Vector2(24, 5), Vector2(32, 15)]), RED.darkened(0.12))
+			_rect(img, 23, 2, 2, 5, GOLD)
+			_poly(img, PackedVector2Array([Vector2(25, 2), Vector2(35, 5), Vector2(25, 9)]), BLUE)
+			_rect(img, 20, 30, 8, 14, DARK)
+			_rect(img, 23, 30, 2, 14, STEEL)
+			_rect(img, 21, 30, 6, 2, STEEL)
+			_rect(img, 7, 26, 3, 5, YELLOW)
+			_rect(img, 38, 26, 3, 5, YELLOW)
+			_rect(img, 16, 23, 3, 4, GOLD)
+			_rect(img, 29, 23, 3, 4, GOLD)
+			_rect(img, 13, 44, 22, 2, DARK)
+		"building.grand_castle":
+			_draw_building(img, "building.castle")
+			_rect(img, 16, 2, 5, 3, GOLD)
+			_rect(img, 27, 2, 5, 3, GOLD)
+			_disc(img, 24, 3, 2.4, GOLD)
+			_rect(img, 13, 43, 22, 3, GOLD)
+			_line(img, Vector2(14, 19), Vector2(14, 30), GOLD, 1.6)
+			_line(img, Vector2(34, 19), Vector2(34, 30), GOLD, 1.6)
 		_:
 			if not _draw_roster_building(img, key) and not _draw_expansion_building(img, key):
 				_draw_generic(img)
@@ -304,6 +325,25 @@ static func _draw_roster_building(img: Image, key: String) -> bool:
 				_rect(img, post_x - 2, 16, 4, 27, WOOD)
 			_line(img, Vector2(5, 17), Vector2(43, 17), Color("#c2a878"), 2.0)
 			_line(img, Vector2(5, 40), Vector2(43, 40), TEAL, 2.0)
+		"building.ditch":
+			# Earth banks around a dark cut, teal water channel and plank bridge.
+			_poly(img, PackedVector2Array([
+				Vector2(4, 8), Vector2(14, 8), Vector2(17, 43), Vector2(4, 43),
+			]), Color("#6b4f32"))
+			_poly(img, PackedVector2Array([
+				Vector2(34, 8), Vector2(44, 8), Vector2(44, 43), Vector2(31, 43),
+			]), Color("#6b4f32"))
+			_rect(img, 14, 10, 20, 32, DARK)
+			_poly(img, PackedVector2Array([
+				Vector2(15, 14), Vector2(33, 14), Vector2(31, 40), Vector2(17, 40),
+			]), TEAL)
+			_line(img, Vector2(18, 19), Vector2(30, 17), Color("#7fd4c8"), 2.0)
+			_line(img, Vector2(18, 36), Vector2(30, 38), BLUE, 1.8)
+			_rect(img, 9, 23, 30, 5, WOOD)
+			for plank_x: int in range(12, 39, 5):
+				_line(img, Vector2(plank_x, 23), Vector2(plank_x, 28), DARK, 1.0)
+			_rect(img, 8, 21, 32, 2, Color("#c2a878"))
+			_disc(img, 24, 34, 2.4, YELLOW)
 		"building.dock":
 			_rect(img, 8, 22, 32, 5, WOOD)
 			_rect(img, 12, 27, 4, 11, WOOD)

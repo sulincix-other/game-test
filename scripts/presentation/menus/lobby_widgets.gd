@@ -27,6 +27,7 @@ var _slot_rows: Array[Dictionary] = []
 var _size_buttons: Dictionary = {}
 var _team_mode_buttons: Dictionary = {}
 var _age_buttons: Dictionary = {}
+var _starting_resources_buttons: Dictionary = {}
 var _rule_buttons: Dictionary = {}
 var _map_type_option: OptionButton = null
 var _map_type_detail_label: Label = null
@@ -328,6 +329,7 @@ func _build_settings_panel() -> Control:
 	column.add_child(_map_type_detail_label)
 	column.add_child(_build_seed_row())
 	column.add_child(_build_chip_row("Starting Age", _build_starting_age_buttons()))
+	column.add_child(_build_chip_row("Start Res.", _build_starting_resources_buttons()))
 	column.add_child(_build_rules_block())
 	return panel
 
@@ -432,6 +434,21 @@ func _build_starting_age_buttons() -> HBoxContainer:
 		box.add_child(button)
 		_age_buttons[age_id] = button
 	return box
+
+func _build_starting_resources_buttons() -> HBoxContainer:
+	var box := HBoxContainer.new()
+	box.name = "StartingResourcesRow"
+	box.add_theme_constant_override("separation", 5)
+	_starting_resources_buttons.clear()
+	for multiplier: float in GameSettings.STARTING_RESOURCES_MULTIPLIERS:
+		var label: String = GameSettings.get_starting_resources_label(multiplier)
+		var button := _chip_button(label.get_slice(" ", 0), "Starting resources: %s" % label)
+		button.name = "StartingResources_%s" % String(GameSettings.get_starting_resources_name(multiplier))
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		box.add_child(button)
+		_starting_resources_buttons[multiplier] = button
+	return box
+
 
 func _build_rules_block() -> Control:
 	var column := VBoxContainer.new()
@@ -638,9 +655,9 @@ func refresh_settings(view: Dictionary) -> void:
 	var note: String = String(host_controls.get("read_only_text", ""))
 	if is_host:
 		if bool(rules.get("extended_supported_any", false)):
-			note = "Host controls. Map type, Starting Age and rules are synced to the server."
+			note = "Host controls. Map type, Starting Age, Starting Resources and rules are synced to the server."
 		else:
-			note = "Map type, Starting Age and rules stay on this host until the server accepts them."
+			note = "Map type, Starting Age, Starting Resources and rules stay on this host until the server accepts them."
 	_rules_note_label.text = note
 	for option: Variant in host_controls.get("size_options", []) as Array:
 		var entry: Dictionary = option as Dictionary
@@ -688,6 +705,16 @@ func refresh_settings(view: Dictionary) -> void:
 		button.disabled = not can_edit
 		var suffix: String = "" if bool(rules.get("starting_age_supported", false)) else " (kept on this host)"
 		button.tooltip_text = "Starting Age: %s%s" % [String(entry["label"]), suffix]
+	for option: Variant in rules.get("starting_resources_options", []) as Array:
+		var entry: Dictionary = option as Dictionary
+		var multiplier: float = float(entry.get("multiplier", 1.0))
+		var res_button: Button = _starting_resources_buttons.get(multiplier, null) as Button
+		if res_button == null:
+			continue
+		res_button.set_pressed_no_signal(bool(entry.get("selected", false)))
+		res_button.disabled = not can_edit
+		var res_suffix: String = "" if bool(rules.get("starting_resources_supported", false)) else " (kept on this host)"
+		res_button.tooltip_text = "Starting resources: %s%s" % [String(entry["label"]), res_suffix]
 	for option: Variant in rules.get("toggles", []) as Array:
 		var entry: Dictionary = option as Dictionary
 		var key: String = String(entry["key"])

@@ -14,7 +14,7 @@ const BUILDING_KEYS: Array[StringName] = [
 	&"building.watchtower", &"building.guard_tower", &"building.ballista_tower",
 	&"building.wooden_wall", &"building.stone_wall", &"building.reinforced_wall",
 	&"building.market", &"building.tavern", &"building.siege_foundry", &"building.command_post",
-	&"building.university", &"building.grand_bastion", &"building.dock",
+	&"building.university", &"building.grand_bastion", &"building.castle", &"building.grand_castle", &"building.dock",
 	&"building.farm", &"building.field", &"building.mill", &"building.hunting_lodge", &"building.grand_armory",
 	&"building.monastery", &"building.bazaar", &"building.great_wall", &"building.shipyard",
 	&"building.dawnspire_sanctum", &"building.forgehold", &"building.wardengrove_lodge",

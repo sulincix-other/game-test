@@ -37,8 +37,8 @@ static func build_rogue() -> Node3D:
 	PlaceholderPalette.prism(root, &"rogue_dark", Vector3(0.24, 0.24, 0.28), Vector3(0.0, 1.99, -0.15), Vector3(-28.0, 0.0, 0.0))
 	PlaceholderPalette.box(root, &"team_blue", Vector3(0.22, 0.20, 0.04), Vector3(0.0, 1.60, -0.31), Vector3(24.0, 0.0, 0.0))
 	# Splayed arms with blue wraps and hooked twin daggers.
-	var arm_left: Node3D = CharacterBase.add_arm(root, "ArmLeft", -1.0, Vector3(-30.0, 0.0, -38.0), &"rogue_mid", &"rogue_dark", 0.52, 0.13, 0.34, 1.34)
-	var arm_right: Node3D = CharacterBase.add_arm(root, "ArmRight", 1.0, Vector3(-30.0, 0.0, 38.0), &"rogue_mid", &"rogue_dark", 0.52, 0.13, 0.34, 1.34)
+	var arm_left: Node3D = CharacterBase.add_arm(root, "ArmLeft", -1.0, Vector3(-28.0, 0.0, -26.0), &"rogue_mid", &"rogue_dark", 0.52, 0.13, 0.34, 1.34)
+	var arm_right: Node3D = CharacterBase.add_arm(root, "ArmRight", 1.0, Vector3(-28.0, 0.0, 26.0), &"rogue_mid", &"rogue_dark", 0.52, 0.13, 0.34, 1.34)
 	CharacterBase.add_twin_arm_box(arm_left, arm_right, &"team_blue", Vector3(0.17, 0.09, 0.17), Vector3(0.0, -0.22, 0.0))
 	CharacterBase.add_twin_arm_box(arm_left, arm_right, &"leather_dark", Vector3(0.16, 0.20, 0.16), Vector3(0.0, -0.36, 0.0))
 	CharacterGear.add_curved_dagger(arm_left, "CurvedDaggerLeft", Vector3(0.0, -0.60, 0.03), Vector3(0.0, 0.0, 10.0), -1.0)
@@ -128,8 +128,8 @@ static func build_slinger() -> Node3D:
 	PlaceholderPalette.box(root, &"team_blue_dark", Vector3(0.07, 0.26, 0.05), Vector3(0.19, 1.62, -0.16), Vector3(-24.0, 0.0, -14.0))
 	PlaceholderPalette.box(root, &"team_blue", Vector3(0.06, 0.20, 0.05), Vector3(0.14, 1.58, -0.17), Vector3(-30.0, 0.0, 12.0))
 	# Left arm holds a small buckler; right arm swings the sling wide.
-	CharacterBase.add_arm(root, "ArmLeft", -1.0, Vector3(-34.0, 0.0, -22.0), &"sand", &"leather_light", 0.52, 0.14, 0.36, 1.38)
-	CharacterBase.add_arm(root, "ArmRight", 1.0, Vector3(-24.0, 0.0, 72.0), &"sand", &"leather_light", 0.54, 0.14, 0.36, 1.38)
+	CharacterBase.add_arm(root, "ArmLeft", -1.0, Vector3(-36.0, 0.0, -20.0), &"sand", &"leather_light", 0.52, 0.14, 0.36, 1.38)
+	CharacterBase.add_arm(root, "ArmRight", 1.0, Vector3(-28.0, 0.0, 28.0), &"sand", &"leather_light", 0.54, 0.14, 0.36, 1.38)
 	PlaceholderPalette.box(root, &"leather_dark", Vector3(0.20, 0.09, 0.30), Vector3(0.0, 1.38, 0.0))
 	var buckler := PlaceholderPalette.group(root, "SmallBuckler", Vector3(-0.50, 1.04, 0.26), Vector3(0.0, -20.0, -6.0))
 	PlaceholderPalette.cylinder(buckler, &"wood", 0.23, 0.23, 0.06, Vector3.ZERO, Vector3(90.0, 0.0, 0.0), 9)
@@ -176,8 +176,8 @@ static func build_pikeman() -> Node3D:
 	PlaceholderPalette.box(root, &"steel_light", Vector3(0.07, 0.22, 0.40), Vector3(0.0, 2.09, -0.02))
 	PlaceholderPalette.sphere(root, &"gold", 0.05, 0.09, Vector3(0.0, 2.21, 0.02))
 	# Arms: forward hand on the pike, off-hand braced.
-	CharacterBase.add_arm(root, "ArmLeft", -1.0, Vector3(-44.0, 0.0, -12.0), &"cloth_cream", &"leather_light", 0.58, 0.16, 0.40, 1.40)
-	CharacterBase.add_arm(root, "ArmRight", 1.0, Vector3(-20.0, 0.0, 20.0), &"cloth_cream", &"leather_light", 0.58, 0.16, 0.40, 1.40)
+	CharacterBase.add_arm(root, "ArmLeft", -1.0, Vector3(-73.3, 0.0, 51.2), &"cloth_cream", &"leather_light", 0.58, 0.16, 0.40, 1.40)
+	CharacterBase.add_arm(root, "ArmRight", 1.0, Vector3(-40.4, 0.0, -26.3), &"cloth_cream", &"leather_light", 0.58, 0.16, 0.40, 1.40)
 	PlaceholderPalette.box(root, &"leather_dark", Vector3(0.19, 0.16, 0.19), Vector3(0.38, 1.15, 0.20), Vector3(0.0, 0.0, 0.0))
 	# Very long pike: ash shaft, grip wrap, socket, leaf blade and blue pennant.
 	var pike := PlaceholderPalette.group(root, "Pike", Vector3(0.54, 0.0, 0.24), Vector3(0.0, 0.0, -2.5))
@@ -531,10 +531,9 @@ static func build_champion() -> Node3D:
 	PlaceholderPalette.box(root, &"gold", Vector3(0.07, 1.24, 0.10), Vector3(0.43, 1.06, -0.36), Vector3(10.0, 0.0, 0.0))
 	PlaceholderPalette.sphere(root, &"gold_bright", 0.14, 0.24, Vector3(0.0, 1.36, -0.40), Vector3.ZERO, 6, 3)
 	# Arms, horned winged helm and massive greatsword.
-	CharacterBase.add_arm(root, "ArmLeft", -1.0, Vector3(-32.0, 0.0, -28.0), &"steel", &"steel_dark", 0.66, 0.22, 0.55, 1.62)
-	CharacterBase.add_arm(root, "ArmRight", 1.0, Vector3(-46.0, 0.0, 16.0), &"steel", &"steel_dark", 0.66, 0.22, 0.55, 1.62)
-	PlaceholderPalette.box(root, &"gold", Vector3(0.24, 0.07, 0.24), Vector3(-0.62, 1.16, 0.30), Vector3(-32.0, 0.0, -28.0))
-	PlaceholderPalette.box(root, &"gold", Vector3(0.24, 0.07, 0.24), Vector3(0.62, 1.16, 0.24), Vector3(-46.0, 0.0, 16.0))
+	var champ_arm_left: Node3D = CharacterBase.add_arm(root, "ArmLeft", -1.0, Vector3(-48.7, 0.0, 44.3), &"steel", &"steel_dark", 0.66, 0.22, 0.55, 1.62)
+	var champ_arm_right: Node3D = CharacterBase.add_arm(root, "ArmRight", 1.0, Vector3(-31.6, 0.0, -39.5), &"steel", &"steel_dark", 0.66, 0.22, 0.55, 1.62)
+	CharacterBase.add_twin_arm_box(champ_arm_left, champ_arm_right, &"gold", Vector3(0.25, 0.07, 0.25), Vector3(0.0, -0.54, 0.0))
 	CharacterBase.add_head(root, 1.96)
 	PlaceholderPalette.box(root, &"steel_light", Vector3(0.48, 0.36, 0.46), Vector3(0.0, 2.13, 0.0))
 	PlaceholderPalette.box(root, &"steel", Vector3(0.32, 0.24, 0.07), Vector3(0.0, 2.11, 0.24))

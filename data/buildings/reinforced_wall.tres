@@ -8,7 +8,7 @@ building_id = &"building.reinforced_wall"
 display_name = "Reinforced Wall"
 model_key = &"building.reinforced_wall"
 max_health = 420.0
-footprint = Vector2(1.1, 1.1)
+footprint = Vector2(2.2, 2.2)
 wood_cost = 0
 stone_cost = 4
 gold_cost = 0
@@ -27,5 +27,20 @@ vision_range = 6.0
 role_summary = "Reinforced wall that converts into a Reinforced Gate or Guard Tower."
 prerequisite_buildings = Array[StringName]([&"building.stone_wall"])
 upgrade_options = Array[StringName]([&"building.guard_tower"])
+upgrade_cost_overrides = {
+&"building.reinforced_gate": {
+"wood": 9,
+"stone": 5,
+"gold": 3
+},
+&"building.guard_tower": {
+"wood": 45,
+"stone": 180
+}
+}
+upgrade_time_overrides = {
+&"building.reinforced_gate": 4.0,
+&"building.guard_tower": 30.0
+}
 siege_only_attack = true
 tags = Array[StringName]([&"wall", &"fortification", &"building"])

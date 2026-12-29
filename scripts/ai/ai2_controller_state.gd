@@ -94,6 +94,9 @@ const BUILD_PLAN_DATA: Array[Dictionary] = [
 	{"id": &"building.dock", "count": 1},
 	{"id": &"building.siege_foundry", "count": 1},
 	{"id": &"building.command_post", "count": 1},
+	# Optional Castle Age stronghold (skipped safely when the definition or
+	# unlock is absent on legacy content sets).
+	{"id": &"building.castle", "count": 1},
 	{"id": &"building.university", "count": 1},
 	{"id": &"building.tavern", "count": 1},
 	{"id": &"building.healing_shrine", "count": 1},
@@ -297,3 +300,21 @@ var _threat_evaluation_fresh: bool = false
 ## repeat the same ring scan for plan checks + build; aura/water-dependent
 ## entries are revalidated against live world context on read.
 var _placement_cache: Dictionary = {}
+## Anti-repetition/backoff memory for failed or no-progress intents.
+var _action_memory: AiActionMemory = AiActionMemory.new()
+## Monotonic placement-search rotation offsets per building id.
+var _placement_rotation: Dictionary = {}
+## Worker stuck detection: worker_id -> {pos, since, node_id}.
+var _worker_stuck_state: Dictionary = {}
+## Per-worker temporarily blocked resource node ids: worker_id -> {node_id: until}.
+var _worker_blocked_nodes: Dictionary = {}
+## Miner gold mode hysteresis flag (prevents gold/stone thrash around goal).
+var _miner_gold_mode: bool = false
+## Attack wave bookkeeping: failed waves raise the next minimum force; a wipe
+## sets a regroup cooldown before a new wave may commit.
+var _attack_failed_waves: int = 0
+var _attack_wave_cooldown: float = 0.0
+var _attack_target_since: float = 0.0
+var _assault_wave_fighters: int = 0
+## Age order for which the one optional saving-age research was already taken.
+var _saving_research_age_order: int = -1

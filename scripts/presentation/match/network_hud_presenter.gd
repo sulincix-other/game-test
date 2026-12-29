@@ -11,6 +11,7 @@ extends RefCounted
 ## [NetworkMatchInput] command intents.
 
 const RESULT_RULES = preload("res://scripts/presentation/match/network_match_result_rules.gd")
+const MULTI_SELECTION = preload("res://scripts/presentation/skirmish/hud_multi_selection_presenter.gd")
 const HUD_MAX_COMBAT_LOG_ENTRIES: int = 8
 const STAT_KEYS: Array[String] = [
 	"units_trained", "units_lost", "buildings_built", "buildings_lost", "heroes_recalled",
@@ -122,7 +123,10 @@ func _selected_wrappers() -> Array:
 		return wrappers
 	for raw_id: Variant in _input.get_selection():
 		var wrapper: NetworkHudEntity = _world.get_entity_by_id(int(raw_id))
-		if wrapper != null and wrapper.is_alive() and not wrapper.is_resource_node:
+		if (
+			wrapper != null and wrapper.is_alive() and not wrapper.is_resource_node
+			and not _is_natural_bridge_wrapper(wrapper)
+		):
 			wrappers.append(wrapper)
 	for raw_id: Variant in _input.get_livestock_selection():
 		var resource: NetworkHudEntity = _world.get_resource_node_by_id(int(raw_id))
@@ -135,6 +139,12 @@ func selection_wrappers() -> Array:
 	return _selected_wrappers()
 
 
+static func _is_natural_bridge_wrapper(wrapper: Variant) -> bool:
+	if wrapper == null or typeof(wrapper) != TYPE_OBJECT or not is_instance_valid(wrapper):
+		return false
+	return NetworkMatchPresenter.is_natural_bridge_entry(wrapper.get("entry") as Dictionary)
+
+
 func _refresh_selection_card() -> void:
 	var selected: Array = _selected_wrappers()
 	if selected.is_empty():
@@ -143,6 +153,7 @@ func _refresh_selection_card() -> void:
 		_hud.hide_upgrade_option()
 		return
 	var own_units: Array = []
+	var own_buildings: Array = []
 	var has_own_worker: bool = false
 	for raw: Variant in selected:
 		var wrapper: NetworkHudEntity = raw as NetworkHudEntity
@@ -152,6 +163,12 @@ func _refresh_selection_card() -> void:
 			own_units.append(wrapper)
 			if wrapper.is_worker():
 				has_own_worker = true
+		elif wrapper.get_entity_kind() == &"building":
+			own_buildings.append(wrapper)
+	if selected.size() > 1 and own_buildings.size() == selected.size():
+		_hud.hide_upgrade_option()
+		MULTI_SELECTION.apply_network_card(_hud, _world, own_buildings, _local_slot)
+		return
 	if own_units.size() > 1:
 		_hud.hide_upgrade_option()
 		_apply_multi_selection_card(own_units, has_own_worker)
@@ -608,9 +625,9 @@ func _update_build_hint() -> void:
 		var reason_text: String = ""
 		if not _input.is_placement_valid() and _input.get_placement_reason() != &"":
 			reason_text = "  ·  %s" % String(_input.get_placement_reason()).replace("_", " ")
-		var instruction: String = "left-click valid ground, right-click / Esc cancels"
+		var instruction: String = "free placement · left-click valid ground · hold right mouse + drag or wheel to rotate · tap right-click / Esc cancels · walls/gates/towers auto-snap"
 		if _input.is_placement_wall_line():
-			instruction = "left-click up to 24 wall points, right-click / Enter sends, Esc cancels"
+			instruction = "free placement · left-click to add wall/bridge/ditch line segments · hold right mouse + drag or wheel to rotate · tap right-click / Enter sends · Esc cancels · walls/gates/towers auto-snap"
 		_hud.set_build_hint("Placing %s (%s) — %s%s  ·  Workers ready: %d" % [
 			_building_display_name(building_id), cost_text, instruction, reason_text, worker_count,
 		])

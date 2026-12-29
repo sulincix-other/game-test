@@ -2,8 +2,8 @@ class_name MatchSetupBar
 extends RefCounted
 ## Header strip on [NationSelect] that edits the pending match setup held in
 ## [MatchSetupState] (map size, map type + seed) and mirrors a read-only summary of the
-## setup-only match rules from [GameSettings] (starting age + the three rule
-## toggles). Full rule controls live on the dedicated Game Setup page; this
+## setup-only match rules from [GameSettings] (starting age, starting resources
+## multiplier + the three rule toggles). Full rule controls live on the dedicated Game Setup page; this
 ## controller only builds and refreshes the existing nodes of the nation select
 ## header.
 
@@ -56,6 +56,9 @@ func configure(scene_root: Node) -> bool:
 		or _seed_input == null or _seed_roll_button == null
 	):
 		return false
+	_summary_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_summary_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_summary_label.custom_minimum_size = Vector2(540.0, 0.0)
 	_build_map_size_buttons()
 	_style_widgets()
 	_connect_signals()
@@ -314,6 +317,7 @@ func _refresh_setup_summary() -> void:
 		var enabled: bool = bool(options.get(String(key), false))
 		parts.append("%s: %s" % [String(SUMMARY_OPTION_LABELS[key]), "On" if enabled else "Off"])
 	parts.append("Starting Age: %s" % GameSettings.get_starting_age_label(options.get("starting_age_id", "")))
+	parts.append("Starting Resources: %s" % GameSettings.get_starting_resources_label(options.get("starting_resources_multiplier", 1.0)))
 	parts.append("AI: %s" % AiProfileCatalog.get_label(MatchSetupState.get_ai_profile_id()))
 	_summary_label.text = "  ·  ".join(parts)
 	_summary_label.tooltip_text = "Map type and setup-only match rules. Change them on the Game Setup page; they lock in when the match starts."

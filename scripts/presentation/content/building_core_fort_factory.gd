@@ -3,17 +3,30 @@ extends RefCounted
 ## Core fortification models: watchtower, guard tower, ballista tower and the
 ## three wall tiers. Primitive-only, grounded at y=0, front facing +Z.
 ##
-## Wall and gate bodies are authored as 2.0 m chunks and fitted into a 1.1 m
-## tile cell by scaling X/Z only (0.55, height unchanged), so each piece fills
-## its tile edge-to-edge without overflowing neighbouring cells.
+## Wooden palisade chunks stay 2.0 m authored width fitted into the 1.1 m tile
+## (XZ scale 0.55). Stone-tier walls match the 2.2 m watchtower width: their
+## 2.0 m authored chunks scale XZ by 1.10 (height preserved) so each segment
+## fills 2.2 m edge-to-edge. Stone-tier gates span two wall segments (4.4 m):
+## their source composes two wall chunks side-by-side around a central doorway
+## and uses the same XZ fit, so details stay proportional (no horizontal
+## stretch) and height/battlements/team trims match the wall tier.
 
-## Authored 2.0 m wall chunk -> 1.1 m tile cell (BuildGrid.TILE_SIZE / 2.0).
-const WALL_TILE_FIT: float = BuildGrid.TILE_SIZE / 2.0
-## The great wall source spans 2.12 m; 0.51 keeps it at ~1.08 m tile width.
-const GREAT_WALL_TILE_FIT: float = 0.51
+## Authored 2.0 m wooden palisade -> 1.1 m tile cell (BuildGrid.TILE_SIZE / 2).
+const WOODEN_WALL_FIT: float = BuildGrid.TILE_SIZE / 2.0
+## Authored 2.0 m stone/reinforced chunk -> 2.2 m watchtower-width wall segment.
+const STONE_WALL_FIT: float = 2.2 / 2.0
+## The great wall source spans 2.12 m; this fits it into 2.2 m.
+const GREAT_WALL_FIT: float = 2.2 / 2.12
+## Backward-compatible aliases used by callers/tests.
+const WALL_TILE_FIT: float = WOODEN_WALL_FIT
+const GREAT_WALL_TILE_FIT: float = GREAT_WALL_FIT
+## Authored great wall chunk width in source space (metres along local X).
+const GREAT_WALL_SOURCE_WIDTH: float = 2.12
+## Authored stone/reinforced wall chunk width in source space.
+const STONE_WALL_SOURCE_WIDTH: float = 2.0
 
 
-## Fits an authored 2.0 m wall/gate model into one 1.1 m tile cell (XZ scaled,
+## Fits an authored wall/gate model into its footprint width (XZ scaled,
 ## height preserved). The returned root keeps the source model's name and
 ## wraps the geometry under a scaled "TileCellFit" pivot.
 static func fit_tile_cell(model: Node3D, xz_scale: float = WALL_TILE_FIT) -> Node3D:
@@ -34,9 +47,9 @@ static func handles(key: StringName) -> bool:
 	return key in [
 		&"building.watchtower", &"building.guard_tower", &"building.ballista_tower",
 		&"building.wooden_wall", &"building.stone_wall", &"building.reinforced_wall",
-		&"building.wooden_gate", &"building.stone_gate",
-		&"building.reinforced_gate", &"building.great_gate",
+		&"building.stone_gate", &"building.reinforced_gate", &"building.great_gate",
 	]
+
 
 static func build(key: StringName) -> Node3D:
 	match key:
@@ -52,8 +65,6 @@ static func build(key: StringName) -> Node3D:
 			return build_stone_wall()
 		&"building.reinforced_wall":
 			return build_reinforced_wall()
-		&"building.wooden_gate":
-			return build_gate(&"wooden_wall")
 		&"building.stone_gate":
 			return build_gate(&"stone_wall")
 		&"building.reinforced_gate":
@@ -63,37 +74,57 @@ static func build(key: StringName) -> Node3D:
 	return null
 
 
-## Gate variant of a wall tier: keeps the wall body and frames a central
-## doorway with two tall timber/stone posts and a lintel (2 m source space,
-## then fitted into one 1.1 m tile cell).
+## Wide gate variant of a stone-tier wall: composes two wall chunks side by
+## side (2 wall segments = 4.4 m) and frames a central double-leaf doorway with
+## flanking stone posts and lintel in source space, then applies the same tier
+## XZ fit as the wall so heights, battlements and team trims match exactly.
 static func build_gate(wall_key: StringName) -> Node3D:
-	var source: Node3D = null
-	match wall_key:
-		&"wooden_wall":
-			source = _build_wooden_wall_source()
-		&"stone_wall":
-			source = _build_stone_wall_source()
-		&"reinforced_wall":
-			source = _build_reinforced_wall_source()
-		&"great_wall":
-			source = BuildingWave2ModelsC.build_great_wall()
-	if source == null:
-		source = Node3D.new()
-	source.name = "GateSourceModel"
-	var post_material: StringName = &"wood_dark" if wall_key == &"wooden_wall" else &"stone"
-	for side: float in [-0.84, 0.84]:
-		PlaceholderPalette.box(source, post_material, Vector3(0.18, 1.85, 0.34), Vector3(side, 0.925, 0.0))
-		PlaceholderPalette.box(source, &"gold", Vector3(0.24, 0.12, 0.40), Vector3(side, 1.86, 0.0))
-	PlaceholderPalette.box(source, post_material, Vector3(1.88, 0.22, 0.36), Vector3(0.0, 1.86, 0.0))
-	var gate_root: Node3D = fit_tile_cell(
-		source, GREAT_WALL_TILE_FIT if wall_key == &"great_wall" else WALL_TILE_FIT
-	)
+	if wall_key != &"stone_wall" and wall_key != &"reinforced_wall" and wall_key != &"great_wall":
+		return null
+	var great: bool = wall_key == &"great_wall"
+	var chunk_half: float = GREAT_WALL_SOURCE_WIDTH * 0.5 if great else STONE_WALL_SOURCE_WIDTH * 0.5
+	var source := BuildingCoreKit.new_root("GateSourceModel")
+	for side: float in [-1.0, 1.0]:
+		var chunk: Node3D
+		if great:
+			chunk = BuildingWave2ModelsC.build_great_wall()
+		elif wall_key == &"reinforced_wall":
+			chunk = _build_reinforced_wall_source()
+		else:
+			chunk = _build_stone_wall_source()
+		chunk.name = "GateChunkLeft" if side < 0.0 else "GateChunkRight"
+		chunk.position = Vector3(side * chunk_half, 0.0, 0.0)
+		source.add_child(chunk)
+	var post_material: StringName = &"stone"
+	var trim_material: StringName = &"gold" if not great else &"iron_dark"
+	var face_z: float = 0.44 if great else 0.86
+	var gate_h: float = 1.72 if great else 1.86
+	var doorway_w: float = 1.28
+	# Dark recessed double door centered on the seam between the two chunks.
+	PlaceholderPalette.box(source, &"wood_dark", Vector3(doorway_w, gate_h * 0.86, 0.12), Vector3(0.0, gate_h * 0.43, face_z))
+	for side: float in [-1.0, 1.0]:
+		PlaceholderPalette.box(source, &"wood_light", Vector3(doorway_w * 0.44, gate_h * 0.78, 0.05), Vector3(side * doorway_w * 0.24, gate_h * 0.43, face_z + 0.065))
+		PlaceholderPalette.box(source, &"iron_dark", Vector3(0.06, gate_h * 0.74, 0.05), Vector3(side * doorway_w * 0.46, gate_h * 0.43, face_z + 0.07))
+		# Flanking stone posts and gilded/iron caps framing the portal.
+		PlaceholderPalette.box(source, post_material, Vector3(0.22, gate_h + 0.04, 0.38), Vector3(side * (doorway_w * 0.5 + 0.13), (gate_h + 0.04) * 0.5, face_z - 0.04))
+		PlaceholderPalette.box(source, trim_material, Vector3(0.27, 0.12, 0.42), Vector3(side * (doorway_w * 0.5 + 0.13), gate_h + 0.10, face_z - 0.04))
+		PlaceholderPalette.box(source, &"iron_dark", Vector3(0.24, 0.10, 0.40), Vector3(side * (doorway_w * 0.5 + 0.13), gate_h * 0.54, face_z - 0.04))
+		PlaceholderPalette.sphere(source, &"gold_bright", 0.055, 0.11, Vector3(side * 0.14, gate_h * 0.48, face_z + 0.11), Vector3.ZERO, 6, 2)
+	# Heavy lintel spanning both posts; central iron portcullis teeth.
+	PlaceholderPalette.box(source, post_material, Vector3(doorway_w + 0.52, 0.22, 0.42), Vector3(0.0, gate_h + 0.04, face_z - 0.04))
+	PlaceholderPalette.box(source, trim_material, Vector3(doorway_w + 0.62, 0.08, 0.46), Vector3(0.0, gate_h + 0.19, face_z - 0.04))
+	for tooth: int in range(4):
+		var tx: float = -0.36 + 0.24 * float(tooth)
+		PlaceholderPalette.prism(source, &"iron_dark", Vector3(0.08, 0.16, 0.08), Vector3(tx, gate_h + 0.02, face_z + 0.10), Vector3(PI, 0.0, 0.0))
+	var fit_scale: float = GREAT_WALL_FIT if great else STONE_WALL_FIT
+	var gate_root: Node3D = fit_tile_cell(source, fit_scale)
 	gate_root.name = "GateBuildingModel"
 	return gate_root
 
+
 ## Palisade segment fitted into one 1.1 m tile cell.
 static func build_wooden_wall() -> Node3D:
-	return fit_tile_cell(_build_wooden_wall_source())
+	return fit_tile_cell(_build_wooden_wall_source(), WOODEN_WALL_FIT)
 
 ## Palisade source: two staggered rows of sharpened stakes on buttressed ground sills.
 static func _build_wooden_wall_source() -> Node3D:
@@ -137,9 +168,9 @@ static func _build_wooden_wall_source() -> Node3D:
 		PlaceholderPalette.sphere(root, &"forest_dark", 0.08, 0.12, tuft + Vector3(0.09, 0.02, 0.03), Vector3.ZERO, 5, 2)
 	return root
 
-## Crenellated masonry segment fitted into one 1.1 m tile cell.
+## Crenellated masonry segment fitted into a 2.2 m watchtower-width wall cell.
 static func build_stone_wall() -> Node3D:
-	return fit_tile_cell(_build_stone_wall_source())
+	return fit_tile_cell(_build_stone_wall_source(), STONE_WALL_FIT)
 
 ## Stone wall source: dark plinth, mid-grey wall, capped merlons, arrow slit and team shield.
 static func _build_stone_wall_source() -> Node3D:
@@ -184,9 +215,9 @@ static func _build_stone_wall_source() -> Node3D:
 		PlaceholderPalette.sphere(root, &"forest_dark", 0.08, 0.12, vine + Vector3(0.08, 0.03, 0.03), Vector3.ZERO, 5, 2)
 	return root
 
-## Heavy tier fitted into one 1.1 m tile cell.
+## Heavy tier fitted into a 2.2 m watchtower-width wall cell.
 static func build_reinforced_wall() -> Node3D:
-	return fit_tile_cell(_build_reinforced_wall_source())
+	return fit_tile_cell(_build_reinforced_wall_source(), STONE_WALL_FIT)
 
 ## Reinforced wall source: iron-banded masonry, taller spiked merlons and twin bracket braziers.
 static func _build_reinforced_wall_source() -> Node3D:

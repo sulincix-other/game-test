@@ -15,6 +15,7 @@ signal command_sent(action: StringName, request_id: int)
 const DRAG_THRESHOLD_PX: float = 6.0
 const CONTROL_GROUP_COUNT: int = 5
 const MAX_WALL_POINTS: int = WallLinePlanner.MAX_SEGMENTS
+const SELECTION_RULES = preload("res://scripts/presentation/match/network_match_selection_rules.gd")
 
 var _world_picker: WorldPicker = null
 var _camera: Camera3D = null
@@ -39,7 +40,12 @@ var _placement_wall_line: bool = false
 var _placement_valid: bool = false
 var _placement_reason: StringName = &""
 var _placement_position: Vector3 = Vector3.ZERO
+var _placement_yaw: float = 0.0
+var _placement_effective_yaw: float = 0.0
+var _placement_snapped: bool = false
+var _hold_rotate: PlacementHoldRotate = PlacementHoldRotate.new()
 var _wall_points: Array[Vector3] = []
+var _wall_yaws: Array[float] = []
 var _ghost_root: Node3D = null
 var _ghost_disc_material: StandardMaterial3D = null
 var _wall_marker_root: Node3D = null
@@ -118,23 +124,23 @@ func get_livestock_selection() -> Array[int]:
 
 
 func select_ids(ids: Array, additive: bool = false) -> void:
-	var next: Array[int] = []
-	if additive:
-		next.assign(_selection)
-	for raw_id: Variant in ids:
-		var entity_id: int = int(raw_id)
-		var entry: Dictionary = _mirror.get_entity(entity_id)
-		if entry.is_empty() or not _mirror.is_own_owner(int(entry.get("owner", 0))):
-			continue
-		if additive and next.has(entity_id):
-			next.erase(entity_id)
-		elif not next.has(entity_id):
-			next.append(entity_id)
-	next.sort()
-	_selection = next
+	_selection = SELECTION_RULES.apply_selection(
+		_selection, ids, additive, Callable(self, "_is_selectable_own_entity")
+	)
 	if not additive:
 		_livestock_selection.clear()
 	_apply_selection()
+
+
+func _is_selectable_own_entity(entity_id: int) -> bool:
+	if _mirror == null:
+		return false
+	var entry: Dictionary = _mirror.get_entity(entity_id)
+	return (
+		not entry.is_empty()
+		and _mirror.is_own_owner(int(entry.get("owner", 0)))
+		and not NetworkMatchPresenter.is_natural_bridge_entry(entry)
+	)
 
 
 func select_livestock(ids: Array, additive: bool = false) -> void:
@@ -168,7 +174,10 @@ func prune_selection() -> void:
 	var changed: bool = false
 	var kept: Array[int] = []
 	for entity_id: int in _selection:
-		if _mirror.has_entity(entity_id):
+		if (
+			_mirror.has_entity(entity_id)
+			and not NetworkMatchPresenter.is_natural_bridge_entry(_mirror.get_entity(entity_id))
+		):
 			kept.append(entity_id)
 		else:
 			changed = true
@@ -516,23 +525,23 @@ func _selected_own_host_ids() -> Array[int]:
 
 
 ## Direct build intent (no ghost): selected own workers build at [param position].
-func issue_build(building_id: StringName, position: Vector3) -> int:
+func issue_build(building_id: StringName, position: Vector3, yaw: float = 0.0) -> int:
 	var workers: Array[int] = _placement_worker_ids()
 	if workers.is_empty():
 		feedback.emit("Select a worker first.", true)
 		return 0
-	return _send(NetworkMatchIntents.build_build(workers, building_id, position))
+	return _send(NetworkMatchIntents.build_build(workers, building_id, position, yaw))
 
 
-func issue_build_wall_line(building_id: StringName, positions: Array) -> int:
+func issue_build_wall_line(building_id: StringName, positions: Array, yaws: Array = []) -> int:
 	var workers: Array[int] = _placement_worker_ids()
 	if workers.is_empty():
 		feedback.emit("Select a worker first.", true)
 		return 0
 	if positions.is_empty() or positions.size() > MAX_WALL_POINTS:
-		feedback.emit("Wall line needs 1-24 points.", true)
+		feedback.emit("Wall/gate/bridge/ditch line needs 1-%d points." % MAX_WALL_POINTS, true)
 		return 0
-	return _send(NetworkMatchIntents.build_wall_line(workers, building_id, positions))
+	return _send(NetworkMatchIntents.build_wall_line(workers, building_id, positions, yaws))
 
 
 ## Contextual right-click resolution: returns the request id (0 when nothing
@@ -611,44 +620,39 @@ func _placement_worker_ids() -> Array[int]:
 
 # --- Build placement ghost -----------------------------------------------------
 
-func is_placing() -> bool:
-	return _placing
-
-
-func get_placement_building_id() -> StringName:
-	return _placement_building_id
-
-
-func is_placement_wall_line() -> bool:
-	return _placement_wall_line
-
-
-func is_placement_valid() -> bool:
-	return _placement_valid
-
-
-func get_placement_position() -> Vector3:
-	return _placement_position
-
-
+func is_placing() -> bool: return _placing
+func get_placement_building_id() -> StringName: return _placement_building_id
+func is_placement_wall_line() -> bool: return _placement_wall_line
+func is_placement_valid() -> bool: return _placement_valid
+func get_placement_position() -> Vector3: return _placement_position
+func get_placement_yaw() -> float: return _placement_effective_yaw
+func is_placement_snapped() -> bool: return _placing and _placement_snapped
 func get_ghost_position() -> Vector3:
 	return _ghost_root.position if _ghost_root != null and is_instance_valid(_ghost_root) else Vector3.ZERO
-
-
 func get_wall_points() -> Array[Vector3]:
 	return _wall_points.duplicate()
+func get_wall_yaws() -> Array[float]:
+	return _wall_yaws.duplicate()
 
+## Rotates the active placement preview (any building); returns new yaw.
+func rotate_placement(steps: int, fine: bool = false) -> float:
+	return set_placement_yaw(_placement_yaw + float(steps) * NetworkBuildGhost.rotation_step(fine))
+
+## Sets the placement yaw for any building (wrapped to [-PI, PI)) and refreshes
+## the ghost/validity live.
+func set_placement_yaw(yaw: float) -> float:
+	_placement_yaw = NetworkBuildGhost.normalize_yaw(yaw)
+	if _placing and _placement_definition != null:
+		NetworkBuildGhost.update(self, _placement_position)
+	return _placement_yaw
 
 ## Advisory placement failure reason (&"ok" / &"out_of_bounds" / &"water" / &"too_far").
 func get_placement_reason() -> StringName:
 	return _placement_reason
-
-
 ## Focuses the camera on the current selection (HUD Focus button / F key).
 func focus_selection() -> bool:
 	_focus_selection()
 	return not _selection.is_empty()
-
 
 ## Enters ghost placement mode for [param building_id] (requires own workers).
 func begin_placement(building_id: StringName) -> bool:
@@ -666,8 +670,13 @@ func begin_placement(building_id: StringName) -> bool:
 	_placing = true
 	_placement_building_id = building_id
 	_placement_definition = definition
-	_placement_wall_line = definition.buildable and WallLinePlanner.is_wall(definition)
+	_placement_yaw = 0.0
+	_placement_effective_yaw = 0.0
+	_placement_snapped = false
+	_hold_rotate.cancel()
+	_placement_wall_line = NetworkBuildGhost.is_wall_line_definition(definition)
 	_wall_points.clear()
+	_wall_yaws.clear()
 	NetworkBuildGhost.build(self, definition)
 	var start: Vector3 = _camera_rig.get_focus_point() if _camera_rig != null else Vector3.ZERO
 	NetworkBuildGhost.update(self, _clamp_point(start))
@@ -675,9 +684,9 @@ func begin_placement(building_id: StringName) -> bool:
 	return true
 
 
-## Confirms the ghost at [param position]. Non-wall buildings send the build
-## intent immediately; wall buildings append a point to the wall line (finish
-## with [method finish_wall_line] or right-click). Returns the request id.
+## Confirms the ghost at [param position]. Non-chain buildings send the build
+## intent immediately; chainable walls/gates/bridges append free-angle segments
+## to the wall/gate/bridge/ditch line (finish with [method finish_wall_line] or right-click).
 func confirm_placement(position: Vector3) -> int:
 	if not _placing or _placement_definition == null:
 		return 0
@@ -686,42 +695,27 @@ func confirm_placement(position: Vector3) -> int:
 		feedback.emit("Cannot build there (%s)." % String(_placement_reason), true)
 		return 0
 	if _placement_wall_line:
-		var target_cell: Vector2i = BuildGrid.get_tile_at(_placement_position)
-		var path_cells: Array[Vector2i] = []
-		if _wall_points.is_empty():
-			path_cells.append(target_cell)
-		else:
-			var tail: Vector3 = _wall_points[_wall_points.size() - 1]
-			var sampled: Array[Vector2i] = WallLinePlanner.plan_cells(tail, _placement_position)
-			for index: int in range(1, sampled.size()):
-				path_cells.append(sampled[index])
-		if path_cells.is_empty():
-			feedback.emit("That tile is already the end of the wall line.", true)
-			return 0
-		if _wall_points.size() + path_cells.size() > MAX_WALL_POINTS:
-			feedback.emit("Wall tile line is at its %d segment limit." % MAX_WALL_POINTS, true)
-			return 0
-		var y: float = _placement_position.y
-		for cell: Vector2i in path_cells:
-			var point: Vector3 = WallLinePlanner.get_cell_center(cell, y)
-			_wall_points.append(point)
-			NetworkBuildGhost.add_wall_marker(self, point)
-		feedback.emit(
-			"Wall tile path: %d segment%s (%d total)." % [
-				_wall_points.size(), "" if _wall_points.size() == 1 else "s", _wall_points.size()
-			],
-			false
+		var appended: StringName = NetworkBuildGhost.append_wall_line(
+			self, _placement_definition, _placement_position, MAX_WALL_POINTS
 		)
+		if appended == &"duplicate":
+			feedback.emit("That point is already the end of the wall/gate/bridge/ditch line.", true)
+			return 0
+		if appended != &"ok":
+			feedback.emit("Wall/gate/bridge/ditch line is at its %d segment limit." % MAX_WALL_POINTS, true)
+			return 0
+		var count: int = _wall_points.size()
+		feedback.emit("Wall/gate/bridge/ditch line: %d segment%s (%d total)." % [count, "" if count == 1 else "s", count], false)
 		return 0
 	var building_id: StringName = _placement_building_id
-	var request_id: int = issue_build(building_id, _placement_position)
+	var build_yaw: float = _placement_effective_yaw
+	var request_id: int = issue_build(building_id, _placement_position, build_yaw)
 	if request_id > 0:
 		feedback.emit("Build order sent.", false)
 		cancel_placement()
 	return request_id
 
-
-## Sends the accumulated tile wall line (1..64 tile-cell centers).
+## Sends the accumulated free-angle wall/gate/bridge/ditch line (1..64 points with yaws).
 func finish_wall_line() -> int:
 	if not _placing or not _placement_wall_line:
 		return 0
@@ -729,25 +723,29 @@ func finish_wall_line() -> int:
 		cancel_placement()
 		return 0
 	var building_id: StringName = _placement_building_id
-	var request_id: int = issue_build_wall_line(building_id, _wall_points.duplicate())
+	var request_id: int = issue_build_wall_line(building_id, _wall_points.duplicate(), _wall_yaws.duplicate())
 	if request_id > 0:
-		feedback.emit("Wall tile line order sent (%d segments)." % _wall_points.size(), false)
+		feedback.emit("Wall/gate/bridge/ditch line order sent (%d segments)." % _wall_points.size(), false)
 		cancel_placement()
 	return request_id
-
 
 func cancel_placement() -> void:
 	if not _placing and _ghost_root == null:
 		return
 	var was_placing: bool = _placing
 	var building_id: StringName = _placement_building_id
+	_hold_rotate.cancel()
 	_placing = false
 	_placement_building_id = &""
 	_placement_definition = null
 	_placement_wall_line = false
 	_placement_valid = false
 	_placement_reason = &""
+	_placement_yaw = 0.0
+	_placement_effective_yaw = 0.0
+	_placement_snapped = false
 	_wall_points.clear()
+	_wall_yaws.clear()
 	if _ghost_root != null and is_instance_valid(_ghost_root):
 		_ghost_root.queue_free()
 	_ghost_root = null
@@ -757,7 +755,6 @@ func cancel_placement() -> void:
 	_wall_marker_root = null
 	if was_placing:
 		placement_changed.emit(false, building_id)
-
 
 # --- Scene input handling ------------------------------------------------------
 
@@ -775,6 +772,14 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _handle_mouse_button(event: InputEventMouseButton) -> void:
+	var wheel_dir: int = 1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else (-1 if event.button_index == MOUSE_BUTTON_WHEEL_DOWN else 0)
+	if _placing and wheel_dir != 0 and event.pressed:
+		rotate_placement(wheel_dir, event.shift_pressed)
+		if is_inside_tree():
+			get_viewport().set_input_as_handled()
+		return
+	if NetworkBuildGhost.handle_placement_right_button(self, event):
+		return
 	if _camera == null or _mirror == null or _presenter == null:
 		return
 	if event.button_index == MOUSE_BUTTON_LEFT:
@@ -799,13 +804,6 @@ func _handle_mouse_button(event: InputEventMouseButton) -> void:
 			_finish_left_release()
 			get_viewport().set_input_as_handled()
 	elif event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
-		if _placing:
-			if _placement_wall_line and not _wall_points.is_empty():
-				finish_wall_line()
-			else:
-				cancel_placement()
-			get_viewport().set_input_as_handled()
-			return
 		if _command_mode.is_active():
 			cancel_command_mode()
 			feedback.emit("Cancelled.", false)
@@ -816,6 +814,8 @@ func _handle_mouse_button(event: InputEventMouseButton) -> void:
 
 
 func _handle_mouse_motion(event: InputEventMouseMotion) -> void:
+	if NetworkBuildGhost.handle_placement_rotate_motion(self, event):
+		return
 	if _drag_active:
 		_drag_current = event.position
 	if _placing:
@@ -857,22 +857,12 @@ func _click_select(picked: Dictionary, additive: bool) -> void:
 
 func _box_select(rect: Rect2, additive: bool) -> void:
 	var ids: Array[int] = _presenter.pick_box(rect, _camera)
-	var own_units: Array[int] = []
-	var own_buildings: Array[int] = []
-	for entity_id: int in ids:
-		var entry: Dictionary = _mirror.get_entity(entity_id)
-		if entry.is_empty() or not _mirror.is_own_owner(int(entry.get("owner", 0))):
-			continue
-		if StringName(String(entry.get("kind", &"unit"))) == &"unit":
-			own_units.append(entity_id)
-		else:
-			own_buildings.append(entity_id)
-	var chosen: Array[int] = own_units if not own_units.is_empty() else own_buildings
-	if chosen.is_empty() and not additive:
-		clear_selection()
+	var chosen: Array[int] = SELECTION_RULES.choose_box_ids(ids, _mirror, additive)
+	if chosen.is_empty():
+		if not additive:
+			clear_selection()
 		return
-	if not chosen.is_empty():
-		select_ids(chosen, additive)
+	select_ids(chosen, additive)
 
 
 func _handle_right_click(screen_pos: Vector2, queued: bool = false) -> void:
@@ -880,7 +870,7 @@ func _handle_right_click(screen_pos: Vector2, queued: bool = false) -> void:
 		feedback.emit("Select a unit or building first.", false)
 		return
 	var target: Dictionary = {"type": NetworkMatchIntents.TARGET_NONE, "id": 0}
-	var picked: Dictionary = _presenter.pick_at_screen(screen_pos, _camera)
+	var picked: Dictionary = _presenter.pick_attack_target_at_screen(screen_pos, _camera)
 	var picked_type: String = String(picked.get("type", "none"))
 	var picked_id: int = int(picked.get("id", 0))
 	if picked_type == "entity":

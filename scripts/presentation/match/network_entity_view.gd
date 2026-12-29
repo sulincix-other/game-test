@@ -15,6 +15,13 @@ const BAR_WIDTH_HERO: float = 1.1
 const BAR_WIDTH_BUILDING: float = 2.2
 const BAR_HEIGHT_UNIT: float = 0.11
 const BAR_HEIGHT_BUILDING: float = 0.16
+## Gap added by _ensure_bar above _model_height(); building _model_height()
+## accounts for it so the final anchor matches HealthBarRules (top + 0.9).
+const BAR_GAP_UNIT: float = 0.35
+const BAR_GAP_BUILDING: float = 0.45
+## Highest measured unit/ship top used for a billboard bar (scaled flagship
+## mast is ~4.44 m; keeps a safety margin below 5 m without clipping).
+const UNIT_BAR_TOP_MAX: float = 4.8
 const BAR_BG_COLOR: Color = Color(0.05, 0.06, 0.08, 0.82)
 const BAR_ALLY_COLOR: Color = Color(0.42, 0.82, 0.46, 0.95)
 const BAR_ENEMY_COLOR: Color = Color(0.88, 0.33, 0.28, 0.95)
@@ -49,6 +56,7 @@ var _selected: bool = false
 var _built_model_key: StringName = &""
 var _yaw: float = 0.0
 var _has_facing: bool = false
+var _natural_feature: bool = false
 
 
 ## Builds a view for a mirrored unit/building snapshot entry.
@@ -95,7 +103,7 @@ static func model_key_for_entry(entry: Dictionary) -> StringName:
 ## Rebuilds model, tint and bar after an upgrade/conversion changed identity.
 func rebuild_for_entity(entry: Dictionary, p_team_color: Color, allied: bool, own: bool) -> void:
 	_clear_model()
-	_setup_entity_visuals(entry, p_team_color)
+	_setup_entity_visuals(entry, p_team_color, own)
 	_bar_width = BAR_WIDTH_BUILDING if view_kind == &"building" else (
 		BAR_WIDTH_HERO if def_id.begins_with("hero.") else BAR_WIDTH_UNIT
 	)
@@ -104,6 +112,7 @@ func rebuild_for_entity(entry: Dictionary, p_team_color: Color, allied: bool, ow
 
 ## Applies latest mirrored health/construction/state fields.
 func apply_visual_state(entry: Dictionary, allied: bool, own: bool) -> void:
+	_natural_feature = _is_natural_bridge_entry(entry)
 	var construction: float = clampf(float(entry.get("construction", 1.0)), 0.0, 1.0)
 	var under_construction: bool = view_kind == &"building" and construction < 0.999
 	if _visual_root != null:
@@ -115,13 +124,15 @@ func apply_visual_state(entry: Dictionary, allied: bool, own: bool) -> void:
 		return
 	var ratio: float = construction if under_construction else _health_ratio(entry)
 	_apply_bar(ratio, allied, own, under_construction)
-	_bar_root.visible = under_construction or ratio < 0.999 or _selected
+	_bar_root.visible = (
+		not _natural_feature and (under_construction or ratio < 0.999 or _selected)
+	)
 
 
 func set_selected(selected: bool) -> void:
-	_selected = selected
+	_selected = false if _natural_feature else selected
 	if _selection_ring != null:
-		_selection_ring.visible = selected
+		_selection_ring.visible = _selected
 
 
 func is_selected() -> bool:
@@ -160,13 +171,23 @@ func get_visual_root() -> Node3D:
 
 # --- Setup ---------------------------------------------------------------------
 
+static func _is_natural_bridge_entry(entry: Dictionary) -> bool:
+	return (
+		StringName(String(entry.get("kind", &""))) == &"building"
+		and StringName(String(entry.get("def_id", &""))) == &"building.wooden_bridge"
+		and int(entry.get("owner", 0)) == 0
+		and float(entry.get("construction", 1.0)) >= 0.999
+	)
+
+
 func _setup_entity(entry: Dictionary, p_team_color: Color, allied: bool, own: bool) -> void:
+	_natural_feature = _is_natural_bridge_entry(entry)
 	entity_id = int(entry.get("id", 0))
 	view_kind = StringName(String(entry.get("kind", &"unit")))
 	owner_player_id = int(entry.get("owner", 0))
 	team_color = p_team_color
 	name = "Entity_%d" % entity_id
-	_setup_entity_visuals(entry, p_team_color)
+	_setup_entity_visuals(entry, p_team_color, own)
 	_bar_width = BAR_WIDTH_BUILDING if view_kind == &"building" else (
 		BAR_WIDTH_HERO if def_id.begins_with("hero.") else BAR_WIDTH_UNIT
 	)
@@ -174,7 +195,8 @@ func _setup_entity(entry: Dictionary, p_team_color: Color, allied: bool, own: bo
 	apply_visual_state(entry, allied, own)
 
 
-func _setup_entity_visuals(entry: Dictionary, p_team_color: Color) -> void:
+func _setup_entity_visuals(entry: Dictionary, p_team_color: Color, own: bool = true) -> void:
+	_natural_feature = _is_natural_bridge_entry(entry)
 	view_kind = StringName(String(entry.get("kind", &"unit")))
 	def_id = StringName(String(entry.get("def_id", &"")))
 	owner_player_id = int(entry.get("owner", 0))
@@ -192,23 +214,40 @@ func _setup_entity_visuals(entry: Dictionary, p_team_color: Color) -> void:
 		_visual_root.add_child(_model)
 	var definition: Resource = NetworkMatchMirror.definition_for_entity(entry)
 	var is_hero: bool = def_id.begins_with("hero.")
+	var building_footprint_radius: float = 0.0
 	if view_kind == &"building":
 		var footprint := Vector2(2.2, 2.2)
 		if definition is BuildingDefinition:
 			footprint = (definition as BuildingDefinition).footprint
-		_radius = maxf(maxf(footprint.x, footprint.y) * 0.5, BUILDING_MIN_RADIUS)
+		building_footprint_radius = maxf(footprint.x, footprint.y) * 0.5
+		_radius = maxf(building_footprint_radius, BUILDING_MIN_RADIUS)
 	else:
-		_radius = HERO_RADIUS if is_hero else UNIT_RADIUS
-	TeamColorApplier.apply_to_model(
-		_visual_root, p_team_color, _radius + (0.22 if view_kind == &"building" else 0.1),
-		view_kind == &"building", 2.8
+		var unit_role: StringName = &""
+		var is_naval: bool = ModelScalePolicy.is_naval_key(model_key)
+		if definition is UnitDefinition:
+			var unit_definition: UnitDefinition = definition as UnitDefinition
+			unit_role = unit_definition.role
+			is_naval = unit_definition.is_naval()
+		_radius = UnitSelectionRadiusRules.selection_radius_for(
+			model_key, unit_role, is_naval, is_hero
+		)
+	if not _natural_feature:
+		TeamColorApplier.apply_to_model(
+			_visual_root, p_team_color, _radius + (0.22 if view_kind == &"building" else 0.1),
+			view_kind == &"building", 2.8
+		)
+		if view_kind == &"building":
+			_selection_ring = SkirmishSelectionIndicator.create(
+				SkirmishSelectionIndicator.building_ring_radius(building_footprint_radius),
+				0.12, own, 1, true
+			)
+		else:
+			_selection_ring = SkirmishSelectionIndicator.create(_radius + 0.15, 0.07, own, 1, false)
+		add_child(_selection_ring)
+		_selection_ring.visible = _selected
+	pick_radius_px = 46.0 if view_kind == &"building" else UnitSelectionRadiusRules.mirror_pick_radius_px(
+		_radius, 34.0 if is_hero else 28.0
 	)
-	_selection_ring = SkirmishSelectionIndicator.create(
-		_radius + 0.15, 0.1 if view_kind == &"building" else 0.07
-	)
-	add_child(_selection_ring)
-	_selection_ring.visible = _selected
-	pick_radius_px = 46.0 if view_kind == &"building" else (34.0 if is_hero else 28.0)
 
 
 func _setup_resource(node: Dictionary, p_owner_color: Color, owned: bool) -> void:
@@ -230,6 +269,13 @@ func _setup_resource(node: Dictionary, p_owner_color: Color, owned: bool) -> voi
 	_visual_root.add_child(_model)
 	if resource_kind == &"fish":
 		_visual_root.position = FishShoalModel.get_submerge_offset()
+	# Deterministic yaw/scale/tone parity with local skirmish resource nodes
+	# (position-only, quantized to the 0.05 m wire position quantum).
+	var resource_stage: StringName = &"standing" if resource_kind == &"tree" else &"intact"
+	MapForestVisuals.apply_resource_variation(
+		_visual_root, resource_kind, resource_stage,
+		Vector3(float(node.get("x", 0.0)), 0.0, float(node.get("z", 0.0)))
+	)
 	_radius = 0.55
 	pick_radius_px = 22.0
 	if owned and owner_player_id > 0:
@@ -280,12 +326,13 @@ func _clear_model() -> void:
 # --- Health / construction bar -------------------------------------------------
 
 func _ensure_bar(allied: bool, own: bool) -> void:
-	if _visual_root == null:
+	if _visual_root == null or _natural_feature:
 		return
 	var top: float = _model_height(_visual_root)
 	_bar_root = Node3D.new()
 	_bar_root.name = "HealthBar"
-	_bar_root.position = Vector3(0.0, top + (0.45 if view_kind == &"building" else 0.35), 0.0)
+	var bar_gap: float = BAR_GAP_BUILDING if view_kind == &"building" else BAR_GAP_UNIT
+	_bar_root.position = Vector3(0.0, top + bar_gap, 0.0)
 	add_child(_bar_root)
 	var bar_height: float = BAR_HEIGHT_BUILDING if view_kind == &"building" else BAR_HEIGHT_UNIT
 	var bg: MeshInstance3D = _make_billboard_quad(Vector2(_bar_width + 0.08, bar_height + 0.07), BAR_BG_COLOR)
@@ -351,14 +398,34 @@ func _make_billboard_quad(size: Vector2, color: Color, material: StandardMateria
 
 
 func _model_height(root: Node3D) -> float:
+	# Measure only the entity model, not TeamColorApplier decorations
+	# (TeamBaseDisc / TeamBanner flagpole) that would otherwise inflate bars
+	# on small buildings like the campfire.
+	var measure_root: Node3D = (
+		_model if _model != null and is_instance_valid(_model) else root
+	)
 	var boxes: Array[AABB] = []
-	_collect_bounds(root, Transform3D.IDENTITY, boxes)
+	_collect_bounds(measure_root, Transform3D.IDENTITY, boxes)
 	var top: float = 0.0
 	for box: AABB in boxes:
 		top = maxf(top, box.end.y)
 	if view_kind == &"building":
-		return clampf(top, 1.4, 5.5)
-	return clampf(top, 1.1, 3.2)
+		# Match WorldHealthBarLayer: measured top + BUILDING_VISUAL_MARGIN,
+		# clamped [BUILDING_MIN_ANCHOR_HEIGHT, BUILDING_MAX_ANCHOR_HEIGHT].
+		# _ensure_bar adds BAR_GAP_BUILDING afterwards, so subtract it here.
+		var extra_margin: float = maxf(
+			HealthBarRules.BUILDING_VISUAL_MARGIN - BAR_GAP_BUILDING, 0.0
+		)
+		return clampf(
+			top + extra_margin,
+			HealthBarRules.BUILDING_MIN_ANCHOR_HEIGHT - BAR_GAP_BUILDING,
+			HealthBarRules.BUILDING_MAX_ANCHOR_HEIGHT - BAR_GAP_BUILDING
+		)
+	if top <= 0.0:
+		return 1.1
+	# Units/ships: measured scaled AABB top; raised cap follows capital masts
+	# (flagship ~4.44 m) instead of the old 3.2 m ceiling.
+	return clampf(top, 1.1, UNIT_BAR_TOP_MAX)
 
 
 func _collect_bounds(node: Node, parent_xform: Transform3D, boxes: Array[AABB]) -> void:

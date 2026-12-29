@@ -28,6 +28,9 @@ var owner_player_id: int = 0
 var _state: UnitState = null
 var _constructed: bool = false
 var _canceled: bool = false
+var _natural_feature: bool = false
+## Completed ditch water-fill state (true when connected to navigable water).
+var _ditch_water_filled: bool = false
 var _construction_progress: float = 0.0
 var _upgrading: bool = false
 var _upgrade_progress: float = 0.0
@@ -45,6 +48,9 @@ var _damage_visual: BuildingDamageVisual = null
 var _resolved_stats: Dictionary = {}
 ## Pure runtime state for worker-tended Fields (null for every other building).
 var _field_state: FieldState = null
+## Foundation skirt depth relative to the building anchor (deeper for wall/gate
+## segments on steep mountain slopes; standard depth elsewhere).
+var foundation_skirt_depth: float = BuildingGrounding.SKIRT_DEPTH
 
 
 ## Configures the building before it enters the tree. Call once per instance.
@@ -305,11 +311,63 @@ func get_selection_radius() -> float:
 
 
 func is_selectable() -> bool:
-	return is_alive()
+	return is_alive() and not _natural_feature
+
+
+## True when this entity may be directly picked/ordered as an attack target.
+## Completed natural bridges are excluded (they remain destructible only via
+## non-targeted area/splash damage).
+func is_attack_targetable() -> bool:
+	return is_alive() and not _natural_feature
+
+
+## True once a completed bridge/ditch converted into a non-selectable natural
+## feature.
+func is_natural_feature() -> bool:
+	return _natural_feature
+
+
+## True for diggable ditch definitions.
+func is_ditch() -> bool:
+	return definition != null and definition.is_ditch
+
+
+## True when this completed ditch currently holds navigable water.
+func is_ditch_water_filled() -> bool:
+	return is_ditch() and _ditch_water_filled
+
+
+## Updates the authoritative water-fill visual state (toggles the water mesh).
+## Dry/filled is recomputed by SkirmishWorld from connected ditch components.
+func set_ditch_water_filled(filled: bool) -> void:
+	if not is_ditch():
+		_ditch_water_filled = false
+		return
+	if _ditch_water_filled == filled:
+		return
+	_ditch_water_filled = filled
+	DitchModel.apply_water_state(_primary_model, _ditch_water_filled)
+
+
+## Turns a completed bridge into an ownerless natural feature: no selection,
+## team markings, damage fire, construction visuals or health bar, while the
+## authoritative health/damage/death pipeline remains active.
+func mark_natural_feature() -> void:
+	if _natural_feature:
+		return
+	_natural_feature = true
+	_selected = false
+	if _selection_indicator != null and is_instance_valid(_selection_indicator):
+		_selection_indicator.visible = false
+	if _damage_visual != null and is_instance_valid(_damage_visual):
+		_damage_visual.queue_free()
+		_damage_visual = null
+	if _visual_root != null:
+		_rebuild_visuals()
 
 
 func set_selected(selected: bool) -> void:
-	_selected = selected and is_alive()
+	_selected = selected and is_selectable()
 	if _selection_indicator != null:
 		_selection_indicator.visible = _selected
 
@@ -420,7 +478,8 @@ func _ensure_visuals() -> void:
 	_visual_root.add_child(_primary_model)
 	_insert_foundation(_primary_model)
 	_selection_indicator = SkirmishSelectionIndicator.create(
-		get_footprint_radius() + 0.15, 0.1, _is_friendly_owner(), owner_player_id
+		SkirmishSelectionIndicator.building_ring_radius(get_footprint_radius()),
+		0.12, _is_friendly_owner(), owner_player_id, true
 	)
 	add_child(_selection_indicator)
 	if _selected:
@@ -435,7 +494,9 @@ func _ensure_visuals() -> void:
 ## Builds the finished model (factory output) or the primitive fallback.
 func _build_primary_model() -> Node3D:
 	var model: Node3D = null
-	if definition.is_bridge:
+	if definition.is_ditch:
+		model = DitchModel.build(_ditch_water_filled)
+	elif definition.is_bridge:
 		model = WoodenBridgeModel.build()
 	else:
 		model = PlaceholderModelFactory.build_model(definition.model_key)
@@ -448,6 +509,12 @@ func _build_primary_model() -> Node3D:
 ## Idempotent; safe to call again after a VisualRoot rebuild.
 func _apply_team_visuals() -> void:
 	_last_cue_mode = AccessibilityPalette.get_active_mode()
+	if _natural_feature:
+		if _visual_root != null:
+			TeamColorApplier.remove_gate_marker(_visual_root)
+		if _selection_indicator != null and is_instance_valid(_selection_indicator):
+			_selection_indicator.visible = false
+		return
 	if _visual_root != null:
 		var team_color: Color = TeamColors.get_team_color(owner_player_id)
 		# Wall/gate tiles never carry the large generic team banner; gates get a
@@ -468,11 +535,12 @@ func _apply_team_visuals() -> void:
 	if _selection_indicator != null:
 		SkirmishSelectionIndicator.apply_style(
 			_selection_indicator,
-			get_footprint_radius() + 0.15,
-			0.1,
+			SkirmishSelectionIndicator.building_ring_radius(get_footprint_radius()),
+			0.12,
 			_is_friendly_owner(),
 			owner_player_id,
-			_last_cue_mode
+			_last_cue_mode,
+			true
 		)
 		_selection_indicator.visible = _selected
 
@@ -536,13 +604,18 @@ func _rebuild_visuals() -> void:
 		remove_child(_selection_indicator)
 		_selection_indicator.queue_free()
 	_selection_indicator = SkirmishSelectionIndicator.create(
-		get_footprint_radius() + 0.15, 0.1, _is_friendly_owner(), owner_player_id
+		SkirmishSelectionIndicator.building_ring_radius(get_footprint_radius()),
+		0.12, _is_friendly_owner(), owner_player_id, true
 	)
 	add_child(_selection_indicator)
-	_selection_indicator.visible = _selected
+	_selection_indicator.visible = _selected and not _natural_feature
 	# VisualRoot contents were replaced: re-apply team colors (disc/banner live
 	# under VisualRoot) and refresh damage/fire scaling for the new definition.
 	_apply_team_visuals()
+	if _natural_feature:
+		_construction_visual = null
+		_update_construction_visual()
+		return
 	var damage_visual: BuildingDamageVisual = _ensure_damage_visual()
 	if damage_visual != null:
 		damage_visual.refresh_for_definition()
@@ -561,11 +634,17 @@ func _rebuild_visuals() -> void:
 func _insert_foundation(model: Node3D) -> void:
 	if _visual_root == null or definition == null:
 		return
+	if definition.is_ditch:
+		# Ditches are cut into the terrain; a raised stone plinth would bury
+		# or cover the trench and water surface.
+		return
 	if not BuildingGrounding.is_supported(definition.building_id, definition):
 		return
 	var bounds: AABB = BuildingGrounding.model_bounds(model) if model != null else AABB()
 	var margin: float = BuildingGrounding.margin_for(definition)
-	var foundation: Node3D = BuildingGrounding.build_foundation(bounds, definition.footprint, margin)
+	var foundation: Node3D = BuildingGrounding.build_foundation(
+		bounds, definition.footprint, margin, foundation_skirt_depth
+	)
 	if foundation == null:
 		return
 	_visual_root.add_child(foundation)

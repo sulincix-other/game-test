@@ -96,17 +96,53 @@ func _tick_upgrades(delta: float) -> void:
 		if not building.is_upgrading():
 			continue
 		var target: BuildingDefinition = building.get_upgrade_target_definition()
-		if target == null or target.build_time_seconds <= 0.0:
+		var source_def: BuildingDefinition = building.definition
+		if target == null:
 			continue
-		if not building.advance_upgrade(delta / target.build_time_seconds):
+		var upgrade_time: float = BuildingUpgradeRules.get_upgrade_time(
+			source_def, target, target.building_id
+		)
+		if upgrade_time <= 0.0:
+			continue
+		if not building.advance_upgrade(delta / upgrade_time):
 			continue
 		if not building.is_alive():
 			continue
 		var previous_id: StringName = building.definition.building_id if building.definition != null else &""
 		var new_id: StringName = target.building_id
+		var pair_raw: Variant = _world._wall_gate_pairs.get(building.entity_id)
+		if pair_raw is Dictionary:
+			var paired: BuildingEntity = _world.get_building_by_id(
+				int((pair_raw as Dictionary).get("neighbor_id", 0))
+			)
+			if paired == null or not is_instance_valid(paired) or not paired.is_alive():
+				var refund_raw: Variant = _world._upgrade_paid_costs.get(building.entity_id)
+				var refund: Dictionary = (
+					_world._cost_snapshot(refund_raw as Dictionary)
+					if refund_raw is Dictionary and not (refund_raw as Dictionary).is_empty()
+					else _world._cost_snapshot(BuildingUpgradeRules.get_upgrade_cost(
+						source_def, target, target.building_id
+					))
+				)
+				_world._upgrade_paid_costs.erase(building.entity_id)
+				_world._wall_gate_pairs.erase(building.entity_id)
+				building.cancel_upgrade()
+				var refund_inventory: ResourceInventory = _world._economies.get(building.owner_player_id) as ResourceInventory
+				if refund_inventory != null and not refund.is_empty():
+					refund_inventory.refund_cost(refund)
+				_world._emit_feedback(
+					building.owner_player_id,
+					"Wall gate upgrade canceled: paired wall is gone.",
+					true
+				)
+				continue
 		var target_stats: Dictionary = _world._resolve_building_stats_for(building.owner_player_id, target)
 		if not building.complete_upgrade(target_stats):
 			continue
+		if pair_raw is Dictionary:
+			_world._wall_gate_upgrade.complete_wall_gate_pair(
+				building, pair_raw as Dictionary
+			)
 		_world._invalidate_passive_income()
 		_world._upgrade_paid_costs.erase(building.entity_id)
 		# A breached wall that converts into a fresh gate/tower/next tier is

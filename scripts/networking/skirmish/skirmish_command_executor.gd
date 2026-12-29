@@ -41,13 +41,13 @@ static func execute(world: SkirmishWorld, slot: int, action: StringName, params:
 		&"build":
 			var built: Dictionary = world.request_build(
 				slot, params["worker_ids"] as Array[int], params["building_id"] as StringName,
-				params["position"] as Vector3
+				params["position"] as Vector3, float(params.get("yaw", 0.0))
 			)
 			return bool(built.get("ok", false))
 		&"build_wall_line":
 			var wall_line: Dictionary = world.request_build_wall_line(
 				slot, params["worker_ids"] as Array[int], params["building_id"] as StringName,
-				params["positions"] as Array[Vector3], params["yaws"] as Array
+				params["positions"] as Array[Vector3], params.get("yaws", []) as Array
 			)
 			return bool(wall_line.get("ok", false))
 		&"train":

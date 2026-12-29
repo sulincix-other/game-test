@@ -1,235 +1,206 @@
 class_name MapTreeLayout
 extends RefCounted
-## Deterministic 1x1-tile tree placement for [MapResourceLayout].
+## Deterministic natural tree placement for [MapResourceLayout].
 ##
-## Every standing tree (forest-zone woodline, per-spawn stragglers and
-## scattered rim clumps) owns one unique cell of the global
-## [constant MapBiomeProfile.TILE_SIZE] (1.1 m = House footprint 2.2 m / 2)
-## lattice: positions are cell centres, adjacent trees may share a cell edge
-## (1.1 m apart) like an AoE2 woodline, canopies overlap slightly but the
-## 1x1 m footprint cells never do. Trees keep [constant
-## MapResourceLayout.NODE_SPACING] (2.0 m) from non-tree resource nodes.
+## Standing trees are continuous world points (no tile lattice rows): zone
+## woodlines, stragglers, clumps, wild groves, gap-fill copses and barrier
+## chains are sampled with a seeded Perlin-noise forest density field
+## ([MapForestDensity]) and Bridson Poisson-disc sampling ([MapPoissonDisc])
+## with an adaptive minimum spacing (dense interior ~1.1 m, soft low-density
+## edge up to ~2.6 m). Every point keeps non-tree resources at NODE_SPACING
+## (2.0 m), stays clear of water/fords/high slopes/ridges/pass pinches, the
+## map margin, spawn clearings and the central plain, respects optional
+## forest-zone margins and carries deterministic presentation yaw/scale
+## metadata ([MapForestVisuals]). Wood stacks keep their unique 1.1 m tile
+## cell lattice; [MapTreeGroves] handles wild groves and wood stacks.
 
 const NODE_SPACING: float = MapResourceLayout.NODE_SPACING
-const TREE_SPACING: float = MapResourceLayout.TREE_SPACING
+const TREE_MIN_SPACING: float = MapResourceLayout.TREE_MIN_SPACING
+const TREE_HARD_FLOOR: float = MapResourceLayout.TREE_HARD_FLOOR
+const TREE_DENSE_RADIUS: float = MapResourceLayout.TREE_DENSE_RADIUS
+const TREE_EDGE_RADIUS: float = MapResourceLayout.TREE_EDGE_RADIUS
+const TREE_WOOD_SPACING: float = MapResourceLayout.TREE_WOOD_SPACING
 const LAND_INSET: float = MapResourceLayout.LAND_INSET
 const ZONE_TREES_PER_ZONE: int = MapResourceLayout.ZONE_TREES_PER_ZONE
-const TREE_CELL_HALF: float = MapResourceLayout.TREE_CELL_HALF
-const ZONE_ANCHOR_SEARCH: int = MapResourceLayout.ZONE_ANCHOR_SEARCH
+const STRAGGLER_ZONE_MARGIN: float = MapResourceLayout.STRAGGLER_ZONE_MARGIN
+const TILE_SIZE: float = MapBiomeProfile.TILE_SIZE
+
+## Progressive relaxation stages: radius factor and extra density threshold
+## slack (below threshold-edge) used when cramped terrain needs retries.
+const RELAX_RADIUS: Array[float] = [1.0, 0.90, 0.80, 0.72]
+const RELAX_THRESHOLD: Array[float] = [0.0, 0.06, 0.13, 0.22]
+const ZONE_TIGHT_RADIUS: float = 1.62
+const COPSE_EDGE_RADIUS: float = 1.52
+const COPSE_RADIUS_MIN: float = 1.9
+const COPSE_RADIUS_MAX: float = 4.4
+const CLUMP_ANCHOR_ATTEMPTS: int = 10
+const FALLBACK_ANCHOR_STEP: float = 2.2
+const ZONE_STAGES: Array[Vector2] = [
+	Vector2(-0.15, 0.0), Vector2(0.65, 0.0), Vector2(1.7, 1.0), Vector2(3.0, 2.0), Vector2(4.8, 3.0),
+]
 
 
-# --- 1x1 tile tree layout (MapBiomeProfile.TILE_SIZE = 1.1 m) ---------------
+# --- Field + shared validity primitives -------------------------------------
+
+## Shared macro forest density field for this layout (built lazily once).
+static func forest_field(ctx: MapResourceLayout.LayoutContext) -> MapForestDensity.DensityField:
+	if ctx.forest_field == null:
+		ctx.forest_field = MapForestDensity.build_field(ctx.definition, ctx.zones)
+	return ctx.forest_field
+
+
+## Continuous terrain footprint check for a tree centre: inner map margin,
+## water/ford canopy margin, mountain skirt clearance, slope cap near
+## mountains, ridge cores and pass pinches.
+static func tree_terrain_ok(ctx: MapResourceLayout.LayoutContext, point: Vector2) -> bool:
+	if not is_finite(point.x) or not is_finite(point.y):
+		return false
+	var definition: MapDefinition = ctx.definition
+	if not ctx.allowed_bounds.grow(-MapResourceLayout.TREE_FOOTPRINT_MARGIN).has_point(point):
+		return false
+	var water_margin: float = MapResourceLayout.TREE_FOOTPRINT_RADIUS + 0.08
+	if definition.has_water() and TerrainShape.water_distance(definition, point.x, point.y) <= water_margin:
+		return false
+	if definition.river_points.size() >= 2:
+		if TerrainShape.river_distance(definition, point.x, point.y) <= definition.river_width * 0.5 + water_margin:
+			return false
+	var ford_margin: float = definition.ford_radius + MapResourceLayout.TREE_FOOTPRINT_RADIUS + 0.05
+	for ford: Vector2 in definition.ford_points:
+		if point.distance_to(ford) <= ford_margin:
+			return false
+	var mountain_distance: float = TerrainShape.mountain_distance(definition, point.x, point.y)
+	if mountain_distance < MapResourceLayout.TREE_FOOTPRINT_RADIUS + 0.35:
+		return false
+	if definition.has_terrain_features() and mountain_distance < MapResourceLayout.TREE_MAX_SLOPE_RANGE:
+		if TerrainShape.get_slope_degrees(definition, point.x, point.y) > MapResourceLayout.TREE_MAX_SLOPE_DEG:
+			return false
+	var ridge_limit: float = definition.ridge_radius * 0.5 + MapResourceLayout.TREE_FOOTPRINT_RADIUS
+	for ridge: Vector2 in definition.ridge_centers:
+		if point.distance_to(ridge) <= ridge_limit:
+			return false
+	var pass_limit: float = 1.2 + MapResourceLayout.TREE_FOOTPRINT_RADIUS
+	for pass_point: Vector2 in definition.pass_points:
+		if point.distance_to(pass_point) < pass_limit:
+			return false
+	return true
+
+
+## Hard mask check: terrain, central plain, spawn clearings (layout limits +
+## optional extra clearances) and forest-zone margin.
+static func tree_point_base_ok(
+	ctx: MapResourceLayout.LayoutContext,
+	point: Vector2,
+	skip_spawns: bool,
+	avoid_zones: bool,
+	extra_spawns: Array[Vector2] = [],
+	extra_clearances: Array[float] = []
+) -> bool:
+	if not tree_terrain_ok(ctx, point):
+		return false
+	# Central battle plain stays tree-free on land maps and the shared-island
+	# archetype; sea archipelagos use every land disc (including the neutral
+	# central objective island) while still keeping spawn clearings free.
+	if (not ctx.definition.has_ocean() or ctx.island_layout) and point.distance_to(ctx.center) < ctx.plain_radius + MapResourceLayout.TREE_FOOTPRINT_RADIUS:
+		return false
+	if not skip_spawns:
+		for spawn_index: int in range(ctx.spawns.size()):
+			if point.distance_to(ctx.spawns[spawn_index]) < ctx.spawn_limits_tree[spawn_index]:
+				return false
+		for extra_index: int in range(mini(extra_spawns.size(), extra_clearances.size())):
+			if point.distance_to(extra_spawns[extra_index]) < extra_clearances[extra_index]:
+				return false
+	if avoid_zones and not zone_margin_ok(ctx, point, MapResourceLayout.STRAGGLER_ZONE_MARGIN):
+		return false
+	return true
+
+
+## Smooth density eligibility gate: accepts values above the soft edge band
+## (threshold - band - slack) where [param relax_index] loosens cramped retries.
+static func density_gate(field: MapForestDensity.DensityField, point: Vector2, relax_index: int) -> bool:
+	var slack: float = RELAX_THRESHOLD[clampi(relax_index, 0, RELAX_THRESHOLD.size() - 1)]
+	return field.sample_density(point) >= field.threshold - field.edge_band - slack
+
+
+## Full continuous tree validity check: base masks, spacing against existing
+## trees/wood stacks (>= max(spacing, wood spacing)), non-tree resources
+## (NODE_SPACING) and optional pending points.
+static func tree_point_ok(
+	ctx: MapResourceLayout.LayoutContext,
+	point: Vector2,
+	spacing: float,
+	extra_points: Array[Vector2] = [],
+	extra_spacing: float = -1.0,
+	skip_spawns: bool = false,
+	avoid_zones: bool = true,
+	extra_spawns: Array[Vector2] = [],
+	extra_clearances: Array[float] = []
+) -> bool:
+	if not tree_point_base_ok(ctx, point, skip_spawns, avoid_zones, extra_spawns, extra_clearances):
+		return false
+	var tree_spacing: float = maxf(spacing, MapResourceLayout.TREE_WOOD_SPACING)
+	if not MapResourceLayout._grid_spacing_ok(ctx.tree_grid, point, tree_spacing):
+		return false
+	if not MapResourceLayout._grid_spacing_ok(ctx.grid, point, MapResourceLayout.NODE_SPACING):
+		return false
+	var pending_spacing: float = extra_spacing if extra_spacing > 0.0 else spacing
+	for other: Vector2 in extra_points:
+		if point.distance_to(other) < pending_spacing - 0.0001:
+			return false
+	return true
+
+
+# --- 1x1 tile lattice helpers (wood stacks only) ----------------------------
 
 static func cell_of(point: Vector2) -> Vector2i:
 	return MapBiomeProfile.tile_cell(point)
 
 
-## Tile offsets (in cells) from the anchor cell for a compact choppable
-## woodline of [param count] trees. Shapes never surround a tree on all four
-## orthogonal sides, so every trunk keeps a reachable edge for workers.
-static func tree_shape_offsets(count: int, variant: int = 0) -> Array[Vector2i]:
-	var offsets: Array[Vector2i] = []
-	match count:
-		2:
-			offsets.assign([Vector2i(0, 0), Vector2i(1, 0)])
-		4:
-			offsets.assign([Vector2i(0, 0), Vector2i(1, 0), Vector2i(0, 1), Vector2i(1, 1)])
-		5:
-			offsets.assign([Vector2i(0, 0), Vector2i(1, 0), Vector2i(2, 0), Vector2i(0, 1), Vector2i(1, 1)])
-		8:
-			offsets.assign([Vector2i(0, 0), Vector2i(1, 0), Vector2i(2, 0), Vector2i(3, 0), Vector2i(0, 1), Vector2i(1, 1), Vector2i(2, 1), Vector2i(3, 1)])
-		16:
-			offsets.assign([
-				Vector2i(0, 0), Vector2i(1, 0), Vector2i(2, 0), Vector2i(3, 0),
-				Vector2i(4, 0), Vector2i(5, 0), Vector2i(6, 0), Vector2i(7, 0),
-				Vector2i(0, 1), Vector2i(1, 1), Vector2i(2, 1), Vector2i(3, 1),
-				Vector2i(4, 1), Vector2i(5, 1), Vector2i(6, 1), Vector2i(7, 1),
-			])
-		_:
-			var cols: int = maxi(1, int(ceil(float(count) / 2.0)))
-			for index: int in range(count):
-				offsets.append(Vector2i(index % cols, index / cols))
-	if variant % 2 == 1:
-		for index: int in range(offsets.size()):
-			offsets[index] = Vector2i(-offsets[index].y, offsets[index].x)
-	return offsets
-
-
 ## Four corner points of the 1.1 x 1.1 m tile cell centred at [param center].
 static func tree_cell_corners(center: Vector2) -> Array[Vector2]:
+	var half: float = MapResourceLayout.TREE_CELL_HALF
 	return [
-		center + Vector2(-TREE_CELL_HALF, -TREE_CELL_HALF), center + Vector2(TREE_CELL_HALF, -TREE_CELL_HALF),
-		center + Vector2(-TREE_CELL_HALF, TREE_CELL_HALF), center + Vector2(TREE_CELL_HALF, TREE_CELL_HALF),
+		center + Vector2(-half, -half), center + Vector2(half, -half),
+		center + Vector2(-half, half), center + Vector2(half, half),
 	]
 
 
-## Terrain check for a tree footprint cell: all four corners inside the
-## playable land inset, on dry land, clear of ridge cores and pass pinches.
-const CELL_CORNER_OFFSETS: Array[Vector2] = [
-	Vector2(-TREE_CELL_HALF, -TREE_CELL_HALF), Vector2(TREE_CELL_HALF, -TREE_CELL_HALF),
-	Vector2(-TREE_CELL_HALF, TREE_CELL_HALF), Vector2(TREE_CELL_HALF, TREE_CELL_HALF),
-]
-
-
-static func _tree_cell_terrain_ok(ctx: MapResourceLayout.LayoutContext, center: Vector2) -> bool:
-	var definition: MapDefinition = ctx.definition
-	var allowed: Rect2 = ctx.allowed_bounds
-	if ctx.island_layout and center.distance_to(ctx.center) < ctx.plain_radius + 0.5:
-		return false
-	var ridge_limit: float = definition.ridge_radius * 0.5
-	for corner_offset: Vector2 in CELL_CORNER_OFFSETS:
-		var corner: Vector2 = center + corner_offset
-		if not allowed.has_point(corner):
-			return false
-		if TerrainShape.is_water(definition, corner.x, corner.y, 0.0) or TerrainShape.is_ford(definition, corner.x, corner.y):
-			return false
-		if TerrainShape.mountain_distance(definition, corner.x, corner.y) < 0.3:
-			return false
-		for ridge: Vector2 in definition.ridge_centers:
-			if corner.distance_to(ridge) <= ridge_limit:
-				return false
-		for pass_point: Vector2 in definition.pass_points:
-			if corner.distance_to(pass_point) < 1.2:
-				return false
-	return true
-
-
-static func _tree_cell_base_ok(ctx: MapResourceLayout.LayoutContext, cell: Vector2i, center: Vector2, skip_spawns: bool, avoid_zones: bool) -> bool:
-	if avoid_zones and not skip_spawns:
-		var cached: Variant = ctx.tree_base_cache.get(cell, null)
-		if cached != null:
-			return bool(cached)
-	var terrain_ok: Variant = ctx.tree_terrain_cache.get(cell, null)
-	if terrain_ok == null:
-		terrain_ok = _tree_cell_terrain_ok(ctx, center)
-		ctx.tree_terrain_cache[cell] = terrain_ok
-	if not bool(terrain_ok):
-		if avoid_zones and not skip_spawns:
-			ctx.tree_base_cache[cell] = false
-		return false
-	if not skip_spawns:
-		var spawn_ok: Variant = ctx.tree_spawn_cache.get(cell, null)
-		if spawn_ok == null:
-			spawn_ok = true
-			for spawn_index: int in range(ctx.spawns.size()):
-				if center.distance_to(ctx.spawns[spawn_index]) < ctx.spawn_limits_tree[spawn_index]:
-					spawn_ok = false
-					break
-			ctx.tree_spawn_cache[cell] = spawn_ok
-		if not bool(spawn_ok):
-			if avoid_zones and not skip_spawns:
-				ctx.tree_base_cache[cell] = false
-			return false
-	if avoid_zones:
-		var zone_ok: Variant = ctx.tree_zone_cache.get(cell, null)
-		if zone_ok == null:
-			zone_ok = zone_margin_ok(ctx, center, MapResourceLayout.STRAGGLER_ZONE_MARGIN)
-			ctx.tree_zone_cache[cell] = zone_ok
-		if not bool(zone_ok):
-			if not skip_spawns:
-				ctx.tree_base_cache[cell] = false
-			return false
-	if avoid_zones and not skip_spawns:
-		ctx.tree_base_cache[cell] = true
-	return true
-
-
-## Full validity check for a tree cell centre: unique 1x1 cell, dry terrain,
-## spawn clearing, optional forest-zone avoidance, tree lattice / non-tree
-## spacing and extra in-shape points.
-static func tree_cell_ok(ctx: MapResourceLayout.LayoutContext, center: Vector2, extra_points: Array[Vector2] = [], skip_spawns: bool = false, avoid_zones: bool = true) -> bool:
+## Wood-stack validity on the 1.1 m tile lattice: unique cell, terrain/spawn/
+## zone masks, >= TREE_WOOD_SPACING from trees and wood stacks, >= NODE_SPACING
+## from non-tree resources.
+static func wood_cell_ok(
+	ctx: MapResourceLayout.LayoutContext,
+	center: Vector2,
+	extra_points: Array[Vector2] = [],
+	skip_spawns: bool = false,
+	avoid_zones: bool = true
+) -> bool:
 	var cell: Vector2i = cell_of(center)
 	if ctx.tree_cells.has(cell):
 		return false
-	if not _tree_cell_base_ok(ctx, cell, center, skip_spawns, avoid_zones):
+	if not tree_point_base_ok(ctx, center, skip_spawns, avoid_zones):
 		return false
-	if not MapResourceLayout._grid_spacing_ok(ctx.tree_grid, center, TREE_SPACING):
+	if not MapResourceLayout._grid_spacing_ok(ctx.tree_grid, center, TREE_WOOD_SPACING):
 		return false
 	if not MapResourceLayout._grid_spacing_ok(ctx.grid, center, NODE_SPACING):
 		return false
 	for other: Vector2 in extra_points:
-		if center.distance_to(other) < TREE_SPACING - 0.0001:
+		if center.distance_to(other) < TREE_WOOD_SPACING - 0.0001:
 			return false
 	return true
 
 
-## A tree cell lies inside the forest zone disc when all four corners do.
-static func _zone_cell_inside(center: Vector2, zone_center: Vector2, radius: float) -> bool:
-	for corner: Vector2 in tree_cell_corners(center):
-		if corner.distance_to(zone_center) > radius - 0.01:
-			return false
-	return true
+# --- Commit -----------------------------------------------------------------
 
-
-static func _shape_center(anchor: Vector2i, offsets: Array[Vector2i]) -> Vector2:
-	var sum := Vector2.ZERO
-	for offset: Vector2i in offsets:
-		sum += MapBiomeProfile.tile_center(anchor + offset)
-	return sum / float(maxi(offsets.size(), 1))
-
-
-## Anchor candidates around [param zone_center]: the block whose centre sits
-## closest to the zone centre is tried first (deterministic tie-break).
-static func _zone_anchors(zone_center: Vector2, offsets: Array[Vector2i]) -> Array[Vector2i]:
-	var base_cell: Vector2i = cell_of(zone_center)
-	var max_span: int = ZONE_ANCHOR_SEARCH
-	for offset: Vector2i in offsets:
-		max_span = maxi(max_span, maxi(absi(offset.x), absi(offset.y)) / 2 + 2)
-	var anchors: Array[Vector2i] = []
-	for dy: int in range(-max_span, max_span + 1):
-		for dx: int in range(-max_span, max_span + 1):
-			anchors.append(base_cell + Vector2i(dx, dy))
-	anchors.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
-		var da: float = (_shape_center(a, offsets) - zone_center).length_squared()
-		var db: float = (_shape_center(b, offsets) - zone_center).length_squared()
-		if absf(da - db) > 0.0001:
-			return da < db
-		return a.x * 1000 + a.y < b.x * 1000 + b.y
-	)
-	return anchors
-
-
-## Places the biome woodline inside each forest zone as a compact block of
-## [param per_zone] 1x1 tile cells fully contained in the zone disc.
-static func place_zone_trees(ctx: MapResourceLayout.LayoutContext, profile: Dictionary) -> bool:
-	var per_zone: int = int(profile["trees_per_zone"]) if profile.has("trees_per_zone") else ZONE_TREES_PER_ZONE
-	for zone_index: int in range(ctx.zones.size()):
-		var zone: Dictionary = ctx.zones[zone_index]
-		var zone_center: Vector2 = zone["center"] as Vector2
-		var radius: float = float(zone["radius"])
-		var species: Array = zone["species"] as Array
-		var sequence: Array[StringName] = species_sequence(species, ctx.rng, per_zone)
-		var offsets: Array[Vector2i] = tree_shape_offsets(per_zone, zone_index)
-		var points: Array[Vector2] = []
-		for anchor: Vector2i in _zone_anchors(zone_center, offsets):
-			var candidate: Array[Vector2] = []
-			var ok: bool = true
-			for offset: Vector2i in offsets:
-				var center: Vector2 = MapBiomeProfile.tile_center(anchor + offset)
-				if not _zone_cell_inside(center, zone_center, radius):
-					ok = false
-					break
-				if not tree_cell_ok(ctx, center, candidate, false, false):
-					ok = false
-					break
-				candidate.append(center)
-			if ok:
-				points = candidate
-				break
-		if points.size() != per_zone:
-			return false
-		for slot: int in range(points.size()):
-			append_tree(ctx, points[slot], sequence[slot % sequence.size()])
-	return true
-
-
+## Appends a standing tree at continuous [param center] with species variant
+## and deterministic presentation yaw/scale metadata.
 static func append_tree(ctx: MapResourceLayout.LayoutContext, center: Vector2, variant: StringName) -> void:
 	var amount_range: Vector2i = MapGenerator.SPECIES_AMOUNTS[variant] as Vector2i
-	ctx.tree_cells[cell_of(center)] = true
+	var variation: Dictionary = MapForestVisuals.tree_variation(center)
 	MapResourceLayout._grid_add(ctx, center, true)
 	ctx.result.append({
 		"kind": &"tree", "pos": center,
 		"amount": ctx.rng.randi_range(amount_range.x, amount_range.y), "variant": variant,
+		"yaw": float(variation["yaw"]), "scale": float(variation["scale"]),
 	})
 
 
@@ -262,95 +233,6 @@ static func nearest_zone_species(ctx: MapResourceLayout.LayoutContext, origin: V
 	return best
 
 
-## Deterministic cell scan: valid free tree cells in the annulus
-## [param lo]..[param hi] (absolute metres) around [param origin].
-static func _free_tree_cells_in_band(func_ctx: MapResourceLayout.LayoutContext, origin: Vector2, lo: float, hi: float) -> Array[Vector2]:
-	var cells: Array[Vector2] = []
-	var min_cell: Vector2i = cell_of(origin - Vector2(hi, hi))
-	var max_cell: Vector2i = cell_of(origin + Vector2(hi, hi))
-	for cz: int in range(min_cell.y, max_cell.y + 1):
-		for cx: int in range(min_cell.x, max_cell.x + 1):
-			var center: Vector2 = MapBiomeProfile.tile_center(Vector2i(cx, cz))
-			var distance: float = center.distance_to(origin)
-			if distance < lo or distance > hi:
-				continue
-			if tree_cell_ok(func_ctx, center):
-				cells.append(center)
-	return cells
-
-
-## Adaptive absolute distance band around [param origin] for a profile offset
-## band, compressed on compact ocean spawn islands so home trees stay on land.
-static func _tree_band(ctx: MapResourceLayout.LayoutContext, origin: Vector2, band: Vector2, reserve: float) -> Vector2:
-	var adapted: Vector2 = MapResourceLayout._adapt_band(ctx, origin, band, reserve)
-	var reach: float = MapResourceLayout._spawn_reach(ctx, origin)
-	if reach != INF:
-		var hi: float = maxf(adapted.x + 0.2, reach - 0.3 - reserve)
-		adapted.y = maxf(adapted.x, minf(adapted.y, hi))
-	return adapted
-
-
-static func _pick_cell(ctx: MapResourceLayout.LayoutContext, cells: Array[Vector2]) -> Vector2:
-	if cells.is_empty():
-		return Vector2.INF
-	return cells[ctx.rng.randi_range(0, cells.size() - 1)]
-
-
-static func _clump_cells_ok(ctx: MapResourceLayout.LayoutContext, anchor: Vector2i, offsets: Array[Vector2i]) -> bool:
-	var points: Array[Vector2] = []
-	for offset: Vector2i in offsets:
-		var center: Vector2 = MapBiomeProfile.tile_center(anchor + offset)
-		if not tree_cell_ok(ctx, center, points):
-			return false
-		points.append(center)
-	return true
-
-
-static func _append_clump(ctx: MapResourceLayout.LayoutContext, anchor: Vector2i, offsets: Array[Vector2i], sequence: Array[StringName], clump_index: int) -> void:
-	var slot: int = 0
-	for offset: Vector2i in offsets:
-		append_tree(ctx, MapBiomeProfile.tile_center(anchor + offset), sequence[(clump_index * 5 + slot) % sequence.size()])
-		slot += 1
-
-
-## Valid clump anchors in the annulus around [param origin]; [param biased]
-## limits anchors to a sector around [param bias_angle].
-static func _clump_anchors_in_band(ctx: MapResourceLayout.LayoutContext, origin: Vector2, band: Vector2, offsets: Array[Vector2i], biased: bool, bias_angle: float, spread: float) -> Array[Vector2]:
-	var anchors: Array[Vector2] = []
-	var reach: float = band.y + TREE_SPACING * 3.0
-	var min_cell: Vector2i = cell_of(origin - Vector2(reach, reach))
-	var max_cell: Vector2i = cell_of(origin + Vector2(reach, reach))
-	for cz: int in range(min_cell.y, max_cell.y + 1):
-		for cx: int in range(min_cell.x, max_cell.x + 1):
-			var anchor := Vector2i(cx, cz)
-			var center: Vector2 = MapBiomeProfile.tile_center(anchor)
-			var distance: float = center.distance_to(origin)
-			if distance < band.x or distance > band.y:
-				continue
-			var delta: Vector2 = center - origin
-			if biased and delta.length_squared() > 0.0001:
-				if absf(wrapf(atan2(delta.y, delta.x) - bias_angle, -PI, PI)) > spread:
-					continue
-			if _clump_cells_ok(ctx, anchor, offsets):
-				anchors.append(center)
-	return anchors
-
-
-## Map-wide deterministic fallback: first free anchor for the clump shape.
-static func _global_clump_anchor(ctx: MapResourceLayout.LayoutContext, size: int, variant: int) -> Vector2:
-	var offsets: Array[Vector2i] = tree_shape_offsets(size, variant)
-	var bounds: Rect2 = ctx.definition.playable_bounds
-	var lo: Vector2i = cell_of(bounds.position)
-	var hi: Vector2i = cell_of(bounds.end)
-	for cz: int in range(lo.y, hi.y + 1):
-		for cx: int in range(lo.x, hi.x + 1):
-			var anchor := Vector2i(cx, cz)
-			if _clump_cells_ok(ctx, anchor, offsets):
-				return MapBiomeProfile.tile_center(anchor)
-	return Vector2.INF
-
-
-## Valid shared point: outside every forest zone disc grown by [param margin].
 static func zone_margin_ok(ctx: MapResourceLayout.LayoutContext, point: Vector2, margin: float) -> bool:
 	for zone: Dictionary in ctx.zones:
 		if point.distance_to(zone["center"] as Vector2) < float(zone["radius"]) + margin:
@@ -364,8 +246,7 @@ static func species_sequence(species: Array, rng: RandomNumberGenerator, count: 
 	var secondary: StringName = StringName(species[1]) if species.size() > 1 else &"oak"
 	var accent: StringName = StringName(species[2]) if species.size() > 2 else secondary
 	# 8-tree woodlines keep the 5:2:1 mix (5 primary, 2 secondary, 1 accent);
-	# 4-tree desert oasis clumps use 2 primary + 1 secondary + 1 accent (or
-	# 2+2 when the zone authors no third species); pairs use 1+1.
+	# 4-tree desert oasis clumps use 2 primary + 1 secondary + 1 accent.
 	var base: Array[StringName] = [primary, primary, secondary, primary, secondary, primary, accent, primary]
 	if count == 16:
 		base = [primary, primary, secondary, primary, secondary, primary, accent, primary,
@@ -376,12 +257,141 @@ static func species_sequence(species: Array, rng: RandomNumberGenerator, count: 
 		base = [primary, secondary]
 	for index: int in range(count):
 		sequence.append(base[index % base.size()])
-	for index: int in range(sequence.size() - 1, 0, -1):
-		var swap_index: int = rng.randi_range(0, index)
-		var temp: StringName = sequence[index]
-		sequence[index] = sequence[swap_index]
+	for index2: int in range(sequence.size() - 1, 0, -1):
+		var swap_index: int = rng.randi_range(0, index2)
+		var temp: StringName = sequence[index2]
+		sequence[index2] = sequence[swap_index]
 		sequence[swap_index] = temp
 	return sequence
+
+
+# --- Zone woodlines (Poisson disc inside natural forest zones) --------------
+
+static func _zone_radius_at(field: MapForestDensity.DensityField, point: Vector2, relax: float) -> float:
+	var interior: float = field.interior_factor(point)
+	var radius: float = lerpf(ZONE_TIGHT_RADIUS, TREE_DENSE_RADIUS, interior)
+	radius += (field.sample_noise(point) - 0.5) * 0.17
+	return clampf(radius * relax, TREE_HARD_FLOOR, ZONE_TIGHT_RADIUS + 0.1)
+
+
+## Samples [param count] organic woodline trees inside/near the zone disc:
+## Bridson Poisson-disc with density-adaptive spacing, smooth edge gating,
+## progressive region/radius relaxation and a deterministic floor-spacing
+## fallback so the exact per-zone tree budget is preserved.
+static func _sample_zone_points(
+	ctx: MapResourceLayout.LayoutContext, zone_center: Vector2, radius: float, count: int
+) -> Array[Vector2]:
+	var field: MapForestDensity.DensityField = forest_field(ctx)
+	for stage: Vector2 in ZONE_STAGES:
+		var region_radius: float = maxf(radius + stage.x, 1.6)
+		var relax_index: int = int(stage.y)
+		var relax: float = RELAX_RADIUS[clampi(relax_index, 0, RELAX_RADIUS.size() - 1)]
+		var bounds := Rect2(zone_center - Vector2(region_radius, region_radius), Vector2(region_radius, region_radius) * 2.0)
+		var radius_fn := func(point: Vector2) -> float:
+			return _zone_radius_at(field, point, relax)
+		var in_region := func(point: Vector2) -> bool:
+			return point.distance_to(zone_center) <= region_radius + 0.0001
+		var accept := func(point: Vector2, spacing: float) -> bool:
+			if not density_gate(field, point, relax_index):
+				return false
+			return tree_point_ok(ctx, point, spacing, [], -1.0, false, false)
+		var candidates: Array[Vector2] = MapPoissonDisc.sample_bridson(
+			ctx.rng, bounds, TREE_HARD_FLOOR, ZONE_TIGHT_RADIUS + 0.1,
+			radius_fn, accept, in_region, maxi(count * 4, count + 12)
+		)
+		if candidates.size() >= count:
+			return MapPoissonDisc.select_subset(candidates, count, ctx.rng)
+	var fallback: Array[Vector2] = []
+	var fallback_radius: float = radius + 6.0
+	for _attempt: int in range(1600):
+		var angle: float = ctx.rng.randf_range(0.0, TAU)
+		var distance: float = sqrt(ctx.rng.randf()) * fallback_radius
+		var candidate: Vector2 = zone_center + Vector2(cos(angle), sin(angle)) * distance
+		if not tree_point_ok(ctx, candidate, TREE_HARD_FLOOR, fallback, TREE_HARD_FLOOR, false, false):
+			continue
+		fallback.append(candidate)
+		if fallback.size() >= count:
+			return fallback
+	return fallback
+
+
+static func place_zone_trees(ctx: MapResourceLayout.LayoutContext, profile: Dictionary) -> bool:
+	var per_zone: int = int(profile["trees_per_zone"]) if profile.has("trees_per_zone") else ZONE_TREES_PER_ZONE
+	for zone_index: int in range(ctx.zones.size()):
+		var zone: Dictionary = ctx.zones[zone_index]
+		var zone_center: Vector2 = zone["center"] as Vector2
+		var radius: float = float(zone["radius"])
+		var species: Array = zone["species"] as Array
+		var sequence: Array[StringName] = species_sequence(species, ctx.rng, per_zone)
+		var points: Array[Vector2] = _sample_zone_points(ctx, zone_center, radius, per_zone)
+		if points.size() != per_zone:
+			return false
+		for slot: int in range(points.size()):
+			append_tree(ctx, points[slot], sequence[slot % sequence.size()])
+	return true
+
+
+# --- Shared scatter / copse builders ----------------------------------------
+
+static func _tree_band(ctx: MapResourceLayout.LayoutContext, origin: Vector2, band: Vector2, reserve: float) -> Vector2:
+	var adapted: Vector2 = MapResourceLayout._adapt_band(ctx, origin, band, reserve)
+	var reach: float = MapResourceLayout._spawn_reach(ctx, origin)
+	if reach != INF:
+		var hi: float = maxf(adapted.x + 0.2, reach - 0.3 - reserve)
+		adapted.y = maxf(adapted.x, minf(adapted.y, hi))
+	return adapted
+
+
+static func _scatter_radius(field: MapForestDensity.DensityField, point: Vector2, relax: float) -> float:
+	var radius: float = MapForestDensity.tree_radius(field, point, TREE_DENSE_RADIUS, TREE_EDGE_RADIUS)
+	return clampf(radius * relax, TREE_HARD_FLOOR, TREE_EDGE_RADIUS)
+
+
+## Samples [param count] sparse trees in an annulus around [param origin]
+## (straggler band), widening/relaxing the band until exact count is reached.
+static func _sample_ring(
+	ctx: MapResourceLayout.LayoutContext, origin: Vector2, band: Vector2, clearing: float, count: int
+) -> Array[Vector2]:
+	var field: MapForestDensity.DensityField = forest_field(ctx)
+	var stages: Array = [
+		[band.x, band.y, 0], [band.x, band.y + 2.6, 1],
+		[minf(clearing, band.x), band.y + 2.6, 2], [minf(clearing, band.x), band.y + 4.5, 3],
+	]
+	for raw_stage: Array in stages:
+		var lo: float = float(raw_stage[0])
+		var hi: float = maxf(float(raw_stage[1]), lo + 0.2)
+		var relax_index: int = int(raw_stage[2])
+		var relax: float = RELAX_RADIUS[clampi(relax_index, 0, RELAX_RADIUS.size() - 1)]
+		var region_radius: float = hi + 0.8
+		var bounds := Rect2(origin - Vector2(region_radius, region_radius), Vector2(region_radius, region_radius) * 2.0)
+		var radius_fn := func(point: Vector2) -> float:
+			return _scatter_radius(field, point, relax)
+		var in_region := func(point: Vector2) -> bool:
+			var distance: float = point.distance_to(origin)
+			return distance >= lo and distance <= hi
+		var accept := func(point: Vector2, spacing: float) -> bool:
+			if not density_gate(field, point, relax_index):
+				return false
+			return tree_point_ok(ctx, point, spacing, [], -1.0, false, true)
+		var candidates: Array[Vector2] = MapPoissonDisc.sample_bridson(
+			ctx.rng, bounds, TREE_HARD_FLOOR, TREE_EDGE_RADIUS,
+			radius_fn, accept, in_region, maxi(count * 4, count + 8)
+		)
+		if candidates.size() >= count:
+			return MapPoissonDisc.select_subset(candidates, count, ctx.rng)
+	var fallback: Array[Vector2] = []
+	var lo_fb: float = minf(clearing, band.x)
+	var hi_fb: float = band.y + 5.5
+	for _attempt: int in range(2400):
+		var angle: float = ctx.rng.randf_range(0.0, TAU)
+		var distance: float = ctx.rng.randf_range(lo_fb, hi_fb)
+		var candidate: Vector2 = origin + Vector2(cos(angle), sin(angle)) * distance
+		if not tree_point_ok(ctx, candidate, TREE_HARD_FLOOR, fallback, TREE_HARD_FLOOR, false, true):
+			continue
+		fallback.append(candidate)
+		if fallback.size() >= count:
+			return fallback
+	return fallback
 
 
 static func place_stragglers(ctx: MapResourceLayout.LayoutContext, profile: Dictionary, _expected: Dictionary) -> bool:
@@ -392,22 +402,143 @@ static func place_stragglers(ctx: MapResourceLayout.LayoutContext, profile: Dict
 		var sequence: Array[StringName] = species_sequence(species, ctx.rng, count)
 		var band: Vector2 = _tree_band(ctx, origin, Vector2(1.8, 4.8), 0.0)
 		var clearing: float = MapResourceLayout._spawn_clearing(ctx, origin) + 0.5
-		for index: int in range(count):
-			var chosen: Vector2 = _pick_cell(ctx, _free_tree_cells_in_band(ctx, origin, band.x, band.y))
-			if chosen == Vector2.INF:
-				chosen = _pick_cell(ctx, _free_tree_cells_in_band(ctx, origin, band.x, band.y + 2.6))
-			if chosen == Vector2.INF:
-				chosen = _pick_cell(ctx, _free_tree_cells_in_band(ctx, origin, clearing, band.y + 2.6))
-			if chosen == Vector2.INF:
-				return false
-			append_tree(ctx, chosen, sequence[index % sequence.size()])
+		var points: Array[Vector2] = _sample_ring(ctx, origin, band, clearing, count)
+		if points.size() != count:
+			return false
+		for slot: int in range(points.size()):
+			append_tree(ctx, points[slot], sequence[slot % sequence.size()])
 	return true
+
+
+## Organic copse radius around an anchor for [param size] trees.
+static func copse_radius(size: int) -> float:
+	return clampf(1.25 + sqrt(float(maxi(size, 1))) * 0.95, COPSE_RADIUS_MIN, COPSE_RADIUS_MAX)
+
+
+## Places [param size] trees as an organic Poisson-disc copse around
+## [param anchor]. Returns [] when the spot cannot fit the full copse.
+static func copse_at(
+	ctx: MapResourceLayout.LayoutContext,
+	anchor: Vector2,
+	size: int,
+	relax_index: int,
+	extra_spawns: Array[Vector2] = [],
+	extra_clearances: Array[float] = []
+) -> Array[Vector2]:
+	if size <= 0:
+		return []
+	var field: MapForestDensity.DensityField = forest_field(ctx)
+	var relax: float = RELAX_RADIUS[clampi(relax_index, 0, RELAX_RADIUS.size() - 1)]
+	var region_radius: float = copse_radius(size) * (1.0 + 0.10 * float(relax_index))
+	var radius_fn := func(point: Vector2) -> float:
+		var t: float = clampf(1.0 - point.distance_to(anchor) / region_radius, 0.0, 1.0)
+		var radius: float = lerpf(COPSE_EDGE_RADIUS, TREE_DENSE_RADIUS, smoothstep(0.0, 0.85, t))
+		radius += (field.sample_noise(point) - 0.5) * 0.12
+		return clampf(radius * relax, TREE_HARD_FLOOR, COPSE_EDGE_RADIUS + 0.05)
+	var in_region := func(point: Vector2) -> bool:
+		return point.distance_to(anchor) <= region_radius + 0.0001
+	var accept := func(point: Vector2, spacing: float) -> bool:
+		return tree_point_ok(ctx, point, spacing, [], -1.0, false, true, extra_spawns, extra_clearances)
+	var bounds := Rect2(anchor - Vector2(region_radius, region_radius), Vector2(region_radius, region_radius) * 2.0)
+	var candidates: Array[Vector2] = MapPoissonDisc.sample_bridson(
+		ctx.rng, bounds, TREE_HARD_FLOOR, COPSE_EDGE_RADIUS + 0.05,
+		radius_fn, accept, in_region, maxi(size * 4, size + 6)
+	)
+	if candidates.size() < size:
+		return []
+	return MapPoissonDisc.select_subset(candidates, size, ctx.rng)
+
+
+# --- Extra per-spawn clumps (natural copses) --------------------------------
+
+static func _clump_min_anchor_ok(ctx: MapResourceLayout.LayoutContext, anchor: Vector2) -> bool:
+	return tree_point_base_ok(ctx, anchor, false, true)
+
+
+static func _try_anchor_copse(
+	ctx: MapResourceLayout.LayoutContext,
+	anchor: Vector2,
+	size: int,
+	relax_index: int,
+	extra_spawns: Array[Vector2] = [],
+	extra_clearances: Array[float] = []
+) -> Array[Vector2]:
+	if not tree_point_base_ok(ctx, anchor, false, true, extra_spawns, extra_clearances):
+		return []
+	return copse_at(ctx, anchor, size, relax_index, extra_spawns, extra_clearances)
+
+
+## Deterministic map-wide fallback: find the first anchor (jittered lattice of
+## anchor seeds, never tree positions) where a full organic copse fits.
+static func global_copse_fallback(
+	ctx: MapResourceLayout.LayoutContext,
+	size: int,
+	relax_index: int,
+	anchor_rng: RandomNumberGenerator,
+	extra_spawns: Array[Vector2] = [],
+	extra_clearances: Array[float] = []
+) -> Array[Vector2]:
+	var bounds: Rect2 = ctx.allowed_bounds
+	if bounds.size.x <= 1.0 or bounds.size.y <= 1.0:
+		return []
+	var step: float = FALLBACK_ANCHOR_STEP
+	var cols: int = maxi(int(floor(bounds.size.x / step)), 1)
+	var start_col: int = anchor_rng.randi_range(0, cols - 1)
+	var z: float = bounds.position.y + step * 0.5
+	while z <= bounds.end.y:
+		for offset_col: int in range(cols):
+			var col: int = posmod(start_col + offset_col, cols)
+			var anchor := Vector2(bounds.position.x + (float(col) + 0.5) * step, z)
+			var points: Array[Vector2] = _try_anchor_copse(ctx, anchor, size, relax_index, extra_spawns, extra_clearances)
+			if points.size() == size:
+				return points
+		z += step
+	var empty: Array[Vector2] = []
+	return empty
+
+
+static func _place_clump_near(
+	ctx: MapResourceLayout.LayoutContext,
+	origin: Vector2,
+	band: Vector2,
+	size: int,
+	biased: bool,
+	bias_angle: float,
+	clump_index: int
+) -> Array[Vector2]:
+	var phases: Array = [
+		[band.x, band.y, biased, 0.75, 0],
+		[band.x, band.y + 2.4, biased, 0.9, 0],
+		[band.x, band.y + 2.4, false, PI, 1],
+		[band.x, band.y + 5.0, false, PI, 2],
+	]
+	for raw_phase: Array in phases:
+		var lo: float = float(raw_phase[0])
+		var hi: float = maxf(float(raw_phase[1]), lo + 0.4)
+		var phase_biased: bool = bool(raw_phase[2])
+		var spread: float = float(raw_phase[3])
+		var relax_index: int = int(raw_phase[4])
+		for _attempt: int in range(CLUMP_ANCHOR_ATTEMPTS):
+			var angle: float = ctx.rng.randf_range(0.0, TAU)
+			if phase_biased and spread < PI:
+				angle = bias_angle + ctx.rng.randf_range(-spread, spread)
+			var distance: float = ctx.rng.randf_range(lo, hi)
+			var anchor: Vector2 = origin + Vector2(cos(angle), sin(angle)) * distance
+			var points: Array[Vector2] = _try_anchor_copse(ctx, anchor, size, relax_index)
+			if points.size() == size:
+				return points
+	var empty: Array[Vector2] = []
+	return empty
 
 
 static func place_extra_clumps(ctx: MapResourceLayout.LayoutContext, profile: Dictionary, _expected: Dictionary) -> bool:
 	var clumps: Array = profile.get("extra_clumps", []) as Array
 	if clumps.is_empty():
 		return true
+	var anchor_rng := RandomNumberGenerator.new()
+	anchor_rng.seed = hash("bannerfall.clump_anchors.%d.%s.%d" % [
+		ctx.definition.terrain_seed, String(ctx.definition.map_size_id), ctx.spawns.size(),
+	])
 	for spawn_index: int in range(ctx.spawns.size()):
 		var origin: Vector2 = ctx.spawns[spawn_index]
 		var species: Array = nearest_zone_species(ctx, origin)
@@ -421,150 +552,25 @@ static func place_extra_clumps(ctx: MapResourceLayout.LayoutContext, profile: Di
 			bias_angle = ctx.rng.randf_range(0.0, TAU)
 		for clump_index: int in range(clumps.size()):
 			var size: int = int(clumps[clump_index])
-			var variant: int = clump_index + spawn_index
-			var offsets: Array[Vector2i] = tree_shape_offsets(size, variant)
-			var reserve: float = TREE_SPACING if size > 2 else 0.0
+			var reserve: float = TREE_MIN_SPACING if size > 2 else 0.0
 			var band: Vector2 = _tree_band(ctx, origin, Vector2(3.4, 8.6), reserve)
-			var anchors: Array[Vector2] = _clump_anchors_in_band(ctx, origin, band, offsets, biased, bias_angle, 0.75)
-			if anchors.is_empty():
-				anchors = _clump_anchors_in_band(ctx, origin, Vector2(band.x, band.y + 2.4), offsets, biased, bias_angle, 0.9)
-			if anchors.is_empty():
-				anchors = _clump_anchors_in_band(ctx, origin, Vector2(band.x, band.y + 2.4), offsets, false, bias_angle, PI)
-			if anchors.is_empty() and not biased:
-				anchors = _clump_anchors_in_band(ctx, origin, Vector2(band.x, band.y + 5.0), offsets, false, bias_angle, PI)
-			var chosen: Vector2 = _pick_cell(ctx, anchors)
-			if chosen == Vector2.INF:
-				chosen = _global_clump_anchor(ctx, size, variant)
-			if chosen == Vector2.INF:
-				return false
-			_append_clump(ctx, cell_of(chosen), offsets, sequence, clump_index)
-	return true
-
-
-## Map-wide neutral scatter groves placed as mirror-symmetric pairs about the
-## map centre on land maps. They fill empty outer/mid regions with choppable
-## 1x1-tile trees (biome species mix, outside forest zone discs, base clearings
-## and the central plain) while keeping the layout deterministic and fair.
-static func place_wild_groves(ctx: MapResourceLayout.LayoutContext, profile: Dictionary, _expected: Dictionary) -> bool:
-	var size: int = MapBiomeProfile.wild_grove_size(profile)
-	var pair_count: int = MapBiomeProfile.wild_grove_pair_count(ctx.definition, profile)
-	if pair_count <= 0:
-		return true
-	var bounds: Rect2 = ctx.definition.playable_bounds
-	var inset: float = 2.2
-	var usable: Rect2 = bounds.grow(-inset)
-	if usable.size.x <= 1.0 or usable.size.y <= 1.0:
-		return false
-	var wild_anchors: Array[Vector2] = []
-	var grove_rng := RandomNumberGenerator.new()
-	grove_rng.seed = hash("bannerfall.wild_groves.%d.%s" % [ctx.definition.terrain_seed, String(ctx.definition.map_size_id)])
-	for pair_index: int in range(pair_count):
-		var variant: int = pair_index
-		var offsets: Array[Vector2i] = tree_shape_offsets(size, variant)
-		var best_anchor: Vector2 = Vector2.INF
-		var best_score: float = -INF
-		for _attempt: int in range(220):
-			var raw := Vector2(
-				grove_rng.randf_range(usable.position.x, usable.end.x),
-				grove_rng.randf_range(usable.position.y, usable.end.y)
+			var points: Array[Vector2] = _place_clump_near(
+				ctx, origin, band, size, biased, bias_angle, clump_index
 			)
-			var anchor: Vector2 = MapBiomeProfile.tile_center(cell_of(raw))
-			if not _wild_grove_anchor_ok(ctx, anchor, offsets, size):
-				continue
-			var mirror: Vector2 = _wild_grove_mirror(ctx, anchor)
-			if anchor.distance_to(mirror) < maxf(6.0, float(size) * MapBiomeProfile.TILE_SIZE + 3.0):
-				continue
-			if not _wild_grove_anchor_ok(ctx, mirror, offsets, size):
-				continue
-			var score: float = _wild_grove_spread_score(ctx, anchor, mirror, wild_anchors)
-			if score > best_score:
-				best_score = score
-				best_anchor = anchor
-		if best_anchor == Vector2.INF:
-			# Deterministic grid fallback: first valid mirrored pair.
-			var step: float = MapBiomeProfile.TILE_SIZE * 2.0
-			var x: float = usable.position.x + MapBiomeProfile.TILE_SIZE
-			while x <= usable.end.x and best_anchor == Vector2.INF:
-				var z: float = usable.position.y + MapBiomeProfile.TILE_SIZE
-				while z <= usable.end.y:
-					var anchor: Vector2 = MapBiomeProfile.tile_center(cell_of(Vector2(x, z)))
-					var mirror: Vector2 = _wild_grove_mirror(ctx, anchor)
-					if (
-						anchor.distance_to(mirror) >= maxf(6.0, float(size) * MapBiomeProfile.TILE_SIZE + 3.0)
-						and _wild_grove_anchor_ok(ctx, anchor, offsets, size)
-						and _wild_grove_anchor_ok(ctx, mirror, offsets, size)
-					):
-						best_anchor = anchor
-						break
-					z += step
-				x += step
-		if best_anchor == Vector2.INF:
-			return false
-		var mirror_anchor: Vector2 = _wild_grove_mirror(ctx, best_anchor)
-		var species: Array = nearest_zone_species(ctx, best_anchor)
-		var sequence: Array[StringName] = species_sequence(species, grove_rng, size)
-		_append_clump(ctx, cell_of(best_anchor), offsets, sequence, pair_index * 2)
-		_append_clump(ctx, cell_of(mirror_anchor), offsets, sequence, pair_index * 2 + 1)
-		wild_anchors.append(best_anchor)
-		wild_anchors.append(mirror_anchor)
-	return true
-
-
-static func _wild_grove_mirror(ctx: MapResourceLayout.LayoutContext, anchor: Vector2) -> Vector2:
-	return MapBiomeProfile.tile_center(cell_of(ctx.center * 2.0 - anchor))
-
-
-static func _wild_grove_anchor_ok(ctx: MapResourceLayout.LayoutContext, anchor: Vector2, offsets: Array[Vector2i], _size: int) -> bool:
-	if anchor.distance_to(ctx.center) <= ctx.plain_radius + 2.0:
-		return false
-	if ctx.island_layout:
-		return false
-	var cell: Vector2i = cell_of(anchor)
-	var for_cells_ok: bool = true
-	for offset: Vector2i in offsets:
-		var center: Vector2 = MapBiomeProfile.tile_center(cell + offset)
-		if center.distance_to(ctx.center) <= ctx.plain_radius + 1.0:
-			for_cells_ok = false
-			break
-	if not for_cells_ok:
-		return false
-	return _clump_cells_ok(ctx, cell, offsets)
-
-
-static func _wild_grove_spread_score(ctx: MapResourceLayout.LayoutContext, anchor: Vector2, mirror: Vector2, wild_anchors: Array[Vector2]) -> float:
-	var nearest: float = INF
-	for zone: Dictionary in ctx.zones:
-		var zc: Vector2 = zone["center"] as Vector2
-		nearest = minf(nearest, minf(anchor.distance_to(zc), mirror.distance_to(zc)))
-	for spawn: Vector2 in ctx.spawns:
-		nearest = minf(nearest, minf(anchor.distance_to(spawn), mirror.distance_to(spawn)))
-	for existing: Vector2 in wild_anchors:
-		nearest = minf(nearest, minf(anchor.distance_to(existing), mirror.distance_to(existing)))
-	return nearest if nearest != INF else 0.0
-
-
-## Places the [constant MapBiomeProfile.WOOD_STACKS_PER_PLAYER] wood stacks per
-## spawn on unique 1x1 tile cells like trees: same 1.1 m lattice and band
-## outside the base clearing, never sharing a tile cell with a tree or another
-## stack, >= 1.1 m from trees/stacks and >= 2.0 m from every other node.
-static func place_wood_stacks(ctx: MapResourceLayout.LayoutContext) -> bool:
-	var amount: Vector2i = MapBiomeProfile.WOOD_STACK_AMOUNT
-	for spawn_index: int in range(ctx.spawns.size()):
-		var origin: Vector2 = ctx.spawns[spawn_index]
-		var band: Vector2 = _tree_band(ctx, origin, MapBiomeProfile.WOOD_STACK_BAND, 0.0)
-		var clearing: float = MapResourceLayout._spawn_clearing(ctx, origin) + 0.5
-		for _stack: int in range(MapBiomeProfile.WOOD_STACKS_PER_PLAYER):
-			var chosen: Vector2 = _pick_cell(ctx, _free_tree_cells_in_band(ctx, origin, band.x, band.y))
-			if chosen == Vector2.INF:
-				chosen = _pick_cell(ctx, _free_tree_cells_in_band(ctx, origin, band.x, band.y + 2.6))
-			if chosen == Vector2.INF:
-				chosen = _pick_cell(ctx, _free_tree_cells_in_band(ctx, origin, clearing, band.y + 2.6))
-			if chosen == Vector2.INF:
+			if points.size() != size:
+				points = global_copse_fallback(ctx, size, 3, anchor_rng)
+			if points.size() != size:
 				return false
-			ctx.tree_cells[cell_of(chosen)] = true
-			MapResourceLayout._grid_add(ctx, chosen, true)
-			ctx.result.append({
-				"kind": &"wood", "pos": chosen,
-				"amount": ctx.rng.randi_range(amount.x, amount.y),
-			})
+			for slot: int in range(points.size()):
+				append_tree(ctx, points[slot], sequence[(clump_index * 5 + slot) % sequence.size()])
 	return true
+
+
+# --- Wild groves + wood stacks (delegated helper) ---------------------------
+
+static func place_wild_groves(ctx: MapResourceLayout.LayoutContext, profile: Dictionary, expected: Dictionary) -> bool:
+	return MapTreeGroves.place_wild_groves(ctx, profile, expected)
+
+
+static func place_wood_stacks(ctx: MapResourceLayout.LayoutContext) -> bool:
+	return MapTreeGroves.place_wood_stacks(ctx)

@@ -20,6 +20,7 @@ signal spawn_pop_triggered()
 const LIMB_SLOTS: Array[StringName] = [
 	&"arm_l", &"arm_r", &"leg_l", &"leg_r", &"tool", &"head",
 	&"quad_fl", &"quad_fr", &"quad_rl", &"quad_rr", &"rider_l", &"rider_r",
+	&"wrist_l", &"wrist_r",
 ]
 const MODE_NAMES: Dictionary = {
 	Mode.IDLE: &"idle", Mode.MOVE: &"move", Mode.GATHER: &"gather",
@@ -40,6 +41,7 @@ const POP_AMPLITUDE: float = 0.14
 const DEATH_FALL_DURATION: float = 0.55
 const DEATH_SETTLE_DURATION: float = 0.35
 const FALL_ANGLE: float = 1.40
+const FACING_MAX_TURN_RATE: float = 5.0
 
 
 class Limb:
@@ -93,6 +95,25 @@ var _applied_facing_offset_y: float = 0.0
 ## sails, flags, oars and crew carry the motion and combat feedback.
 var _ship_mode: bool = false
 var _ship_pose: ProceduralShipPose = ProceduralShipPose.new()
+var _blender: ProceduralPoseBlender = ProceduralPoseBlender.new()
+var _weapon_aim_l: Vector3 = Vector3.ZERO
+var _weapon_aim_r: Vector3 = Vector3.ZERO
+var _weapon_aim_l_requested: bool = false
+var _weapon_aim_r_requested: bool = false
+var _wrist_rest_axis_l: Vector3 = Vector3.UP
+var _wrist_rest_axis_r: Vector3 = Vector3.UP
+var _wrist_axes_ready: bool = false
+var _two_handed_weapon: bool = false
+## Maximum wrist (hand anchor) counter-rotation angle from neutral. Keeps the
+## solved wrist Euler representation away from the YXZ gimbal singularity so
+## weapons stay smooth and never spin through an equivalent branch flip.
+const MAX_WRIST_ANGLE: float = 1.55
+const WRIST_MAX_RATE: float = 14.0
+var _last_wrist_euler_l: Vector3 = Vector3.ZERO
+var _last_wrist_euler_r: Vector3 = Vector3.ZERO
+var _last_wrist_mode_l: int = -1
+var _last_wrist_mode_r: int = -1
+var _wrist_slew_budget: float = 0.0
 func _init() -> void:
 	_clear_offsets()
 func _ready() -> void: set_process(auto_process)
@@ -130,6 +151,7 @@ func configure(host: Node, visual_root: Node3D = null, base_scale_override: Vect
 		if base_scale_override.x > 0.0 and base_scale_override.y > 0.0 and base_scale_override.z > 0.0:
 			_root_base_scale = base_scale_override
 		_discover_limbs(_visual_root)
+		_refresh_wrist_rest_axes()
 		for raw_limb: Variant in _limbs.values():
 			_limb_list.append(raw_limb as Limb)
 		if _ship_mode:
@@ -156,6 +178,9 @@ func _discover_limbs(parent: Node) -> void:
 		if child.has_meta(HandAttachmentRig.META_EQUIPMENT_ATTACHED):
 			continue
 		if child is Node3D and is_instance_valid(child):
+			if child.has_meta(HandAttachmentRig.META_RIG_INFO):
+				_discover_limbs(child)
+				continue
 			var slot: StringName = slot_for_node_name(String(child.name))
 			if slot == &"":
 				slot = UnitGaitRules.extra_slot_for_node_name(String(child.name))
@@ -208,6 +233,10 @@ func get_ship_part_counts() -> Dictionary:
 ## naming variants used by hero scenes and PlaceholderModelFactory.
 static func slot_for_node_name(node_name: String) -> StringName:
 	var key: String = node_name.to_lower()
+	if key == "handanchorleft" or key == "hand_anchor_left" or key == "handanchorl":
+		return &"wrist_l"
+	if key == "handanchorright" or key == "hand_anchor_right" or key == "handanchorr":
+		return &"wrist_r"
 	if key.begins_with("arm"):
 		if key.contains("left") or key.ends_with("l") or key.ends_with("_l"):
 			return &"arm_l"
@@ -236,9 +265,11 @@ static func slot_for_node_name(node_name: String) -> StringName:
 func set_mode(mode: int) -> void:
 	if mode < Mode.IDLE or mode > Mode.DEAD or mode == _mode:
 		return
+	_capture_pose_for_transition()
 	_mode = mode
 	_mode_time = 0.0
-	_stride_phase = 0.0
+	# Stride phase persists across modes so stopping/restarting (or interrupting
+	# a walk with an attack/worker action) never snaps the legs to phase zero.
 	if mode == Mode.IDLE or mode == Mode.DEAD:
 		_attack_timer = 0.0
 		_hit_timer = 0.0
@@ -275,7 +306,10 @@ func advance(delta: float) -> void:
 	_hit_timer = maxf(_hit_timer - step, 0.0)
 	_pop_timer = maxf(_pop_timer - step, 0.0)
 	_advance_facing_offset(step)
+	_blender.advance(step)
+	_wrist_slew_budget = step * WRIST_MAX_RATE
 	_apply_pose()
+	_wrist_slew_budget = 0.0
 func _advance_facing_offset(step: float) -> void:
 	if not _has_facing_target and is_zero_approx(_facing_offset_y):
 		_facing_offset_y = 0.0
@@ -290,9 +324,15 @@ func _advance_facing_offset(step: float) -> void:
 	if is_zero_approx(target) and is_zero_approx(_facing_offset_y):
 		_facing_offset_y = 0.0
 		return
+	if step <= 0.0:
+		return
 	var rate: float = 1.0 - exp(-step * (14.0 if _has_facing_target else 10.0))
-	_facing_offset_y = lerp_angle(_facing_offset_y, target, clampf(rate, 0.0, 1.0))
-	if absf(_facing_offset_y) < 0.0005 and is_zero_approx(target):
+	var delta: float = wrapf(target - _facing_offset_y, -PI, PI) * clampf(rate, 0.0, 1.0)
+	var max_step: float = FACING_MAX_TURN_RATE * step
+	if absf(delta) > max_step:
+		delta = signf(delta) * max_step
+	_facing_offset_y += delta
+	if absf(wrapf(target - _facing_offset_y, -PI, PI)) < 0.0005 and is_zero_approx(target):
 		_facing_offset_y = 0.0
 
 
@@ -300,6 +340,8 @@ func _advance_facing_offset(step: float) -> void:
 func trigger_attack() -> void:
 	if _mode == Mode.DEAD:
 		return
+	if _mode == Mode.ATTACK or _attack_timer > 0.0:
+		_capture_pose_for_transition()
 	if _mode == Mode.ATTACK:
 		_mode_time = 0.0
 	else:
@@ -312,6 +354,8 @@ func trigger_attack() -> void:
 func trigger_hit() -> void:
 	if _mode == Mode.DEAD or not _hit_recoil_enabled:
 		return
+	if _hit_timer > 0.0:
+		_capture_pose_for_transition()
 	_hit_timer = HIT_DURATION
 	_hit_pulse_count += 1
 	hit_triggered.emit()
@@ -336,6 +380,11 @@ func trigger_spawn_pop() -> void:
 
 ## Returns to idle at time zero with base transforms restored.
 func reset() -> void:
+	_blender.clear()
+	_last_wrist_euler_l = Vector3.ZERO
+	_last_wrist_euler_r = Vector3.ZERO
+	_last_wrist_mode_l = -1
+	_last_wrist_mode_r = -1
 	var changed: bool = _mode != Mode.IDLE
 	if _gait != null:
 		_gait.reset_host(get_parent())
@@ -351,13 +400,21 @@ func reset() -> void:
 	_facing_offset_y = 0.0
 	_has_facing_target = false
 	_facing_target_yaw = 0.0
-	_apply_pose()
+	_clear_offsets()
+	if _ship_mode:
+		_ship_pose.restore()
+	_apply_transforms()
 	if changed:
 		mode_changed.emit(Mode.IDLE)
 
 
 ## Writes recorded base transforms back to VisualRoot/limbs (preserving yaw).
 func restore_base_pose() -> void:
+	_blender.clear()
+	_last_wrist_euler_l = Vector3.ZERO
+	_last_wrist_euler_r = Vector3.ZERO
+	_last_wrist_mode_l = -1
+	_last_wrist_mode_r = -1
 	_clear_offsets()
 	if _visual_root != null and is_instance_valid(_visual_root):
 		var yaw: float = _visual_root.rotation.y - _applied_facing_offset_y
@@ -446,7 +503,10 @@ func get_stride_phase() -> float:
 ## Sets the weapon kind that selects the ATTACK pose family. &"" or &"generic"
 ## keeps the legacy single swing used by dummy models without equipment.
 func set_weapon_kind(kind: StringName) -> void:
-	_weapon_kind = _normalize_kind(kind, &"generic")
+	var normalized: StringName = _normalize_kind(kind, &"generic")
+	if normalized != _weapon_kind:
+		_capture_pose_for_transition()
+	_weapon_kind = normalized
 	_apply_pose()
 
 func get_weapon_kind() -> StringName:
@@ -454,7 +514,10 @@ func get_weapon_kind() -> StringName:
 ## Sets the offhand kind (&"none" / &"shield" / &"book" / &"banner"). Shield,
 ## book and banner keep the left arm braced instead of swinging wildly.
 func set_offhand_kind(kind: StringName) -> void:
-	_offhand_kind = _normalize_kind(kind, &"none")
+	var normalized: StringName = _normalize_kind(kind, &"none")
+	if normalized != _offhand_kind:
+		_capture_pose_for_transition()
+	_offhand_kind = normalized
 	_apply_pose()
 
 func get_offhand_kind() -> StringName:
@@ -464,10 +527,14 @@ func get_offhand_kind() -> StringName:
 ## [HandAttachmentRig], the held tool node is switched in sync when it is
 ## applied.
 func set_tool_kind(kind: StringName) -> void:
-	_tool_kind = _normalize_kind(kind, &"generic")
+	var normalized: StringName = _normalize_kind(kind, &"generic")
+	if normalized != _tool_kind:
+		_capture_pose_for_transition()
+	_tool_kind = normalized
 	var rig_model: Node3D = _resolve_rig_model()
 	if rig_model != null and bool(HandAttachmentRig.get_rig_info(rig_model).get("tool_bearer", false)):
 		HandAttachmentRig.set_tool_kind(rig_model, _tool_kind)
+		_refresh_wrist_rest_axes()
 	_apply_pose()
 func get_tool_kind() -> StringName:
 	return _tool_kind
@@ -479,6 +546,7 @@ func get_tool_kind() -> StringName:
 func set_worker_work_state(state: int, first_strike_delay: float = -1.0) -> void:
 	if state == _worker_state:
 		return
+	_capture_pose_for_transition()
 	_worker_state = state
 	_work_phase = WorkerWorkAnimator.initial_phase(state, first_strike_delay)
 	_apply_pose()
@@ -486,6 +554,7 @@ func set_worker_work_state(state: int, first_strike_delay: float = -1.0) -> void
 ## Restarts the active work cycle from its ready pose (new target / fresh
 ## assignment) without changing the sub-state.
 func restart_worker_work_cycle(first_strike_delay: float = -1.0) -> void:
+	_capture_pose_for_transition()
 	_work_phase = WorkerWorkAnimator.initial_phase(_worker_state, first_strike_delay)
 	_apply_pose()
 
@@ -518,6 +587,7 @@ func has_work_facing_target() -> bool:
 func notify_worker_strike() -> void:
 	if not WorkerWorkAnimator.is_strike_synced(_worker_state):
 		return
+	_capture_pose_for_transition()
 	_work_phase = WorkerWorkAnimator.impact_phase(_worker_state)
 	_apply_pose()
 static func _normalize_kind(kind: StringName, fallback: StringName) -> StringName:
@@ -546,6 +616,15 @@ func get_visual_root() -> Node3D:
 	return _visual_root if _visual_root != null and is_instance_valid(_visual_root) else null
 func has_visual_root() -> bool:
 	return get_visual_root() != null
+
+## Authored rest rotation (radians) of [param slot]'s bound pivot, or zero when
+## that limb is absent. Used by weapon stance helpers to author absolute targets.
+func get_limb_base_rotation(slot: StringName) -> Vector3:
+	var limb: Limb = _limbs.get(slot) as Limb
+	if limb == null:
+		return Vector3.ZERO
+	return limb.base_rot
+
 
 func get_limb_slots() -> Array[StringName]:
 	var slots: Array[StringName] = []
@@ -602,6 +681,12 @@ func _clear_offsets() -> void:
 	_root_pos_offset = Vector3.ZERO
 	_root_rot_offset = Vector3.ZERO
 	_limb_offsets.clear()
+	_weapon_aim_l = Vector3.ZERO
+	_weapon_aim_r = Vector3.ZERO
+	_weapon_aim_l_requested = false
+	_weapon_aim_r_requested = false
+func _capture_pose_for_transition() -> void:
+	_blender.capture(_root_pos_offset, _root_rot_offset, _limb_offsets)
 func _add_limb_rot(slot: StringName, delta: Vector3) -> void:
 	_limb_offsets[slot] = (_limb_offsets.get(slot, Vector3.ZERO) as Vector3) + delta
 func _add_root_pos(delta: Vector3) -> void:
@@ -618,6 +703,7 @@ func _apply_pose() -> void:
 			(_gait.speed_ratio if _gait != null else _speed_scale),
 			_attack_timer, _hit_timer, _hit_recoil_enabled
 		)
+		_blender.apply(self)
 		_apply_transforms()
 		return
 	match _mode:
@@ -630,6 +716,7 @@ func _apply_pose() -> void:
 		Mode.BUILD:
 			_pose_build(_mode_time)
 		Mode.ATTACK:
+			WeaponStancePoses.apply_ready_stance(self, _weapon_kind, _offhand_kind, _tool_kind, 0.0)
 			_add_attack_pose(fmod(_mode_time, ATTACK_CYCLE) / ATTACK_CYCLE)
 		Mode.DEAD:
 			_pose_dead(_mode_time)
@@ -637,14 +724,21 @@ func _apply_pose() -> void:
 		_add_attack_pose(clampf(1.0 - _attack_timer / ATTACK_ONESHOT_DURATION, 0.0, 1.0))
 	if _hit_timer > 0.0 and _mode != Mode.DEAD and _hit_recoil_enabled:
 		_add_hit_pose(clampf(1.0 - _hit_timer / HIT_DURATION, 0.0, 1.0))
+	_clamp_arm_offsets()
+	_apply_weapon_wrist_targets()
+	_blender.apply(self)
 	_apply_transforms()
 func _pose_idle(t: float) -> void:
-	var breathe: float = sin(t * BREATH_RATE + _phase_offset)
+	# Subtracting the phase baseline keeps t=0 at the exact base pose so
+	# reset() restores authored transforms even with a unit variation offset.
+	var breathe: float = sin(t * BREATH_RATE + _phase_offset) - sin(_phase_offset)
 	_root_pos_offset.y += breathe * BREATH_AMPLITUDE * _idle_bob_scale
 	_root_rot_offset.x += breathe * 0.006 * _idle_bob_scale
+	WeaponStancePoses.apply_ready_stance(self, _weapon_kind, _offhand_kind, _tool_kind, breathe)
 func _effective_speed_scale() -> float:
 	return _gait.speed_ratio if _gait != null else _speed_scale
 func _pose_move() -> void:
+	WeaponStancePoses.apply_ready_stance(self, _weapon_kind, _offhand_kind, _tool_kind, 0.0, 1.0)
 	if _gait != null:
 		UnitGaitRules.apply_move_pose(self, _stride_phase, _gait.speed_ratio, _move_swing_factors(), _limbs)
 		return
@@ -711,248 +805,155 @@ func _pose_build(t: float) -> void:
 	_add_limb_rot(&"arm_l", Vector3(-0.45 * hammer, 0.0, 0.12 * hammer))
 	_add_limb_rot(&"tool", Vector3(-0.35 * hammer + 0.20 * tap, 0.0, 0.0))
 func _add_attack_pose(p: float) -> void:
-	if _weapon_kind != &"generic" and POSED_WEAPON_KINDS.has(_weapon_kind):
-		_add_attack_weapon_pose(p, _weapon_kind, _offhand_kind)
-		return
-	var windup: float = 0.0
-	var lunge: float = 0.0
-	if p < 0.35:
-		windup = smoothstep(0.0, 0.35, p)
-	elif p < 0.60:
-		var s: float = smoothstep(0.0, 1.0, (p - 0.35) / 0.25)
-		windup = 1.0 - s
-		lunge = s
-	else:
-		lunge = 1.0 - smoothstep(0.0, 1.0, (p - 0.60) / 0.40)
-	_root_pos_offset.z += 0.24 * lunge - 0.06 * windup
-	_root_pos_offset.y += -0.03 * lunge
-	_root_rot_offset.x += -0.10 * windup + 0.20 * lunge
-	_add_limb_rot(&"arm_r", Vector3(-1.55 * windup + 1.85 * lunge, 0.0, -0.15 * windup))
-	_add_limb_rot(&"arm_l", Vector3(0.35 * windup - 0.55 * lunge, 0.0, 0.0))
-	_add_limb_rot(&"tool", Vector3(-0.55 * windup + 0.95 * lunge, 0.0, 0.0))
-	_add_limb_rot(&"leg_r", Vector3(-0.20 * lunge, 0.0, 0.0))
-	_add_limb_rot(&"leg_l", Vector3(0.22 * lunge, 0.0, 0.0))
-
-
-# --- Weapon-kind ATTACK poses -------------------------------------------------
-
-const POSED_WEAPON_KINDS: Array[StringName] = [
-	&"sword", &"greatsword", &"axe", &"mace", &"hammer", &"spear", &"polearm",
-	&"lance", &"pitchfork", &"bow", &"crossbow", &"staff", &"sling", &"dagger",
-	&"dual_axe", &"unarmed",
-]
+	ProceduralAttackPoses.apply(self, p, _weapon_kind, _offhand_kind)
 func _set_limb_rot(slot: StringName, value: Vector3) -> void:
 	_limb_offsets[slot] = value
 
-## Smooth 0 -> 1 -> 0 pulse peaking at [param peak] between start and end.
-static func _pulse(p: float, start: float, peak: float, end: float) -> float:
-	if p <= start or p >= end:
-		return 0.0
-	if p < peak:
-		return smoothstep(start, peak, p)
-	return 1.0 - smoothstep(peak, end, p)
 
-## Legacy attack timing: windup 0..0.35, strike 0.35..0.60, recover 0.60..1.0.
-static func _attack_wave(p: float) -> Vector2:
-	var windup: float = 0.0
-	var lunge: float = 0.0
-	if p < 0.35:
-		windup = smoothstep(0.0, 0.35, p)
-	elif p < 0.60:
-		var s: float = smoothstep(0.0, 1.0, (p - 0.35) / 0.25)
-		windup = 1.0 - s
-		lunge = s
+## Requests that the weapon held on [param side] point along [param target_dir]
+## in model space (before root lean). The wrist anchor is solved from the
+## current arm pose and the weapon's authored rest axis so the weapon aims
+## naturally while the shoulder/arm still provides the hand travel. Unrigged
+## models without wrist anchors keep their legacy tool-slot behavior.
+func _request_weapon_aim(side: StringName, target_dir: Vector3) -> void:
+	if target_dir.length_squared() < 0.000001:
+		return
+	if side == &"left":
+		if not _limbs.has(&"wrist_l"):
+			return
+		_weapon_aim_l = target_dir.normalized()
+		_weapon_aim_l_requested = true
 	else:
-		lunge = 1.0 - smoothstep(0.0, 1.0, (p - 0.60) / 0.40)
-	return Vector2(windup, lunge)
-func _add_attack_legs(lunge: float, stride: float = 1.0) -> void:
-	_add_limb_rot(&"leg_r", Vector3(-0.20 * lunge * stride, 0.0, 0.0))
-	_add_limb_rot(&"leg_l", Vector3(0.22 * lunge * stride, 0.0, 0.0))
-func _offhand_hold_offsets(p: float, brace: Vector3) -> Vector3:
-	var hold: float = smoothstep(0.0, 0.25, p) * (1.0 - smoothstep(0.80, 1.0, p))
-	var settle: float = sin(p * TAU) * 0.02
-	return Vector3(brace.x * hold + settle, 0.0, brace.z * hold)
-func _attack_core_pose(p: float, kind: StringName) -> void:
-	match kind:
-		&"sword":
-			_attack_sword(p)
-		&"greatsword":
-			_attack_greatsword(p)
-		&"axe":
-			_attack_chop(p, 2.55, 0.95, 0.20, -0.15, 1.25, 0.70, 0.30, 0.25, 0.22, -0.06, 0.03, -0.12, 0.30, 1.0)
-		&"mace":
-			_attack_mace(p)
-		&"hammer":
-			_attack_chop(p, 2.70, 1.00, 0.15, -0.05, 1.40, 0.75, 0.28, 0.22, 0.24, -0.09, 0.035, -0.14, 0.36, 1.1)
-		&"spear":
-			_attack_thrust(p, 0.36, 0.08, 0.45, 1.05, 0.15, -0.12, 0.80, 1.15, 0.22, 0.20, -0.06, 0.14, 1.4)
-		&"polearm":
-			_attack_thrust(p, 0.32, 0.10, 0.75, 0.95, 0.25, -0.30, 1.15, 1.05, 0.30, 0.18, -0.10, 0.18, 1.3)
-		&"lance":
-			_attack_thrust(p, 0.42, 0.14, 0.20, 1.25, 0.10, -0.05, 0.55, 0.90, 0.30, 0.28, -0.08, 0.12, 1.5)
-		&"pitchfork":
-			_attack_thrust(p, 0.20, 0.06, 0.85, 0.80, 0.20, -0.25, 1.05, 0.85, 0.25, 0.22, -0.07, 0.16, 1.2)
-		&"bow":
-			_attack_bow(p)
-		&"crossbow":
-			_attack_crossbow(p)
-		&"staff":
-			_attack_staff(p)
-		&"sling":
-			_attack_sling(p)
-		&"dagger", &"dual_axe":
-			_attack_alternating(p, kind == &"dual_axe")
-		&"unarmed":
-			_attack_unarmed(p)
-		_:
-			pass
-func _attack_sword(p: float) -> void:
-	var wave: Vector2 = _attack_wave(p)
-	var windup: float = wave.x
-	var lunge: float = wave.y
-	_root_pos_offset.z += 0.26 * lunge - 0.05 * windup
-	_root_pos_offset.y += -0.035 * lunge
-	_root_rot_offset.x += -0.08 * windup + 0.18 * lunge
-	_add_limb_rot(&"arm_r", Vector3(-2.10 * windup - 0.80 * lunge, 0.20 * lunge, 0.50 * windup - 0.60 * lunge))
-	_add_limb_rot(&"arm_l", Vector3(-0.40 * windup - 0.45 * lunge, 0.0, 0.20 * windup + 0.25 * lunge))
-	_add_attack_legs(lunge, 1.0)
-func _attack_greatsword(p: float) -> void:
-	var wave: Vector2 = _attack_wave(p)
-	var windup: float = wave.x
-	var lunge: float = wave.y
-	_root_pos_offset.z += 0.30 * lunge - 0.07 * windup
-	_root_pos_offset.y += -0.06 * lunge + 0.02 * windup
-	_root_rot_offset.x += -0.12 * windup + 0.24 * lunge
-	_add_limb_rot(&"arm_r", Vector3(-2.45 * windup - 1.05 * lunge, 0.15 * lunge, 0.40 * windup - 0.70 * lunge))
-	_add_limb_rot(&"arm_l", Vector3(-1.55 * windup - 0.85 * lunge, 0.0, 0.35 * windup + 0.30 * lunge))
-	_add_attack_legs(lunge, 1.25)
+		if not _limbs.has(&"wrist_r"):
+			return
+		_weapon_aim_r = target_dir.normalized()
+		_weapon_aim_r_requested = true
 
-## Shared overhead chop for axe and hammer; mace uses a diagonal variant.
-func _attack_chop(p: float, up_r: float, down_r: float, z_wind_r: float, z_down_r: float, up_l: float, down_l: float, z_wind_l: float, z_down_l: float, fwd: float, drop: float, lift: float, lean_back: float, lean_fwd: float, stride: float) -> void:
-	var wave: Vector2 = _attack_wave(p)
-	var windup: float = wave.x
-	var lunge: float = wave.y
-	_root_pos_offset.z += fwd * lunge - 0.04 * windup
-	_root_pos_offset.y += -drop * lunge + lift * windup
-	_root_rot_offset.x += lean_back * windup + lean_fwd * lunge
-	_add_limb_rot(&"arm_r", Vector3(-up_r * windup - down_r * lunge, 0.0, z_wind_r * windup + z_down_r * lunge))
-	_add_limb_rot(&"arm_l", Vector3(-up_l * windup - down_l * lunge, 0.0, z_wind_l * windup + z_down_l * lunge))
-	_add_attack_legs(lunge, stride)
-func _attack_mace(p: float) -> void:
-	var wave: Vector2 = _attack_wave(p)
-	var windup: float = wave.x
-	var lunge: float = wave.y
-	_root_pos_offset.z += 0.20 * lunge - 0.04 * windup
-	_root_pos_offset.y += -0.05 * lunge
-	_root_rot_offset.x += -0.08 * windup + 0.22 * lunge
-	_root_rot_offset.y += 0.10 * windup - 0.14 * lunge
-	_add_limb_rot(&"arm_r", Vector3(-2.25 * windup - 0.75 * lunge, 0.25 * lunge, 0.70 * windup - 0.80 * lunge))
-	_add_limb_rot(&"arm_l", Vector3(-0.55 * windup - 0.45 * lunge, 0.0, 0.20 * windup + 0.20 * lunge))
-	_add_attack_legs(lunge, 0.9)
 
-## Shared two-handed forward thrust with per-kind reach and arm amplitudes.
-func _attack_thrust(p: float, reach: float, back: float, up_r: float, down_r: float, z_wind_r: float, z_down_r: float, up_l: float, down_l: float, z_wind_l: float, z_down_l: float, lean_back: float, lean_fwd: float, stride: float) -> void:
-	var wave: Vector2 = _attack_wave(p)
-	var windup: float = wave.x
-	var lunge: float = wave.y
-	_root_pos_offset.z += reach * lunge - back * windup
-	_root_pos_offset.y += -0.04 * lunge
-	_root_rot_offset.x += lean_back * windup + lean_fwd * lunge
-	_add_limb_rot(&"arm_r", Vector3(-up_r * windup - down_r * lunge, 0.0, z_wind_r * windup + z_down_r * lunge))
-	_add_limb_rot(&"arm_l", Vector3(-up_l * windup - down_l * lunge, 0.0, z_wind_l * windup + z_down_l * lunge))
-	_add_attack_legs(lunge, stride)
+## Authored model-space aim axis of the weapon held on [param side].
+func _get_weapon_rest_dir(side: StringName) -> Vector3:
+	if not _wrist_axes_ready:
+		_refresh_wrist_rest_axes()
+	return _wrist_rest_axis_l if side == &"left" else _wrist_rest_axis_r
 
-## Left arm extends holding the bow; right arm draws back and holds, then snaps
-## forward past the string at ~58-70% of the cycle.
-func _attack_bow(p: float) -> void:
-	var draw_ramp: float = smoothstep(0.0, 0.42, p)
-	var draw_hold: float = draw_ramp * (1.0 - smoothstep(0.55, 0.60, p))
-	var snap: float = smoothstep(0.58, 0.70, p) * (1.0 - smoothstep(0.78, 1.0, p))
-	var hold: float = smoothstep(0.0, 0.26, p) * (1.0 - smoothstep(0.84, 1.0, p))
-	_root_pos_offset.z += -0.05 * draw_hold + 0.05 * snap
-	_root_pos_offset.y += 0.015 * hold - 0.02 * snap
-	_root_rot_offset.x += -0.05 * draw_hold + 0.06 * snap
-	_root_rot_offset.y += 0.06 * draw_hold - 0.04 * snap
-	_add_limb_rot(&"arm_l", Vector3(-0.78 * hold + 0.10 * snap, 0.0, 0.16 * hold))
-	_add_limb_rot(&"arm_r", Vector3(-0.85 * hold - 1.35 * draw_hold - 0.55 * snap, 0.35 * draw_hold, -0.55 * draw_hold + 0.20 * snap))
-	_add_limb_rot(&"leg_l", Vector3(0.08 * hold, 0.0, 0.0))
-	_add_limb_rot(&"leg_r", Vector3(-0.08 * hold, 0.0, 0.0))
 
-## Level two-handed aim with a recoil kick just after mid-cycle.
-func _attack_crossbow(p: float) -> void:
-	var aim: float = smoothstep(0.0, 0.24, p) * (1.0 - smoothstep(0.84, 1.0, p))
-	var fire: float = _pulse(p, 0.42, 0.50, 0.76)
-	var sway: float = sin(p * TAU * 2.0) * 0.02 * aim
-	_root_pos_offset.z += -0.03 * aim - 0.05 * fire
-	_root_pos_offset.y += -0.015 * aim + 0.02 * fire
-	_root_rot_offset.x += -0.04 * aim - 0.10 * fire + sway
-	_add_limb_rot(&"arm_r", Vector3(-0.95 * aim + 0.24 * fire, 0.16 * fire, 0.10 * aim + sway))
-	_add_limb_rot(&"arm_l", Vector3(-1.08 * aim + 0.12 * fire, 0.0, 0.24 * aim))
-	_add_limb_rot(&"leg_l", Vector3(0.10 * aim, 0.0, 0.0))
-	_add_limb_rot(&"leg_r", Vector3(-0.10 * aim, 0.0, 0.0))
+func _refresh_wrist_rest_axes() -> void:
+	_wrist_rest_axis_l = Vector3.UP
+	_wrist_rest_axis_r = Vector3.UP
+	_two_handed_weapon = false
+	var rig_model: Node3D = _resolve_rig_model()
+	if rig_model != null:
+		_wrist_rest_axis_l = HandAttachmentRig.get_wrist_rest_axis(rig_model, &"left")
+		_wrist_rest_axis_r = HandAttachmentRig.get_wrist_rest_axis(rig_model, &"right")
+		var info: Dictionary = HandAttachmentRig.get_rig_info(rig_model)
+		if bool(info.get("applied", false)):
+			var primary: StringName = info.get("primary_hand", &"right") as StringName
+			var weapon_count: int = (info.get("profile_weapon_nodes", []) as Array).size()
+			_two_handed_weapon = primary == &"both" and weapon_count == 1
+			if not _two_handed_weapon and _offhand_kind == &"none":
+				_two_handed_weapon = _weapon_kind == &"polearm" or _weapon_kind == &"greatsword" or _weapon_kind == &"hammer"
+	_wrist_axes_ready = true
 
-## Raise the staff overhead, then pulse it forward to cast.
-func _attack_staff(p: float) -> void:
-	var wave: Vector2 = _attack_wave(p)
-	var windup: float = wave.x
-	var lunge: float = wave.y
-	_root_pos_offset.z += 0.16 * lunge - 0.05 * windup
-	_root_pos_offset.y += 0.04 * windup - 0.03 * lunge
-	_root_rot_offset.x += -0.10 * windup + 0.14 * lunge
-	var shiver: float = sin(p * TAU * 3.0) * 0.06 * lunge
-	_add_limb_rot(&"arm_r", Vector3(-1.75 * windup - 1.20 * lunge, 0.0, 0.30 * windup - 0.10 * lunge + shiver))
-	_add_limb_rot(&"arm_l", Vector3(-0.85 * windup - 1.05 * lunge, 0.0, 0.25 * windup + 0.22 * lunge))
-	_add_attack_legs(lunge, 0.9)
 
-## Overhead whirl then a forward release snap.
-func _attack_sling(p: float) -> void:
-	var raise: float = smoothstep(0.0, 0.14, p) * (1.0 - smoothstep(0.80, 1.0, p))
-	var whirl: float = sin(p * TAU * 2.5)
-	var whirl_fade: float = 1.0 - smoothstep(0.48, 0.56, p)
-	var release: float = _pulse(p, 0.54, 0.64, 0.90)
-	_root_pos_offset.y += 0.03 * raise - 0.02 * release
-	_root_pos_offset.z += 0.05 * release - 0.02 * raise
-	_root_rot_offset.x += -0.06 * raise + 0.16 * release
-	_root_rot_offset.z += 0.025 * whirl * whirl_fade * raise
-	_add_limb_rot(&"arm_r", Vector3(-2.35 * raise + 1.45 * release, 0.55 * whirl * whirl_fade * raise, 0.35 * raise + 0.45 * whirl * whirl_fade * raise - 0.25 * release))
-	_add_limb_rot(&"arm_l", Vector3(-0.50 * raise - 0.25 * release, 0.0, 0.30 * raise + 0.15 * release))
-	_add_attack_legs(release, 0.8)
+## True when the primary weapon is gripped with both hands (polearms, pikes,
+## greatswords, two-handed hammers and crossbows). Ready-stance code keeps the
+## authored two-hand arm pose instead of overriding it with a one-hand guard.
+func is_two_handed_weapon() -> bool:
+	if not _wrist_axes_ready:
+		_refresh_wrist_rest_axes()
+	return _two_handed_weapon
 
-## Quick alternating right/left stabs (daggers and dual axes).
-func _attack_alternating(p: float, heavy: bool) -> void:
-	var scale: float = 1.32 if heavy else 1.0
-	var stab_r: float = _pulse(p, 0.10, 0.28, 0.46)
-	var stab_l: float = _pulse(p, 0.48, 0.66, 0.84)
-	var cock_r: float = _pulse(p, 0.0, 0.10, 0.20)
-	var cock_l: float = _pulse(p, 0.38, 0.48, 0.58)
-	var bias: float = 0.55 if heavy else 0.0
-	_root_pos_offset.z += (0.13 * stab_r + 0.13 * stab_l - 0.035 * (cock_r + cock_l)) * scale
-	_root_pos_offset.y += -0.03 * (stab_r + stab_l) * scale
-	_root_rot_offset.x += 0.08 * (stab_r + stab_l) * scale
-	_root_rot_offset.y += 0.10 * (stab_r - stab_l)
-	_add_limb_rot(&"arm_r", Vector3(0.28 * cock_r - 1.25 * stab_r * scale - 0.25 * cock_l - bias * (cock_r + cock_l), 0.25 * stab_r, -0.35 * stab_r * scale))
-	_add_limb_rot(&"arm_l", Vector3(0.28 * cock_l - 1.25 * stab_l * scale - 0.25 * cock_r - bias * (cock_r + cock_l), -0.25 * stab_l, 0.35 * stab_l * scale))
-	_add_attack_legs(stab_r + stab_l, 0.5 * scale)
-func _attack_unarmed(p: float) -> void:
-	var jab: float = _pulse(p, 0.14, 0.32, 0.66)
-	var cock: float = _pulse(p, 0.0, 0.14, 0.28)
-	_root_pos_offset.z += 0.11 * jab - 0.03 * cock
-	_root_pos_offset.y += -0.02 * jab
-	_root_rot_offset.x += 0.10 * jab - 0.04 * cock
-	_root_rot_offset.y += -0.08 * jab
-	_add_limb_rot(&"arm_r", Vector3(0.30 * cock - 1.55 * jab, 0.0, -0.22 * jab))
-	_add_limb_rot(&"arm_l", Vector3(-0.55 * (jab + cock), 0.0, 0.30 * (jab + cock)))
-	_add_attack_legs(jab, 0.8)
-func _add_attack_weapon_pose(p: float, kind: StringName, offhand: StringName) -> void:
-	_attack_core_pose(p, kind)
-	# Offhand items stay braced and steady instead of swinging with the weapon.
-	match offhand:
-		&"shield":
-			_set_limb_rot(&"arm_l", _offhand_hold_offsets(p, Vector3(-0.55, 0.0, -0.12)))
-		&"book":
-			_set_limb_rot(&"arm_l", _offhand_hold_offsets(p, Vector3(-0.50, 0.0, -0.10)))
-		&"banner":
-			_set_limb_rot(&"arm_l", _offhand_hold_offsets(p, Vector3(-0.18, 0.0, -0.06)))
+
+## Keeps additive shoulder offsets within a natural range relative to each
+## model's authored arm rest pose so raised-arm models (javelin throwers,
+## conjurers, crossbowmen) never hyperextend past the shoulder.
+func _clamp_arm_offsets() -> void:
+	for arm_slot: StringName in [&"arm_l", &"arm_r"]:
+		var arm_limb: Limb = _limbs.get(arm_slot) as Limb
+		if arm_limb == null:
+			continue
+		var offset: Vector3 = _limb_offsets.get(arm_slot, Vector3.ZERO) as Vector3
+		var total_x: float = arm_limb.base_rot.x + offset.x
+		if total_x < -2.72:
+			offset.x = -2.72 - arm_limb.base_rot.x
+		elif total_x > 1.15:
+			offset.x = 1.15 - arm_limb.base_rot.x
+		if absf(offset.x) > 0.000001 or _limb_offsets.has(arm_slot):
+			_limb_offsets[arm_slot] = offset
+
+
+func _apply_weapon_wrist_targets() -> void:
+	if not _wrist_axes_ready:
+		_refresh_wrist_rest_axes()
+	if not _weapon_aim_l_requested and _offhand_kind != &"none" and _limbs.has(&"wrist_l"):
+		# Braced offhand items (shield/book/banner) keep their authored upright
+		# attitude while the arm moves instead of tipping with the shoulder.
+		_weapon_aim_l = _wrist_rest_axis_l
+		_weapon_aim_l_requested = true
+	if _weapon_aim_l_requested and _limbs.has(&"wrist_l"):
+		_solve_wrist_aim(&"wrist_l", &"arm_l", _weapon_aim_l, _wrist_rest_axis_l)
+	if _weapon_aim_r_requested and _limbs.has(&"wrist_r"):
+		_solve_wrist_aim(&"wrist_r", &"arm_r", _weapon_aim_r, _wrist_rest_axis_r)
+
+
+func _solve_wrist_aim(wrist_slot: StringName, arm_slot: StringName, target_dir: Vector3, rest_axis: Vector3) -> void:
+	var wrist_limb: Limb = _limbs.get(wrist_slot) as Limb
+	var arm_limb: Limb = _limbs.get(arm_slot) as Limb
+	if wrist_limb == null or arm_limb == null:
+		return
+	var rest: Vector3 = rest_axis.normalized() if rest_axis.length_squared() > 0.000001 else Vector3.UP
+	var extra: Basis = Basis(Quaternion(rest, target_dir.normalized()))
+	var arm_base: Basis = Basis.from_euler(arm_limb.base_rot)
+	var arm_offset: Vector3 = _limb_offsets.get(arm_slot, Vector3.ZERO) as Vector3
+	var arm_full: Basis = Basis.from_euler(arm_limb.base_rot + arm_offset)
+	var wrist_basis: Basis = arm_full.inverse() * extra * arm_base
+	var wrist_q: Quaternion = wrist_basis.get_rotation_quaternion()
+	if wrist_q.w < 0.0:
+		wrist_q = Quaternion(-wrist_q.x, -wrist_q.y, -wrist_q.z, -wrist_q.w)
+	var angle: float = 2.0 * acos(clampf(wrist_q.w, -1.0, 1.0))
+	if angle > MAX_WRIST_ANGLE:
+		wrist_q = Quaternion.IDENTITY.slerp(wrist_q, MAX_WRIST_ANGLE / maxf(angle, 0.0001))
+	var left_side: bool = wrist_slot == &"wrist_l"
+	var prev: Vector3 = _last_wrist_euler_l if left_side else _last_wrist_euler_r
+	var prev_mode: int = _last_wrist_mode_l if left_side else _last_wrist_mode_r
+	var solved: Vector3 = _nearest_euler_equivalent(Basis(wrist_q), prev)
+	if _wrist_slew_budget > 0.0 and prev_mode == _mode:
+		var delta: Vector3 = solved - prev
+		if delta.length() > _wrist_slew_budget:
+			solved = prev + delta.normalized() * _wrist_slew_budget
+	if left_side:
+		_last_wrist_euler_l = solved
+		_last_wrist_mode_l = _mode
+	else:
+		_last_wrist_euler_r = solved
+		_last_wrist_mode_r = _mode
+	_limb_offsets[wrist_slot] = solved
+
+
+## Returns the YXZ Euler equivalent of [param basis] closest to [param ref] so
+## solved wrist offsets never jump between ±PI branches.
+static func _nearest_euler_equivalent(basis: Basis, ref: Vector3) -> Vector3:
+	var base: Vector3 = basis.get_euler()
+	var candidates: Array[Vector3] = [
+		base,
+		Vector3(PI - base.x, base.y + PI, PI - base.z),
+		Vector3(PI - base.x, base.y - PI, PI - base.z),
+	]
+	var best: Vector3 = base
+	var best_dist: float = INF
+	for candidate: Vector3 in candidates:
+		var shifted := Vector3(
+			candidate.x + roundf((ref.x - candidate.x) / TAU) * TAU,
+			candidate.y + roundf((ref.y - candidate.y) / TAU) * TAU,
+			candidate.z + roundf((ref.z - candidate.z) / TAU) * TAU,
+		)
+		var dist: float = shifted.distance_squared_to(ref)
+		if dist < best_dist:
+			best_dist = dist
+			best = shifted
+	return best
+
+
 func _add_hit_pose(p: float) -> void:
 	var amp: float = sin(clampf(p, 0.0, 1.0) * PI)
 	_root_pos_offset.z += -0.11 * amp

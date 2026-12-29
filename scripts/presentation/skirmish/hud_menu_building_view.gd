@@ -657,9 +657,13 @@ func _fill_upgrade_tab(view: Dictionary, info: Dictionary) -> Dictionary:
 	view["mode"] = "grid"
 	view["tiles"] = tiles
 	view["list_key"] = "%s|upgrade|%s" % [str(view.get("context_key", "")), "|".join(tile_ids)]
+	var primary_hint: String = "Upgrades this building in place"
+	var primary_description: String = _upgrade_option_description(primary, primary_target_id, primary_name, 0.0)
+	if not primary_description.is_empty():
+		primary_hint = primary_description
 	view["detail"] = {
 		"title": "Upgrade: %s" % primary_name, "cost": primary_cost,
-		"state": detail_state, "hint": "Upgrades this building in place",
+		"state": detail_state, "hint": primary_hint,
 	}
 	view["status"] = {
 		"icon_key": &"action.upgrade",
@@ -709,10 +713,11 @@ func _build_upgrade_tile(option: Dictionary, tile_id: String, entity_id: int) ->
 				state_text = _host._not_enough_text(cost)
 			else:
 				state_text = "Click to upgrade"
-	var description: String = "Upgrade this building."
-	if time_seconds > 0.0:
-		description = "Upgrade this building in %ds." % int(ceilf(time_seconds))
+	var description: String = _upgrade_option_description(option, target_id, target_name, time_seconds)
 	var icon_key: StringName = _host._upgrade_icon_key(target_id, target_name)
+	var tile_hint: String = str(option.get("hint", "")).strip_edges()
+	if tile_hint.is_empty() and _upgrade_is_wide_gate_pair(option, target_id):
+		tile_hint = "Uses this wall + adjacent wall (%d segments)" % int(option.get("width_segments", 2))
 	return {
 		"id": tile_id, "action": &"upgrade", "icon_key": icon_key, "name": target_name,
 		"building_id": target_id, "target_id": target_id, "option_id": option_id, "time": time_seconds,
@@ -725,5 +730,46 @@ func _build_upgrade_tile(option: Dictionary, tile_id: String, entity_id: int) ->
 		"tooltip": SkirmishHudFormat.format_tile_tooltip(
 			"Upgrade to %s" % target_name, cost, description, state_text
 		),
-		"state_text": state_text, "hint": "",
+		"state_text": state_text, "hint": tile_hint,
 	}
+
+
+## True when [param option] upgrades a wall into a multi-segment (2-wall wide)
+## gate pair, based on world metadata or the target definition's gate footprint.
+func _upgrade_is_wide_gate_pair(option: Dictionary, target_id: StringName) -> bool:
+	if bool(option.get("consumes_pair", false)) or bool(option.get("consumes_adjacent_wall", false)):
+		return true
+	if int(option.get("width_segments", 0)) >= 2:
+		return true
+	if target_id == &"":
+		return false
+	var target_def: Variant = _host._lookup_definition(&"get_building_definition", target_id)
+	if target_def == null:
+		return false
+	if not bool(_host._def_get(target_def, "is_gate", false)):
+		return false
+	var footprint: Variant = _host._def_get(target_def, "footprint", Vector2.ZERO)
+	return footprint is Vector2 and absf((footprint as Vector2).x) >= 4.0
+
+
+## Tooltip description for an upgrade option: world-supplied description/hint
+## first, then generated gate-pair wording, else default upgrade text.
+func _upgrade_option_description(
+	option: Dictionary, target_id: StringName, _target_name: String, time_seconds: float
+) -> String:
+	var custom: String = str(option.get("description", "")).strip_edges()
+	if custom.is_empty():
+		custom = str(option.get("hint", "")).strip_edges()
+	if not custom.is_empty():
+		return custom
+	if _upgrade_is_wide_gate_pair(option, target_id):
+		var target_def: Variant = _host._lookup_definition(&"get_building_definition", target_id)
+		var width_text: String = ""
+		if target_def != null:
+			var footprint: Variant = _host._def_get(target_def, "footprint", Vector2.ZERO)
+			if footprint is Vector2 and (footprint as Vector2).x > 0.0:
+				width_text = "%.1f m wide, " % (footprint as Vector2).x
+		return "Consumes this interior wall and its adjacent wall into one gate (%s2 wall segments)." % width_text
+	if time_seconds > 0.0:
+		return "Upgrade this building in %ds." % int(ceilf(time_seconds))
+	return "Upgrade this building."

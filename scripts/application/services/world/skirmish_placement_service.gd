@@ -52,19 +52,20 @@ func circle_overlaps_building(
 	)
 
 
-## Side-effect-free placement validation on the AoE2 tile grid.
-## Every building snaps to whole [constant BuildGrid.TILE_SIZE] tiles before
-## validation; walls/gates are 1x1 tile cells snapped to tile centers (1.1 m)
-## and may still rotate via [param yaw] (line placement emits axis-aligned
-## yaws only). Returns {ok, reason, missing_prerequisites, position, yaw};
-## [code]position[/code]/[code]yaw[/code] are the authoritative snapped values.
+## Side-effect-free placement validation. Every building keeps the exact
+## requested position and full normalized yaw (no tile grid). Walls, gates and
+## defensive towers additionally snap flush to nearby walls/gates/towers via
+## [WallLinePlanner.find_wall_snap]. Returns {ok, reason,
+## missing_prerequisites, position, yaw}; [code]position[/code]/[code]yaw[/code]
+## are the authoritative values.
 func can_place_building(
 	player_id: int,
 	building_id: StringName,
 	position: Vector3,
 	include_cost: bool = true,
 	yaw: float = 0.0,
-	skip_capability_check: bool = false
+	skip_capability_check: bool = false,
+	wall_snap_descriptors: Array = []
 ) -> Dictionary:
 	# Internal AI placement scans pass true after one capability check per
 	# building; request_build still performs the full authoritative check.
@@ -75,8 +76,20 @@ func can_place_building(
 	var definition: BuildingDefinition = _world.get_building_definition(building_id)
 	if not is_finite(position.x) or not is_finite(position.y) or not is_finite(position.z):
 		return {"ok": false, "reason": &"out_of_bounds", "missing_prerequisites": [] as Array[StringName]}
-	var snapped: Vector3 = BuildGrid.snap_for_definition(definition, position)
-	var effective_yaw: float = _world._normalize_building_yaw(definition, yaw)
+	var resolved_position: Vector3 = position
+	var resolved_yaw: float = yaw
+	if definition != null and WallLinePlanner.is_snap_anchor(definition):
+		var descriptors: Array = wall_snap_descriptors
+		if descriptors.is_empty():
+			descriptors = collect_wall_snap_descriptors()
+		var wall_snap: Dictionary = WallLinePlanner.find_wall_snap(
+			definition, position, _world._normalize_building_yaw(definition, yaw), descriptors
+		)
+		if bool(wall_snap.get("snapped", false)):
+			resolved_position = wall_snap["position"] as Vector3
+			resolved_yaw = float(wall_snap["yaw"])
+	var snapped: Vector3 = BuildGrid.snap_for_definition(definition, resolved_position)
+	var effective_yaw: float = _world._normalize_building_yaw(definition, resolved_yaw)
 	var obb: Dictionary = _world._definition_obb(definition, snapped, effective_yaw)
 	if not placement_within_bounds(obb):
 		return {
@@ -94,13 +107,48 @@ func can_place_building(
 			"position": snapped, "yaw": effective_yaw,
 		}
 	var snap_xz := Vector2(snapped.x, snapped.z)
+	var ditch_like: bool = definition.is_ditch
+	var wall_like: bool = definition.blocks_movement and not definition.is_bridge and not ditch_like
+	var tower_like: bool = WallLinePlanner.is_defensive_tower(definition)
 	for other: BuildingEntity in _world._building_entities:
 		if not is_instance_valid(other) or not other.is_alive():
 			continue
-		var gap: float = SkirmishWorld.PLACEMENT_GAP
-		if definition.blocks_movement and other.definition != null and other.definition.blocks_movement:
-			gap = -SkirmishWorld.WALL_JOIN_TOLERANCE
-		if FootprintCollision.obb_overlap(obb, _world.get_building_obb(other), gap):
+		var other_ditch: bool = other.definition != null and other.definition.is_ditch
+		var other_bridge: bool = other.definition != null and other.definition.is_bridge
+		var other_wall_like: bool = (
+			other.definition != null
+			and other.definition.blocks_movement
+			and not other_bridge and not other_ditch
+		)
+		var other_tower_like: bool = (
+			other.definition != null and WallLinePlanner.is_defensive_tower(other.definition)
+		)
+		var both_bridges: bool = definition.is_bridge and other_bridge
+		var both_ditches: bool = ditch_like and other_ditch
+		var bridge_over_ditch: bool = (definition.is_bridge and other_ditch) or (ditch_like and other_bridge)
+		if (wall_like and other_wall_like) or both_bridges or both_ditches or bridge_over_ditch:
+			# Free-angle chain lines distribute segments inclusively between both
+			# drag endpoints, so adjacent rotated segments can overlap at arbitrary
+			# spacings. Wall/gate-to-wall/gate, bridge-to-bridge, ditch-to-ditch
+			# overlaps and bridges spanning ditches (either placement order) are
+			# allowed; each segment still pays full cost/time and passes bounds,
+			# terrain, resource and other-building checks (no free stacking).
+			continue
+		if (wall_like and other_tower_like) or (tower_like and other_wall_like) or (tower_like and other_tower_like):
+			# Flush wall/gate/tower adjacency: touching (or small join overlap
+			# within WALL_JOIN_TOLERANCE) is allowed so snapping never trips the
+			# ordinary PLACEMENT_GAP clearance, while real stacking/overlap is
+			# still rejected.
+			if FootprintCollision.obb_overlap(
+				obb, _world.get_building_obb(other), -SkirmishWorld.WALL_JOIN_TOLERANCE
+			):
+				return {
+					"ok": false, "reason": &"blocked",
+					"missing_prerequisites": [] as Array[StringName],
+					"position": snapped, "yaw": effective_yaw,
+				}
+			continue
+		if FootprintCollision.obb_overlap(obb, _world.get_building_obb(other), SkirmishWorld.PLACEMENT_GAP):
 			return {
 				"ok": false, "reason": &"blocked",
 				"missing_prerequisites": [] as Array[StringName],
@@ -109,6 +157,10 @@ func can_place_building(
 	# Broadphase around the candidate footprint before testing every resource
 	# node: AI placement rings probe many candidates per decision and most
 	# resource nodes are far outside the candidate's neighbourhood.
+	var bridge_spans_water: bool = (
+		definition.is_bridge
+		and _bridge_footprint_spans_water(definition, snapped, effective_yaw)
+	)
 	var resource_broad: Rect2 = FootprintCollision.obb_bounds(obb).grow(
 		SkirmishWorld.PLACEMENT_GAP + ResourceNodeEntity.DEFAULT_SELECTION_RADIUS
 	)
@@ -122,9 +174,22 @@ func can_place_building(
 			or node_z < resource_broad.position.y or node_z > resource_broad.end.y
 		):
 			continue
-		if definition.is_bridge and not node.blocks_land_movement():
-			# Bridges span open water: fish shoals and other non-blocking
-			# water resources do not prevent placement.
+		if definition.is_bridge:
+			# Water/shoreline bridges ignore fish shoals and land-only nodes
+			# near the bank (e.g. bank trees) so chains reach shore cleanly.
+			# Blocking land resource nodes (trees, rocks, bushes, wood/log
+			# piles) still block an all-land bridge.
+			if not node.blocks_land_movement() or bridge_spans_water:
+				continue
+		if ditch_like:
+			# Fish shoals and other non-blocking water resources never prevent
+			# digging at the shoreline; blocking land nodes (trees, rocks,
+			# bushes, wood/log piles) still block ditch excavation.
+			if not node.blocks_land_movement():
+				continue
+		if wall_like:
+			# Walls and gates may overlap natural obstacles so they can seal
+			# gap-free against trees, rocks, bushes and wood/log piles.
 			continue
 		if node.is_alive() and not node.is_carried():
 			var node_radius: float = node.get_selection_radius()
@@ -147,6 +212,103 @@ func can_place_building(
 		"missing_prerequisites": [] as Array[StringName],
 		"position": snapped, "yaw": effective_yaw,
 	}
+
+
+## Validates the footprint of a wall->gate pair conversion at the merged
+## two-wall gate center/yaw: bounds, wall-center terrain rules and clearance
+## from ordinary (non-wall/bridge/ditch) buildings. Walls/gates may touch or
+## overlap the gate (the pair itself is replaced and outer walls butt flush).
+## Returns &"" when valid, else the placement failure reason.
+func validate_gate_pair_footprint(
+	definition: BuildingDefinition, position: Vector3, yaw: float
+) -> StringName:
+	if definition == null or not position.is_finite():
+		return &"out_of_bounds"
+	var effective_yaw: float = _world._normalize_building_yaw(definition, yaw)
+	var obb: Dictionary = _world._definition_obb(definition, position, effective_yaw)
+	if not placement_within_bounds(obb):
+		return &"out_of_bounds"
+	var terrain_reason: StringName = validate_building_terrain(definition, position, effective_yaw)
+	if terrain_reason != &"":
+		return terrain_reason
+	for other: BuildingEntity in _world._building_entities:
+		if not is_instance_valid(other) or not other.is_alive() or other.definition == null:
+			continue
+		if (
+			other.definition.blocks_movement or other.definition.is_bridge
+			or other.definition.is_ditch
+		):
+			continue
+		if FootprintCollision.obb_overlap(obb, _world.get_building_obb(other), SkirmishWorld.PLACEMENT_GAP):
+			return &"blocked"
+	return &""
+
+
+## Descriptors of every alive wall/gate/defensive tower building (any owner,
+## construction sites included; bridges/ditches/ordinary buildings excluded)
+## for [method WallLinePlanner.find_wall_snap] and client/network mirroring.
+## Schema: {position: Vector3, yaw: float, footprint: Vector2}.
+func collect_wall_snap_descriptors(exclude_building_id: int = 0) -> Array[Dictionary]:
+	var descriptors: Array[Dictionary] = []
+	for other: BuildingEntity in _world._building_entities:
+		if not is_instance_valid(other) or not other.is_alive():
+			continue
+		if exclude_building_id > 0 and other.entity_id == exclude_building_id:
+			continue
+		if other.definition == null or not WallLinePlanner.is_snap_anchor(other.definition):
+			continue
+		descriptors.append(WallLinePlanner.make_wall_snap_descriptor(
+			other.global_position, other.get_yaw(), other.definition.footprint
+		))
+	descriptors.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var pa: Vector3 = a["position"] as Vector3
+		var pb: Vector3 = b["position"] as Vector3
+		if not is_equal_approx(pa.x, pb.x):
+			return pa.x < pb.x
+		if not is_equal_approx(pa.z, pb.z):
+			return pa.z < pb.z
+		return float(a["yaw"]) < float(b["yaw"])
+	)
+	return descriptors
+
+
+## Pure snap query for walls/gates/defensive towers using world descriptors
+## when none are supplied. Returns WallLinePlanner.find_wall_snap()'s dictionary.
+func find_wall_snap_for_definition(
+	definition: BuildingDefinition,
+	position: Vector3,
+	yaw: float = 0.0,
+	wall_descriptors: Array = []
+) -> Dictionary:
+	var descriptors: Array = wall_descriptors
+	if descriptors.is_empty():
+		descriptors = collect_wall_snap_descriptors()
+	if definition != null and WallLinePlanner.is_snap_anchor(definition):
+		return WallLinePlanner.find_wall_snap(definition, position, yaw, descriptors)
+	return {
+		"snapped": false, "position": position,
+		"yaw": WallLinePlanner.normalize_free_yaw(yaw)
+	}
+
+
+## True when any helper of the bridge footprint (center or 8 OBB samples) lies
+## on water (water-only or mixed shoreline), so land-only resource nodes near
+## the bank do not block the water span. All-land bridges still reject
+## blocking land resource nodes.
+func _bridge_footprint_spans_water(
+	definition: BuildingDefinition, position: Vector3, yaw: float
+) -> bool:
+	var map_definition: MapDefinition = _world.get_map_definition()
+	if map_definition == null:
+		return false
+	if TerrainShape.is_water(map_definition, position.x, position.z, 0.0):
+		return true
+	for offset: Vector2 in footprint_sample_offsets(definition.footprint, yaw):
+		if TerrainShape.is_water(
+			map_definition, position.x + offset.x, position.z + offset.y, 0.0
+		):
+			return true
+	return false
 
 
 ## World-space XZ offsets of the 8 OBB footprint samples (4 corners + 4 edge
@@ -193,7 +355,11 @@ func validate_building_terrain(
 		return &""
 	var map_definition: MapDefinition = _world.get_map_definition()
 	_sync_terrain_map(map_definition)
-	var flags: int = (1 if definition.is_bridge else 0) | (2 if definition.requires_water else 0)
+	var flags: int = (
+		(1 if definition.is_bridge else 0)
+		| (2 if definition.requires_water else 0)
+		| (4 if definition.is_ditch else 0)
+	)
 	var footprint_cache: Dictionary
 	var raw_footprint_cache: Variant = _building_terrain_cache.get(definition.footprint)
 	if raw_footprint_cache is Dictionary:
@@ -219,15 +385,71 @@ func _validate_building_terrain_uncached(
 	var x: float = position.x
 	var z: float = position.z
 	var offsets: Array[Vector2] = footprint_sample_offsets(definition.footprint, yaw)
-	if definition.is_bridge:
-		# Wooden pier bridges are placed on navigable still water only.
-		if map_definition == null or not map_has_navigable_water(map_definition):
-			return &"no_water"
-		if not TerrainShape.is_naval_water(map_definition, x, z, 0.05):
+	if definition.is_ditch:
+		# Ditches are dug on land or at the shoreline: the center may sit on
+		# land or overlap the shallow static-water edge by at most
+		# DITCH_SHORE_DEPTH_LIMIT, but deep static water is rejected. Water
+		# samples are skipped for slope/mountain checks; remaining land samples
+		# must be buildable ground (no mountain core, no steep slope).
+		if map_definition == null:
+			return &""
+		if TerrainShape.is_water(
+			map_definition, x, z, DitchRules.SHORE_DEPTH_LIMIT
+		):
 			return &"invalid_terrain"
+		if TerrainShape.is_terrain_blocked(
+			map_definition, x, z, -SkirmishWorld.MOUNTAIN_BUILDING_CLEARANCE
+		):
+			return &"mountain"
 		for offset: Vector2 in offsets:
-			if not TerrainShape.is_naval_water(map_definition, x + offset.x, z + offset.y, 0.05):
-				return &"invalid_terrain"
+			var sx: float = x + offset.x
+			var sz: float = z + offset.y
+			if TerrainShape.is_water(map_definition, sx, sz, 0.0):
+				continue
+			if TerrainShape.is_terrain_blocked(
+				map_definition, sx, sz, -SkirmishWorld.MOUNTAIN_BUILDING_CLEARANCE
+			):
+				return &"mountain"
+			if TerrainShape.get_slope_degrees(map_definition, sx, sz) > SkirmishWorld.MAX_BUILDING_SLOPE_DEGREES:
+				return &"steep_slope"
+		return &""
+	if definition.is_bridge:
+		# Wooden bridges are buildable on water, land or a shoreline mix. Any
+		# water body (river, lake, pond, ocean) supports the deck; land samples
+		# must be buildable ground (no mountain, no steep slope).
+		if map_definition == null:
+			return &""
+		var bridge_points: Array[Vector2] = [Vector2(x, z)]
+		for offset: Vector2 in offsets:
+			bridge_points.append(Vector2(x + offset.x, z + offset.y))
+		for point: Vector2 in bridge_points:
+			var sx: float = point.x
+			var sz: float = point.y
+			if TerrainShape.is_terrain_blocked(
+				map_definition, sx, sz, -SkirmishWorld.MOUNTAIN_BUILDING_CLEARANCE
+			):
+				return &"mountain"
+			if TerrainShape.is_water(map_definition, sx, sz, 0.0):
+				# Water samples are spanned by the deck (deep water included).
+				continue
+			if TerrainShape.get_slope_degrees(map_definition, sx, sz) > SkirmishWorld.MAX_BUILDING_SLOPE_DEGREES:
+				return &"steep_slope"
+		return &""
+	if definition.blocks_movement:
+		# Free-placed walls/gates: the center must sit on solid ground, but the
+		# footprint edges/corners may overlap cliff edges and water banks enough
+		# to seal gaps against natural terrain. Deep mountain/water centers are
+		# rejected and the worker can still reach from the open side.
+		if map_definition == null:
+			return &""
+		if TerrainShape.is_water(
+			map_definition, x, z, SkirmishWorld.WALL_CENTER_WATER_INSET
+		):
+			return &"invalid_terrain"
+		if TerrainShape.is_terrain_blocked(
+			map_definition, x, z, SkirmishWorld.WALL_CENTER_MOUNTAIN_INSET
+		):
+			return &"mountain"
 		return &""
 	if definition.requires_water:
 		if map_definition == null or not map_definition.has_water():
@@ -485,6 +707,8 @@ func _is_spawn_candidate_building_clear(candidate: Vector3) -> bool:
 	if _world.is_position_blocked_by_wall(candidate.x, candidate.z, 0.55):
 		return false
 	if _world.is_position_blocked_by_building(candidate.x, candidate.z, 0.55):
+		return false
+	if _world.is_position_blocked_by_ditch(candidate.x, candidate.z, 0.55):
 		return false
 	if _world.is_water_position(candidate.x, candidate.z, 0.0):
 		return false

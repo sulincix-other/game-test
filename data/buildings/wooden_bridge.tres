@@ -26,6 +26,6 @@ blocks_movement = true
 is_bridge = true
 requires_water = false
 vision_range = 6.0
-role_summary = "Ownerless wooden pier bridge built on water: blocks ships and can be destroyed."
+role_summary = "Ownerless wooden bridge buildable on water or land: land units cross its deck while ships are blocked."
 prerequisite_buildings = Array[StringName]([&"building.town_center"])
 tags = Array[StringName]([&"building", &"bridge"])

@@ -254,6 +254,8 @@ static func _validate_layout(definition: MapDefinition, errors: PackedStringArra
 	var tree_indices: Array[int] = []
 	var usable: Rect2 = definition.playable_bounds.grow(-MultiplayerMapBuilder.LAND_INSET)
 	var tree_cells: Dictionary = {}
+	var bounds_center: Vector2 = definition.playable_bounds.position + definition.playable_bounds.size * 0.5
+	var plain_radius: float = MapOpenness.central_plain_radius(definition)
 	for entry: Dictionary in layout:
 		var kind: StringName = entry["kind"] as StringName
 		var pos: Vector2 = entry["pos"] as Vector2
@@ -287,20 +289,20 @@ static func _validate_layout(definition: MapDefinition, errors: PackedStringArra
 			if pos.distance_to(spawn) < 3.0 - 0.01:
 				errors.append("%s node %d must stay 3 m clear of spawns." % [String(kind), index])
 				break
-		if kind == &"tree" or kind == &"wood":
-			# Every tree and every wood stack owns one unique 1x1 tile cell.
-			if kind == &"tree":
-				tree_indices.append(index)
-			var occupant: String = String(kind)
+		if kind == &"tree":
+			tree_indices.append(index)
+			_validate_tree_point(definition, pos, index, bounds_center, plain_radius, errors)
+		elif kind == &"wood":
+			# Wood stacks keep one unique 1x1 tile cell each.
 			var cell: Vector2i = MapBiomeProfile.tile_cell(pos)
 			if pos.distance_to(MapBiomeProfile.tile_center(cell)) > 0.01:
-				errors.append("%s node %d must sit on a 1x1 tile cell centre." % [occupant, index])
+				errors.append("wood node %d must sit on a 1x1 tile cell centre." % index)
 			if tree_cells.has(cell):
-				errors.append("%s node %d shares the 1x1 tile cell %s with another tree/wood stack." % [occupant, index, str(cell)])
+				errors.append("wood node %d shares the 1x1 tile cell %s with another wood stack." % [index, str(cell)])
 			tree_cells[cell] = true
 			for corner: Vector2 in MapTreeLayout.tree_cell_corners(pos):
 				if not usable.has_point(corner) or TerrainShape.is_water(definition, corner.x, corner.y, 0.0) or TerrainShape.is_ford(definition, corner.x, corner.y) or TerrainShape.mountain_distance(definition, corner.x, corner.y) < 0.25:
-					errors.append("%s node %d 1x1 footprint cell must sit on dry land inside playable bounds." % [occupant, index])
+					errors.append("wood node %d 1x1 footprint cell must sit on dry land inside playable bounds." % index)
 					break
 		if kind == &"tree":
 			var variant: StringName = entry.get("variant", &"") as StringName
@@ -310,6 +312,14 @@ static func _validate_layout(definition: MapDefinition, errors: PackedStringArra
 				var amount_range: Vector2i = MapGenerator.SPECIES_AMOUNTS[variant] as Vector2i
 				if amount < amount_range.x or amount > amount_range.y:
 					errors.append("tree node %d amount out of species range." % index)
+			if entry.has("yaw"):
+				var yaw_value: float = float(entry["yaw"])
+				if not is_finite(yaw_value) or yaw_value < -0.0001 or yaw_value > TAU + 0.0001:
+					errors.append("tree node %d yaw must be within 0..TAU." % index)
+			if entry.has("scale"):
+				var scale_value: float = float(entry["scale"])
+				if not is_finite(scale_value) or scale_value < MapForestVisuals.MIN_SCALE - 0.0001 or scale_value > MapForestVisuals.MAX_SCALE + 0.0001:
+					errors.append("tree node %d scale must be within %.2f..%.2f." % [index, MapForestVisuals.MIN_SCALE, MapForestVisuals.MAX_SCALE])
 		_validate_amount(kind, amount, index, errors)
 	for kind: StringName in expected.keys():
 		var actual: int = int(counts.get(kind, 0))
@@ -318,6 +328,47 @@ static func _validate_layout(definition: MapDefinition, errors: PackedStringArra
 	_validate_stock(definition, layout, errors)
 	_validate_spacing(positions, kinds, tree_indices, errors)
 	_validate_clusters(definition, layout, ring_radius, errors)
+	_validate_density_features(definition, layout, errors)
+
+
+## Continuous tree-point audit: inner map margin, canopy footprint samples on
+## dry land clear of water/fords/mountains, ridge/pass clearance, high-slope
+## guard near mountains, spawn clearing and central plain exclusivity.
+static func _validate_tree_point(
+	definition: MapDefinition, pos: Vector2, index: int, bounds_center: Vector2, plain_radius: float, errors: PackedStringArray
+) -> void:
+	var usable: Rect2 = definition.playable_bounds.grow(-MapResourceLayout.LAND_INSET)
+	var radius: float = MapResourceLayout.TREE_FOOTPRINT_RADIUS
+	var plain_applies: bool = not definition.has_ocean() or String(definition.map_type_id) == "island"
+	if plain_applies and pos.distance_to(bounds_center) < plain_radius + radius - 0.01:
+		errors.append("tree node %d must stay outside the central plain." % index)
+	for spawn: Vector2 in definition.spawn_points:
+		var clearing: float = maxf(MapResourceLayout.tree_spawn_clearance(definition, spawn), 3.0)
+		if pos.distance_to(spawn) < clearing - 0.01:
+			errors.append("tree node %d must stay %.1f m clear of spawns." % [index, clearing])
+			break
+	for pass_point: Vector2 in definition.pass_points:
+		if pos.distance_to(pass_point) < 1.2 + radius - 0.01:
+			errors.append("tree node %d must stay out of pass pinches." % index)
+			break
+	for ridge: Vector2 in definition.ridge_centers:
+		if pos.distance_to(ridge) <= definition.ridge_radius * 0.5 + radius - 0.01:
+			errors.append("tree node %d must stay out of ridge cores." % index)
+			break
+	var mountain_distance: float = TerrainShape.mountain_distance(definition, pos.x, pos.y)
+	if mountain_distance < radius + 0.25:
+		errors.append("tree node %d must stay outside mountain footprints." % index)
+	elif definition.has_terrain_features() and mountain_distance < MapResourceLayout.TREE_MAX_SLOPE_RANGE:
+		if TerrainShape.get_slope_degrees(definition, pos.x, pos.y) > MapResourceLayout.TREE_MAX_SLOPE_DEG + 0.25:
+			errors.append("tree node %d must stay off high-slope terrain." % index)
+	for step: int in range(9):
+		var sample: Vector2 = pos
+		if step > 0:
+			var angle: float = TAU * float(step - 1) / 8.0
+			sample = pos + Vector2(cos(angle), sin(angle)) * radius
+		if not usable.has_point(sample) or TerrainShape.is_water(definition, sample.x, sample.y, 0.0) or TerrainShape.is_ford(definition, sample.x, sample.y) or TerrainShape.mountain_distance(definition, sample.x, sample.y) < 0.25:
+			errors.append("tree node %d canopy footprint must sit on dry land inside playable bounds." % index)
+			break
 
 
 static func _validate_stock(definition: MapDefinition, layout: Array[Dictionary], errors: PackedStringArray) -> void:
@@ -380,9 +431,10 @@ static func _validate_spacing(
 					var first_tile: bool = kinds[second] == &"tree" or kinds[second] == &"wood"
 					var second_tile: bool = kinds[first] == &"tree" or kinds[first] == &"wood"
 					if first_tile and second_tile:
-						# Trees and wood stacks own adjacent 1x1 tile cells (>= 1.1 m).
-						if distance < MapResourceLayout.TREE_SPACING - SPACING_TOLERANCE:
-							errors.append("1x1 tile occupants %d (%s) and %d (%s) are closer than one tile (%.1f m)." % [second, String(kinds[second]), first, String(kinds[first]), MapResourceLayout.TREE_SPACING])
+						var has_wood: bool = kinds[second] == &"wood" or kinds[first] == &"wood"
+						var required: float = MapResourceLayout.TREE_WOOD_SPACING if has_wood else MapResourceLayout.TREE_MIN_SPACING
+						if distance < required - SPACING_TOLERANCE:
+							errors.append("trees/wood stacks %d (%s) and %d (%s) are closer than %.2f m." % [second, String(kinds[second]), first, String(kinds[first]), required])
 							return
 					elif distance < MultiplayerMapBuilder.NODE_SPACING - SPACING_TOLERANCE:
 						errors.append("resource nodes %d and %d are closer than %.1f m." % [second, first, MultiplayerMapBuilder.NODE_SPACING])
@@ -437,6 +489,155 @@ static func _validate_clusters(
 			errors.append("spawn %d needs a %d-bush berry patch." % [spawn_index + 1, MapBiomeProfile.BERRY_PATCH_SIZE])
 		if stone < MapBiomeProfile.STONE_HOME_CLUSTER or gold < MapBiomeProfile.GOLD_HOME_CLUSTER:
 			errors.append("spawn %d needs its home gold and stone piles." % (spawn_index + 1))
+
+
+## Thick 2D forest blob audit (roles/tags/counts, dense connectivity,
+## thickness >= 2.2 m so 1D ruler chains fail, safe base woodline distance,
+## choke pair pass corridors) plus tree-aware passability audit (no spawn or
+## resource is sealed off by forest blobs or other obstacles).
+const FOREST_FEATURES: Array[StringName] = [
+	&"woodline", &"straggler", &"edge_forest", &"mid_forest", &"choke_forest",
+]
+
+
+static func _validate_density_features(definition: MapDefinition, layout: Array[Dictionary], errors: PackedStringArray) -> void:
+	var counts: Dictionary = {}
+	var blob_points: Dictionary = {}
+	var choke_groups: Dictionary = {}
+	var tree_total: int = 0
+	var tagged_total: int = 0
+	for entry: Dictionary in layout:
+		if (entry["kind"] as StringName) == &"tree":
+			tree_total += 1
+		if not entry.has("feature"):
+			continue
+		var feature: StringName = entry["feature"] as StringName
+		if not FOREST_FEATURES.has(feature):
+			errors.append("layout contains unknown forest feature '%s'." % String(feature))
+			continue
+		if (entry["kind"] as StringName) != &"tree":
+			errors.append("forest feature tags must only annotate tree nodes.")
+			continue
+		var blob_id: int = int(entry.get("blob_id", -1))
+		if blob_id < 0:
+			errors.append("forest blob node has invalid blob_id.")
+			continue
+		if entry.has("role") and StringName(entry["role"]) != feature:
+			errors.append("forest blob role must match feature '%s'." % String(feature))
+			continue
+		var pos: Vector2 = entry["pos"] as Vector2
+		counts[feature] = int(counts.get(feature, 0)) + 1
+		tagged_total += 1
+		var seg_tag: int = int(entry.get("segment_id", -1)) if feature == &"choke_forest" else -1
+		var key: String = "%s:%d:%d" % [String(feature), blob_id, seg_tag]
+		if not blob_points.has(key):
+			blob_points[key] = {"feature": feature, "id": blob_id, "points": [] as Array[Vector2]}
+		((blob_points[key] as Dictionary)["points"] as Array[Vector2]).append(pos)
+		if feature == &"choke_forest":
+			var segment_id: int = int(entry.get("segment_id", -1))
+			if segment_id != 0 and segment_id != 1:
+				errors.append("choke forest node has invalid segment_id.")
+				continue
+			if not choke_groups.has(blob_id):
+				choke_groups[blob_id] = {0: [] as Array[Vector2], 1: [] as Array[Vector2]}
+			((choke_groups[blob_id] as Dictionary)[segment_id] as Array[Vector2]).append(pos)
+	var expected_by_feature: Dictionary = {
+		&"woodline": MapBiomeProfile.woodline_tree_budget(definition),
+		&"straggler": MapBiomeProfile.straggler_tree_budget(definition),
+		&"edge_forest": MapBiomeProfile.edge_forest_tree_budget(definition),
+		&"mid_forest": MapBiomeProfile.gap_fill_tree_budget(definition),
+		&"choke_forest": MapBiomeProfile.choke_forest_tree_budget(definition),
+	}
+	for feature_key: StringName in FOREST_FEATURES:
+		var expected: int = int(expected_by_feature[feature_key])
+		var actual: int = int(counts.get(feature_key, 0))
+		if actual != expected:
+			errors.append("%s forest tree count must be %d, got %d." % [String(feature_key), expected, actual])
+	if tagged_total != tree_total:
+		errors.append("every tree must belong to a forest blob role (%d untagged)." % (tree_total - tagged_total))
+	var feature_blob_count: Dictionary = {}
+	for raw_group: Variant in blob_points.keys():
+		var group: Dictionary = blob_points[raw_group] as Dictionary
+		var feature2: StringName = group["feature"] as StringName
+		var points: Array[Vector2] = group["points"] as Array[Vector2]
+		feature_blob_count[feature2] = int(feature_blob_count.get(feature2, 0)) + 1
+		var min_size: int = 6
+		var min_width: float = 2.2
+		match feature2:
+			&"straggler":
+				min_size = 1
+				min_width = 0.0
+			&"edge_forest":
+				min_size = 8
+				min_width = 2.4
+			&"mid_forest":
+				min_size = 4
+			&"choke_forest":
+				min_size = 8
+				min_width = 2.4
+		if points.size() < min_size:
+			errors.append("%s blob %d needs at least %d trees (got %d)." % [String(feature2), int(group["id"]), min_size, points.size()])
+			continue
+		if not MapForestBlobCore.connected(points):
+			errors.append("%s blob %d must be one dense connected mass." % [String(feature2), int(group["id"])])
+		if MapForestBlobCore.min_width(points) < min_width - 0.05:
+			errors.append("%s blob %d is too thin (%.2f m < %.2f m); forest blobs must be 2D masses." % [String(feature2), int(group["id"]), MapForestBlobCore.min_width(points), min_width])
+		if feature2 == &"woodline":
+			for spawn: Vector2 in definition.spawn_points:
+				var green: float = MapBiomeProfile.effective_clearing_radius(definition, spawn) + MapWoodlineBlobs.WOODLINE_SPAWN_MARGIN
+				for point: Vector2 in points:
+					if point.distance_to(spawn) < green - 0.06:
+						errors.append("woodline blob %d intrudes the safe TC clearing distance (%.2f m < %.2f m)." % [int(group["id"]), point.distance_to(spawn), green])
+						break
+	var spawn_count: int = definition.get_spawn_count()
+	var neutral_islands: int = MapBiomeProfile.neutral_island_count(definition)
+	var expected_woodline_blobs: int = spawn_count + neutral_islands
+	if int(feature_blob_count.get(&"woodline", 0)) < expected_woodline_blobs:
+		errors.append("expected at least %d base woodline blobs, got %d." % [expected_woodline_blobs, int(feature_blob_count.get(&"woodline", 0))])
+	if int(feature_blob_count.get(&"edge_forest", 0)) != MapBiomeProfile.edge_forest_blob_count(definition):
+		errors.append("edge forest blob count must be %d, got %d." % [MapBiomeProfile.edge_forest_blob_count(definition), int(feature_blob_count.get(&"edge_forest", 0))])
+	for spawn_index: int in range(spawn_count):
+		var spawn_point: Vector2 = definition.get_spawn_xz(spawn_index)
+		var near_woodline: int = 0
+		for raw_key: Variant in blob_points.keys():
+			var grp: Dictionary = blob_points[raw_key] as Dictionary
+			if (grp["feature"] as StringName) != &"woodline":
+				continue
+			for point2: Vector2 in (grp["points"] as Array[Vector2]):
+				if point2.distance_to(spawn_point) <= 20.5:
+					near_woodline += 1
+		if near_woodline < 4:
+			errors.append("spawn %d needs a base woodline blob of at least 4 trees within 20 m (got %d)." % [spawn_index + 1, near_woodline])
+	var expected_groups: int = MapBiomeProfile.choke_group_count(definition)
+	if choke_groups.size() != expected_groups:
+		errors.append("choke forest group count must be %d, got %d." % [expected_groups, choke_groups.size()])
+	var choke_ids: Array = choke_groups.keys()
+	choke_ids.sort()
+	for group_id: Variant in choke_ids:
+		var segments: Dictionary = choke_groups[group_id] as Dictionary
+		var seg0: Array[Vector2] = segments[0] as Array[Vector2]
+		var seg1: Array[Vector2] = segments[1] as Array[Vector2]
+		if seg0.is_empty() or seg1.is_empty():
+			errors.append("choke forest %d must have two blob segments." % int(group_id))
+			continue
+		var gap: float = MapForestBlobCore.gap_clear(seg0, seg1)
+		if gap < MapBiomeProfile.BARRIER_PASS_GAP_MIN - 0.05 or gap > MapBiomeProfile.BARRIER_PASS_GAP_MAX + 0.05:
+			errors.append("choke forest %d pass corridor %.2f m must be within %.1f..%.1f m." % [int(group_id), gap, MapBiomeProfile.BARRIER_PASS_GAP_MIN, MapBiomeProfile.BARRIER_PASS_GAP_MAX])
+	for first_index: int in range(choke_ids.size()):
+		for second_index: int in range(first_index + 1, choke_ids.size()):
+			var all_a: Array[Vector2] = []
+			var all_b: Array[Vector2] = []
+			var sa: Dictionary = choke_groups[choke_ids[first_index]] as Dictionary
+			var sb: Dictionary = choke_groups[choke_ids[second_index]] as Dictionary
+			all_a.append_array(sa[0] as Array[Vector2])
+			all_a.append_array(sa[1] as Array[Vector2])
+			all_b.append_array(sb[0] as Array[Vector2])
+			all_b.append_array(sb[1] as Array[Vector2])
+			var clear_gap: float = MapForestBlobCore.gap_clear(all_a, all_b)
+			if clear_gap < MapTreeBarriers.GROUP_MIN_CLEAR - 0.2:
+				errors.append("choke forests %d and %d merge without a clear corridor (%.2f m clear)." % [int(choke_ids[first_index]), int(choke_ids[second_index]), clear_gap])
+	for connect_error: String in MapCoverageMetrics.tree_connectivity_errors(definition, layout):
+		errors.append(connect_error)
 
 
 static func _edge_distance(rect: Rect2, point: Vector2) -> float:

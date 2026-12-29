@@ -42,7 +42,7 @@ static func apply_root(
 static func apply_limbs(
 	limbs: Array,
 	limb_offsets: Dictionary,
-	attack_pose: bool
+	_attack_pose: bool = false
 ) -> void:
 	for raw_limb: Variant in limbs:
 		var limb: Variant = raw_limb
@@ -55,11 +55,6 @@ static func apply_limbs(
 		var slot: StringName = limb.slot as StringName
 		var offset: Vector3 = limb_offsets.get(slot, Vector3.ZERO) as Vector3
 		var base_rot: Vector3 = limb.base_rot as Vector3
-		if attack_pose and (slot == &"arm_l" or slot == &"arm_r"):
-			# Authored arms already raised forward (bowmen, crossbowmen, casters)
-			# keep their pose instead of stacking a full overhead swing on top.
-			var weight: float = clampf(1.0 - maxf(0.0, -base_rot.x - 0.35) / 1.1, 0.2, 1.0)
-			offset.x *= weight
 		var target_rot: Vector3 = base_rot + offset
 		if node.rotation != target_rot:
 			node.rotation = target_rot

@@ -21,4 +21,6 @@ preview_biome_label = "Meadow"
 preview_features = PackedStringArray("Open central plain", "Lake and corner river", "Wide fords", "Three woodlines per base", "Contested mid-map gold", "Mountains", "Hills")
 base_strategy = &"mainland"
 biome_id = &""
+forest_radius_scale = 1.0
+forest_density_multiplier = 1.0
 resource_multiplier = 1.0

@@ -6,8 +6,9 @@ extends RefCounted
 ## [FontVariation] (embolden + tracking), so the project ships no external
 ## font files and needs no extra licence entry. The [Theme] is built once in
 ## code and cached: every screen root assigns [method get_theme], which lets
-## unstyled controls inherit the same brass-on-slate language while existing
-## scene overrides keep working.
+## unstyled controls inherit the same warm wood/leather + dark-bronze/brass
+## double-rim language while existing scene overrides keep working. Every
+## text-bearing control type carries a shared 2 px dark glyph outline.
 ##
 ## Type variations ([code]HeroTitleLabel[/code], [code]ScreenTitleLabel[/code],
 ## [code]KickerLabel[/code], [code]PrimaryButton[/code], [code]GhostButton[/code],
@@ -15,22 +16,34 @@ extends RefCounted
 ## are registered in the theme and opt in via [code]theme_type_variation[/code].
 
 # --- Palette -------------------------------------------------------------------
+# Warm dark-wood / oiled-leather surfaces framed by dark bronze and brass/gold
+# rims. Parchment and cream text keeps high contrast on every warm surface.
 
-const BG_DEEP: Color = Color(0.027, 0.043, 0.067, 1.0)
-const BG_NAVY: Color = Color(0.047, 0.071, 0.102, 1.0)
-const PANEL: Color = Color(0.063, 0.082, 0.110, 0.96)
-const PANEL_RAISED: Color = Color(0.086, 0.114, 0.149, 0.98)
-const CARD: Color = Color(0.070, 0.094, 0.127, 0.96)
-const INSET: Color = Color(0.039, 0.055, 0.078, 0.92)
-const INPUT_BG: Color = Color(0.045, 0.062, 0.086, 1.0)
+const WOOD_DEEP: Color = Color(0.055, 0.037, 0.026, 1.0)
+const WOOD: Color = Color(0.145, 0.100, 0.067, 0.97)
+const LEATHER: Color = Color(0.204, 0.145, 0.098, 0.98)
+const LEATHER_RAISED: Color = Color(0.251, 0.184, 0.125, 1.0)
+const LEATHER_INSET: Color = Color(0.098, 0.066, 0.045, 0.94)
+const BRONZE_DARK: Color = Color(0.235, 0.153, 0.075, 1.0)
+const BRONZE: Color = Color(0.545, 0.373, 0.173, 1.0)
+const GOLD_RIM: Color = Color(0.824, 0.667, 0.376, 0.92)
+const OUTLINE: Color = Color(0.043, 0.027, 0.016, 1.0)
 
-const BRASS: Color = Color(0.792, 0.635, 0.353, 1.0)
-const BRASS_BRIGHT: Color = Color(0.961, 0.855, 0.612, 1.0)
-const GOLD: Color = Color(0.858, 0.714, 0.42, 1.0)
-const GOLD_HOVER: Color = Color(0.945, 0.812, 0.518, 1.0)
-const GOLD_PRESSED: Color = Color(0.733, 0.596, 0.337, 1.0)
-const GOLD_TITLE: Color = Color(0.957, 0.867, 0.635, 1.0)
-const HERO_TITLE: Color = Color(0.965, 0.890, 0.678, 1.0)
+const BG_DEEP: Color = Color(0.059, 0.040, 0.028, 1.0)
+const BG_NAVY: Color = Color(0.086, 0.059, 0.040, 1.0)
+const PANEL: Color = Color(0.145, 0.100, 0.067, 0.97)
+const PANEL_RAISED: Color = Color(0.204, 0.145, 0.098, 0.98)
+const CARD: Color = Color(0.169, 0.118, 0.080, 0.97)
+const INSET: Color = Color(0.098, 0.066, 0.045, 0.94)
+const INPUT_BG: Color = Color(0.110, 0.075, 0.051, 1.0)
+
+const BRASS: Color = Color(0.824, 0.667, 0.376, 1.0)
+const BRASS_BRIGHT: Color = Color(0.969, 0.863, 0.608, 1.0)
+const GOLD: Color = Color(0.882, 0.733, 0.424, 1.0)
+const GOLD_HOVER: Color = Color(0.957, 0.831, 0.545, 1.0)
+const GOLD_PRESSED: Color = Color(0.753, 0.608, 0.337, 1.0)
+const GOLD_TITLE: Color = Color(0.969, 0.878, 0.639, 1.0)
+const HERO_TITLE: Color = Color(0.973, 0.898, 0.690, 1.0)
 
 const MOSS: Color = Color(0.255, 0.415, 0.275, 1.0)
 const MOSS_HOVER: Color = Color(0.315, 0.495, 0.320, 1.0)
@@ -38,10 +51,10 @@ const MOSS_BORDER: Color = Color(0.660, 0.850, 0.580, 0.90)
 const CRIMSON: Color = Color(0.780, 0.320, 0.270, 1.0)
 const CRIMSON_DEEP: Color = Color(0.280, 0.110, 0.100, 1.0)
 
-const PARCHMENT: Color = Color(0.945, 0.925, 0.875, 1.0)
-const CREAM: Color = Color(0.900, 0.880, 0.820, 1.0)
-const MUTED: Color = Color(0.690, 0.740, 0.800, 1.0)
-const DIM: Color = Color(0.560, 0.620, 0.690, 1.0)
+const PARCHMENT: Color = Color(0.961, 0.937, 0.882, 1.0)
+const CREAM: Color = Color(0.914, 0.886, 0.816, 1.0)
+const MUTED: Color = Color(0.780, 0.722, 0.616, 1.0)
+const DIM: Color = Color(0.627, 0.576, 0.494, 1.0)
 const INK: Color = Color(0.071, 0.055, 0.024, 1.0)
 const ERROR: Color = Color(1.0, 0.655, 0.596, 1.0)
 const OK: Color = Color(0.720, 0.860, 0.620, 1.0)
@@ -51,7 +64,8 @@ const TEAM_RED: Color = Color(0.780, 0.240, 0.200, 1.0)
 const ALLY_TEAL: Color = Color(0.451, 0.847, 0.722, 1.0)
 
 const FOCUS: Color = Color(0.980, 0.880, 0.620, 0.950)
-const SHADOW: Color = Color(0.0, 0.0, 0.0, 0.450)
+const SHADOW: Color = Color(0.020, 0.012, 0.008, 0.520)
+const OUTLINE_SIZE: int = 2
 
 # --- Fonts ---------------------------------------------------------------------
 
@@ -139,6 +153,43 @@ static func panel_box(
 	return box
 
 
+## Framed wood/leather panel: 2 px dark-bronze outer border, optional warm drop
+## shadow and zero content margins so docked HUD bands keep their exact size.
+## Pair with a drawn inner brass hairline (HudThemeFrameOverlay / decor) for
+## the double-layer gold-on-bronze frame.
+static func bronze_frame_box(
+	bg: Color, radius: int = 8, shadow_size: int = 10, shadow_y: float = 3.0,
+	border: Color = BRONZE_DARK, border_width: int = 2
+) -> StyleBoxFlat:
+	var box := panel_box(bg, border, radius, border_width, shadow_size, shadow_y)
+	box.anti_aliasing = true
+	return box
+
+
+## Compact control box with a double rim without extra child nodes: an inner
+## brass/gold border plus an opaque dark-bronze outer ring made from the
+## StyleBoxFlat shadow. Content margins are preserved exactly as passed.
+static func double_rim_box(
+	bg: Color, border: Color, radius: int = 8, border_width: int = 1,
+	margin_h: float = 14.0, margin_v: float = 6.0, ring: int = 2,
+	ring_color: Color = BRONZE_DARK
+) -> StyleBoxFlat:
+	var box := button_box(bg, border, radius, margin_h, margin_v, 1, 0)
+	box.set_border_width_all(border_width)
+	if ring > 0:
+		box.shadow_color = Color(ring_color.r, ring_color.g, ring_color.b, 0.96)
+		box.shadow_size = ring
+		box.shadow_offset = Vector2.ZERO
+	return box
+
+
+## Applies the shared dark espresso glyph outline (2 px) to a theme type so
+## parchment labels stay crisp on wood, leather, bright terrain and hover fills.
+static func apply_text_outline(theme: Theme, type_name: StringName, size: int = OUTLINE_SIZE) -> void:
+	theme.set_color(&"font_outline_color", type_name, OUTLINE)
+	theme.set_constant(&"outline_size", type_name, size)
+
+
 ## Button box with padded content and a thicker bottom border ("bevel").
 static func button_box(
 	bg: Color, border: Color, radius: int = 8, margin_h: float = 18.0,
@@ -181,10 +232,10 @@ static func focus_styles() -> StyleBoxFlat:
 ## Shared style table for gold primary actions (Done, Resume, Connect, Start).
 static func primary_styles() -> Dictionary:
 	return {
-		"normal": button_box(GOLD, Color(0.99, 0.92, 0.74, 0.95), 8, 18.0, 9.0, 2, 6),
-		"hover": button_box(GOLD_HOVER, Color(1.0, 0.96, 0.84, 1.0), 8, 18.0, 9.0, 2, 10),
-		"pressed": button_box(GOLD_PRESSED, Color(0.98, 0.90, 0.70, 0.95), 8, 18.0, 9.0, 1, 2),
-		"disabled": button_box(Color(0.20, 0.19, 0.16, 0.94), Color(0.64, 0.60, 0.50, 0.60), 8, 18.0, 9.0, 1, 0),
+		"normal": double_rim_box(GOLD, Color(0.99, 0.92, 0.74, 0.95), 8, 1, 18.0, 9.0, 2),
+		"hover": double_rim_box(GOLD_HOVER, Color(1.0, 0.96, 0.84, 1.0), 8, 1, 18.0, 9.0, 2),
+		"pressed": double_rim_box(GOLD_PRESSED, Color(0.98, 0.90, 0.70, 0.95), 8, 1, 18.0, 9.0, 1),
+		"disabled": double_rim_box(Color(0.20, 0.17, 0.13, 0.94), Color(0.52, 0.46, 0.36, 0.62), 8, 1, 18.0, 9.0, 1),
 		"focus": outline_box(FOCUS, 10, 3, 3.5, Color(FOCUS.r, FOCUS.g, FOCUS.b, 0.22), 7.0),
 	}
 
@@ -192,20 +243,20 @@ static func primary_styles() -> Dictionary:
 static func primary_colors() -> Dictionary:
 	return {
 		"font_color": INK,
-		"font_hover_color": Color(0.06, 0.05, 0.02, 1.0),
-		"font_pressed_color": Color(0.08, 0.065, 0.03, 1.0),
-		"font_focus_color": Color(0.07, 0.055, 0.02, 1.0),
-		"font_disabled_color": Color(0.86, 0.85, 0.80, 0.96),
+		"font_hover_color": Color(0.06, 0.045, 0.02, 1.0),
+		"font_pressed_color": Color(0.08, 0.055, 0.025, 1.0),
+		"font_focus_color": Color(0.07, 0.05, 0.02, 1.0),
+		"font_disabled_color": Color(0.86, 0.82, 0.74, 0.96),
 	}
 
 
-## Shared style table for slate secondary actions (Back, Settings, Refresh).
+## Shared style table for leather secondary actions (Back, Settings, Refresh).
 static func ghost_styles() -> Dictionary:
 	return {
-		"normal": button_box(PANEL_RAISED, Color(BRASS.r, BRASS.g, BRASS.b, 0.50), 8, 18.0, 8.0, 2, 4),
-		"hover": button_box(Color(0.13, 0.17, 0.22, 1.0), Color(BRASS_BRIGHT.r, BRASS_BRIGHT.g, BRASS_BRIGHT.b, 0.90), 8, 18.0, 8.0, 2, 8),
-		"pressed": button_box(Color(0.055, 0.075, 0.10, 1.0), Color(GOLD.r, GOLD.g, GOLD.b, 0.90), 8, 18.0, 8.0, 1, 0),
-		"disabled": button_box(Color(0.11, 0.14, 0.18, 0.94), Color(0.56, 0.60, 0.66, 0.55), 8, 18.0, 8.0, 1, 0),
+		"normal": double_rim_box(LEATHER, GOLD_RIM, 8, 1, 18.0, 7.0, 2),
+		"hover": double_rim_box(LEATHER_RAISED, BRASS_BRIGHT, 8, 1, 18.0, 7.0, 2),
+		"pressed": double_rim_box(LEATHER_INSET, GOLD, 8, 1, 18.0, 7.0, 1),
+		"disabled": double_rim_box(Color(0.125, 0.104, 0.086, 0.94), Color(0.46, 0.42, 0.36, 0.62), 8, 1, 18.0, 7.0, 1),
 		"focus": focus_styles(),
 	}
 
@@ -216,53 +267,53 @@ static func ghost_colors() -> Dictionary:
 		"font_hover_color": BRASS_BRIGHT,
 		"font_pressed_color": GOLD,
 		"font_focus_color": BRASS_BRIGHT,
-		"font_disabled_color": Color(0.76, 0.80, 0.84, 0.95),
+		"font_disabled_color": Color(0.78, 0.74, 0.67, 0.95),
 	}
 
 
-## Style table for binary rule toggles ("On" moss / "Off" slate).
+## Style table for binary rule toggles ("On" moss / "Off" leather).
 static func toggle_styles() -> Dictionary:
 	return {
-		"normal": button_box(Color(0.086, 0.112, 0.15, 1.0), Color(BRASS.r, BRASS.g, BRASS.b, 0.40), 7, 14.0, 5.0, 1, 0),
-		"hover": button_box(Color(0.13, 0.17, 0.22, 1.0), Color(0.94, 0.80, 0.52, 0.90), 7, 14.0, 5.0, 2, 4),
-		"pressed": button_box(MOSS, MOSS_BORDER, 7, 14.0, 5.0, 2, 4),
-		"hover_pressed": button_box(MOSS_HOVER, Color(0.80, 0.94, 0.70, 1.0), 7, 14.0, 5.0, 2, 6),
-		"disabled": button_box(Color(0.11, 0.14, 0.18, 0.94), Color(0.56, 0.60, 0.66, 0.55), 7, 14.0, 5.0, 1, 0),
+		"normal": double_rim_box(LEATHER, GOLD_RIM, 7, 1, 14.0, 5.0, 2),
+		"hover": double_rim_box(LEATHER_RAISED, BRASS_BRIGHT, 7, 1, 14.0, 5.0, 2),
+		"pressed": double_rim_box(MOSS, MOSS_BORDER, 7, 1, 14.0, 5.0, 2),
+		"hover_pressed": double_rim_box(MOSS_HOVER, Color(0.80, 0.94, 0.70, 1.0), 7, 1, 14.0, 5.0, 2),
+		"disabled": double_rim_box(Color(0.125, 0.104, 0.086, 0.94), Color(0.46, 0.42, 0.36, 0.62), 7, 1, 14.0, 5.0, 1),
 		"focus": focus_styles(),
 	}
 
 
 static func toggle_colors() -> Dictionary:
 	return {
-		"font_color": Color(0.82, 0.85, 0.88, 0.95),
-		"font_hover_color": Color(0.97, 0.94, 0.86, 1.0),
+		"font_color": Color(0.89, 0.85, 0.77, 0.96),
+		"font_hover_color": Color(0.98, 0.94, 0.85, 1.0),
 		"font_pressed_color": Color(0.96, 0.98, 0.90, 1.0),
 		"font_hover_pressed_color": Color(1.0, 1.0, 0.94, 1.0),
-		"font_focus_color": Color(0.94, 0.94, 0.88, 1.0),
-		"font_disabled_color": Color(0.76, 0.80, 0.84, 0.95),
+		"font_focus_color": Color(0.96, 0.92, 0.84, 1.0),
+		"font_disabled_color": Color(0.78, 0.74, 0.67, 0.95),
 	}
 
 
 ## Style table for tab / segmented selectors (active tab uses "pressed").
 static func tab_styles() -> Dictionary:
 	return {
-		"normal": button_box(Color(0.086, 0.112, 0.15, 1.0), Color(BRASS.r, BRASS.g, BRASS.b, 0.36), 7, 18.0, 7.0, 1, 0),
-		"hover": button_box(Color(0.125, 0.16, 0.21, 1.0), Color(0.94, 0.80, 0.52, 0.85), 7, 18.0, 7.0, 2, 4),
-		"pressed": button_box(Color(0.23, 0.195, 0.12, 1.0), Color(0.98, 0.87, 0.58, 0.95), 7, 18.0, 7.0, 2, 4),
-		"hover_pressed": button_box(Color(0.27, 0.23, 0.14, 1.0), BRASS_BRIGHT, 7, 18.0, 7.0, 2, 6),
-		"disabled": button_box(Color(0.11, 0.14, 0.18, 0.94), Color(0.56, 0.60, 0.66, 0.55), 7, 18.0, 7.0, 1, 0),
+		"normal": double_rim_box(LEATHER, Color(GOLD_RIM.r, GOLD_RIM.g, GOLD_RIM.b, 0.78), 7, 1, 18.0, 6.0, 2),
+		"hover": double_rim_box(LEATHER_RAISED, BRASS_BRIGHT, 7, 1, 18.0, 6.0, 2),
+		"pressed": double_rim_box(Color(0.278, 0.204, 0.110, 1.0), Color(0.98, 0.87, 0.58, 0.95), 7, 1, 18.0, 6.0, 2),
+		"hover_pressed": double_rim_box(Color(0.322, 0.239, 0.129, 1.0), BRASS_BRIGHT, 7, 1, 18.0, 6.0, 2),
+		"disabled": double_rim_box(Color(0.125, 0.104, 0.086, 0.94), Color(0.46, 0.42, 0.36, 0.62), 7, 1, 18.0, 6.0, 1),
 		"focus": focus_styles(),
 	}
 
 
 static func tab_colors() -> Dictionary:
 	return {
-		"font_color": Color(0.78, 0.82, 0.86, 0.96),
+		"font_color": Color(0.89, 0.85, 0.77, 0.96),
 		"font_hover_color": BRASS_BRIGHT,
 		"font_pressed_color": BRASS_BRIGHT,
 		"font_hover_pressed_color": Color(1.0, 0.95, 0.82, 1.0),
 		"font_focus_color": BRASS_BRIGHT,
-		"font_disabled_color": Color(0.76, 0.80, 0.84, 0.95),
+		"font_disabled_color": Color(0.78, 0.74, 0.67, 0.95),
 	}
 
 
@@ -276,6 +327,7 @@ static func _populate_theme(theme: Theme) -> void:
 	_build_panels(theme)
 	_build_inputs(theme)
 	_build_misc(theme)
+	_build_text_controls(theme)
 	_build_label_variations(theme)
 	_build_button_variations(theme)
 	_build_panel_variations(theme)
@@ -292,6 +344,7 @@ static func _build_label_base(theme: Theme) -> void:
 	theme.set_font_size(&"font_size", &"Label", scale_font_size(15))
 	theme.set_color(&"font_color", &"Label", PARCHMENT)
 	theme.set_constant(&"line_spacing", &"Label", 0)
+	apply_text_outline(theme, &"Label")
 
 
 static func _build_button_base(theme: Theme) -> void:
@@ -306,19 +359,24 @@ static func _build_button_base(theme: Theme) -> void:
 	theme.set_color(&"font_hover_color", &"Button", BRASS_BRIGHT)
 	theme.set_color(&"font_pressed_color", &"Button", GOLD)
 	theme.set_color(&"font_focus_color", &"Button", PARCHMENT)
+	apply_text_outline(theme, &"Button")
 
 
 static func _build_panels(theme: Theme) -> void:
-	var frame := panel_box(PANEL, Color(BRASS.r, BRASS.g, BRASS.b, 0.50), 12, 1, 18, 6.0)
+	var frame := bronze_frame_box(PANEL, 10, 14, 4.0)
 	theme.set_stylebox(&"panel", &"PanelContainer", frame)
 	theme.set_stylebox(&"panel", &"Panel", frame)
-	theme.set_stylebox(&"panel", &"PopupPanel", panel_box(PANEL, BRASS, 10, 1, 16, 5.0))
-	var tooltip_style: StyleBoxFlat = panel_box(Color(0.035, 0.050, 0.070, 0.98), Color(BRASS.r, BRASS.g, BRASS.b, 0.70), 6)
-	tooltip_style.set_content_margin_all(8.0)
+	theme.set_stylebox(&"panel", &"PopupPanel", bronze_frame_box(Color(PANEL.r, PANEL.g, PANEL.b, 0.99), 10, 14, 4.0))
+	var tooltip_style: StyleBoxFlat = panel_box(Color(0.090, 0.061, 0.042, 0.98), BRASS, 6, 1)
+	tooltip_style.shadow_color = Color(BRONZE_DARK.r, BRONZE_DARK.g, BRONZE_DARK.b, 0.98)
+	tooltip_style.shadow_size = 2
+	tooltip_style.shadow_offset = Vector2.ZERO
+	tooltip_style.set_content_margin_all(9.0)
 	theme.set_stylebox(&"panel", &"TooltipPanel", tooltip_style)
 	theme.set_font(&"font", &"TooltipLabel", font(&"body"))
 	theme.set_font_size(&"font_size", &"TooltipLabel", scale_font_size(13))
 	theme.set_color(&"font_color", &"TooltipLabel", PARCHMENT)
+	apply_text_outline(theme, &"TooltipLabel")
 
 
 static func _build_inputs(theme: Theme) -> void:
@@ -330,26 +388,19 @@ static func _build_inputs(theme: Theme) -> void:
 	theme.set_color(&"font_uneditable_color", &"LineEdit", Color(DIM.r, DIM.g, DIM.b, 0.80))
 	theme.set_color(&"caret_color", &"LineEdit", BRASS_BRIGHT)
 	theme.set_color(&"selection_color", &"LineEdit", Color(BRASS.r, BRASS.g, BRASS.b, 0.40))
-	var normal := panel_box(INPUT_BG, Color(BRASS.r, BRASS.g, BRASS.b, 0.42), 7)
-	normal.content_margin_left = 12.0
-	normal.content_margin_right = 12.0
-	normal.content_margin_top = 8.0
-	normal.content_margin_bottom = 8.0
-	var focus := panel_box(Color(0.055, 0.075, 0.10, 1.0), BRASS_BRIGHT, 7, 2)
-	focus.content_margin_left = 12.0
-	focus.content_margin_right = 12.0
-	focus.content_margin_top = 8.0
-	focus.content_margin_bottom = 8.0
-	var read_only := panel_box(Color(0.035, 0.048, 0.066, 0.88), Color(BRASS.r, BRASS.g, BRASS.b, 0.20), 7)
+	var normal := double_rim_box(INPUT_BG, GOLD_RIM, 7, 1, 12.0, 8.0, 2)
+	var focus := double_rim_box(Color(0.140, 0.096, 0.064, 1.0), BRASS_BRIGHT, 7, 2, 12.0, 8.0, 2)
+	var read_only := double_rim_box(Color(0.086, 0.059, 0.041, 0.90), Color(BRASS.r, BRASS.g, BRASS.b, 0.36), 7, 1, 12.0, 8.0, 1)
 	theme.set_stylebox(&"normal", &"LineEdit", normal)
 	theme.set_stylebox(&"focus", &"LineEdit", focus)
 	theme.set_stylebox(&"read_only", &"LineEdit", read_only)
 	theme.set_constant(&"minimum_character_width", &"LineEdit", 4)
+	apply_text_outline(theme, &"LineEdit")
 
 
 static func _build_misc(theme: Theme) -> void:
 	# Progress bars
-	var bar_bg := panel_box(Color(0.030, 0.042, 0.060, 0.95), Color(BRASS.r, BRASS.g, BRASS.b, 0.30), 4)
+	var bar_bg := double_rim_box(Color(0.075, 0.051, 0.035, 0.96), Color(GOLD_RIM.r, GOLD_RIM.g, GOLD_RIM.b, 0.60), 4, 1, 0.0, 0.0, 1)
 	var bar_fill := panel_box(GOLD, Color(0.0, 0.0, 0.0, 0.0), 4, 0)
 	theme.set_stylebox(&"background", &"ProgressBar", bar_bg)
 	theme.set_stylebox(&"fill", &"ProgressBar", bar_fill)
@@ -357,10 +408,10 @@ static func _build_misc(theme: Theme) -> void:
 	theme.set_color(&"font_color", &"ProgressBar", PARCHMENT)
 
 	# Sliders
-	var track := panel_box(Color(0.026, 0.038, 0.056, 0.96), Color(BRASS.r, BRASS.g, BRASS.b, 0.30), 4)
+	var track := double_rim_box(Color(0.075, 0.051, 0.035, 0.96), Color(GOLD_RIM.r, GOLD_RIM.g, GOLD_RIM.b, 0.55), 4, 1, 0.0, 0.0, 1)
 	track.content_margin_top = 3.0
 	track.content_margin_bottom = 3.0
-	var fill := panel_box(Color(0.62, 0.51, 0.29, 0.95), Color(0.82, 0.70, 0.44, 0.85), 4)
+	var fill := panel_box(Color(0.62, 0.48, 0.25, 0.96), Color(0.86, 0.73, 0.45, 0.90), 4)
 	fill.content_margin_top = 3.0
 	fill.content_margin_bottom = 3.0
 	var fill_hi := panel_box(GOLD, GOLD_HOVER, 4)
@@ -372,13 +423,13 @@ static func _build_misc(theme: Theme) -> void:
 
 	# Scrollbars: always-visible, wider (10 px) track and a high-contrast brass
 	# grabber so overflow is discoverable in inspect, map select and lists.
-	var scroll_track := panel_box(Color(0.025, 0.036, 0.052, 0.88), Color(BRASS.r, BRASS.g, BRASS.b, 0.30), 5, 1)
+	var scroll_track := panel_box(Color(0.072, 0.049, 0.034, 0.90), Color(BRONZE.r, BRONZE.g, BRONZE.b, 0.70), 5, 1)
 	scroll_track.content_margin_left = 5.0
 	scroll_track.content_margin_right = 5.0
-	var grabber := panel_box(Color(BRASS.r, BRASS.g, BRASS.b, 0.86), Color(BRASS_BRIGHT.r, BRASS_BRIGHT.g, BRASS_BRIGHT.b, 0.65), 5, 1)
+	var grabber := panel_box(Color(BRASS.r, BRASS.g, BRASS.b, 0.90), Color(BRONZE_DARK.r, BRONZE_DARK.g, BRONZE_DARK.b, 0.95), 5, 1)
 	grabber.content_margin_left = 5.0
 	grabber.content_margin_right = 5.0
-	var grabber_hi := panel_box(BRASS_BRIGHT, Color(1.0, 0.96, 0.84, 0.95), 5, 1)
+	var grabber_hi := panel_box(BRASS_BRIGHT, BRONZE_DARK, 5, 1)
 	grabber_hi.content_margin_left = 5.0
 	grabber_hi.content_margin_right = 5.0
 	for bar_type: StringName in [&"VScrollBar", &"HScrollBar"]:
@@ -387,44 +438,91 @@ static func _build_misc(theme: Theme) -> void:
 		theme.set_stylebox(&"grabber_highlight", bar_type, grabber_hi)
 		theme.set_stylebox(&"grabber_pressed", bar_type, grabber_hi)
 
-	# Popup menus (OptionButton dropdowns) styled to match the slate theme so
-	# dropdown choices keep readable contrast and a visible keyboard/gamepad
-	# highlight instead of falling back to the engine default gray menu.
-	var popup_panel: StyleBoxFlat = panel_box(PANEL_RAISED, BRASS, 6, 1, 12, 4.0)
+	# Popup menus (OptionButton dropdowns) styled to match the wood/leather
+	# theme so dropdown choices keep readable contrast and a visible
+	# keyboard/gamepad highlight instead of falling back to engine gray.
+	var popup_panel: StyleBoxFlat = bronze_frame_box(PANEL_RAISED, 8, 12, 4.0)
 	popup_panel.set_content_margin_all(6.0)
-	var popup_hover: StyleBoxFlat = panel_box(GOLD, BRASS_BRIGHT, 4, 0)
+	var popup_hover: StyleBoxFlat = panel_box(Color(0.318, 0.235, 0.125, 1.0), BRASS_BRIGHT, 4, 1)
 	popup_hover.content_margin_left = 8.0
 	popup_hover.content_margin_right = 8.0
 	popup_hover.content_margin_top = 4.0
 	popup_hover.content_margin_bottom = 4.0
+	var popup_sep := StyleBoxLine.new()
+	popup_sep.color = Color(BRASS.r, BRASS.g, BRASS.b, 0.35)
+	popup_sep.thickness = 1
 	theme.set_stylebox(&"panel", &"PopupMenu", popup_panel)
 	theme.set_stylebox(&"hover", &"PopupMenu", popup_hover)
+	theme.set_stylebox(&"separator", &"PopupMenu", popup_sep)
 	theme.set_font(&"font", &"PopupMenu", font(&"body"))
 	theme.set_font_size(&"font_size", &"PopupMenu", scale_font_size(14))
 	theme.set_color(&"font_color", &"PopupMenu", PARCHMENT)
-	theme.set_color(&"font_hover_color", &"PopupMenu", INK)
-	theme.set_color(&"font_disabled_color", &"PopupMenu", Color(0.70, 0.74, 0.79, 0.90))
+	theme.set_color(&"font_hover_color", &"PopupMenu", GOLD_TITLE)
+	theme.set_color(&"font_disabled_color", &"PopupMenu", Color(0.72, 0.66, 0.56, 0.90))
 	theme.set_color(&"font_separator_color", &"PopupMenu", BRASS)
 	theme.set_color(&"font_accelerator_color", &"PopupMenu", DIM)
 
 	# Separators
 	var line := StyleBoxLine.new()
-	line.color = Color(BRASS.r, BRASS.g, BRASS.b, 0.25)
+	line.color = Color(BRASS.r, BRASS.g, BRASS.b, 0.30)
 	line.thickness = 1
 	theme.set_stylebox(&"separator", &"HSeparator", line)
 	theme.set_stylebox(&"separator", &"VSeparator", line)
 
 
+## Dark 2 px glyph outline for every text-bearing control type in the theme
+## (toggles, option buttons, tabs, rich text, popups, lists, etc.).
+static func _build_text_controls(theme: Theme) -> void:
+	for type_name: StringName in [
+		&"CheckButton", &"CheckBox", &"OptionButton", &"MenuButton", &"LinkButton",
+		&"TabBar", &"TabContainer", &"TextEdit", &"RichTextLabel", &"PopupMenu",
+		&"ProgressBar", &"ItemList", &"Tree", &"SpinBox",
+	]:
+		apply_text_outline(theme, type_name)
+	# Warm leather toggles/choices inherit the wood language on settings/help.
+	for type_name: StringName in [&"CheckButton", &"CheckBox", &"OptionButton", &"MenuButton"]:
+		theme.set_color(&"font_color", type_name, CREAM)
+		theme.set_color(&"font_hover_color", type_name, BRASS_BRIGHT)
+		theme.set_color(&"font_pressed_color", type_name, GOLD)
+		theme.set_color(&"font_focus_color", type_name, BRASS_BRIGHT)
+		theme.set_color(&"font_disabled_color", type_name, Color(0.74, 0.68, 0.58, 0.92))
+	for type_name: StringName in [&"CheckButton", &"CheckBox"]:
+		theme.set_stylebox(&"normal", type_name, double_rim_box(LEATHER, GOLD_RIM, 6, 1, 8.0, 5.0, 1))
+		theme.set_stylebox(&"hover", type_name, double_rim_box(LEATHER_RAISED, BRASS_BRIGHT, 6, 1, 8.0, 5.0, 1))
+		theme.set_stylebox(&"pressed", type_name, double_rim_box(Color(0.278, 0.204, 0.110, 1.0), GOLD, 6, 1, 8.0, 5.0, 1))
+		theme.set_stylebox(&"hover_pressed", type_name, double_rim_box(Color(0.322, 0.239, 0.129, 1.0), BRASS_BRIGHT, 6, 1, 8.0, 5.0, 1))
+		theme.set_stylebox(&"disabled", type_name, double_rim_box(Color(0.125, 0.104, 0.086, 0.94), Color(0.46, 0.42, 0.36, 0.60), 6, 1, 8.0, 5.0, 1))
+		theme.set_stylebox(&"focus", type_name, focus_styles())
+	theme.set_stylebox(&"normal", &"OptionButton", double_rim_box(LEATHER, GOLD_RIM, 7, 1, 12.0, 6.0, 2))
+	theme.set_stylebox(&"hover", &"OptionButton", double_rim_box(LEATHER_RAISED, BRASS_BRIGHT, 7, 1, 12.0, 6.0, 2))
+	theme.set_stylebox(&"pressed", &"OptionButton", double_rim_box(LEATHER_INSET, GOLD, 7, 1, 12.0, 6.0, 1))
+	theme.set_stylebox(&"disabled", &"OptionButton", double_rim_box(Color(0.125, 0.104, 0.086, 0.94), Color(0.46, 0.42, 0.36, 0.60), 7, 1, 12.0, 6.0, 1))
+	theme.set_stylebox(&"focus", &"OptionButton", focus_styles())
+	theme.set_font(&"font", &"TabBar", font(&"button"))
+	theme.set_font_size(&"font_size", &"TabBar", scale_font_size(14))
+	theme.set_color(&"font_selected_color", &"TabBar", BRASS_BRIGHT)
+	theme.set_color(&"font_unselected_color", &"TabBar", CREAM)
+	theme.set_color(&"font_hovered_color", &"TabBar", BRASS_BRIGHT)
+	theme.set_stylebox(&"tab_selected", &"TabBar", double_rim_box(Color(0.278, 0.204, 0.110, 1.0), GOLD, 6, 1, 14.0, 6.0, 2))
+	theme.set_stylebox(&"tab_unselected", &"TabBar", double_rim_box(LEATHER_INSET, Color(GOLD_RIM.r, GOLD_RIM.g, GOLD_RIM.b, 0.60), 6, 1, 14.0, 6.0, 1))
+	theme.set_stylebox(&"tab_hovered", &"TabBar", double_rim_box(LEATHER_RAISED, BRASS_BRIGHT, 6, 1, 14.0, 6.0, 2))
+	theme.set_stylebox(&"tab_disabled", &"TabBar", double_rim_box(Color(0.125, 0.104, 0.086, 0.94), Color(0.46, 0.42, 0.36, 0.60), 6, 1, 14.0, 6.0, 1))
+	theme.set_font(&"normal_font", &"RichTextLabel", font(&"body"))
+	theme.set_font_size(&"normal_font_size", &"RichTextLabel", scale_font_size(15))
+	theme.set_color(&"default_color", &"RichTextLabel", PARCHMENT)
+	theme.set_color(&"font_color", &"RichTextLabel", PARCHMENT)
+
+
 static func _build_label_variations(theme: Theme) -> void:
-	_add_label_variation(theme, &"HeroTitleLabel", &"hero", 76, HERO_TITLE, Color(0.0, 0.0, 0.0, 0.55), 4, 6)
-	_add_label_variation(theme, &"ScreenTitleLabel", &"display", 36, Color(0.957, 0.890, 0.700, 1.0), Color(0.0, 0.0, 0.0, 0.55), 3, 4)
-	_add_label_variation(theme, &"ResultTitleLabel", &"hero", 46, GOLD_TITLE, Color(0.0, 0.0, 0.0, 0.50), 3, 4)
-	_add_label_variation(theme, &"HudTitleLabel", &"display", 18, GOLD_TITLE, Color(0.0, 0.0, 0.0, 0.50), 2, 3)
-	_add_label_variation(theme, &"CardTitleLabel", &"heading", 19, Color(0.953, 0.890, 0.714, 1.0))
-	_add_label_variation(theme, &"HeadingLabel", &"heading", 22, Color(0.949, 0.910, 0.824, 1.0))
+	_add_label_variation(theme, &"HeroTitleLabel", &"hero", 76, HERO_TITLE, Color(0.0, 0.0, 0.0, 0.55), 4, 1)
+	_add_label_variation(theme, &"ScreenTitleLabel", &"display", 36, Color(0.965, 0.902, 0.706, 1.0), Color(0.0, 0.0, 0.0, 0.50), 3, 1)
+	_add_label_variation(theme, &"ResultTitleLabel", &"hero", 46, GOLD_TITLE, Color(0.0, 0.0, 0.0, 0.50), 3, 1)
+	_add_label_variation(theme, &"HudTitleLabel", &"display", 18, GOLD_TITLE, Color(0.0, 0.0, 0.0, 0.45), 2, 1)
+	_add_label_variation(theme, &"CardTitleLabel", &"heading", 19, Color(0.961, 0.898, 0.714, 1.0), Color(0.0, 0.0, 0.0, 0.42), 1, 1)
+	_add_label_variation(theme, &"HeadingLabel", &"heading", 22, Color(0.961, 0.918, 0.824, 1.0), Color(0.0, 0.0, 0.0, 0.42), 1, 1)
 	_add_label_variation(theme, &"StrongLabel", &"strong", 15, PARCHMENT)
-	_add_label_variation(theme, &"SubtitleLabel", &"strong", 15, Color(0.765, 0.800, 0.839, 0.95))
-	_add_label_variation(theme, &"KickerLabel", &"kicker", 12, Color(0.882, 0.753, 0.490, 0.95))
+	_add_label_variation(theme, &"SubtitleLabel", &"strong", 15, Color(0.863, 0.808, 0.690, 0.97))
+	_add_label_variation(theme, &"KickerLabel", &"kicker", 12, Color(0.914, 0.784, 0.502, 0.97))
 	_add_label_variation(theme, &"MutedLabel", &"body", 14, MUTED)
 
 
@@ -436,7 +534,8 @@ static func _add_label_variation(
 	theme.set_font(&"font", variation, font(role))
 	theme.set_font_size(&"font_size", variation, scale_font_size(font_size))
 	theme.set_color(&"font_color", variation, color)
-	if shadow_outline > 0:
+	apply_text_outline(theme, variation)
+	if shadow_color.a > 0.0:
 		theme.set_color(&"font_shadow_color", variation, shadow_color)
 		theme.set_constant(&"shadow_offset_x", variation, 0)
 		theme.set_constant(&"shadow_offset_y", variation, shadow_y)
@@ -449,10 +548,10 @@ static func _build_button_variations(theme: Theme) -> void:
 	_add_button_variation(theme, &"ToggleButton", toggle_styles(), toggle_colors(), 13)
 	_add_button_variation(theme, &"TabButton", tab_styles(), tab_colors(), 15)
 	var danger_styles: Dictionary = {
-		"normal": button_box(CRIMSON_DEEP, Color(0.86, 0.44, 0.38, 0.80), 8, 18.0, 8.0, 2, 4),
-		"hover": button_box(Color(0.40, 0.15, 0.13, 1.0), Color(1.0, 0.72, 0.66, 0.95), 8, 18.0, 8.0, 2, 8),
-		"pressed": button_box(Color(0.20, 0.075, 0.07, 1.0), Color(0.92, 0.58, 0.52, 0.90), 8, 18.0, 8.0, 1, 0),
-		"disabled": button_box(Color(0.15, 0.12, 0.12, 0.94), Color(0.62, 0.52, 0.52, 0.55), 8, 18.0, 8.0, 1, 0),
+		"normal": double_rim_box(CRIMSON_DEEP, Color(0.86, 0.44, 0.38, 0.85), 8, 1, 18.0, 7.0, 2),
+		"hover": double_rim_box(Color(0.40, 0.15, 0.13, 1.0), Color(1.0, 0.72, 0.66, 0.95), 8, 1, 18.0, 7.0, 2),
+		"pressed": double_rim_box(Color(0.20, 0.075, 0.07, 1.0), Color(0.92, 0.58, 0.52, 0.90), 8, 1, 18.0, 7.0, 1),
+		"disabled": double_rim_box(Color(0.15, 0.12, 0.11, 0.94), Color(0.56, 0.46, 0.44, 0.58), 8, 1, 18.0, 7.0, 1),
 		"focus": focus_styles(),
 	}
 	var danger_colors: Dictionary = {
@@ -460,7 +559,7 @@ static func _build_button_variations(theme: Theme) -> void:
 		"font_hover_color": Color(1.0, 0.945, 0.933, 1.0),
 		"font_pressed_color": Color(1.0, 0.851, 0.812, 1.0),
 		"font_focus_color": Color(1.0, 0.945, 0.933, 1.0),
-		"font_disabled_color": Color(0.82, 0.78, 0.78, 0.95),
+		"font_disabled_color": Color(0.82, 0.76, 0.74, 0.95),
 	}
 	_add_button_variation(theme, &"DangerButton", danger_styles, danger_colors, 15)
 
@@ -476,20 +575,28 @@ static func _add_button_variation(
 		theme.set_stylebox(StringName(str(key)), variation, styles[key] as StyleBox)
 	for key: Variant in colors.keys():
 		theme.set_color(StringName(str(key)), variation, colors[key] as Color)
+	apply_text_outline(theme, variation)
 
 
 static func _build_panel_variations(theme: Theme) -> void:
 	theme.set_type_variation(&"CardPanel", &"PanelContainer")
-	var card := panel_box(CARD, Color(BRASS.r, BRASS.g, BRASS.b, 0.34), 10, 1, 10, 3.0)
+	var card := bronze_frame_box(CARD, 10, 10, 3.0)
 	theme.set_stylebox(&"panel", &"CardPanel", card)
 	theme.set_type_variation(&"InsetPanel", &"PanelContainer")
-	var inset := panel_box(INSET, Color(BRASS.r, BRASS.g, BRASS.b, 0.22), 8)
+	var inset := double_rim_box(INSET, Color(GOLD_RIM.r, GOLD_RIM.g, GOLD_RIM.b, 0.62), 8, 1, 0.0, 0.0, 1)
 	theme.set_stylebox(&"panel", &"InsetPanel", inset)
 	theme.set_type_variation(&"HudPanel", &"PanelContainer")
-	var hud := panel_box(Color(PANEL.r, PANEL.g, PANEL.b, 0.94), Color(BRASS.r, BRASS.g, BRASS.b, 0.55), 6, 1, 8, 3.0)
+	# Zero content margins keep docked HUD panels at their exact authored size;
+	# the inner gold hairline is drawn by SkirmishHudDecor on top of this 2 px
+	# dark-bronze frame.
+	var hud := bronze_frame_box(Color(PANEL.r, PANEL.g, PANEL.b, 0.96), 8, 10, 3.0)
+	hud.content_margin_left = 0.0
+	hud.content_margin_right = 0.0
+	hud.content_margin_top = 0.0
+	hud.content_margin_bottom = 0.0
 	theme.set_stylebox(&"panel", &"HudPanel", hud)
 	theme.set_type_variation(&"PillPanel", &"PanelContainer")
-	var pill := panel_box(Color(0.14, 0.17, 0.21, 0.95), Color(BRASS.r, BRASS.g, BRASS.b, 0.45), 10)
+	var pill := double_rim_box(LEATHER_RAISED, Color(GOLD_RIM.r, GOLD_RIM.g, GOLD_RIM.b, 0.78), 10, 1, 10.0, 2.0, 1)
 	pill.content_margin_left = 10.0
 	pill.content_margin_right = 10.0
 	pill.content_margin_top = 2.0
@@ -580,15 +687,17 @@ static func apply_line_edit(edit: LineEdit, font_size: int = 16) -> void:
 	edit.add_theme_color_override("font_color", PARCHMENT)
 	edit.add_theme_color_override("font_placeholder_color", Color(DIM.r, DIM.g, DIM.b, 0.85))
 	edit.add_theme_color_override("caret_color", BRASS_BRIGHT)
-	var normal := panel_box(INPUT_BG, Color(BRASS.r, BRASS.g, BRASS.b, 0.45), 7)
-	normal.content_margin_left = 12.0
-	normal.content_margin_right = 12.0
-	normal.content_margin_top = 10.0
-	normal.content_margin_bottom = 10.0
-	var focus := panel_box(Color(0.055, 0.075, 0.10, 1.0), BRASS, 7, 2)
-	focus.content_margin_left = 12.0
-	focus.content_margin_right = 12.0
-	focus.content_margin_top = 10.0
-	focus.content_margin_bottom = 10.0
+	var normal := double_rim_box(INPUT_BG, GOLD_RIM, 7, 1, 12.0, 10.0, 2)
+	var focus := double_rim_box(Color(0.140, 0.096, 0.064, 1.0), BRASS_BRIGHT, 7, 2, 12.0, 10.0, 2)
 	edit.add_theme_stylebox_override("normal", normal)
 	edit.add_theme_stylebox_override("focus", focus)
+	apply_line_edit_outline(edit)
+
+
+## Explicit overlay outline for LineEdits created by code (base theme already
+## carries the same 2 px outline; overrides win over inherited theme colors).
+static func apply_line_edit_outline(edit: LineEdit) -> void:
+	if edit == null:
+		return
+	edit.add_theme_color_override("font_outline_color", OUTLINE)
+	edit.add_theme_constant_override("outline_size", OUTLINE_SIZE)

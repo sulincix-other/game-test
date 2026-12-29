@@ -136,7 +136,7 @@ static func _build_luminarch() -> Node3D:
 		PlaceholderPalette.prism(root, &"ivory", Vector3(0.28, 0.34, 0.42), Vector3(side * 0.48, 1.60, -0.02), Vector3(0.0, 0.0, side * -20.0))
 		PlaceholderPalette.box(root, &"gold", Vector3(0.30, 0.06, 0.44), Vector3(side * 0.53, 1.44, -0.02), Vector3(0.0, 0.0, side * -20.0))
 	# Wide white bell sleeves with gold cuffs; left palm raised under a light orb.
-	var arm_left := CharacterModelFactory._add_arm(root, "ArmLeft", -1.0, Vector3(-132.0, 0.0, -28.0), &"ivory", &"skin", 0.62, 0.23, 0.42, 1.62)
+	var arm_left := CharacterModelFactory._add_arm(root, "ArmLeft", -1.0, Vector3(-100.0, 0.0, -26.0), &"ivory", &"skin", 0.62, 0.23, 0.42, 1.62)
 	PlaceholderPalette.cylinder(arm_left, &"cloth_white", 0.17, 0.25, 0.26, Vector3(0.0, -0.52, 0.0), Vector3.ZERO, 8)
 	PlaceholderPalette.torus(arm_left, &"gold", 0.22, 0.27, Vector3(0.0, -0.63, 0.0), Vector3.ZERO, 8, 4)
 	PlaceholderPalette.sphere(arm_left, &"skin", 0.075, 0.14, Vector3(0.0, -0.72, 0.02), Vector3.ZERO, 6, 3)
@@ -174,9 +174,9 @@ static func _build_luminarch() -> Node3D:
 	PlaceholderPalette.torus(staff, &"gold_bright", 0.18, 0.23, Vector3(0.0, 2.40, 0.0), Vector3(90.0, 0.0, 0.0), 12, 4)
 	PlaceholderPalette.prism(staff, &"gold_bright", Vector3(0.11, 0.22, 0.08), Vector3(0.0, 2.68, 0.0))
 	# Blue-white light orb hovering over the raised left palm.
-	PlaceholderPalette.sphere(root, &"holy_glow", 0.10, 0.19, Vector3(-0.78, 2.16, 0.42), Vector3.ZERO, 8, 3)
-	PlaceholderPalette.torus(root, &"gold_bright", 0.11, 0.14, Vector3(-0.78, 2.16, 0.42), Vector3(90.0, 0.0, 0.0), 10, 4)
-	PlaceholderPalette.prism(root, &"holy_glow", Vector3(0.08, 0.24, 0.08), Vector3(-0.78, 2.34, 0.42))
+	PlaceholderPalette.sphere(root, &"holy_glow", 0.10, 0.19, Vector3(-0.74, 1.90, 0.52), Vector3.ZERO, 8, 3)
+	PlaceholderPalette.torus(root, &"gold_bright", 0.11, 0.14, Vector3(-0.74, 1.90, 0.52), Vector3(90.0, 0.0, 0.0), 10, 4)
+	PlaceholderPalette.prism(root, &"holy_glow", Vector3(0.08, 0.24, 0.08), Vector3(-0.74, 2.08, 0.52))
 	return root
 
 
@@ -280,8 +280,8 @@ static func _build_runebreaker() -> Node3D:
 	Wave2CharacterFactory._add_cape(root, "RuneCape", Vector3(0.0, 1.70, -0.26), 0.84, 1.14, &"team_blue_dark", &"steel_dark", 9.0)
 	PlaceholderPalette.box(root, &"team_blue", Vector3(0.42, 1.06, 0.045), Vector3(0.0, 1.14, -0.32), Vector3(9.0, 0.0, 0.0))
 	# Arms in black plate; left braces the haft, right grips high on the hammer.
-	CharacterModelFactory._add_arm(root, "ArmLeft", -1.0, Vector3(-42.0, 0.0, -18.0), &"steel_black", &"iron_dark", 0.62, 0.19, 0.50, 1.50)
-	CharacterModelFactory._add_arm(root, "ArmRight", 1.0, Vector3(-64.0, 0.0, 22.0), &"steel_black", &"iron_dark", 0.62, 0.19, 0.50, 1.50)
+	CharacterModelFactory._add_arm(root, "ArmLeft", -1.0, Vector3(-63.4, 0.0, 47.0), &"steel_black", &"iron_dark", 0.62, 0.19, 0.50, 1.50)
+	CharacterModelFactory._add_arm(root, "ArmRight", 1.0, Vector3(-42.3, 0.0, -35.5), &"steel_black", &"iron_dark", 0.62, 0.19, 0.50, 1.50)
 	for arm_x: float in [-0.50, 0.50]:
 		PlaceholderPalette.box(root, &"team_blue", Vector3(0.22, 0.075, 0.23), Vector3(arm_x, 1.28, 0.15))
 		PlaceholderPalette.box(root, &"rune_glow", Vector3(0.20, 0.045, 0.235), Vector3(arm_x, 1.21, 0.15))
@@ -596,7 +596,7 @@ static func _build_sandcaller() -> Node3D:
 		PlaceholderPalette.prism(root, &"sand", Vector3(0.28, 0.34, 0.42), Vector3(side * 0.48, 1.60, -0.02), Vector3(0.0, 0.0, side * -20.0))
 		PlaceholderPalette.box(root, &"deep_teal", Vector3(0.30, 0.065, 0.44), Vector3(side * 0.53, 1.44, -0.02), Vector3(0.0, 0.0, side * -20.0))
 	# Bell sleeves: left raised to conjure a sun mote, right grips the sun staff.
-	var arm_left := CharacterModelFactory._add_arm(root, "ArmLeft", -1.0, Vector3(-132.0, 0.0, -28.0), &"sand", &"skin", 0.62, 0.23, 0.42, 1.62)
+	var arm_left := CharacterModelFactory._add_arm(root, "ArmLeft", -1.0, Vector3(-100.0, 0.0, -26.0), &"sand", &"skin", 0.62, 0.23, 0.42, 1.62)
 	PlaceholderPalette.cylinder(arm_left, &"sand_dark", 0.17, 0.25, 0.26, Vector3(0.0, -0.52, 0.0), Vector3.ZERO, 8)
 	PlaceholderPalette.torus(arm_left, &"gold", 0.22, 0.27, Vector3(0.0, -0.63, 0.0), Vector3.ZERO, 8, 4)
 	PlaceholderPalette.sphere(arm_left, &"skin", 0.075, 0.14, Vector3(0.0, -0.72, 0.02), Vector3.ZERO, 6, 3)
@@ -631,8 +631,8 @@ static func _build_sandcaller() -> Node3D:
 	PlaceholderPalette.torus(staff, &"gold_bright", 0.08, 0.13, Vector3(0.0, 2.50, 0.0), Vector3(90.0, 0.0, 0.0), 12, 4)
 	PlaceholderPalette.prism(staff, &"sun_orange", Vector3(0.13, 0.26, 0.09), Vector3(0.0, 2.88, 0.0))
 	# Floating sun motes orbiting the staff and raised hand.
-	PlaceholderPalette.sphere(root, &"sun_orange", 0.10, 0.18, Vector3(-0.78, 2.16, 0.42), Vector3.ZERO, 8, 3)
-	PlaceholderPalette.torus(root, &"gold_bright", 0.11, 0.14, Vector3(-0.78, 2.16, 0.42), Vector3(90.0, 0.0, 0.0), 10, 4)
+	PlaceholderPalette.sphere(root, &"sun_orange", 0.10, 0.18, Vector3(-0.74, 1.90, 0.52), Vector3.ZERO, 8, 3)
+	PlaceholderPalette.torus(root, &"gold_bright", 0.11, 0.14, Vector3(-0.74, 1.90, 0.52), Vector3(90.0, 0.0, 0.0), 10, 4)
 	for mote: Vector3 in [Vector3(-0.56, 2.52, 0.30), Vector3(0.42, 2.76, 0.28), Vector3(-0.96, 1.84, 0.16), Vector3(0.92, 2.36, -0.10)]:
 		PlaceholderPalette.sphere(root, &"sun_orange", 0.045, 0.08, mote, Vector3.ZERO, 6, 2)
 		PlaceholderPalette.box(root, &"gold_bright", Vector3(0.10, 0.03, 0.03), mote, Vector3(0.0, 0.0, 45.0))

@@ -1,8 +1,8 @@
 class_name GameSetup
 extends Control
 ## Dedicated pre-match Game Setup page (reachable from the nation select
-## screen). Owns the setup-only match options — Starting Age, Fog of War,
-## Map starts explored, Auto-attack — plus the next match's map size, seed and
+## screen). Owns the setup-only match options — Starting Age, Starting
+## Resources, Fog of War, Map starts explored, Auto-attack — plus the next match's map size, seed and
 ## AI opponent profile (persisted in [MatchSetupState]).
 ##
 ## Match rules persist through [GameSettings] (validated + saved immediately)
@@ -44,6 +44,7 @@ const OPTION_SPECS: Array[Dictionary] = [
 ]
 const SEED_EMPTY_HELP: String = "Leave empty or press Random to roll a fresh seed when the match starts. Or enter a whole number from 1 to 2147483647."
 const STARTING_AGE_HELPER: String = "Begin the match in this age."
+const STARTING_RESOURCES_HELPER: String = "Scales starting wood, stone, gold and food (with nation bonuses). 1x = default."
 
 const COLOR_TEXT: Color = Color(0.91, 0.92, 0.9, 1.0)
 const COLOR_DIM: Color = Color(0.68, 0.73, 0.78, 0.96)
@@ -55,6 +56,7 @@ var navigation_enabled: bool = true
 
 var _option_buttons: Dictionary = {}
 var _starting_age_buttons: Dictionary = {}
+var _starting_resources_buttons: Dictionary = {}
 var _map_size_buttons: Dictionary = {}
 var _ai_profile_buttons: Dictionary = {}
 var _options_column: VBoxContainer = null
@@ -226,6 +228,42 @@ func press_starting_age(age_id: StringName) -> bool:
 	_refresh_options()
 	_refresh_summary()
 	option_changed.emit(GameSettings.STARTING_AGE_KEY, age_id)
+	return true
+
+
+## Selector button for an allowed starting-resources multiplier (null if unknown).
+func get_starting_resources_button(multiplier: float) -> Button:
+	_ensure_refs()
+	if not GameSettings.is_valid_starting_resources_multiplier(multiplier):
+		return null
+	return _starting_resources_buttons.get(
+		GameSettings.normalize_starting_resources_multiplier(multiplier), null
+	) as Button
+
+## Copy of the allowed multiplier -> selector Button map.
+func get_starting_resources_buttons() -> Dictionary:
+	_ensure_refs()
+	return _starting_resources_buttons.duplicate()
+
+func get_starting_resources_multipliers() -> Array[float]:
+	return GameSettings.STARTING_RESOURCES_MULTIPLIERS.duplicate()
+
+## Current stored starting-resources multiplier (always an allowed value).
+func get_starting_resources_multiplier() -> float:
+	return GameSettings.get_starting_resources_multiplier()
+
+## Stores [param multiplier] through GameSettings, saves it, refreshes and
+## emits option_changed(&"starting_resources_multiplier", multiplier).
+func press_starting_resources(multiplier: float) -> bool:
+	_ensure_refs()
+	if not GameSettings.is_valid_starting_resources_multiplier(multiplier):
+		return false
+	if not GameSettings.set_value(GameSettings.STARTING_RESOURCES_KEY, multiplier):
+		return false
+	GameSettings.save_settings(GameSettings.get_save_path())
+	_refresh_options()
+	_refresh_summary()
+	option_changed.emit(GameSettings.STARTING_RESOURCES_KEY, GameSettings.get_starting_resources_multiplier())
 	return true
 
 
@@ -423,6 +461,7 @@ func _ensure_refs() -> void:
 		return
 	_option_buttons.clear()
 	_starting_age_buttons.clear()
+	_starting_resources_buttons.clear()
 	_map_size_buttons.clear()
 	_ai_profile_buttons.clear()
 	var options_column: VBoxContainer = get_node_or_null(^"%OptionsColumn") as VBoxContainer
@@ -459,40 +498,20 @@ func _ensure_refs() -> void:
 
 
 func _connect_signals() -> void:
-	if not _seed_input.text_submitted.is_connected(_on_seed_text_submitted):
-		_seed_input.text_submitted.connect(_on_seed_text_submitted)
+	if not _seed_input.text_submitted.is_connected(commit_seed_text):
+		_seed_input.text_submitted.connect(commit_seed_text)
 	if not _seed_input.focus_exited.is_connected(_on_seed_focus_exited):
 		_seed_input.focus_exited.connect(_on_seed_focus_exited)
 	if not _seed_input.text_changed.is_connected(_on_seed_text_changed):
 		_seed_input.text_changed.connect(_on_seed_text_changed)
-	if not _seed_random_button.pressed.is_connected(_on_seed_random_pressed):
-		_seed_random_button.pressed.connect(_on_seed_random_pressed)
-	if not _seed_roll_button.pressed.is_connected(_on_seed_roll_pressed):
-		_seed_roll_button.pressed.connect(_on_seed_roll_pressed)
-	if not _back_button.pressed.is_connected(_on_back_pressed):
-		_back_button.pressed.connect(_on_back_pressed)
-	if not _map_type_button.pressed.is_connected(_on_map_type_pressed):
-		_map_type_button.pressed.connect(_on_map_type_pressed)
-
-
-func _on_option_pressed(key: StringName) -> void:
-	press_option(key)
-
-
-func _on_starting_age_pressed(age_id: StringName) -> void:
-	press_starting_age(age_id)
-
-
-func _on_map_size_pressed(size_id: StringName) -> void:
-	press_map_size(size_id)
-
-
-func _on_ai_profile_pressed(profile_id: StringName) -> void:
-	press_ai_profile(profile_id)
-
-
-func _on_seed_text_submitted(text: String) -> void:
-	commit_seed_text(text)
+	if not _seed_random_button.pressed.is_connected(press_seed_random):
+		_seed_random_button.pressed.connect(press_seed_random)
+	if not _seed_roll_button.pressed.is_connected(press_seed_roll):
+		_seed_roll_button.pressed.connect(press_seed_roll)
+	if not _back_button.pressed.is_connected(press_back):
+		_back_button.pressed.connect(press_back)
+	if not _map_type_button.pressed.is_connected(press_map_type_select):
+		_map_type_button.pressed.connect(press_map_type_select)
 
 
 func _on_seed_focus_exited() -> void:
@@ -504,22 +523,6 @@ func _on_seed_text_changed(_new_text: String) -> void:
 	if _updating_seed_input or not _seed_error_active:
 		return
 	_set_seed_error("")
-
-
-func _on_seed_random_pressed() -> void:
-	press_seed_random()
-
-
-func _on_seed_roll_pressed() -> void:
-	press_seed_roll()
-
-
-func _on_back_pressed() -> void:
-	press_back()
-
-
-func _on_map_type_pressed() -> void:
-	press_map_type_select()
 
 
 func _navigate(scene_path: String) -> void:
@@ -556,7 +559,9 @@ func _build_option_rows() -> void:
 	_clear_children(_options_column)
 	_option_buttons.clear()
 	_starting_age_buttons.clear()
+	_starting_resources_buttons.clear()
 	_options_column.add_child(_build_starting_age_row())
+	_options_column.add_child(_build_starting_resources_row())
 	for spec: Dictionary in OPTION_SPECS:
 		var key: StringName = spec["key"] as StringName
 		var card := PanelContainer.new()
@@ -586,49 +591,91 @@ func _build_option_rows() -> void:
 		toggle.toggle_mode = true
 		WarsOfZurnaTheme.apply_scaled_font(toggle, 13)
 		_apply_toggle_style(toggle, false)
-		toggle.pressed.connect(_on_option_pressed.bind(key))
+		toggle.pressed.connect(press_option.bind(key))
 		line.add_child(toggle)
 		_options_column.add_child(card)
 		_option_buttons[key] = toggle
 
 
-func _build_starting_age_row() -> PanelContainer:
+func _build_selector_row(
+	key: StringName, title: String, helper_text: String, chips_name: String,
+	stacked: bool, chips_separation: int
+) -> Dictionary:
 	var card := PanelContainer.new()
-	card.name = "Row_%s" % String(GameSettings.STARTING_AGE_KEY)
+	card.name = "Row_%s" % String(key)
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	card.add_theme_stylebox_override("panel", _make_row_style())
-	var margin := _make_margin(14, 8, 14, 9)
+	var margin := _make_margin(14, 6 if stacked else 8, 14, 6 if stacked else 9)
 	card.add_child(margin)
-	var line := HBoxContainer.new()
-	line.add_theme_constant_override("separation", 12)
-	margin.add_child(line)
-	var text_box := VBoxContainer.new()
+	var outer: BoxContainer = VBoxContainer.new() if stacked else HBoxContainer.new()
+	outer.add_theme_constant_override("separation", 4 if stacked else 12)
+	margin.add_child(outer)
+	var text_box: BoxContainer = HBoxContainer.new() if stacked else VBoxContainer.new()
 	text_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	text_box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	text_box.add_theme_constant_override("separation", 1)
-	line.add_child(text_box)
-	text_box.add_child(_make_label("Starting Age", 15, COLOR_TEXT))
-	var helper: Label = _make_label(STARTING_AGE_HELPER, 12, COLOR_DIM)
+	text_box.add_theme_constant_override("separation", 8 if stacked else 1)
+	outer.add_child(text_box)
+	var title_label: Label = _make_label(title, 15, COLOR_TEXT)
+	title_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	text_box.add_child(title_label)
+	var helper: Label = _make_label(helper_text, 12, COLOR_DIM)
 	helper.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	helper.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	helper.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	text_box.add_child(helper)
 	var chips := HBoxContainer.new()
-	chips.name = "StartingAgeRow"
+	chips.name = chips_name
 	chips.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	chips.add_theme_constant_override("separation", 6)
-	line.add_child(chips)
+	chips.add_theme_constant_override("separation", chips_separation)
+	if stacked:
+		chips.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	outer.add_child(chips)
+	return {"card": card, "chips": chips}
+
+
+func _make_selector_chip(chip_name: String, label: String, font_size: int) -> Button:
+	var chip := Button.new()
+	chip.name = chip_name
+	chip.toggle_mode = true
+	chip.focus_mode = Control.FOCUS_ALL
+	chip.custom_minimum_size = Vector2(0, 32)
+	WarsOfZurnaTheme.apply_scaled_font(chip, font_size)
+	chip.text = label
+	return chip
+
+
+func _build_starting_age_row() -> PanelContainer:
+	var parts: Dictionary = _build_selector_row(
+		GameSettings.STARTING_AGE_KEY, "Starting Age", STARTING_AGE_HELPER, "StartingAgeRow", false, 6
+	)
+	var chips: HBoxContainer = parts["chips"] as HBoxContainer
 	for age_id: StringName in GameSettings.STARTING_AGE_IDS:
-		var chip := Button.new()
-		chip.name = "StartingAge_%s" % String(age_id).get_slice(".", 1)
-		chip.toggle_mode = true
-		chip.focus_mode = Control.FOCUS_ALL
-		chip.custom_minimum_size = Vector2(0, 32)
-		WarsOfZurnaTheme.apply_scaled_font(chip, 12)
-		chip.text = GameSettings.get_starting_age_label(age_id)
-		chip.pressed.connect(_on_starting_age_pressed.bind(age_id))
+		var chip: Button = _make_selector_chip(
+			"StartingAge_%s" % String(age_id).get_slice(".", 1),
+			GameSettings.get_starting_age_label(age_id), 12
+		)
+		chip.pressed.connect(press_starting_age.bind(age_id))
 		chips.add_child(chip)
 		_starting_age_buttons[age_id] = chip
-	return card
+	return parts["card"] as PanelContainer
+
+
+func _build_starting_resources_row() -> PanelContainer:
+	var parts: Dictionary = _build_selector_row(
+		GameSettings.STARTING_RESOURCES_KEY, "Starting Resources", STARTING_RESOURCES_HELPER,
+		"StartingResourcesRow", true, 5
+	)
+	var chips: HBoxContainer = parts["chips"] as HBoxContainer
+	for multiplier: float in GameSettings.STARTING_RESOURCES_MULTIPLIERS:
+		var chip: Button = _make_selector_chip(
+			"StartingResources_%s" % String(GameSettings.get_starting_resources_name(multiplier)),
+			GameSettings.get_starting_resources_label(multiplier), 11
+		)
+		chip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		chip.pressed.connect(press_starting_resources.bind(multiplier))
+		chips.add_child(chip)
+		_starting_resources_buttons[multiplier] = chip
+	return parts["card"] as PanelContainer
 
 
 func _build_map_size_buttons() -> void:
@@ -642,13 +689,14 @@ func _build_map_size_buttons() -> void:
 		button.custom_minimum_size = Vector2(0, 34)
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		WarsOfZurnaTheme.apply_scaled_font(button, 13)
-		button.pressed.connect(_on_map_size_pressed.bind(size_id))
+		button.text = MapSizePreset.get_label(size_id)
+		button.pressed.connect(press_map_size.bind(size_id))
 		_map_size_row.add_child(button)
 		_map_size_buttons[size_id] = button
 
 
 func _build_ai_profile_buttons() -> void:
-	_ai_profile_buttons = GameSetupAiProfiles.build_buttons(_ai_profile_row, _on_ai_profile_pressed)
+	_ai_profile_buttons = GameSetupAiProfiles.build_buttons(_ai_profile_row, press_ai_profile)
 
 func _style_widgets() -> void:
 	_seed_normal_style = _make_input_style(Color(0.05, 0.07, 0.1, 1.0), Color(0.78, 0.635, 0.353, 0.5))
@@ -717,37 +765,33 @@ func _refresh_options() -> void:
 		toggle.text = "On" if enabled else "Off"
 		_apply_toggle_style(toggle, enabled)
 	_refresh_starting_age_buttons()
+	_refresh_starting_resources_buttons()
 
 
-func _refresh_starting_age_buttons() -> void:
-	var selected_age: StringName = GameSettings.get_starting_age_id()
-	for key: Variant in _starting_age_buttons.keys():
-		var age_id: StringName = key as StringName
-		var chip: Button = _starting_age_buttons[age_id] as Button
-		var selected: bool = age_id == selected_age
+func _refresh_chip_group(buttons: Dictionary, selected_key: Variant, margins: Vector4) -> void:
+	var styles: Array[StyleBoxFlat] = []
+	for palette: Array in [
+		[Color(0.79, 0.64, 0.35, 1.0), Color(0.98, 0.91, 0.72, 0.92)],
+		[Color(0.086, 0.118, 0.155, 1.0), Color(0.78, 0.635, 0.353, 0.4)],
+		[Color(0.9, 0.76, 0.45, 1.0), Color(1, 0.96, 0.82, 1)],
+		[Color(0.9, 0.76, 0.45, 1.0), Color(0.94, 0.8, 0.52, 0.9)],
+	]:
+		var style := _make_chip_style(palette[0] as Color, palette[1] as Color)
+		style.content_margin_left = margins.x
+		style.content_margin_right = margins.y
+		style.content_margin_top = margins.z
+		style.content_margin_bottom = margins.w
+		styles.append(style)
+	var focus := _make_outline_style(Color(0.98, 0.88, 0.62, 0.9), 7, 2)
+	for key: Variant in buttons.keys():
+		var chip: Button = buttons[key] as Button
+		var selected: bool = key == selected_key
 		chip.set_pressed_no_signal(selected)
-		chip.text = GameSettings.get_starting_age_label(age_id)
-		var normal := _make_chip_style(
-			Color(0.79, 0.64, 0.35, 1.0) if selected else Color(0.086, 0.118, 0.155, 1.0),
-			Color(0.98, 0.91, 0.72, 0.92) if selected else Color(0.78, 0.635, 0.353, 0.4)
-		)
-		normal.content_margin_left = 9.0
-		normal.content_margin_right = 9.0
-		normal.content_margin_top = 4.0
-		normal.content_margin_bottom = 5.0
-		var hover := _make_chip_style(
-			Color(0.9, 0.76, 0.45, 1.0),
-			Color(1, 0.96, 0.82, 1) if selected else Color(0.94, 0.8, 0.52, 0.9)
-		)
-		hover.content_margin_left = 9.0
-		hover.content_margin_right = 9.0
-		hover.content_margin_top = 4.0
-		hover.content_margin_bottom = 5.0
-		chip.add_theme_stylebox_override("normal", normal)
-		chip.add_theme_stylebox_override("hover", hover)
-		chip.add_theme_stylebox_override("pressed", normal)
-		chip.add_theme_stylebox_override("hover_pressed", hover)
-		chip.add_theme_stylebox_override("focus", _make_outline_style(Color(0.98, 0.88, 0.62, 0.9), 7, 2))
+		chip.add_theme_stylebox_override("normal", styles[0] if selected else styles[1])
+		chip.add_theme_stylebox_override("hover", styles[2] if selected else styles[3])
+		chip.add_theme_stylebox_override("pressed", styles[0])
+		chip.add_theme_stylebox_override("hover_pressed", styles[2])
+		chip.add_theme_stylebox_override("focus", focus)
 		var font_color: Color = Color(0.08, 0.1, 0.13, 1.0) if selected else Color(0.88, 0.9, 0.92, 1.0)
 		for color_name: String in [
 			"font_color", "font_hover_color", "font_pressed_color",
@@ -756,38 +800,19 @@ func _refresh_starting_age_buttons() -> void:
 			chip.add_theme_color_override(color_name, font_color)
 
 
+func _refresh_starting_age_buttons() -> void:
+	_refresh_chip_group(_starting_age_buttons, GameSettings.get_starting_age_id(), Vector4(9, 9, 4, 5))
+
+
+func _refresh_starting_resources_buttons() -> void:
+	_refresh_chip_group(
+		_starting_resources_buttons, GameSettings.get_starting_resources_multiplier(), Vector4(6, 6, 4, 5)
+	)
+
+
 func _refresh_map_sizes() -> void:
 	var current: StringName = MatchSetupState.get_map_size_id()
-	for key: Variant in _map_size_buttons.keys():
-		var size_id: StringName = key as StringName
-		var button: Button = _map_size_buttons[size_id] as Button
-		var selected: bool = size_id == current
-		button.set_pressed_no_signal(selected)
-		button.text = MapSizePreset.get_label(size_id)
-		var normal := _make_chip_style(
-			Color(0.79, 0.64, 0.35, 1.0) if selected else Color(0.086, 0.118, 0.155, 1.0),
-			Color(0.98, 0.91, 0.72, 0.92) if selected else Color(0.78, 0.635, 0.353, 0.4)
-		)
-		normal.content_margin_left = 10.0
-		normal.content_margin_right = 10.0
-		normal.content_margin_top = 6.0
-		normal.content_margin_bottom = 7.0
-		var hover := _make_chip_style(Color(0.9, 0.76, 0.45, 1.0), Color(1, 0.96, 0.82, 1) if selected else Color(0.94, 0.8, 0.52, 0.9))
-		hover.content_margin_left = 10.0
-		hover.content_margin_right = 10.0
-		hover.content_margin_top = 6.0
-		hover.content_margin_bottom = 7.0
-		button.add_theme_stylebox_override("normal", normal)
-		button.add_theme_stylebox_override("hover", hover)
-		button.add_theme_stylebox_override("pressed", normal)
-		button.add_theme_stylebox_override("hover_pressed", hover)
-		button.add_theme_stylebox_override("focus", _make_outline_style(Color(0.98, 0.88, 0.62, 0.9), 7, 2))
-		var font_color: Color = Color(0.08, 0.1, 0.13, 1.0) if selected else Color(0.88, 0.9, 0.92, 1.0)
-		for color_name: String in [
-			"font_color", "font_hover_color", "font_pressed_color",
-			"font_hover_pressed_color", "font_focus_color",
-		]:
-			button.add_theme_color_override(color_name, font_color)
+	_refresh_chip_group(_map_size_buttons, current, Vector4(10, 10, 6, 7))
 	if _map_size_description != null:
 		var preset: Dictionary = MapSizePreset.get_preset(current)
 		var text: String = "%s — %s Capacity: up to %d players" % [
@@ -841,12 +866,13 @@ func _refresh_summary() -> void:
 	var seed_value: int = MatchSetupState.get_map_seed()
 	var seed_text: String = "Random (rolled at match start)" if seed_value <= 0 else str(seed_value)
 	var options: Dictionary = GameSettings.get_match_options()
-	_summary_label.text = "Map: %s  ·  Map Type: %s  ·  Seed: %s\nFog of War: %s  ·  Map starts explored: %s  ·  Auto-attack: %s  ·  Starting Age: %s\nAI Profile: %s" % [
+	_summary_label.text = "Map: %s  ·  Map Type: %s  ·  Seed: %s\nFog of War: %s  ·  Map starts explored: %s  ·  Auto-attack: %s  ·  Starting Age: %s\nStarting Resources: %s  ·  AI Profile: %s" % [
 		MapSizePreset.get_label(size_id), MatchSetupState.get_map_type_label(), seed_text,
 		_on_off(options.get("fog_of_war_enabled", true)),
 		_on_off(options.get("fog_start_explored", false)),
 		_on_off(options.get("auto_attack_enabled", true)),
 		GameSettings.get_starting_age_label(options.get("starting_age_id", "")),
+		GameSettings.get_starting_resources_label(options.get("starting_resources_multiplier", 1.0)),
 		AiProfileCatalog.get_label(MatchSetupState.get_ai_profile_id()),
 	]
 

@@ -54,9 +54,9 @@ const BUILDING_ORDER: Array[StringName] = [
 	&"building.barracks", &"building.archery_range", &"building.workshop", &"building.stable",
 	&"building.watchtower", &"building.guard_tower", &"building.ballista_tower",
 	&"building.wooden_wall", &"building.stone_wall", &"building.reinforced_wall",
-	&"building.wooden_gate", &"building.stone_gate", &"building.reinforced_gate", &"building.great_gate",
+	&"building.stone_gate", &"building.reinforced_gate", &"building.great_gate",
 	&"building.market", &"building.tavern", &"building.siege_foundry", &"building.command_post",
-	&"building.university", &"building.grand_bastion", &"building.dock",
+	&"building.university", &"building.grand_bastion", &"building.castle", &"building.dock",
 	&"building.farm", &"building.field", &"building.mill", &"building.hunting_lodge", &"building.grand_armory",
 	&"building.monastery", &"building.bazaar", &"building.great_wall", &"building.shipyard",
 	&"building.dawnspire_sanctum", &"building.forgehold", &"building.wardengrove_lodge",
@@ -76,7 +76,7 @@ const GALLERY_ORDER: Array[StringName] = HERO_ORDER + UNIT_ORDER + SHIP_ORDER + 
 # Explicit model rows, back to front. Rows are height-banded so tall models sit
 # at the back; each row is solved to clear the label band of the row behind it.
 const ROW_BUILDINGS_1: Array[StringName] = [
-	&"building.grand_bastion", &"building.town_center", &"building.dawnspire_sanctum", &"building.blacksmith", &"building.university",
+	&"building.grand_bastion", &"building.town_center", &"building.castle", &"building.dawnspire_sanctum", &"building.blacksmith", &"building.university",
 	&"building.ballista_tower", &"building.command_post", &"building.guard_tower", &"building.monastery", &"building.grand_armory",
 ]
 const ROW_BUILDINGS_2: Array[StringName] = [
@@ -90,7 +90,7 @@ const ROW_BUILDINGS_3: Array[StringName] = [
 const ROW_BUILDINGS_4: Array[StringName] = [
 	&"building.farm", &"building.field", &"building.market", &"building.great_wall", &"building.reinforced_wall",
 	&"building.stone_wall", &"building.wardengrove_lodge", &"building.campfire", &"building.wooden_wall",
-	&"building.wooden_gate", &"building.stone_gate", &"building.reinforced_gate", &"building.great_gate",
+	&"building.stone_gate", &"building.reinforced_gate", &"building.great_gate",
 ]
 const ROW_UNITS_1: Array[StringName] = [
 	&"unit.pikeman", &"unit.lancer", &"unit.dune_lancer", &"unit.cataphract", &"unit.paladin", &"unit.knight",
@@ -135,7 +135,7 @@ const ALL_ROWS: Array = [
 ## Headings are rendered in a reserved band directly above the first row of
 ## each section, centred over their own model group (row index -> [section, start, end]).
 const ROW_HEADINGS: Dictionary = {
-	0: [[SECTION_BUILDINGS, 0, 10]],
+	0: [[SECTION_BUILDINGS, 0, 11]],
 	4: [[SECTION_UNITS, 0, 19]],
 	7: [[SECTION_SHIPS, 0, 5]],
 	9: [[SECTION_HEROES, 0, 4], [SECTION_RESOURCES, 4, 22]],

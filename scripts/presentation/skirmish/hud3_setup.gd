@@ -30,6 +30,7 @@ func ready() -> void:
 	_host._setup_resource_column()
 	_host._setup_top_bar()
 	_host._setup_command_layer_widgets()
+	HudThemeRuntime.apply_skirmish_hud(_host)
 	_host._building_thumbnails = IconThumbnailCache.new()
 	_host._building_thumbnails.name = "IconThumbnails"
 	_host.add_child(_host._building_thumbnails)
@@ -46,6 +47,7 @@ func ready() -> void:
 	_host._apply_population_view()
 	_host._apply_feedback_view()
 	_host._apply_result_view()
+	_host._visibility().capture_hero_mode_state_if_needed()
 	_host._apply_hud_visibility_view()
 	_host.call_deferred(&"_apply_bottom_band_layout")
 	_host._on_menu_dirty()
@@ -70,26 +72,36 @@ func configure(world: Node3D) -> void:
 func preload_building_thumbnails() -> void:
 	if _host._building_thumbnails == null or not _host._building_thumbnails.is_available():
 		return
-	# Warm every shipped pre-rendered 3D icon during the loading phase so
-	# opening a menu never builds temporary placeholder meshes on the main
-	# thread (tiles read instant cached textures).
+	# Dynamic icon sprites only: adopt shared sprites that startup prewarm has
+	# already rendered and prioritize buildable buildings in any in-flight
+	# prewarm queue. Captures owned by the prewarm cache are never duplicated;
+	# if no prewarm is active this cache renders the keys itself in the
+	# background. Tiles keep their 2D vector glyph fallback until sprites ready.
+	var priority_ids: Array[StringName] = []
+	for building_id: StringName in _host._resolve_buildable_ids():
+		if not priority_ids.has(building_id):
+			priority_ids.append(building_id)
+	if not priority_ids.is_empty():
+		IconThumbnailCache.prioritize_shared_keys(&"icon", priority_ids)
 	for icon_key: StringName in IconThumbnailCache.collect_icon_keys():
 		if _host._building_thumbnails.has_texture(icon_key):
 			continue
-		if IconThumbnailCache.has_prerendered(icon_key):
-			_host._building_thumbnails.preload_building(
-				icon_key, IconThumbnailCache.definition_for_key(icon_key)
-			)
-	if _host._building_thumbnails.get_cached_count() > 0:
-		return
+		var definition: Variant = IconThumbnailCache.definition_for_key(icon_key)
+		if not IconThumbnailCache.has_3d_source(icon_key, definition):
+			continue
+		_host._building_thumbnails.preload_building(icon_key, definition)
 	for building_id: StringName in _host._resolve_buildable_ids():
+		if _host._building_thumbnails.has_texture(building_id):
+			continue
 		var definition: Variant = _host._lookup_definition(&"get_building_definition", building_id)
 		_host._building_thumbnails.preload_building(building_id, definition)
+	if not priority_ids.is_empty() and _host._building_thumbnails.has_method(&"prioritize_keys"):
+		_host._building_thumbnails.prioritize_keys(priority_ids)
 
 
 func make_toast_style() -> StyleBox:
 	var style: StyleBoxFlat = (_host._toast_normal_style as StyleBoxFlat).duplicate() as StyleBoxFlat
 	if style != null:
-		style.bg_color = Color(0.165, 0.075, 0.071, 0.95)
-		style.border_color = Color(0.878, 0.337, 0.294, 0.92)
+		style.bg_color = Color(0.216, 0.094, 0.078, 0.96)
+		style.border_color = Color(0.941, 0.447, 0.376, 0.94)
 	return style if style != null else _host._toast_normal_style

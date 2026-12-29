@@ -388,7 +388,7 @@ static func _build_pebbles(definition: MapDefinition, root: Node3D) -> void:
 		var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s * rng.randf_range(0.9, 1.3), s * 0.55, s))
 		mm.set_instance_transform(placed, Transform3D(basis, Vector3(x, TerrainShape.height_at(definition, x, z) + s * 0.1, z)))
 		var tint: Color = PEBBLE_COLORS[rng.randi_range(0, PEBBLE_COLORS.size() - 1)]
-		mm.set_instance_color(placed, tint.lightened(rng.randf_range(-0.05, 0.06)))
+		mm.set_instance_color(placed, FoliageVariation.tint(tint, rng, 0.03, 0.16, 0.20))
 		placed += 1
 	mm.visible_instance_count = placed
 	root.add_child(mm_node)
@@ -415,7 +415,7 @@ static func _build_bushes(definition: MapDefinition, root: Node3D) -> void:
 		var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(1.15 * s, 0.85 * s, 1.05 * s))
 		mm.set_instance_transform(placed, Transform3D(basis, Vector3(x, TerrainShape.height_at(definition, x, z) + 0.22 * s, z)))
 		var tint: Color = BUSH_COLORS[rng.randi_range(0, BUSH_COLORS.size() - 1)]
-		mm.set_instance_color(placed, tint.lightened(rng.randf_range(-0.05, 0.08)))
+		mm.set_instance_color(placed, FoliageVariation.tint(tint, rng, 0.025, 0.14, 0.18))
 		placed += 1
 	mm.visible_instance_count = placed
 	root.add_child(mm_node)
@@ -469,31 +469,38 @@ static func _build_edge_pines(definition: MapDefinition, root: Node3D) -> void:
 		var basis := Basis(Vector3.UP, rng.randf() * TAU)
 		basis = basis.rotated(Vector3.RIGHT, rng.randf_range(-0.045, 0.045)).scaled(Vector3(s * rng.randf_range(0.9, 1.08), s, s * rng.randf_range(0.9, 1.08)))
 		mm.set_instance_transform(placed, Transform3D(basis, Vector3(x, y - 0.06, z)))
-		var v: float = rng.randf_range(0.86, 1.08)
-		mm.set_instance_color(placed, Color(v, v * rng.randf_range(0.96, 1.04), v * rng.randf_range(0.92, 1.02)))
+		var v: float = clampf(rng.randf_range(0.86, 1.08), 0.0, 1.0)
+		var pine_tint: Color = FoliageVariation.tint(Color.from_hsv(0.34, 0.42, v), rng, 0.03, 0.18, 0.10)
+		mm.set_instance_color(placed, pine_tint)
 		placed += 1
 	mm.visible_instance_count = placed
 	root.add_child(mm_node)
 
 
 static func _build_broadleaf(definition: MapDefinition, root: Node3D) -> void:
-	var bark: StandardMaterial3D = mat(Color("#6a4a30"))
-	var mats: Array[StandardMaterial3D] = [mat(CANOPY_DARK), mat(CANOPY_MID), mat(CANOPY_LIGHT), mat(CANOPY_MID)]
+	var base_canopies: Array[Color] = [CANOPY_DARK, CANOPY_MID, CANOPY_LIGHT, CANOPY_MID]
 	var blobs: Array = [
 		[1.38, 11, Vector3(0.0, 3.05, 0.0), Vector3(1.0, 0.86, 1.0)],
 		[1.08, 17, Vector3(0.86, 2.62, 0.32), Vector3(1.0, 0.86, 1.0)],
 		[0.96, 23, Vector3(-0.74, 2.72, -0.28), Vector3(1.0, 0.9, 1.0)],
 		[0.86, 29, Vector3(0.14, 3.86, 0.16), Vector3(1.0, 0.88, 1.0)],
 	]
+	var tree_rng := RandomNumberGenerator.new()
+	tree_rng.seed = int(definition.terrain_seed) * 4099 + 8123
 	for i: int in range(BROADLEAF_POSITIONS.size()):
 		var spot: Vector2 = _scaled_point(definition, BROADLEAF_POSITIONS[i])
 		var tree := Node3D.new()
 		tree.name = "Broadleaf_%02d" % (i + 1)
-		var s: float = 0.92 + 0.07 * float(i % 3)
+		var s: float = FoliageVariation.scale(tree_rng)
 		tree.position = Vector3(spot.x, TerrainShape.height_at(definition, spot.x, spot.y) - 0.05, spot.y)
-		tree.rotation.y = float(i) * 1.13 + 0.4
+		tree.rotation.y = FoliageVariation.yaw(tree_rng)
 		tree.scale = Vector3.ONE * s
 		root.add_child(tree)
+		var bark: StandardMaterial3D = mat(FoliageVariation.tint(Color("#6a4a30"), tree_rng, 0.02, 0.12, 0.14))
+		var canopy_tint: Color = FoliageVariation.tint(base_canopies[i % base_canopies.size()], tree_rng, 0.035, 0.16, 0.18)
+		var mats: Array[StandardMaterial3D] = [
+			mat(canopy_tint.darkened(0.12)), mat(canopy_tint), mat(canopy_tint.lightened(0.10)), mat(canopy_tint),
+		]
 		var trunk := CylinderMesh.new()
 		trunk.top_radius = 0.16
 		trunk.bottom_radius = 0.29
@@ -516,8 +523,11 @@ static func _build_logs(definition: MapDefinition, root: Node3D) -> void:
 		var spot := Vector3(scaled_log.x, raw_spot.y, scaled_log.y)
 		var log_node := Node3D.new()
 		log_node.name = "FallenLog_%02d" % (i + 1)
+		var log_rng := RandomNumberGenerator.new()
+		log_rng.seed = int(definition.terrain_seed) * 2657 + 31 + i * 97
 		log_node.position = Vector3(spot.x, TerrainShape.height_at(definition, spot.x, spot.z), spot.z)
-		log_node.rotation.y = 0.5 + float(i) * 1.15
+		log_node.rotation.y = FoliageVariation.yaw(log_rng)
+		log_node.scale = Vector3.ONE * FoliageVariation.scale(log_rng, 0.88, 1.2)
 		root.add_child(log_node)
 		var length: float = 2.1 + 0.22 * float(i)
 		var trunk := CylinderMesh.new()
@@ -555,13 +565,18 @@ static func _build_ruins(definition: MapDefinition, root: Node3D) -> void:
 		var spot := Vector3(scaled_ruin.x, raw_ruin.y, scaled_ruin.y)
 		var ruin := Node3D.new()
 		ruin.name = "RuinStones_%02d" % (i + 1)
+		var ruin_rng := RandomNumberGenerator.new()
+		ruin_rng.seed = int(definition.terrain_seed) * 3911 + 57 + i * 131
 		ruin.position = Vector3(spot.x, TerrainShape.height_at(definition, spot.x, spot.z), spot.z)
-		ruin.rotation.y = 0.3 + float(i) * 0.9
+		ruin.rotation.y = FoliageVariation.yaw(ruin_rng)
+		ruin.scale = Vector3.ONE * FoliageVariation.scale(ruin_rng, 0.85, 1.25)
 		root.add_child(ruin)
+		var ruin_stone: StandardMaterial3D = mat(FoliageVariation.tint(ROCK_LIGHT, ruin_rng, 0.025, 0.15, 0.16))
+		var ruin_stone_dark: StandardMaterial3D = mat(FoliageVariation.tint(ROCK_WARM, ruin_rng, 0.025, 0.15, 0.16))
 		var blocks: Array = [
-			[Vector3(0.78, 0.56, 0.48), Vector3(0.0, 0.25, 0.0), Vector3(0.08, 0.2, 0.12), stone],
-			[Vector3(0.52, 0.38, 0.42), Vector3(0.72, 0.16, 0.2), Vector3(-0.12, 0.7, 0.1), stone_dark],
-			[Vector3(0.4, 0.3, 0.36), Vector3(-0.58, 0.13, -0.26), Vector3(0.15, -0.4, -0.18), stone],
+			[Vector3(0.78, 0.56, 0.48), Vector3(0.0, 0.25, 0.0), Vector3(0.08, 0.2, 0.12), ruin_stone],
+			[Vector3(0.52, 0.38, 0.42), Vector3(0.72, 0.16, 0.2), Vector3(-0.12, 0.7, 0.1), ruin_stone_dark],
+			[Vector3(0.4, 0.3, 0.36), Vector3(-0.58, 0.13, -0.26), Vector3(0.15, -0.4, -0.18), ruin_stone],
 		]
 		for b: int in range(blocks.size()):
 			var block: Array = blocks[b]

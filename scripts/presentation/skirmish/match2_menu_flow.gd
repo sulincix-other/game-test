@@ -309,6 +309,8 @@ func set_menu_paused(paused: bool) -> void:
 
 
 func on_hero_mode_changed(active: bool) -> void:
+	if _match._hud != null:
+		_match._hud.set_hero_mode_hud_active(active)
 	if _match._input_controller != null:
 		_match._input_controller.set_commands_enabled(
 			not active and not bool(_match._menu_paused) and not bool(_match._match_over)

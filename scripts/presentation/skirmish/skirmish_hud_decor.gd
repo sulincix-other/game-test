@@ -1,15 +1,18 @@
 class_name SkirmishHudDecor
 extends Control
-## Decorative overlay drawn above HUD cards: an inner brass hairline and bright
-## corner ticks give each panel a crafted double-border look.
+## Decorative overlay drawn above HUD cards: an inner brass/gold hairline and
+## bright corner ticks give each 2 px dark-bronze framed wood/leather panel a
+## crafted double-border look.
 ##
 ## Presentation-only and non-interactive (`mouse_filter = IGNORE`). Redraws only
 ## when a tracked card's rect or visibility changes.
 
-const FRAME_INSET: float = 3.5
+const FRAME_INSET: float = 3.0
 const CORNER_LENGTH: float = 7.0
-const FRAME_COLOR := Color(0.95, 0.83, 0.55, 0.20)
-const TICK_COLOR := Color(0.96, 0.85, 0.58, 0.62)
+const FRAME_COLOR := Color(0.914, 0.784, 0.502, 0.52)
+const TICK_COLOR := Color(0.969, 0.863, 0.608, 0.85)
+const MIN_CARD_WIDTH: float = 60.0
+const MIN_CARD_HEIGHT: float = 30.0
 
 var _cards: Array[Control] = []
 var _hud: CanvasLayer = null
@@ -70,19 +73,29 @@ func _draw() -> void:
 		if card == null or not is_instance_valid(card) or not card.is_visible_in_tree():
 			continue
 		var rect: Rect2 = xform * card.get_global_rect()
-		if rect.size.x < 60.0 or rect.size.y < 36.0:
+		if rect.size.x < MIN_CARD_WIDTH or rect.size.y < MIN_CARD_HEIGHT:
 			continue
+		var radius: int = _card_inner_radius(card)
 		var frame := Rect2(
 			rect.position + Vector2(FRAME_INSET, FRAME_INSET),
 			rect.size - Vector2(FRAME_INSET * 2.0, FRAME_INSET * 2.0)
 		)
-		draw_style_box(_frame_style(), frame)
+		draw_style_box(_frame_style(radius), frame)
 		_draw_corner_ticks(frame)
 
 
-func _frame_style() -> StyleBoxFlat:
-	if _frames.has("frame"):
-		return _frames["frame"] as StyleBoxFlat
+func _card_inner_radius(card: Control) -> int:
+	var radius: int = 6
+	var box: StyleBox = card.get_theme_stylebox("panel")
+	if box is StyleBoxFlat:
+		radius = maxi((box as StyleBoxFlat).corner_radius_top_left - 2, 3)
+	return clampi(radius, 3, 9)
+
+
+func _frame_style(radius: int) -> StyleBoxFlat:
+	var key: String = str(radius)
+	if _frames.has(key):
+		return _frames[key] as StyleBoxFlat
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.0, 0.0, 0.0, 0.0)
 	style.draw_center = false
@@ -91,12 +104,12 @@ func _frame_style() -> StyleBoxFlat:
 	style.border_width_top = 1
 	style.border_width_right = 1
 	style.border_width_bottom = 1
-	style.corner_radius_top_left = 4
-	style.corner_radius_top_right = 4
-	style.corner_radius_bottom_left = 4
-	style.corner_radius_bottom_right = 4
+	style.corner_radius_top_left = radius
+	style.corner_radius_top_right = radius
+	style.corner_radius_bottom_left = radius
+	style.corner_radius_bottom_right = radius
 	style.anti_aliasing = true
-	_frames["frame"] = style
+	_frames[key] = style
 	return style
 
 

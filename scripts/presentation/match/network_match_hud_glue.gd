@@ -43,9 +43,9 @@ func on_placement_changed(active: bool, building_id: StringName) -> void:
 	if active:
 		var definition: BuildingDefinition = _match.get_hud_world().get_building_definition(building_id)
 		var name_text: String = definition.display_name if definition != null else String(building_id)
-		var hint: String = "Placing %s — left-click to confirm, right-click / Esc cancels." % name_text
+		var hint: String = "Placing %s — free placement · left-click to confirm · hold right mouse + drag or wheel to rotate · tap right-click / Esc cancels · walls/gates/towers auto-snap." % name_text
 		if definition != null and definition.blocks_movement and String(building_id).contains("wall"):
-			hint = "Wall line: left-click points (up to 24), right-click or Enter sends, Esc cancels."
+			hint = "Wall line: left-click points (up to 24) · free placement · hold right mouse + drag or wheel to rotate · tap right-click or Enter sends · Esc cancels · walls/gates/towers auto-snap."
 		_match.get_hud().show_feedback(hint, false)
 	_match.refresh_ui(true)
 
@@ -83,13 +83,38 @@ func on_build_button_pressed(building_id: StringName) -> void:
 
 
 func on_train_button_pressed(unit_id: StringName) -> void:
-	var building: NetworkHudEntity = _selected_constructed_building_for_unit(unit_id)
-	if building == null:
+	if _match.is_match_over() or unit_id == &"":
+		return
+	var input: NetworkMatchInput = _match.get_input()
+	if not input.can_issue_commands():
+		_match.get_hud().show_feedback("Commands are unavailable right now.", true)
+		return
+	# One click = one train request per selected own constructed building whose
+	# definition trains this unit; unrelated selected categories are untouched.
+	var presenter: NetworkHudPresenter = _match.get_hud_presenter()
+	var wrappers: Array = presenter.selection_wrappers() if presenter != null else []
+	var building_ids: Array[int] = collect_training_building_ids(
+		wrappers, _match.get_local_slot(), unit_id
+	)
+	if building_ids.is_empty():
 		_match.get_hud().show_feedback("Select a constructed building that trains this unit.", true)
 		return
-	var request_id: int = _match.get_input().issue_train(building.entity_id, unit_id)
-	if request_id > 0:
-		_match.get_hud().show_feedback("Training %s." % _unit_display_name(unit_id), false)
+	var attempted: int = building_ids.size()
+	var sent_count: int = 0
+	for building_id: int in building_ids:
+		var request_id: int = input.issue_train(building_id, unit_id)
+		if request_id > 0:
+			sent_count += 1
+	if sent_count > 0:
+		var display_name: String = _unit_display_name(unit_id)
+		if attempted <= 1:
+			_match.get_hud().show_feedback("Training %s." % display_name, false)
+		elif sent_count == attempted:
+			_match.get_hud().show_feedback("Training %s in %d buildings." % [display_name, sent_count], false)
+		else:
+			_match.get_hud().show_feedback(
+				"Training %s in %d of %d buildings." % [display_name, sent_count, attempted], false
+			)
 	_match.refresh_ui(true)
 
 
@@ -252,20 +277,48 @@ func on_garrison_alarm_requested(building_ids: Array[int]) -> void:
 	_match.refresh_ui(true)
 
 
-func _selected_constructed_building_for_unit(unit_id: StringName) -> NetworkHudEntity:
-	var candidates: Array = []
-	var local_slot: int = _match.get_local_slot()
-	for raw: Variant in _match.get_hud_presenter().selection_wrappers():
+## Selected-own constructed building entity ids whose definition trains
+## [param unit_id], de-duplicated in selection order (pure; headless-testable).
+static func collect_training_building_ids(
+	wrappers: Array, local_slot: int, unit_id: StringName
+) -> Array[int]:
+	var ids: Array[int] = []
+	if unit_id == &"":
+		return ids
+	for raw: Variant in wrappers:
+		if raw == null or typeof(raw) != TYPE_OBJECT or not is_instance_valid(raw):
+			continue
 		var wrapper: NetworkHudEntity = raw as NetworkHudEntity
 		if wrapper == null or wrapper.get_entity_kind() != &"building":
 			continue
 		if wrapper.owner_player_id != local_slot or not wrapper.is_constructed():
 			continue
-		candidates.append(wrapper)
+		var entity_id: int = wrapper.entity_id
+		if entity_id <= 0 or ids.has(entity_id):
+			continue
 		var definition: Variant = wrapper.get_definition()
-		if definition is BuildingDefinition and (definition as BuildingDefinition).trains.has(unit_id):
+		if not (definition is BuildingDefinition):
+			continue
+		if not (definition as BuildingDefinition).trains.has(unit_id):
+			continue
+		ids.append(entity_id)
+	return ids
+
+
+func _selected_constructed_building_for_unit(unit_id: StringName) -> NetworkHudEntity:
+	var presenter: NetworkHudPresenter = _match.get_hud_presenter()
+	if presenter == null:
+		return null
+	var ids: Array[int] = collect_training_building_ids(
+		presenter.selection_wrappers(), _match.get_local_slot(), unit_id
+	)
+	if ids.is_empty():
+		return null
+	for raw: Variant in presenter.selection_wrappers():
+		var wrapper: NetworkHudEntity = raw as NetworkHudEntity
+		if wrapper != null and wrapper.entity_id == ids[0]:
 			return wrapper
-	return candidates[0] as NetworkHudEntity if candidates.size() == 1 else null
+	return null
 
 
 func _unit_display_name(unit_id: StringName) -> String:

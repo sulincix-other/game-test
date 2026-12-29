@@ -112,10 +112,11 @@ func get_upgrade_target_definition(building_entity_id: int, target_id: StringNam
 
 
 func get_upgrade_cost(building_entity_id: int, target_id: StringName = &"") -> Dictionary:
+	var building: BuildingEntity = _world.get_building_by_id(building_entity_id)
 	var target: BuildingDefinition = get_upgrade_target_definition(building_entity_id, target_id)
-	if target == null:
-		return {"wood": 0, "stone": 0, "gold": 0}
-	return target.get_cost()
+	if building == null or building.definition == null or target == null:
+		return BuildingUpgradeRules.canonical_cost({})
+	return BuildingUpgradeRules.get_upgrade_cost(building.definition, target, target.building_id)
 
 
 func get_building_income_gold_per_second(building_id: StringName) -> float:
@@ -147,7 +148,8 @@ func get_units_for_building(building_entity_id: int) -> Array[StringName]:
 
 
 func get_upgrade_time(building_entity_id: int, target_id: StringName = &"") -> float:
+	var building: BuildingEntity = _world.get_building_by_id(building_entity_id)
 	var target: BuildingDefinition = get_upgrade_target_definition(building_entity_id, target_id)
-	if target == null:
+	if building == null or building.definition == null or target == null:
 		return 0.0
-	return target.build_time_seconds
+	return BuildingUpgradeRules.get_upgrade_time(building.definition, target, target.building_id)

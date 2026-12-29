@@ -1,0 +1,30 @@
+[gd_resource type="Resource" script_class="BuildingDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/building_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+building_id = &"building.castle"
+display_name = "Castle"
+model_key = &"building.castle"
+max_health = 2900.0
+footprint = Vector2(4.4, 4.4)
+wood_cost = 320
+stone_cost = 320
+gold_cost = 120
+build_time_seconds = 90.0
+population_bonus = 10
+dropoff_kinds = Array[StringName]([])
+trains = Array[StringName]([&"unit.militia", &"unit.swordsman", &"unit.spearman", &"unit.archer", &"unit.crossbowman", &"unit.cavalry", &"unit.catapult", &"unit.healer", &"unit.man_at_arms", &"unit.halberdier", &"unit.berserker", &"unit.skirmisher", &"unit.longbowman", &"unit.scout", &"unit.lancer", &"unit.war_hound", &"unit.ballista", &"unit.banner_bearer", &"unit.rogue", &"unit.mercenary", &"unit.slinger", &"unit.horse_archer", &"unit.pikeman", &"unit.marksman", &"unit.knight", &"unit.royal_guard", &"unit.battle_mage", &"unit.alchemist", &"unit.trebuchet", &"unit.battering_ram", &"unit.fire_thrower", &"unit.paladin", &"unit.champion", &"unit.hunter", &"unit.axeman", &"unit.outrider", &"unit.foot_knight", &"unit.templar", &"unit.cataphract", &"unit.monk", &"unit.war_priest", &"unit.priest", &"unit.scorpion", &"unit.bombard", &"unit.assassin", &"unit.archmage", &"unit.dragoon", &"unit.legionnaire", &"unit.warlord", &"unit.dawnblade", &"unit.luminarch", &"unit.ironbreaker", &"unit.runebreaker", &"unit.thornstalker", &"unit.stagrider", &"unit.dune_lancer", &"unit.sandcaller"])
+attack_damage = 32.0
+attack_range = 11.5
+attack_interval = 1.0
+heal_per_second = 0.0
+vision_range = 18.0
+buildable = true
+tier_level = 1
+blocks_movement = false
+upgrades_to = &"building.grand_castle"
+role_summary = "Fortified seat of war: trains every land soldier your nation can field and looses bolts at nearby enemies."
+prerequisite_buildings = Array[StringName]([&"building.town_center", &"building.blacksmith"])
+tags = Array[StringName]([&"building", &"castle", &"fortification"])

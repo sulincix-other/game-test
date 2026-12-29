@@ -545,17 +545,18 @@ static func _add_tree(zone_root: Node3D, definition: MapDefinition, node_name: S
 	root.set_meta("world_xz", spot)
 	root.set_meta("is_sapling", sapling)
 	zone_root.add_child(root)
-	var scale_factor: float = rng.randf_range(0.42, 0.56) if sapling else rng.randf_range(0.84, 1.08)
+	var scale_factor: float = rng.randf_range(0.42, 0.56) if sapling else FoliageVariation.scale(rng)
 	var model: Node3D = _try_placeholder_tree(species, scale_factor, sapling)
 	if model != null:
 		model.name = "Model"
+		FoliageVariation.apply_model_tint(model, rng)
 		root.add_child(model)
 		return root
 	var mesh: ArrayMesh = _build_fallback_tree_mesh(species, rng.randi(), sapling)
 	var instance := MeshInstance3D.new()
 	instance.name = "Canopy"
 	instance.mesh = mesh
-	instance.material_override = _material(&"vertex")
+	instance.material_override = FoliageVariation.tinted_material(_material(&"vertex"), rng)
 	instance.scale = Vector3.ONE * scale_factor
 	root.add_child(instance)
 	return root
@@ -897,9 +898,10 @@ static func _add_undergrowth(zone_root: Node3D, definition: MapDefinition, node_
 	var instance := MeshInstance3D.new()
 	instance.name = node_name
 	instance.mesh = surface.commit()
-	instance.material_override = _material(&"vertex")
+	instance.material_override = FoliageVariation.tinted_material(_material(&"vertex"), rng)
 	instance.position = Vector3(spot.x, TerrainShape.height_at(definition, spot.x, spot.y) - 0.01, spot.y)
 	instance.rotation.y = rng.randf() * TAU
+	instance.scale = Vector3.ONE * FoliageVariation.scale(rng)
 	zone_root.add_child(instance)
 
 

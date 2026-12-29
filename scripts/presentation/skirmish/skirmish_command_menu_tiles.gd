@@ -315,14 +315,7 @@ static func create_tile_button(tile: Dictionary, size: Vector2, wrapped: bool = 
 		key_cap.offset_top = 2.0
 		key_cap.offset_right = 3.0
 		key_cap.offset_bottom = 2.0
-		var key_style := StyleBoxFlat.new()
-		key_style.bg_color = Color(0.055, 0.072, 0.098, 0.94)
-		key_style.border_color = Color(0.792, 0.635, 0.353, 0.9)
-		key_style.set_border_width_all(1)
-		key_style.set_corner_radius_all(4)
-		key_style.content_margin_left = 4.0
-		key_style.content_margin_right = 4.0
-		key_style.content_margin_top = 0.0
+		var key_style: StyleBoxFlat = HudThemeTokens.chip_box(HudThemeTokens.LEATHER_CHIP, HudThemeTokens.BRASS_RIM, 4, 4.0, 0.0, 1)
 		key_style.content_margin_bottom = 1.0
 		key_cap.add_theme_stylebox_override("panel", key_style)
 		var key_label: Label = _make_label("KeyLabel", 9, BADGE_COLOR)
@@ -356,6 +349,11 @@ static func create_tile_button(tile: Dictionary, size: Vector2, wrapped: bool = 
 	lock.offset_bottom = 16.0
 	lock.visible = false
 	button.add_child(lock)
+	if not upgrade:
+		HudThemeFrameOverlay.attach(
+			button, HudThemeTokens.tile_inner_accent("tile_normal"), 4, false
+		)
+	HudThemeMotion.attach(button)
 	return button
 
 
@@ -471,23 +469,8 @@ static func _make_bar(node_name: String, height: float) -> ProgressBar:
 	bar.max_value = 1.0
 	bar.value = 1.0
 	bar.custom_minimum_size = Vector2(0.0, height)
-	var bg := StyleBoxFlat.new()
-	bg.bg_color = Color(0.035, 0.045, 0.063, 0.95)
-	bg.border_color = Color(0.792, 0.635, 0.353, 0.35)
-	bg.border_width_left = 1
-	bg.border_width_top = 1
-	bg.border_width_right = 1
-	bg.border_width_bottom = 1
-	bg.corner_radius_top_left = 3
-	bg.corner_radius_top_right = 3
-	bg.corner_radius_bottom_left = 3
-	bg.corner_radius_bottom_right = 3
-	var fg := StyleBoxFlat.new()
-	fg.bg_color = Color(0.42, 0.82, 0.58, 1.0)
-	fg.corner_radius_top_left = 2
-	fg.corner_radius_top_right = 2
-	fg.corner_radius_bottom_left = 2
-	fg.corner_radius_bottom_right = 2
+	var bg: StyleBoxFlat = HudThemeTokens.bar_track_box()
+	var fg: StyleBoxFlat = HudThemeTokens.bar_fill_box(Color(0.58, 0.82, 0.48, 1.0), 2)
 	bar.add_theme_stylebox_override("background", bg)
 	bar.add_theme_stylebox_override("fill", fg)
 	return bar
@@ -603,6 +586,10 @@ static func create_list_row(tile: Dictionary, styles: Dictionary, row_height: fl
 	button.add_theme_stylebox_override("pressed", styles["row_hover"] as StyleBoxFlat)
 	button.add_theme_stylebox_override("disabled", styles["row_normal"] as StyleBoxFlat)
 	button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	HudThemeFrameOverlay.attach(
+		button, Color(HudThemeTokens.GOLD_SOFT.r, HudThemeTokens.GOLD_SOFT.g, HudThemeTokens.GOLD_SOFT.b, 0.46), 4, false
+	)
+	HudThemeMotion.attach(button)
 	var box := HBoxContainer.new()
 	box.name = "RowBox"
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -709,7 +696,9 @@ static func apply_tile_visual(
 		var row_icon_key: StringName = StringName(str(tile.get("icon_key", &"")))
 		if row_icon != null and row_icon_key != &"" and icon_resolver.is_valid():
 			row_icon.texture = icon_resolver.call(row_icon_key) as Texture2D
-		button.modulate = Color(0.62, 0.66, 0.72, 1.0) if dim else Color(1.0, 1.0, 1.0, 1.0)
+		button.modulate = Color(0.70, 0.64, 0.55, 1.0) if dim else Color(1.0, 1.0, 1.0, 1.0)
+		if dim:
+			HudThemeMotion.reset(button)
 		return
 	var dimmed: bool = (dim or state == "locked") and state != "active" and state != "researched"
 	button.disabled = disabled or dimmed
@@ -739,7 +728,12 @@ static func apply_tile_visual(
 		button.add_theme_stylebox_override("hover", styles[normal_key] if normal_key != "tile_normal" else styles["tile_hover"])
 		button.add_theme_stylebox_override("pressed", styles["tile_pressed"])
 		button.add_theme_stylebox_override("disabled", styles[normal_key])
-	button.modulate = Color(0.60, 0.63, 0.68, 1.0) if dimmed else Color(1.0, 1.0, 1.0, 1.0)
+		var inner_frame: HudThemeFrameOverlay = button.get_node_or_null(^"HudInnerFrame") as HudThemeFrameOverlay
+		if inner_frame != null:
+			inner_frame.set_accent(HudThemeTokens.tile_inner_accent(normal_key))
+	if dimmed or disabled:
+		HudThemeMotion.reset(button)
+	button.modulate = Color(0.68, 0.62, 0.53, 1.0) if dimmed else Color(1.0, 1.0, 1.0, 1.0)
 	var lock_icon: TextureRect = button.get_node_or_null(^"LockIcon") as TextureRect
 	if lock_icon != null:
 		lock_icon.visible = dimmed

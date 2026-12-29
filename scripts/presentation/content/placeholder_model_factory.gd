@@ -99,6 +99,7 @@ const CHARACTER_KEYS: Array[StringName] = [
 ## 131-model primitive placeholder gallery but valid building model keys).
 const BESPOKE_KEYS: Array[StringName] = [
 	&"building.wooden_bridge",
+	&"building.ditch",
 ]
 
 const STRUCTURE_KEYS: Array[StringName] = [
@@ -125,6 +126,8 @@ const STRUCTURE_KEYS: Array[StringName] = [
 	&"building.command_post",
 	&"building.university",
 	&"building.grand_bastion",
+	&"building.castle",
+	&"building.grand_castle",
 	&"building.dock",
 	&"resource.wood",
 	&"resource.stone",
@@ -162,7 +165,6 @@ const STRUCTURE_KEYS: Array[StringName] = [
 	&"building.wardengrove_lodge",
 	&"building.caravanserai",
 	# Gates (wall conversions).
-	&"building.wooden_gate",
 	&"building.stone_gate",
 	&"building.reinforced_gate",
 	&"building.great_gate",
@@ -254,7 +256,6 @@ const DISPLAY_NAMES: Dictionary = {
 	&"building.wooden_wall": "Wooden Wall",
 	&"building.stone_wall": "Stone Wall",
 	&"building.reinforced_wall": "Reinforced Wall",
-	&"building.wooden_gate": "Wooden Gate",
 	&"building.stone_gate": "Stone Gate",
 	&"building.reinforced_gate": "Reinforced Gate",
 	&"building.great_gate": "Great Gate",
@@ -266,6 +267,8 @@ const DISPLAY_NAMES: Dictionary = {
 	&"building.command_post": "Command Post",
 	&"building.university": "University",
 	&"building.grand_bastion": "Grand Bastion",
+	&"building.castle": "Castle",
+	&"building.grand_castle": "Grand Castle",
 	&"building.dock": "Dock",
 	&"resource.wood": "Wood",
 	&"resource.stone": "Stone",
@@ -333,6 +336,7 @@ static func build_character_model(key: StringName) -> Node3D:
 	var model: Node3D = CharacterModelFactory.build(key)
 	if model != null:
 		HandAttachmentRig.apply(model, key)
+		ModelScalePolicy.apply_to_character(model, key)
 	return model
 
 
@@ -340,28 +344,45 @@ static func build_character_model(key: StringName) -> Node3D:
 static func build_structure_model(key: StringName) -> Node3D:
 	if BESPOKE_KEYS.has(key):
 		if key == &"building.wooden_bridge":
-			return WoodenBridgeModel.build()
+			return _finish_structure_model(key, WoodenBridgeModel.build())
+		if key == &"building.ditch":
+			# Ditches use their own procedural earth/water model (water uses
+			# the shared animated WaterMaterial, so it is not material-remapped).
+			return DitchModel.build()
 	if not STRUCTURE_KEYS.has(key):
 		push_warning("PlaceholderModelFactory: unknown structure model key '%s'." % String(key))
 		return null
 	if key == &"building.field":
-		return FieldStructureFactory.build()
+		return _finish_structure_model(key, FieldStructureFactory.build())
 	# AoE2-inspired readable resource clusters: tight silhouettes, clear
 	# resource colour coding and blue claim accents. Other resources stay
 	# delegated to StructureModelFactory.
+	var model: Node3D = null
 	match key:
 		&"resource.wood":
-			return _build_wood_resource()
+			model = _build_wood_resource()
 		&"resource.stone":
-			return _build_stone_resource()
+			model = _build_stone_resource()
 		&"resource.gold":
-			return _build_gold_resource()
+			model = _build_gold_resource()
 		&"resource.berry":
-			return _build_berry_resource()
+			model = _build_berry_resource()
 		&"resource.sapling", &"resource.sapling_pine", &"resource.sapling_oak", \
 				&"resource.sapling_birch", &"resource.sapling_maple":
-			return SaplingModelFactory.build(key)
-	return StructureModelFactory.build(key)
+			model = SaplingModelFactory.build(key)
+		_:
+			model = StructureModelFactory.build(key)
+	return _finish_structure_model(key, model)
+
+
+## Applies the muted medieval building material remap to building models only
+## (`building.*` keys). Resource nodes and non-building models pass through
+## untouched, preserving their existing palette look.
+static func _finish_structure_model(key: StringName, model: Node3D) -> Node3D:
+	if model != null and String(key).begins_with("building."):
+		BuildingMaterialPalette.apply_to_model(model)
+		ModelScalePolicy.apply_to_structure(model, key)
+	return model
 
 
 static func is_known_key(key: StringName) -> bool:

@@ -32,18 +32,30 @@ func _assign_builders_to_unfinished() -> void:
 	for worker: SkirmishUnitEntity in _ai._own_workers():
 		if worker.get_worker_task() != SkirmishUnitEntity.TASK_BUILD:
 			continue
-		# Once a dedicated Builder exists, add it to the crew even if a
-		# non-specialized Worker already started the site.
+		if worker.get_task_target_id() != building.entity_id:
+			continue
+		# Already building this site: only request once to add a dedicated
+		# Builder to a non-specialized crew, never reissue every decision.
 		if (
-			worker.get_task_target_id() == building.entity_id
-			and worker.get_specialization() != _ai.SPECIALIZATION_BUILDER
+			worker.get_specialization() != _ai.SPECIALIZATION_BUILDER
 			and builder.get_specialization() == _ai.SPECIALIZATION_BUILDER
 		):
 			var crew_ids: Array[int] = [builder.entity_id]
-			_ai._world.request_assign_build(_ai._player_id, crew_ids, building.entity_id)
+			var crew_key: String = "assign_crew:%d:%d" % [building.entity_id, builder.entity_id]
+			if not _ai._action_memory.is_blocked(crew_key, _ai._elapsed):
+				if _ai._world.request_assign_build(_ai._player_id, crew_ids, building.entity_id):
+					_ai._action_memory.record_success(crew_key)
+				else:
+					_ai._action_memory.record_failure(crew_key, _ai._elapsed, "assign_failed")
 		return
 	var ids: Array[int] = [builder.entity_id]
-	_ai._world.request_assign_build(_ai._player_id, ids, building.entity_id)
+	var key: String = "assign_build:%d" % building.entity_id
+	if _ai._action_memory.is_blocked(key, _ai._elapsed):
+		return
+	if _ai._world.request_assign_build(_ai._player_id, ids, building.entity_id):
+		_ai._action_memory.record_success(key)
+	else:
+		_ai._action_memory.record_failure(key, _ai._elapsed, "assign_failed")
 
 
 func _try_start_dock_if_feudal() -> bool:
@@ -97,22 +109,10 @@ func _try_build_early_farms() -> bool:
 		return false
 	if not _ai._world.is_building_unlocked(_ai._player_id, _ai.FARM_BUILDING_ID):
 		return false
-	# Core age-required structures (Barracks/Blacksmith/Workshop) always come
-	# before optional passive-food Farms.
 	if _ai._required_building_for_next_age() != &"":
 		return false
-	# Never start an optional extra Farm ahead of the next planned core entry.
-	if _pending_building_id() != &"":
-		return false
-	var age_definition: AgeDefinition = _ai._world.get_current_age_definition(_ai._player_id)
-	var farm_goal: int = 1
-	if age_definition != null and age_definition.order >= 3:
-		farm_goal = _ai.EARLY_FARMS_BY_AGE_ORDER
+	var farm_goal: int = AiProgressionRules.farm_goal(_ai._own_age_order())
 	if _ai._count_own_buildings(_ai.FARM_BUILDING_ID) >= farm_goal:
-		return false
-	# From Castle on, a second Farm only starts once the next age's required
-	# structures exist (it never delays the Workshop/Imperial chain).
-	if farm_goal > 1 and _ai._required_building_for_next_age() != &"":
 		return false
 	if _has_unfinished_own_building():
 		return false
@@ -121,7 +121,26 @@ func _try_build_early_farms() -> bool:
 		return false
 	if not _can_afford_building(_ai.FARM_BUILDING_ID):
 		return false
+	var definition: BuildingDefinition = _ai._world.get_building_definition(_ai.FARM_BUILDING_ID)
+	if definition != null and not _can_spend_preserving_pending(definition.get_cost()):
+		return false
 	return _try_start_building(builder, _ai.FARM_BUILDING_ID)
+
+
+## True when [param cost] leaves enough resources for an unaffordable pending
+## required/gate building (never starves Barracks/Blacksmith/Workshop banks).
+func _can_spend_preserving_pending(cost: Dictionary) -> bool:
+	if not _ai._is_saving_for_required_building():
+		return true
+	var pending_id: StringName = _pending_building_id()
+	if pending_id == &"" or _can_afford_building(pending_id):
+		return true
+	var definition: BuildingDefinition = _ai._world.get_building_definition(pending_id)
+	if definition == null:
+		return true
+	return AiProgressionRules.cost_preserves_pending_building(
+		cost, _ai._world.get_player_resources(_ai._player_id), definition.get_cost()
+	)
 
 
 func _try_build_aura_field() -> bool:
@@ -131,21 +150,41 @@ func _try_build_aura_field() -> bool:
 		return false
 	if _ai._required_building_for_next_age() != &"":
 		return false
-	# Ask the world's own passive-income rule which Farm/Mill still has no
-	# Field in its 8 m aura, then place one on a validated in-aura ring.
-	if _ai._first_uncovered_income_farm() == null:
-		return false
 	var farm_count: int = _ai._count_own_income_farms()
-	if _ai._count_own_buildings(_ai.FIELD_BUILDING_ID) >= _ai.AI_FIELDS_PER_FARM_GOAL * maxi(farm_count, 1):
+	if farm_count <= 0:
+		return false
+	var field_goal: int = AiProgressionRules.fields_per_farm_goal(_ai._own_age_order()) * farm_count
+	if _ai._count_own_buildings(_ai.FIELD_BUILDING_ID) >= field_goal:
 		return false
 	if _has_unfinished_own_building():
 		return false
+	var uncovered: BuildingEntity = _ai._first_uncovered_income_farm()
+	if uncovered == null:
+		# Extra fields only with a wood cushion so military/core building is
+		# not starved; every uncovered farm is still covered urgently.
+		var resources: Dictionary = _ai._world.get_player_resources(_ai._player_id)
+		if int(resources.get("wood", 0)) < 80:
+			return false
 	var builder: SkirmishUnitEntity = _pick_builder_worker()
 	if builder == null:
 		return false
 	if not _can_afford_building(_ai.FIELD_BUILDING_ID):
 		return false
-	return _try_start_building(builder, _ai.FIELD_BUILDING_ID)
+	var definition: BuildingDefinition = _ai._world.get_building_definition(_ai.FIELD_BUILDING_ID)
+	if definition == null:
+		return false
+	if not _can_spend_preserving_pending(definition.get_cost()):
+		return false
+	var placement: Vector3 = Vector3(INF, 0.0, 0.0)
+	if uncovered != null and uncovered.definition != null:
+		placement = _ai._find_placement_in_aura(
+			uncovered.global_position, definition, uncovered.definition.income_field_aura_radius
+		)
+	if not is_finite(placement.x):
+		placement = _ai._find_placement(_ai.FIELD_BUILDING_ID)
+	if not is_finite(placement.x):
+		return false
+	return _try_start_building(builder, _ai.FIELD_BUILDING_ID, placement)
 
 
 func _try_rebuild_town_center() -> void:
@@ -170,24 +209,22 @@ func _try_start_construction() -> void:
 	var builder: SkirmishUnitEntity = _pick_builder_worker()
 	if builder == null:
 		return
-	# A nation-unique building whose prerequisites are already complete (e.g.
-	# Forgehold after Barracks) is claimed before optional plan entries; its
-	# trainable unique unit then comes online early in Feudal.
 	if _wants_nation_unique_building():
 		if _try_start_building(builder, _nation_unique_building_id()):
 			return
-	# Age-requirement buildings (Blacksmith for Castle, Workshop for Imperial)
-	# jump ahead of the regular plan so the AI can advance as soon as affordable.
 	var required_id: StringName = _ai._required_building_for_next_age()
-	if (
-		required_id != &""
-		and _ai._world.is_building_unlocked(_ai._player_id, required_id)
-		and _try_start_building(builder, required_id)
-	):
-		return
-	# Near the population cap, add a bounded House before optional plan entries
-	# (+10 cap each); an unaffordable attempt falls through so the AI never stalls.
+	if required_id != &"" and _ai._world.is_building_unlocked(_ai._player_id, required_id):
+		var resolved_required: StringName = _resolve_prerequisite_building(required_id)
+		if resolved_required != &"" and is_finite(_ai._find_placement(resolved_required).x):
+			if not _can_afford_building(resolved_required):
+				return
+			if _try_start_building(builder, required_id):
+				return
+	# Near the population cap, add a House before optional plan entries.
 	if _ai_wants_house_now() and _try_start_building(builder, _ai.HOUSE_BUILDING_ID):
+		return
+	# Extra production buildings scale in once the core build order is done.
+	if _core_plan_satisfied() and _try_start_extra_production(builder):
 		return
 	var new_types_started: int = 0
 	for entry: Dictionary in _ai.BUILD_PLAN:
@@ -198,6 +235,8 @@ func _try_start_construction() -> void:
 		var target_count: int = int(entry["count"])
 		if _ai._count_own_buildings(building_id) >= target_count:
 			continue
+		if _ai._world.get_building_definition(building_id) == null:
+			continue
 		if not _ai._world.is_building_unlocked(_ai._player_id, building_id):
 			continue
 		if building_id == _ai.FIELD_BUILDING_ID and not _ai._ai_wants_field_now():
@@ -205,9 +244,6 @@ func _try_start_construction() -> void:
 		var is_wave2: bool = _ai.NEW_BUILDING_IDS.has(building_id)
 		if is_wave2 and new_types_started >= _ai.MAX_NEW_BUILDING_TYPES_PER_CYCLE:
 			continue
-		# Bank for the first incomplete plan entry (or its missing prerequisite)
-		# instead of skipping ahead to cheaper later entries: keeps the core
-		# build order deterministic and lets prerequisites resolve in sequence.
 		var resolved_id: StringName = _resolve_prerequisite_building(building_id)
 		if resolved_id == &"":
 			continue
@@ -225,21 +261,70 @@ func _try_start_construction() -> void:
 			return
 		if is_wave2:
 			new_types_started += 1
+	if _core_plan_satisfied() and _try_start_extra_production(builder):
+		return
+
+
+func _core_plan_satisfied() -> bool:
+	for required_core: StringName in [
+		&"building.resource_camp", &"building.barracks", &"building.archery_range",
+		&"building.stable", &"building.blacksmith",
+	]:
+		if not _ai._world.is_building_unlocked(_ai._player_id, required_core):
+			continue
+		if _ai._count_own_buildings(required_core) < 1:
+			return false
+	return true
+
+
+## Scales military production building counts with age once the core plan is
+## established (e.g. second Barracks/Archery Range at Castle). Wood/stone-only
+## costs keep the food/gold age bank intact.
+func _try_start_extra_production(builder: SkirmishUnitEntity) -> bool:
+	var age_order: int = _ai._own_age_order()
+	for base_id: StringName in _ai.PRODUCTION_TIER_BASE_IDS:
+		var target: int = AiProgressionRules.production_building_target(base_id, 1, age_order)
+		if target <= 1:
+			continue
+		if _ai._count_own_buildings(base_id) >= target:
+			continue
+		if not _ai._world.is_building_unlocked(_ai._player_id, base_id):
+			continue
+		var resolved: StringName = _resolve_prerequisite_building(base_id)
+		if resolved == &"":
+			continue
+		if not _can_afford_building(resolved):
+			continue
+		var definition: BuildingDefinition = _ai._world.get_building_definition(resolved)
+		if definition == null or not _ai._can_spend_preserving_age(definition.get_cost()):
+			continue
+		if _try_start_building(builder, base_id):
+			return true
+	return false
 
 
 func _ai_wants_house_now() -> bool:
 	var population: Dictionary = _ai._world.get_population(_ai._player_id)
-	if int(population["used"]) + _ai.HOUSE_POPULATION_BUFFER < int(population["cap"]):
+	var queued_pop: int = _ai._production_planner._total_queued_population()
+	var used_with_queue: int = int(population["used"]) + queued_pop
+	if used_with_queue + _ai.HOUSE_POPULATION_BUFFER < int(population["cap"]):
 		return false
-	if _ai._count_own_buildings(_ai.HOUSE_BUILDING_ID) >= _ai.MAX_AI_HOUSES:
+	var house_goal: int = AiProgressionRules.house_goal(_ai._own_age_order())
+	if _ai._count_own_buildings(_ai.HOUSE_BUILDING_ID) >= house_goal:
 		return false
 	if not _ai._world.is_building_unlocked(_ai._player_id, _ai.HOUSE_BUILDING_ID):
 		return false
 	var definition: BuildingDefinition = _ai._world.get_building_definition(_ai.HOUSE_BUILDING_ID)
-	return definition != null and definition.population_bonus > 0
+	if definition == null or definition.population_bonus <= 0:
+		return false
+	if used_with_queue >= int(population["cap"]):
+		return true
+	return _can_spend_preserving_pending(definition.get_cost())
 
 
-func _try_start_building(builder: SkirmishUnitEntity, building_id: StringName) -> bool:
+func _try_start_building(
+	builder: SkirmishUnitEntity, building_id: StringName, preferred_position: Vector3 = Vector3.INF
+) -> bool:
 	var resolved_id: StringName = _resolve_prerequisite_building(building_id)
 	if resolved_id == &"":
 		return false
@@ -249,18 +334,31 @@ func _try_start_building(builder: SkirmishUnitEntity, building_id: StringName) -
 	var resources: Dictionary = _ai._world.get_player_resources(_ai._player_id)
 	if not _ai._can_afford_cost(definition.get_cost(), resources):
 		return false
-	var placement: Vector3 = _ai._find_placement(resolved_id)
+	var memory_key: String = "build:%s" % String(resolved_id)
+	if _ai._action_memory.is_blocked(memory_key, _ai._elapsed):
+		return false
+	var placement: Vector3 = preferred_position
+	if not is_finite(placement.x):
+		placement = _ai._find_placement(resolved_id)
 	if not is_finite(placement.x):
 		return false
 	var ids: Array[int] = [builder.entity_id]
+	_ai._action_memory.record_attempt(memory_key)
 	var result: Dictionary = _ai._world.request_build(_ai._player_id, ids, resolved_id, placement)
 	var ok: bool = bool(result.get("ok", false))
 	if ok:
-		# A new construction site was added to the world immediately.
+		_ai._action_memory.record_success(memory_key)
+		_ai._action_memory.clear_rejected_placements(resolved_id)
 		_ai._invalidate_world_cache()
 		_ai._placement_cache.clear()
 	else:
+		var reason: String = String(result.get("reason", ""))
+		_ai._action_memory.record_failure(memory_key, _ai._elapsed, reason)
+		var snapped: Vector3 = BuildGrid.snap_for_definition(definition, placement)
+		_ai._action_memory.record_placement_rejected(resolved_id, snapped, _ai._elapsed)
+		_ai._placement_rotation[resolved_id] = int(_ai._placement_rotation.get(resolved_id, 0)) + 3
 		_ai._placement_cache.erase(resolved_id)
+		_ai._invalidate_world_cache()
 	return ok
 
 
@@ -305,16 +403,32 @@ func _try_upgrade_towers() -> bool:
 	for building: BuildingEntity in _ai._own_buildings():
 		if not building.is_constructed() or building.is_upgrading() or building.definition == null:
 			continue
-		if not _ai.TOWER_TIER_IDS.has(building.definition.building_id):
+		if (
+			not _ai.TOWER_TIER_IDS.has(building.definition.building_id)
+			and building.definition.building_id != &"building.castle"
+		):
 			continue
 		if building.definition.upgrades_to == &"":
+			continue
+		var target_def: BuildingDefinition = _ai._world.get_building_definition(building.definition.upgrades_to)
+		if target_def == null:
+			continue
+		var upgrade_cost: Dictionary = BuildingUpgradeRules.get_upgrade_cost(
+			building.definition, target_def, building.definition.upgrades_to
+		)
+		if not _ai._can_spend_preserving_age(upgrade_cost):
+			continue
+		var key: String = "upgrade:%d:%s" % [building.entity_id, String(building.definition.upgrades_to)]
+		if _ai._action_memory.is_blocked(key, _ai._elapsed):
 			continue
 		var check: Dictionary = _ai._world.can_upgrade_building(_ai._player_id, building.entity_id)
 		if not bool(check.get("ok", false)):
 			continue
 		var result: Dictionary = _ai._world.request_upgrade_building(_ai._player_id, building.entity_id)
 		if bool(result.get("ok", false)):
+			_ai._action_memory.record_success(key)
 			return true
+		_ai._action_memory.record_failure(key, _ai._elapsed, String(result.get("reason", "")))
 	return false
 
 
@@ -328,14 +442,24 @@ func _try_upgrade_economy_buildings() -> bool:
 			if building.definition.upgrades_to == &"":
 				continue
 			var target_definition: BuildingDefinition = _ai._world.get_building_definition(building.definition.upgrades_to)
-			if target_definition == null or not _ai._can_spend_preserving_age(target_definition.get_cost()):
+			if target_definition == null:
+				continue
+			var upgrade_cost: Dictionary = BuildingUpgradeRules.get_upgrade_cost(
+				building.definition, target_definition, building.definition.upgrades_to
+			)
+			if not _ai._can_spend_preserving_age(upgrade_cost):
+				continue
+			var key: String = "upgrade:%d:%s" % [building.entity_id, String(building.definition.upgrades_to)]
+			if _ai._action_memory.is_blocked(key, _ai._elapsed):
 				continue
 			var check: Dictionary = _ai._world.can_upgrade_building(_ai._player_id, building.entity_id)
 			if not bool(check.get("ok", false)):
 				continue
 			var result: Dictionary = _ai._world.request_upgrade_building(_ai._player_id, building.entity_id)
 			if bool(result.get("ok", false)):
+				_ai._action_memory.record_success(key)
 				return true
+			_ai._action_memory.record_failure(key, _ai._elapsed, String(result.get("reason", "")))
 	return false
 
 
@@ -391,14 +515,22 @@ func _try_upgrade_production_buildings() -> bool:
 			var target_def: BuildingDefinition = _ai._world.get_building_definition(building.definition.upgrades_to)
 			if target_def == null or not _upgrade_unlocks_trainable_unit(building.definition, target_def):
 				continue
-			if not _ai._can_spend_preserving_age(target_def.get_cost()):
+			var upgrade_cost: Dictionary = BuildingUpgradeRules.get_upgrade_cost(
+				building.definition, target_def, building.definition.upgrades_to
+			)
+			if not _ai._can_spend_preserving_age(upgrade_cost):
+				continue
+			var key: String = "upgrade:%d:%s" % [building.entity_id, String(building.definition.upgrades_to)]
+			if _ai._action_memory.is_blocked(key, _ai._elapsed):
 				continue
 			var check: Dictionary = _ai._world.can_upgrade_building(_ai._player_id, building.entity_id)
 			if not bool(check.get("ok", false)):
 				continue
 			var result: Dictionary = _ai._world.request_upgrade_building(_ai._player_id, building.entity_id)
 			if bool(result.get("ok", false)):
+				_ai._action_memory.record_success(key)
 				return true
+			_ai._action_memory.record_failure(key, _ai._elapsed, String(result.get("reason", "")))
 	return false
 
 
@@ -471,6 +603,8 @@ func _next_planned_building_id() -> StringName:
 		if building_id == _ai.NATION_UNIQUE_PLAN_ANCHOR and _wants_nation_unique_building():
 			return _resolve_prerequisite_building(_nation_unique_building_id())
 		if _ai._count_own_buildings(building_id) >= int(entry["count"]):
+			continue
+		if _ai._world.get_building_definition(building_id) == null:
 			continue
 		if not _ai._world.is_building_unlocked(_ai._player_id, building_id):
 			continue

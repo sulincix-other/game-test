@@ -313,10 +313,28 @@ func advance(delta: float) -> void:
 			_hover_id = 0
 
 
+## True for a mirrored completed bridge entry: ownerless natural feature that
+## renders, is attack targetable, but is excluded from selection/inspect.
+static func is_natural_bridge_entry(entry: Dictionary) -> bool:
+	if entry.is_empty():
+		return false
+	if StringName(String(entry.get("kind", &""))) != &"building":
+		return false
+	if StringName(String(entry.get("def_id", &""))) != &"building.wooden_bridge":
+		return false
+	if int(entry.get("owner", 0)) != 0:
+		return false
+	return float(entry.get("construction", 1.0)) >= 0.999
+
+
 func set_selection(selected_ids: Array, selected_livestock: Array = []) -> void:
 	_selected_ids.clear()
 	for raw_id: Variant in selected_ids:
-		_selected_ids[int(raw_id)] = true
+		var entity_id: int = int(raw_id)
+		var selected_entry: Dictionary = _mirror.get_entity(entity_id) if _mirror != null else {}
+		if is_natural_bridge_entry(selected_entry):
+			continue
+		_selected_ids[entity_id] = true
 	_selected_livestock.clear()
 	for raw_livestock: Variant in selected_livestock:
 		_selected_livestock[int(raw_livestock)] = true
@@ -351,6 +369,18 @@ func clear_views() -> void:
 ## Picks a mirrored entity or resource node under [param screen_pos]. Entities
 ## win ties over resource nodes. Returns `{type: "entity"|"resource"|"none", id}`.
 func pick_at_screen(screen_pos: Vector2, camera: Camera3D) -> Dictionary:
+	return _pick_at_screen(screen_pos, camera, false)
+
+
+## Right-click/attack target picker: completed natural bridges are excluded so
+## clicks over them fall through to ground move orders.
+func pick_attack_target_at_screen(screen_pos: Vector2, camera: Camera3D) -> Dictionary:
+	return _pick_at_screen(screen_pos, camera, false)
+
+
+func _pick_at_screen(
+	screen_pos: Vector2, camera: Camera3D, include_attackable: bool
+) -> Dictionary:
 	if camera == null or _mirror == null:
 		return {"type": "none", "id": 0}
 	var best := {"type": "none", "id": 0, "score": INF}
@@ -358,6 +388,8 @@ func pick_at_screen(screen_pos: Vector2, camera: Camera3D) -> Dictionary:
 		var entity_id: int = int(raw_id)
 		var view: NetworkEntityView = _views[raw_id] as NetworkEntityView
 		if view == null or not is_instance_valid(view):
+			continue
+		if is_natural_bridge_entry(_mirror.get_entity(entity_id)):
 			continue
 		var height: float = BUILDING_PICK_HEIGHT if view.view_kind == &"building" else UNIT_PICK_HEIGHT
 		var score: float = _screen_pick_score(view.position + Vector3(0.0, height, 0.0), screen_pos, camera, view.pick_radius_px)
@@ -390,6 +422,8 @@ func pick_box(rect: Rect2, camera: Camera3D) -> Array[int]:
 		var entity_id: int = int(raw_id)
 		var view: NetworkEntityView = _views[raw_id] as NetworkEntityView
 		if view == null or not is_instance_valid(view):
+			continue
+		if is_natural_bridge_entry(_mirror.get_entity(entity_id)):
 			continue
 		var world_point: Vector3 = view.position + Vector3(0.0, 0.8, 0.0)
 		if camera.is_position_behind(world_point):

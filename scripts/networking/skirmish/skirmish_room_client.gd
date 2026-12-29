@@ -187,9 +187,11 @@ func request_gather(worker_ids: Array, node_entity_id: int) -> int:
 	return send_action(&"gather", {"worker_ids": worker_ids, "node_entity_id": node_entity_id})
 
 
-func request_build(worker_ids: Array, building_id: StringName, position: Vector3) -> int:
+func request_build(
+	worker_ids: Array, building_id: StringName, position: Vector3, yaw: float = 0.0
+) -> int:
 	return send_action(&"build", {
-		"worker_ids": worker_ids, "building_id": building_id, "position": position,
+		"worker_ids": worker_ids, "building_id": building_id, "position": position, "yaw": yaw,
 	})
 
 

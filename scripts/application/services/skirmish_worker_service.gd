@@ -8,6 +8,8 @@ extends RefCounted
 const GATHER_REACH_MARGIN: float = 1.35
 const DROPOFF_REACH_MARGIN: float = 0.9
 const BUILD_REACH_MARGIN: float = 0.9
+## Workers may build a water bridge from shore within this gap to its footprint.
+const BRIDGE_BUILD_REACH: float = 8.0
 ## Worker tends a Field from this far outside its footprint edge.
 const FIELD_REACH_MARGIN: float = 0.45
 ## Ships delivering to a shoreline Dock cannot hug its centre; allow a wider
@@ -503,15 +505,25 @@ func _tick_build(unit: SkirmishUnitEntity, delta: float) -> void:
 	if not _is_valid_build_target(building, unit.owner_player_id):
 		unit.order_stop()
 		return
-	if building.definition != null and building.definition.is_bridge:
-		# Bridges sit on water: workers build from shore within a generous reach
-		# instead of pathing onto the water footprint.
-		var bridge_reach: float = 8.0
-		if _building_gap(building, unit.global_position) > bridge_reach:
+	if (
+		building.definition != null and building.definition.is_bridge
+		and _world.is_water_position(building.global_position.x, building.global_position.z, 0.0)
+	):
+		# Water bridges: workers build from shore within a generous reach
+		# instead of pathing onto the (still unfinished, non-walkable) water
+		# footprint. Land bridges use the ordinary routed approach below.
+		if _building_gap(building, unit.global_position) > BRIDGE_BUILD_REACH:
 			_advance_with_sidestep(unit, building.global_position, 0.0, delta)
 			_world.clamp_entity_to_bounds(unit, SkirmishWorld.MOVE_BOUNDS_INSET)
 			_world.snap_unit_to_ground(unit)
-		if _building_gap(building, unit.global_position) > bridge_reach:
+		if _building_gap(building, unit.global_position) > BRIDGE_BUILD_REACH:
+			return
+	elif building.definition != null and WallLinePlanner.is_wall(building.definition):
+		# Walls/gates: approach the nearest accessible footprint edge from the
+		# worker's current side instead of routing to the blocked centre (which
+		# detours around the wall line). Chained adjacent segments need almost
+		# no travel; workers already within build reach start immediately.
+		if not _advance_wall_worker_to_building(unit, building, BUILD_REACH_MARGIN, delta):
 			return
 	else:
 		_plan_route_entity(unit, &"build", building.entity_id, building.global_position)
@@ -531,6 +543,162 @@ func _tick_build(unit: SkirmishUnitEntity, delta: float) -> void:
 		):
 			return
 		unit.order_stop()
+
+
+## Nearest accessible stand-off point on the target wall/gate footprint grown
+## by unit body radius + small clearance, measured from the worker's current
+## side. Falls back to perimeter samples sorted by distance when the nearest
+## face point is blocked by neighbouring walls/water/obstacles.
+func _wall_build_approach_point(unit: SkirmishUnitEntity, building: BuildingEntity) -> Vector3:
+	var obb: Dictionary = _world.get_building_obb(building)
+	var half: Vector2 = obb["half"] as Vector2
+	var grow: float = SkirmishWorld.UNIT_BODY_RADIUS + 0.08
+	var hx: float = half.x + grow
+	var hz: float = half.y + grow
+	var worker_xz := Vector2(unit.global_position.x, unit.global_position.z)
+	var local: Vector2 = FootprintCollision.to_local(obb, worker_xz)
+	var clamped := Vector2(clampf(local.x, -hx, hx), clampf(local.y, -hz, hz))
+	if absf(local.x) < hx - 0.0001 and absf(local.y) < hz - 0.0001:
+		# Worker inside the grown footprint: push to the nearest face.
+		var push_x: float = hx - absf(local.x)
+		var push_z: float = hz - absf(local.y)
+		if push_x <= push_z:
+			clamped.x = hx if local.x >= 0.0 else -hx
+		else:
+			clamped.y = hz if local.y >= 0.0 else -hz
+	var primary_world: Vector2 = FootprintCollision.to_world(obb, clamped)
+	var candidates: Array[Vector2] = [primary_world]
+	for face: Vector2 in [
+		Vector2(hx, clampf(local.y, -hz, hz)),
+		Vector2(-hx, clampf(local.y, -hz, hz)),
+		Vector2(clampf(local.x, -hx, hx), hz),
+		Vector2(clampf(local.x, -hx, hx), -hz),
+		Vector2(hx, hz), Vector2(-hx, hz), Vector2(hx, -hz), Vector2(-hx, -hz),
+	]:
+		candidates.append(FootprintCollision.to_world(obb, face))
+	# Deterministic distance ordering (stable tie-break keeps primary first).
+	var indexed: Array[Dictionary] = []
+	for index: int in range(candidates.size()):
+		if index > 0 and candidates[index].distance_squared_to(primary_world) <= 0.0001:
+			continue
+		indexed.append({
+			"point": candidates[index],
+			"distance": candidates[index].distance_squared_to(worker_xz),
+			"order": index,
+		})
+	indexed.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var da: float = float(a["distance"])
+		var db: float = float(b["distance"])
+		if not is_equal_approx(da, db):
+			return da < db
+		return int(a["order"]) < int(b["order"])
+	)
+	for entry: Dictionary in indexed:
+		var point: Vector2 = entry["point"] as Vector2
+		if _is_wall_approach_point_free(point):
+			return Vector3(point.x, unit.global_position.y, point.y)
+	return Vector3(primary_world.x, unit.global_position.y, primary_world.y)
+
+
+func _is_wall_approach_point_free(point: Vector2) -> bool:
+	var bounds: Rect2 = _world.get_bounds().grow(-SkirmishWorld.MOVE_BOUNDS_INSET)
+	if bounds.size.x > 0.0 and not bounds.has_point(point):
+		return false
+	return not _world.is_position_blocked_for_unit(
+		point.x, point.y, SkirmishWorld.UNIT_BODY_RADIUS, &"land"
+	)
+
+
+## Straight-line clearance probe for short local wall approaches (0.25 m
+## samples against the authoritative blocker query, wider than grid cells).
+func _wall_straight_path_clear(from_xz: Vector2, to_xz: Vector2) -> bool:
+	var delta: Vector2 = to_xz - from_xz
+	var distance: float = delta.length()
+	if distance <= 0.0001:
+		return true
+	var steps: int = maxi(2, int(ceil(distance / 0.25)))
+	for index: int in range(1, steps + 1):
+		var t: float = float(index) / float(steps)
+		var point: Vector2 = from_xz.lerp(to_xz, t)
+		if _world.is_position_blocked_for_unit(
+			point.x, point.y, SkirmishWorld.UNIT_BODY_RADIUS, &"land"
+		):
+			return false
+	return true
+
+
+## Wall/gate build approach: immediate build when already within reach;
+## otherwise steers to the nearest accessible stand-off point (direct local
+## step when clear, global route fallback only when truly blocked).
+func _advance_wall_worker_to_building(
+	unit: SkirmishUnitEntity, building: BuildingEntity, margin: float, delta: float
+) -> bool:
+	if building == null or not is_instance_valid(building):
+		return false
+	if unit.has_move_via() and _building_gap(building, unit.global_position) <= margin:
+		# Already in reach of the next chain segment: drop any stale detour.
+		unit.set_move_via([] as Array[Vector3])
+		_route_targets.erase(unit.entity_id)
+		return true
+	if _building_gap(building, unit.global_position) <= margin:
+		_route_targets.erase(unit.entity_id)
+		return true
+	var approach: Vector3 = _wall_build_approach_point(unit, building)
+	if unit.has_move_via():
+		var waypoint: Vector3 = unit.peek_move_via()
+		if _advance_with_sidestep(unit, waypoint, ROUTE_WAYPOINT_DISTANCE, delta):
+			unit.pop_move_via()
+			if not unit.has_move_via():
+				_route_targets.erase(unit.entity_id)
+		_world.clamp_entity_to_bounds(unit, SkirmishWorld.MOVE_BOUNDS_INSET)
+		_world.snap_unit_to_ground(unit)
+		if _building_gap(building, unit.global_position) <= margin:
+			unit.set_move_via([] as Array[Vector3])
+			_route_targets.erase(unit.entity_id)
+			return true
+		return false
+	var from_xz := Vector2(unit.global_position.x, unit.global_position.z)
+	var approach_xz := Vector2(approach.x, approach.z)
+	if _wall_straight_path_clear(from_xz, approach_xz):
+		_route_targets.erase(unit.entity_id)
+	else:
+		_plan_route_to_point(unit, &"build_wall", building.entity_id, approach)
+		if unit.has_move_via():
+			var first_waypoint: Vector3 = unit.peek_move_via()
+			if _advance_with_sidestep(unit, first_waypoint, ROUTE_WAYPOINT_DISTANCE, delta):
+				unit.pop_move_via()
+				if not unit.has_move_via():
+					_route_targets.erase(unit.entity_id)
+			_world.clamp_entity_to_bounds(unit, SkirmishWorld.MOVE_BOUNDS_INSET)
+			_world.snap_unit_to_ground(unit)
+			return _building_gap(building, unit.global_position) <= margin
+	_advance_with_sidestep(unit, approach, 0.05, delta)
+	_world.clamp_entity_to_bounds(unit, SkirmishWorld.MOVE_BOUNDS_INSET)
+	_world.snap_unit_to_ground(unit)
+	return _building_gap(building, unit.global_position) <= margin
+
+
+## Plans/caches a land route to an explicit approach point for wall builds.
+func _plan_route_to_point(
+	unit: SkirmishUnitEntity, kind: StringName, target_id: int, target: Vector3
+) -> void:
+	if unit.has_move_via():
+		return
+	var cached_variant: Variant = _route_targets.get(unit.entity_id)
+	if cached_variant is Dictionary:
+		var cached: Dictionary = cached_variant as Dictionary
+		if cached.get("kind") == kind and int(cached.get("target_id", 0)) == target_id:
+			var cached_target: Variant = cached.get("target")
+			if cached_target is Vector3 and (cached_target as Vector3).distance_to(target) <= 1.2:
+				return
+	_route_targets[unit.entity_id] = {
+		"kind": kind, "target_id": target_id, "aux_id": 0, "target": target,
+	}
+	var from2 := Vector2(unit.global_position.x, unit.global_position.z)
+	var to2 := Vector2(target.x, target.z)
+	var via: Array[Vector3] = _world.plan_land_route(from2, to2)
+	if not via.is_empty():
+		unit.set_move_via(via)
 
 
 ## Walks to the damaged building edge and applies authoritative repair work.

@@ -829,10 +829,10 @@ func _draw() -> void:
 	if _camera_marker_valid:
 		_draw_diamond(_camera_marker, 3.6, Color(0.03, 0.04, 0.06, 0.9))
 		_draw_diamond(_camera_marker, 2.4, COLOR_SELECTED)
-	draw_rect(map, Color(0.025, 0.035, 0.05, 1.0), false, 2.5)
-	draw_rect(map.grow(-1.5), Color(0.792, 0.635, 0.353, 0.55), false, 1.0)
+	draw_rect(map, HudThemeTokens.BRONZE_OUTER_DEEP, false, 3.0)
+	draw_rect(map.grow(-1.8), Color(HudThemeTokens.BRASS_RIM.r, HudThemeTokens.BRASS_RIM.g, HudThemeTokens.BRASS_RIM.b, 0.80), false, 1.0)
+	MinimapChromeLayer.draw_panel_frame(self, panel_size)
 	MinimapChromeLayer.draw_compass(self, Vector2(panel_size.x - 18.0, 15.0), font)
-	MinimapChromeLayer.draw_corner_ticks(self, panel_size)
 
 
 func _draw_pings() -> void:
@@ -840,25 +840,9 @@ func _draw_pings() -> void:
 
 
 func _panel_style() -> StyleBoxFlat:
-	if _panel_style_cache != null:
-		return _panel_style_cache
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.047, 0.063, 0.086, 0.97)
-	style.border_color = Color(0.792, 0.635, 0.353, 0.78)
-	style.border_width_left = 1
-	style.border_width_right = 1
-	style.border_width_bottom = 1
-	style.border_width_top = 2
-	style.corner_radius_top_left = 8
-	style.corner_radius_top_right = 8
-	style.corner_radius_bottom_left = 8
-	style.corner_radius_bottom_right = 8
-	style.shadow_color = Color(0.0, 0.0, 0.0, 0.42)
-	style.shadow_size = 14
-	style.shadow_offset = Vector2(0.0, 4.0)
-	style.anti_aliasing = true
-	_panel_style_cache = style
-	return style
+	if _panel_style_cache == null:
+		_panel_style_cache = HudThemeTokens.minimap_panel_box()
+	return _panel_style_cache
 
 
 func _draw_terrain(map: Rect2) -> void:

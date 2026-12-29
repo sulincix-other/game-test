@@ -162,8 +162,8 @@ static func build_crossbowman() -> Node3D:
 	PlaceholderPalette.box(root, &"gold", Vector3(0.10, 0.09, 0.05), Vector3(0.0, 0.94, 0.21))
 	PlaceholderPalette.sphere(root, &"steel", 0.17, 0.28, Vector3(-0.42, 1.44, 0.0))
 	PlaceholderPalette.sphere(root, &"steel", 0.17, 0.28, Vector3(0.42, 1.44, 0.0))
-	CharacterBase.add_arm(root, "ArmLeft", -1.0, Vector3(-72.0, 0.0, -8.0), &"steel_dark", &"leather_dark")
-	CharacterBase.add_arm(root, "ArmRight", 1.0, Vector3(-72.0, 0.0, 8.0), &"steel_dark", &"leather_dark")
+	CharacterBase.add_arm(root, "ArmLeft", -1.0, Vector3(-60.9, 0.0, 37.1), &"steel_dark", &"leather_dark")
+	CharacterBase.add_arm(root, "ArmRight", 1.0, Vector3(-51.7, 0.0, -34.3), &"steel_dark", &"leather_dark")
 	# Crossbow held level at chest height, pointing forward (+Z).
 	var bow := PlaceholderPalette.group(root, "Crossbow", Vector3(0.0, 1.33, 0.62), Vector3(-6.0, 0.0, 0.0))
 	PlaceholderPalette.box(bow, &"wood", Vector3(0.11, 0.11, 1.05), Vector3.ZERO)

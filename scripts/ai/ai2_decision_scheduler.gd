@@ -46,6 +46,16 @@ func reset_timers() -> void:
 	_ai._cancel_prod_timer = 0.0
 	_ai._last_defend_point = Vector3.INF
 	_ai._reset_crossing_state()
+	_ai._action_memory.reset()
+	_ai._placement_rotation.clear()
+	_ai._worker_stuck_state.clear()
+	_ai._worker_blocked_nodes.clear()
+	_ai._miner_gold_mode = false
+	_ai._attack_failed_waves = 0
+	_ai._attack_wave_cooldown = 0.0
+	_ai._attack_target_since = 0.0
+	_ai._assault_wave_fighters = 0
+	_ai._saving_research_age_order = -1
 	var camp: BuildingEntity = _ai._get_own_town_center()
 	if camp != null:
 		_ai._home_position = camp.global_position
@@ -72,6 +82,7 @@ func advance(delta: float) -> void:
 	_ai._attack_timer -= active_delta
 	_ai._drill_timer -= active_delta
 	_ai._retreat_cooldown = maxf(_ai._retreat_cooldown - active_delta, 0.0)
+	_ai._attack_wave_cooldown = maxf(_ai._attack_wave_cooldown - active_delta, 0.0)
 	_ai._repair_timer = maxf(_ai._repair_timer - active_delta, 0.0)
 	_ai._cancel_prod_timer = maxf(_ai._cancel_prod_timer - active_delta, 0.0)
 	var iterations: int = 0

@@ -1,23 +1,46 @@
 class_name BuildGrid
 extends RefCounted
-## AoE2-style placement tile grid shared by the server, validator and ghost UI.
-##
-## The smallest tile is half the House footprint: House is 2.2 m wide, so one
-## tile is 1.1 m and House occupies 2x2 tiles. Every building footprint must
-## be an integer tile multiple, and its placement center snaps so the occupied
-## tiles line up with the world tile lattice. Walls and gates are 1x1 tile
-## cells (1.1 x 1.1 m) on the same lattice, so adjacent wall cells share full
-## edges with zero gap.
+## Legacy placement lattice helpers kept for compatibility with content
+## validation, AI queries and older tests. Building placement is now free for
+## every definition: positions stay at the exact cursor point with free yaw and
+## are validated by the true rotated OBB instead of tile cells. Footprints keep
+## the 1.1 m tile-multiple convention for authored data/validator compatibility.
 
 ## One placement tile edge in metres (House footprint 2.2 m / 2).
 const TILE_SIZE: float = 1.1
 const TILE_EPSILON: float = 0.001
 
 
-## Legacy API kept so callers/tests can query the old wall/gate exemption.
-## Walls and gates are now regular 1x1 tile buildings, so nothing is exempt.
-static func is_exempt(_definition: Variant) -> bool:
+## Legacy exemption classifier for walls/gates
+## ([member BuildingDefinition.blocks_movement]), wooden bridges
+## ([member BuildingDefinition.is_bridge]) and ditches
+## ([member BuildingDefinition.is_ditch]). Placement is exact/free for every
+## building now; this remains for validator footprint compatibility and older
+## callers. Supports Object definitions and plain Dictionaries.
+static func is_free_placement(definition: Variant) -> bool:
+	if definition == null:
+		return false
+	if definition is Object:
+		var obj: Object = definition as Object
+		return (
+			bool(obj.get("blocks_movement"))
+			or bool(obj.get("is_bridge"))
+			or bool(obj.get("is_ditch"))
+		)
+	if definition is Dictionary:
+		var data: Dictionary = definition as Dictionary
+		return (
+			bool(data.get("blocks_movement", false))
+			or bool(data.get("is_bridge", false))
+			or bool(data.get("is_ditch", false))
+		)
 	return false
+
+
+## Legacy exemption API kept so validator/callers can query authored wall/gate/
+## bridge/ditch definitions.
+static func is_exempt(definition: Variant) -> bool:
+	return is_free_placement(definition)
 
 
 ## True when both footprint axes are integer multiples of [constant TILE_SIZE].
@@ -59,8 +82,8 @@ static func get_definition_tiles(definition: Variant) -> Vector2i:
 
 
 ## Snaps [param position] so a building with [param footprint] covers whole
-## tiles on the world lattice; Y is preserved. A 1x1 footprint (walls/gates)
-## snaps to the exact center of the nearest tile cell.
+## tiles on the world lattice; Y is preserved. A 1x1 footprint snaps to the
+## exact center of the nearest tile cell.
 static func snap_position(position: Vector3, footprint: Vector2) -> Vector3:
 	if not is_finite(position.x) or not is_finite(position.z):
 		return position
@@ -76,17 +99,11 @@ static func snap_position(position: Vector3, footprint: Vector2) -> Vector3:
 	)
 
 
-## Snaps a placement for [param definition] (all buildings, including the
-## 1x1 tile walls and gates, snap to the 1.1 m lattice).
-static func snap_for_definition(definition: Variant, position: Vector3) -> Vector3:
-	if definition == null:
-		return position
-	var footprint := Vector2(2.2, 2.2)
-	if definition is Object:
-		var raw: Variant = (definition as Object).get("footprint")
-		if raw is Vector2:
-			footprint = raw as Vector2
-	return snap_position(position, footprint)
+## Returns [param position] unchanged for every definition: placement is free
+## (exact cursor position, no tile lattice snap) for all buildings. Kept as the
+## shared placement entry point so callers/tests keep one API.
+static func snap_for_definition(_definition: Variant, position: Vector3) -> Vector3:
+	return position
 
 
 ## Integer tile coordinate containing [param position] (nearest tile cell on

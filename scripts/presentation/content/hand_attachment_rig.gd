@@ -347,6 +347,8 @@ static func _reparent_to_anchor(model: Node3D, node: Node3D, anchors: Dictionary
 	node.set_meta(&"equipment_kind", kind)
 	if not (info["attached_nodes"] as Array[StringName]).has(profile_name):
 		(info["attached_nodes"] as Array[StringName]).append(profile_name)
+	var axis_local: Vector3 = _primary_local_axis(node, profile_name, kind)
+	var desired_basis: Basis = Basis.from_euler((style["rot"] as Vector3) * (PI / 180.0))
 	attachments.append({
 		"node": node,
 		"name": node.name,
@@ -355,6 +357,7 @@ static func _reparent_to_anchor(model: Node3D, node: Node3D, anchors: Dictionary
 		"slot": slot,
 		"kind": kind,
 		"generated": false,
+		"rest_axis": (desired_basis * axis_local).normalized(),
 	})
 	_resolve_pointer_placeholder(model)
 
@@ -374,6 +377,46 @@ static func _attach_node_to_anchor(node: Node3D, anchor: Node3D, arm_basis: Basi
 	var grip: Vector3 = style["grip"] as Vector3
 	var origin: Vector3 = local_rot * (-(scale * grip))
 	node.transform = Transform3D(local_rot * Basis.from_scale(scale), origin)
+
+
+## Primary aiming axis of an attachment in its own local space.
+static func _primary_local_axis(node: Node3D, node_name: StringName, kind: StringName) -> Vector3:
+	if kind == &"crossbow":
+		return Vector3(0.0, 0.0, 1.0)
+	var bounds: AABB = _local_bounds(node)
+	if node_name == &"Javelin" and bounds.size.z > bounds.size.y * 1.5:
+		return Vector3(0.0, 0.0, 1.0)
+	if kind == &"dagger" or String(node_name).to_lower().contains("dagger"):
+		return Vector3(0.0, -1.0, 0.0)
+	return Vector3(0.0, 1.0, 0.0)
+
+
+## Rest model-space aim axis of the attachment currently held on [param side]
+## (&"left" / &"right"), or Vector3.UP when the model carries no rig/weapon.
+static func get_wrist_rest_axis(model: Node3D, side: StringName) -> Vector3:
+	if not is_applied(model):
+		return Vector3.UP
+	var normalized: StringName = normalize_side(side)
+	var info: Dictionary = get_rig_info(model)
+	var chosen: Vector3 = Vector3.UP
+	var found: bool = false
+	for entry: Variant in info.get("attachments", []) as Array:
+		if not (entry is Dictionary):
+			continue
+		var record: Dictionary = entry as Dictionary
+		if record.get("side", &"") != normalized:
+			continue
+		var axis: Variant = record.get("rest_axis")
+		if not (axis is Vector3):
+			continue
+		var slot: StringName = record.get("slot", &"") as StringName
+		if slot == &"offhand" and found:
+			continue
+		chosen = (axis as Vector3).normalized()
+		found = true
+		if slot != &"offhand":
+			break
+	return chosen if found else Vector3.UP
 
 
 static func _resolve_pointer_placeholder(_model: Node3D) -> void:
@@ -420,6 +463,7 @@ static func _style_for(node: Node3D, kind: StringName, side: StringName, node_na
 			rot = Vector3(0.0, -90.0, 4.0)
 		&"crossbow":
 			rot = Vector3(-6.0, 0.0, 0.0)
+			grip = Vector3(0.0, 0.0, -0.28)
 		&"staff":
 			rot = Vector3(4.0, 0.0, -6.0)
 		&"dagger":
@@ -651,6 +695,7 @@ static func _ensure_generated_tool(model: Node3D, info: Dictionary, kind: String
 	tool.set_meta(&"equipment_slot", &"tool")
 	tool.set_meta(&"equipment_kind", kind)
 	tool.set_meta(&"generated_tool", true)
+	var tool_style_rot: Vector3 = style.get("rot", Vector3.ZERO) as Vector3
 	attachments.append({
 		"node": tool,
 		"name": tool.name,
@@ -659,6 +704,7 @@ static func _ensure_generated_tool(model: Node3D, info: Dictionary, kind: String
 		"slot": &"tool",
 		"kind": kind,
 		"generated": true,
+		"rest_axis": (Basis.from_euler(tool_style_rot * (PI / 180.0)) * Vector3.UP).normalized(),
 	})
 	return tool
 

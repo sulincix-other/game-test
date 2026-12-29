@@ -68,27 +68,50 @@ func on_placement_succeeded(building: Variant, building_id: StringName) -> void:
 
 
 func on_train_button_pressed(unit_id: StringName) -> void:
-	if bool(_match._match_over) or _match._selection == null:
+	if bool(_match._match_over) or _match._selection == null or unit_id == &"":
 		return
-	var building: Variant = _match._selection.find_owned_constructed_building(
+	# One click = one train request per selected own constructed building that
+	# actually trains this unit; other selected categories are untouched.
+	var buildings: Array = _match._selection.get_owned_training_buildings(
 		int(_match.LOCAL_PLAYER_ID), unit_id
 	)
-	if building == null:
+	if buildings.is_empty():
 		_match._hud.show_feedback("Select a constructed building that trains this unit.", true)
 		return
-	var raw: Variant = _match._world_call(
-		&"request_train", [int(_match.LOCAL_PLAYER_ID), int(building.entity_id), unit_id]
-	)
-	var ok: bool = false
-	var reason: StringName = &"cannot_train"
-	if raw is Dictionary:
-		var result: Dictionary = raw as Dictionary
-		ok = bool(result.get("ok", false))
-		reason = StringName(result.get("reason", &"ok" if ok else &"cannot_train"))
-	if ok:
-		_match._hud.show_feedback("Training %s." % _match._unit_display_name(unit_id), false)
+	var attempted: int = 0
+	var success_count: int = 0
+	var first_failure_reason: StringName = &"cannot_train"
+	var failure_recorded: bool = false
+	for building: Variant in buildings:
+		if building == null or typeof(building) != TYPE_OBJECT or not is_instance_valid(building):
+			continue
+		attempted += 1
+		var raw: Variant = _match._world_call(
+			&"request_train", [int(_match.LOCAL_PLAYER_ID), int(building.entity_id), unit_id]
+		)
+		var ok: bool = false
+		var reason: StringName = &"cannot_train"
+		if raw is Dictionary:
+			var result: Dictionary = raw as Dictionary
+			ok = bool(result.get("ok", false))
+			reason = StringName(result.get("reason", &"ok" if ok else &"cannot_train"))
+		if ok:
+			success_count += 1
+		elif not failure_recorded:
+			failure_recorded = true
+			first_failure_reason = reason
+	if success_count > 0:
+		var display_name: String = _match._unit_display_name(unit_id)
+		if attempted <= 1:
+			_match._hud.show_feedback("Training %s." % display_name, false)
+		elif success_count == attempted:
+			_match._hud.show_feedback("Training %s in %d buildings." % [display_name, success_count], false)
+		else:
+			_match._hud.show_feedback(
+				"Training %s in %d of %d buildings." % [display_name, success_count, attempted], false
+			)
 	else:
-		_match._hud.show_feedback(SkirmishHudFormat.describe_reason(reason), true)
+		_match._hud.show_feedback(SkirmishHudFormat.describe_reason(first_failure_reason), true)
 	_match._refresh_hud(true)
 
 

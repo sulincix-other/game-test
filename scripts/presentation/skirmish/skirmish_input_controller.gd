@@ -13,6 +13,8 @@ const BOX_DRAG_THRESHOLD: float = 8.0
 const DOUBLE_CLICK_SECONDS: float = 0.4
 const BOX_FILL_COLOR := Color(0.847, 0.722, 0.451, 0.16)
 const BOX_BORDER_COLOR := Color(0.847, 0.722, 0.451, 0.95)
+const SELECTION_BOX = preload("res://scripts/presentation/skirmish/skirmish_selection_box_rules.gd")
+const BUILD_ROTATE_INPUT = preload("res://scripts/presentation/skirmish/skirmish_build_rotate_input.gd")
 
 var _world: Node3D = null
 var _camera: Camera3D = null
@@ -34,6 +36,7 @@ var _last_click_entity: Variant = null
 var _last_click_time_ms: int = -100000
 var _hotkeys: SkirmishSelectionHotkeys = SkirmishSelectionHotkeys.new()
 var _command_input: SkirmishCommandInput = SkirmishCommandInput.new()
+var _hold_rotate: PlacementHoldRotate = PlacementHoldRotate.new()
 
 
 func configure(
@@ -62,13 +65,13 @@ func set_commands_enabled(enabled: bool) -> void:
 	_commands_enabled = enabled
 	if not enabled:
 		_reset_box_state()
+		_hold_rotate.cancel()
 		_command_input.cancel()
 		if _build_placer != null and _build_placer.is_wall_drag_tracking():
 			_build_placer.cancel_wall_drag()
 
 
-func are_commands_enabled() -> bool:
-	return _commands_enabled
+func are_commands_enabled() -> bool: return _commands_enabled
 
 
 ## Drops an in-progress left-press / box-select / wall-drag without issuing a
@@ -76,12 +79,12 @@ func are_commands_enabled() -> bool:
 ## primary touch into a multi-touch gesture or after a long-press command.
 func cancel_pointer_press() -> void:
 	_reset_box_state()
+	_hold_rotate.cancel()
 	if _build_placer != null and _build_placer.is_wall_drag_tracking():
 		_build_placer.cancel_wall_drag()
 
 
-func get_local_owner_id() -> int:
-	return _local_player_id
+func get_local_owner_id() -> int: return _local_player_id
 
 
 func _ready() -> void:
@@ -99,6 +102,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	# Typing in chat/Help search must never issue world orders or hotkeys.
 	if TextFocusGuard.is_text_input_focused(get_viewport()):
 		return
+	if BUILD_ROTATE_INPUT.handle_event(self, event, _hold_rotate):
+		_consume_event()
+		return
 	if event is InputEventMouseMotion:
 		if _box_pressed:
 			handle_select_drag(_screen_position_from_event(event))
@@ -107,6 +113,13 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseButton:
 		var mouse_event: InputEventMouseButton = event as InputEventMouseButton
+		if mouse_event.pressed and (
+			mouse_event.button_index == MOUSE_BUTTON_WHEEL_UP
+			or mouse_event.button_index == MOUSE_BUTTON_WHEEL_DOWN
+		):
+			if _handle_build_rotation_wheel(mouse_event):
+				_consume_event()
+			return
 		if mouse_event.button_index == MOUSE_BUTTON_LEFT:
 			var additive: bool = Input.is_action_pressed("add_to_selection") or mouse_event.shift_pressed
 			if mouse_event.pressed:
@@ -175,7 +188,7 @@ func _unhandled_input(event: InputEvent) -> void:
 # --- Selection ---------------------------------------------------------------
 
 ## Left-click: confirm a pending placement, select an entity, or clear selection.
-## Shift+click toggles own units in/out of the selection.
+## Shift+click toggles own units/buildings (and live sheep) in/out.
 func handle_select(screen_position: Vector2, additive: bool = false) -> void:
 	if not _commands_enabled:
 		return
@@ -225,8 +238,9 @@ func handle_select_drag(screen_position: Vector2) -> void:
 		_update_selection_box_view()
 
 
-## Left button released: drag selects own units inside the box; a short press is
-## a normal click (with Shift toggle and double-click same-type selection).
+## Left button released: drag selects own units inside the box (own buildings
+## when no unit is boxed, or additionally with Shift); a short press is a
+## normal click (with Shift toggle and double-click same-type selection).
 func handle_select_release(screen_position: Vector2, additive: bool = false) -> void:
 	if not _commands_enabled:
 		_reset_box_state()
@@ -247,17 +261,23 @@ func handle_select_release(screen_position: Vector2, additive: bool = false) -> 
 		return
 	if _selection == null:
 		return
-	var units: Array = _collect_units_in_screen_rect(rect)
-	units.append_array(SkirmishLivestockInput.owned_sheep_in_screen_rect(_world, _local_player_id, rect, _camera, _is_entity_visible))
-	if units.is_empty():
+	var boxed: Array = SELECTION_BOX.box_entities(
+		_world, _get_selectables(), _local_player_id, rect, _camera, _is_entity_visible, additive
+	)
+	if boxed.is_empty():
 		if not additive:
 			_selection.clear()
 		return
-	_selection.select_many(units, additive)
+	if additive and _selection.get_owned(_local_player_id).size() != _selection.get_count():
+		# Never mix inspected enemy/resource entities with own commandables.
+		_selection.select_many(boxed, false)
+	elif additive:
+		_selection.toggle_many(boxed)
+	else:
+		_selection.select_many(boxed, false)
 
 
-func is_box_selecting() -> bool:
-	return _box_pressed and _box_dragging
+func is_box_selecting() -> bool: return _box_pressed and _box_dragging
 
 
 ## Current selection rectangle in viewport pixels (Rect2() when not dragging).
@@ -362,8 +382,7 @@ func _handle_click_select(screen_position: Vector2, additive: bool, allow_double
 	else:
 		_last_click_entity = null
 		_last_click_time_ms = -100000
-	var own_sheep: bool = owned_by_local and kind == &"resource_node" and SkirmishLivestockInput.is_live_sheep(entity)
-	if additive and owned_by_local and (kind == &"unit" or own_sheep):
+	if additive and SELECTION_BOX.is_commandable_click(entity, _local_player_id):
 		# Never mix inspected enemy/resource entities with commandable own entities.
 		if _selection.get_owned(_local_player_id).size() != _selection.get_count():
 			_selection.select_only(entity)
@@ -378,6 +397,7 @@ func handle_cancel() -> void:
 	if not _commands_enabled:
 		return
 	if is_build_mode():
+		_hold_rotate.cancel()
 		_build_placer.cancel()
 
 
@@ -409,6 +429,7 @@ func begin_command_mode(mode: StringName) -> bool:
 		feedback.emit("Select your own units first.", true)
 		return false
 	if is_build_mode() and _build_placer != null:
+		_hold_rotate.cancel()
 		_build_placer.cancel()
 	_reset_box_state()
 	_command_input.begin(mode)
@@ -451,6 +472,7 @@ func handle_command(screen_position: Vector2, queued: bool = false) -> void:
 		cancel_command_mode()
 		return
 	if is_build_mode():
+		_hold_rotate.cancel()
 		_build_placer.cancel()
 		return
 	queued = queued or Input.is_action_pressed("queue_order")
@@ -469,7 +491,7 @@ func handle_command(screen_position: Vector2, queued: bool = false) -> void:
 		feedback.emit("Select your own units first.", true)
 		return
 	var worker_ids: Array[int] = _selection.get_owned_worker_ids(_local_player_id)
-	var target: Variant = pick_entity(screen_position)
+	var target: Variant = SkirmishPicking.pick_command_target(_camera, screen_position, _world, _get_selectables(), _is_entity_visible)
 	var target_kind: StringName = &""
 	var target_owner: int = 0
 	if target != null:
@@ -492,7 +514,7 @@ func handle_command(screen_position: Vector2, queued: bool = false) -> void:
 			return
 		if not own_units.is_empty() and target_owner != 0 and target_owner != _local_player_id:
 			# Own Priests convert an enemy land unit; other selected units still attack.
-			if SkirmishOrderRequests.request_conversion(self, own_units, target, target_kind):
+			if target_owner > 0 and SkirmishOrderRequests.request_conversion(self, own_units, target, target_kind):
 				var attack_ids: Array[int] = SkirmishOrderRequests.non_converter_ids(own_units)
 				if not attack_ids.is_empty():
 					SkirmishOrderRequests.request_attack(self, attack_ids, target, queued)
@@ -778,8 +800,7 @@ func is_build_mode() -> bool:
 	return _build_placer != null and _build_placer.is_active()
 
 
-func get_build_placer() -> SkirmishBuildPlacer:
-	return _build_placer
+func get_build_placer() -> SkirmishBuildPlacer: return _build_placer
 
 
 func update_build_preview(screen_position: Vector2) -> Dictionary:
@@ -787,6 +808,17 @@ func update_build_preview(screen_position: Vector2) -> Dictionary:
 		return {"ok": false, "reason": &"not_placing", "position": Vector3.ZERO}
 	return _build_placer.update_preview(screen_position)
 
+
+## Rotates the active placement preview (any building; 15 deg, Shift 5 deg).
+func rotate_build_preview(steps: int, fine: bool = false) -> bool:
+	if _build_placer == null or not _build_placer.is_active():
+		return false
+	_build_placer.rotate_preview(steps, fine)
+	return true
+
+func _handle_build_rotation_wheel(event: InputEventMouseButton) -> bool:
+	var steps: int = 1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1
+	return rotate_build_preview(steps, event.shift_pressed)
 
 ## Attempts to place the active building at `screen_position`. Public so tests
 ## and automation can drive placement without synthesized mouse motion.
@@ -899,16 +931,10 @@ func _screen_position_from_event(event: InputEvent) -> Vector2:
 
 
 func _consume_event() -> void:
-	if is_inside_tree():
-		get_viewport().set_input_as_handled()
-
+	if is_inside_tree(): get_viewport().set_input_as_handled()
 
 static func _is_valid_object(value: Variant) -> bool:
-	if value == null:
-		return false
-	if typeof(value) == TYPE_OBJECT:
-		return is_instance_valid(value)
-	return false
+	return value != null and typeof(value) == TYPE_OBJECT and is_instance_valid(value)
 
 
 # --- Box select + focus internals --------------------------------------------
@@ -957,16 +983,7 @@ func _draw_selection_box(box: Control) -> void:
 	box.draw_rect(Rect2(Vector2.ZERO, box.size), BOX_BORDER_COLOR, false, 2.0)
 
 
-func _collect_units_in_screen_rect(rect: Rect2) -> Array:
-	return SkirmishPicking.units_in_screen_rect(rect, _own_units(), _camera, _is_entity_visible)
-
-
-func _own_units() -> Array:
-	if _world_has("get_units"):
-		var raw: Variant = _world.call("get_units", _local_player_id)
-		if raw is Array:
-			return SkirmishSelectionHotkeys.filter_own_units(raw as Array, _local_player_id)
-	return SkirmishSelectionHotkeys.filter_own_units(_get_selectables(), _local_player_id)
+func _own_units() -> Array: return SELECTION_BOX.own_units(_world, _get_selectables(), _local_player_id)
 
 
 func _resolve_camera_rig() -> Node:

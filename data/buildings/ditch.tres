@@ -1,0 +1,32 @@
+[gd_resource type="Resource" script_class="BuildingDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/content/building_definition.gd" id="1_definition"]
+
+[resource]
+script = ExtResource("1_definition")
+building_id = &"building.ditch"
+display_name = "Ditch"
+model_key = &"building.ditch"
+max_health = 180.0
+footprint = Vector2(2.2, 2.2)
+wood_cost = 4
+stone_cost = 6
+gold_cost = 0
+food_cost = 0
+build_time_seconds = 5.0
+population_bonus = 0
+trains = Array[StringName]([])
+attack_damage = 0.0
+attack_range = 0.0
+attack_interval = 1.0
+heal_per_second = 0.0
+income_gold_per_second = 0.0
+buildable = true
+blocks_movement = true
+is_bridge = false
+is_ditch = true
+requires_water = false
+vision_range = 5.0
+role_summary = "Diggable neutral ditch: blocks land, fills with water from a navigable shore to let ships pass, and can be spanned by a wooden bridge."
+prerequisite_buildings = Array[StringName]([&"building.town_center"])
+tags = Array[StringName]([&"building", &"ditch", &"earthwork"])

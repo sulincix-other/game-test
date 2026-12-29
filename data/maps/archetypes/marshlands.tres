@@ -35,4 +35,6 @@ mountain_pair_bonus = 0
 hill_pair_bonus = 1
 water_biased_forests = true
 extra_clump_cap = -1
-resource_multiplier = 1.25
+forest_radius_scale = 1.05
+forest_density_multiplier = 1.2
+resource_multiplier = 1.3

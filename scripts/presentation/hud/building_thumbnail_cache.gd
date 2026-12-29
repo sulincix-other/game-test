@@ -5,20 +5,22 @@ extends Node
 ## building id for the HUD command menu.
 ##
 ## Presentation only: never mutates gameplay state. Captures are deferred and
-## batched (up to [constant MAX_BATCH] offscreen SubViewports render in the same
+## batched (up to [member batch_size] offscreen SubViewports render in the same
 ## frame, each with its own World3D and a fixed 3/4 framing computed from the
 ## model AABB). Every SubViewport/model is freed right after its pixels are read.
 ## When rendering is unavailable (headless tests, dummy renderer, or
 ## [member render_enabled] disabled) [method get_texture] returns null without
 ## creating viewports or logging, and tiles fall back to their 2D icon.
 ##
-## Rendered sprites are one-time artefacts: besides the per-instance cache they
-## are published to a process-wide in-memory 2D sprite cache shared by every
-## cache instance (HUD, menus, inspect overlay, later matches) and written to a
-## versioned disk cache under [constant SPRITE_CACHE_ROOT] so a later session
-## loads them as plain 2D [ImageTexture]s without building a 3D model or
-## SubViewport again. [method clear] only drops the per-instance cache and
-## cancels pending captures; the shared memory/disk sprites survive by design.
+## Rendered sprites live in memory only: besides the per-instance cache they are
+## published to a process-wide in-memory 2D sprite cache shared by every cache
+## instance (HUD, menus, inspect overlay, later matches, startup prewarm). A
+## process-wide in-flight registry deduplicates capture requests across
+## instances, so a HUD or inspect cache asking for a key that background prewarm
+## already claimed waits for the shared sprite instead of starting a second 3D
+## capture. No disk or res:// icon files are read or written. [method clear]
+## only drops the per-instance cache and cancels pending captures; shared
+## sprites survive by design.
 ##
 ## [signal thumbnail_ready] fires once per captured building so the menu can
 ## swap the fallback icon for the cached thumbnail without rebuilding tiles.
@@ -41,33 +43,46 @@ const AMBIENT_ENERGY: float = 0.55
 const KEY_LIGHT_COLOR := Color(1.0, 0.95, 0.86)
 const FILL_LIGHT_COLOR := Color(0.72, 0.82, 1.0)
 const RIM_LIGHT_COLOR := Color(1.0, 0.90, 0.72)
-## Bump when capture framing/lighting/cropping changes so stale user:// sprites
-## are ignored (the fingerprint directory changes).
-const SPRITE_CACHE_VERSION: int = 1
-const SPRITE_CACHE_ROOT: String = "user://hud_icon_sprites/"
-const MAX_SAFE_KEY_CHARS: int = 64
 
 ## Process-wide 2D sprite cache shared by all cache instances. Keys are
 ## "tag|icon_key" so building (128 px) and icon (160 px) captures never mix.
 static var _shared_sprites: Dictionary = {}
+## Process-wide in-flight claims: shared key -> WeakRef of the cache instance
+## currently rendering it. Prevents duplicate 3D work across instances.
+static var _inflight_owners: Dictionary = {}
+## Live cache instances (WeakRef) notified when a shared sprite completes.
+static var _live_instances: Array[WeakRef] = []
 
 ## When false, [method is_available] reports false even on a rendered client.
 var render_enabled: bool = true
+## Maximum offscreen SubViewports rendered in one batch frame.
+var batch_size: int = MAX_BATCH
+## Extra process frames yielded between batches (lets menus/HUD stay responsive).
+var inter_batch_frame_gap: int = 0
 
 var _cache: Dictionary = {}
 var _pending: Dictionary = {}
 var _failed: Dictionary = {}
 var _queue: Array[StringName] = []
+var _claims: Dictionary = {}
+var _active_viewports: Dictionary = {}
 var _batch_running: bool = false
 var _generation: int = 0
 
 
+func _enter_tree() -> void:
+	_register_instance(self)
+
+
 func _exit_tree() -> void:
-	# Invalidate in-flight batches; cached textures stay valid for re-entry.
+	# Invalidate in-flight batches and release claims so waiters can recover.
 	_generation += 1
 	_queue.clear()
 	_pending.clear()
 	_batch_running = false
+	_free_active_viewports()
+	_release_all_claims()
+	_unregister_instance(self)
 
 
 ## True when offscreen 3D rendering can run on this client (not headless/dummy).
@@ -77,45 +92,42 @@ func is_available() -> bool:
 
 ## Returns the cached thumbnail for [param building_id], or null while the
 ## capture is still pending, failed, or rendering is unavailable. The first
-## call on an available renderer queues a deferred capture. Lookup order is
-## per-instance cache, shipped pre-rendered PNG, shared in-memory sprite cache,
-## then the versioned user:// sprite cache; only a full miss queues a capture.
+## call on an available renderer queues a deferred capture (or joins an
+## in-flight capture owned by another cache instance such as startup prewarm).
 func get_texture(building_id: StringName, definition: Variant = null) -> Texture2D:
 	if building_id == &"":
 		return null
 	if _cache.has(building_id):
 		return _cache[building_id] as Texture2D
-	var cached: Texture2D = _lookup_sprite(building_id, definition)
+	var cached: Texture2D = _lookup_sprite(building_id)
 	if cached != null:
 		_cache[building_id] = cached
+		_pending.erase(building_id)
+		_failed.erase(building_id)
 		return cached
-	_request(building_id, definition)
+	_request(building_id, definition, true)
 	return null
 
 
 ## Queues a capture without waiting for a tile to ask for it (e.g. build page
-## buildings at match start). Pre-rendered, shared and disk-cached 2D textures
-## are loaded immediately without touching 3D.
+## buildings at match start, or background icon prewarm). Shared sprites are
+## returned immediately; a capture already claimed by another instance (such as
+## startup prewarm) is only prioritized, never duplicated.
 func preload_building(building_id: StringName, definition: Variant = null) -> void:
 	if building_id == &"" or _cache.has(building_id):
 		return
-	var cached: Texture2D = _lookup_sprite(building_id, definition)
+	var cached: Texture2D = _lookup_sprite(building_id)
 	if cached != null:
 		_cache[building_id] = cached
+		_pending.erase(building_id)
 		return
-	_request(building_id, definition)
-
-
-## Optional pre-rendered disk texture hook (see [IconThumbnailCache]); base
-## building cache renders at runtime so returns null.
-func _prerendered_texture(_building_id: StringName, _definition: Variant = null) -> Texture2D:
-	return null
+	_request(building_id, definition, false)
 
 
 ## Drops every per-instance cached texture and cancels pending captures. The
-## process-wide shared sprite cache and the user:// sprite cache are
-## intentionally kept so reopening a menu/HUD or starting a new match never
-## re-renders a 3D tile again. Use [method clear_shared_sprites] in tests.
+## process-wide shared memory sprite cache is intentionally kept so reopening a
+## menu/HUD or starting a new match never re-renders a 3D tile again. Use
+## [method clear_shared_sprites] in tests.
 func clear() -> void:
 	_generation += 1
 	_queue.clear()
@@ -123,6 +135,29 @@ func clear() -> void:
 	_failed.clear()
 	_cache.clear()
 	_batch_running = false
+	_free_active_viewports()
+	_release_all_claims()
+
+
+## True when [param building_id] already has a ready shared sprite for [param tag].
+static func has_shared_sprite(tag: StringName, building_id: StringName) -> bool:
+	return _shared_sprites.has("%s|%s" % [String(tag), String(building_id)])
+
+
+## True while some live cache instance is currently rendering the shared key.
+static func is_shared_sprite_inflight(tag: StringName, building_id: StringName) -> bool:
+	var key: String = "%s|%s" % [String(tag), String(building_id)]
+	if not _inflight_owners.has(key):
+		return false
+	var owner_ref: WeakRef = _inflight_owners[key] as WeakRef
+	if owner_ref == null:
+		_inflight_owners.erase(key)
+		return false
+	var owner: Variant = owner_ref.get_ref()
+	if owner == null or not is_instance_valid(owner):
+		_inflight_owners.erase(key)
+		return false
+	return true
 
 
 ## Number of entries in the process-wide 2D sprite cache. Pass a tag
@@ -139,7 +174,7 @@ static func get_shared_sprite_count(tag: StringName = &"") -> int:
 
 
 ## Clears the process-wide in-memory 2D sprite cache (optionally one tag
-## namespace). Does not delete user:// files; intended for tests/tools.
+## namespace). Intended for tests/tools.
 static func clear_shared_sprites(tag: StringName = &"") -> void:
 	if tag == &"":
 		_shared_sprites.clear()
@@ -150,54 +185,17 @@ static func clear_shared_sprites(tag: StringName = &"") -> void:
 			_shared_sprites.erase(key)
 
 
-## Cache namespace for the shared memory/disk sprite caches (subclasses
-## override so differently sized renders never collide).
+## Cache namespace for the shared sprite caches (subclasses override so
+## differently sized renders never collide).
 func _sprite_cache_tag() -> StringName:
 	return &"building"
-
-
-## Rendering parameters that determine pixel output; any change should change
-## the fingerprint so stale user:// sprites are not reused.
-func _sprite_cache_params() -> String:
-	return "%s|%d|%.2f|%.2f|%.2f|%.3f|%d" % [
-		String(_sprite_cache_tag()), THUMBNAIL_SIZE, CAMERA_FOV_DEG,
-		VIEW_YAW_DEG, VIEW_PITCH_DEG, FRAME_FILL, CONTENT_MARGIN_PX,
-	]
-
-
-## Versioned fingerprint directory name (e.g. v1_ab12cd34) used to invalidate
-## stale user:// sprites when rendering parameters or [constant SPRITE_CACHE_VERSION] change.
-func get_sprite_cache_fingerprint() -> String:
-	return "v%d_%s" % [SPRITE_CACHE_VERSION, _sprite_cache_params().sha256_text().substr(0, 8)]
-
-
-## user:// directory holding runtime-rendered 2D sprites for this cache config.
-func get_sprite_cache_dir() -> String:
-	return "%s%s/" % [SPRITE_CACHE_ROOT, get_sprite_cache_fingerprint()]
-
-
-## Full user:// path of the disk-cached 2D sprite for [param building_id].
-func get_sprite_cache_path(building_id: StringName) -> String:
-	var text: String = String(building_id)
-	var digest: String = text.sha256_text().substr(0, 8)
-	var safe: String = _sanitize_key_text(text)
-	return "%s%s_%s_%s.png" % [get_sprite_cache_dir(), String(_sprite_cache_tag()), safe, digest]
-
-
-static func _sanitize_key_text(text: String) -> String:
-	var out: String = ""
-	for index: int in range(text.length()):
-		var code: int = text.unicode_at(index)
-		var allowed: bool = (code >= 97 and code <= 122) or (code >= 65 and code <= 90) or (code >= 48 and code <= 57) or code == 45 or code == 95
-		out += text[index] if allowed else "_"
-	return out.left(MAX_SAFE_KEY_CHARS)
 
 
 func _shared_sprite_key(building_id: StringName) -> String:
 	return "%s|%s" % [String(_sprite_cache_tag()), String(building_id)]
 
 
-func _lookup_sprite(building_id: StringName, definition: Variant) -> Texture2D:
+func _lookup_sprite(building_id: StringName) -> Texture2D:
 	if not is_available():
 		return null
 	var shared_key: String = _shared_sprite_key(building_id)
@@ -206,73 +204,32 @@ func _lookup_sprite(building_id: StringName, definition: Variant) -> Texture2D:
 		if shared != null:
 			return shared
 		_shared_sprites.erase(shared_key)
-	var prerendered: Texture2D = _prerendered_texture(building_id, definition)
-	if prerendered != null:
-		_shared_sprites[shared_key] = prerendered
-		return prerendered
-	var disk_sprite: Texture2D = _load_disk_sprite(building_id)
-	if disk_sprite != null:
-		_shared_sprites[shared_key] = disk_sprite
-		return disk_sprite
 	return null
 
 
-func _load_disk_sprite(building_id: StringName) -> Texture2D:
-	var path: String = get_sprite_cache_path(building_id)
-	if not FileAccess.file_exists(path):
-		return null
-	var bytes: PackedByteArray = FileAccess.get_file_as_bytes(path)
-	if bytes.is_empty():
-		return null
-	var image := Image.new()
-	if image.load_png_from_buffer(bytes) != OK or image.is_empty():
-		return null
-	if image.get_format() != Image.FORMAT_RGBA8:
-		image.convert(Image.FORMAT_RGBA8)
-	if image.get_width() <= 0 or image.get_width() != image.get_height():
-		return null
-	image.generate_mipmaps()
-	return ImageTexture.create_from_image(image)
-
-
-func _write_disk_sprite(building_id: StringName, image: Image) -> void:
-	if image == null or image.is_empty():
-		return
-	var dir_abs: String = ProjectSettings.globalize_path(get_sprite_cache_dir())
-	if DirAccess.make_dir_recursive_absolute(dir_abs) != OK and not DirAccess.dir_exists_absolute(dir_abs):
-		return
-	var save_image: Image = image
-	if save_image.get_format() != Image.FORMAT_RGBA8:
-		save_image = save_image.duplicate() as Image
-		save_image.convert(Image.FORMAT_RGBA8)
-	save_image.save_png(ProjectSettings.globalize_path(get_sprite_cache_path(building_id)))
-
-
-func _publish_sprite(building_id: StringName, texture: Texture2D, image: Image) -> void:
-	if texture == null:
-		return
-	_shared_sprites[_shared_sprite_key(building_id)] = texture
-	_write_disk_sprite(building_id, image)
-
-
-## True once [param building_id] has a cached texture.
+## True once [param building_id] has an instance-cached texture.
 func has_texture(building_id: StringName) -> bool:
 	return _cache.has(building_id)
 
 
-## True while [param building_id] waits for its capture batch.
+## True while [param building_id] waits for its capture batch or another owner.
 func is_pending(building_id: StringName) -> bool:
 	return _pending.has(building_id)
 
 
-## Number of cached thumbnails.
+## Number of cached thumbnails held by this instance.
 func get_cached_count() -> int:
 	return _cache.size()
 
 
-## Number of queued or in-flight captures.
+## Number of queued, in-flight, or awaited captures for this instance.
 func get_pending_count() -> int:
 	return _pending.size()
+
+
+## Number of keys this instance failed to resolve or render.
+func get_failed_count() -> int:
+	return _failed.size()
 
 
 ## Model key used for a building: the definition's model_key, else the building
@@ -292,6 +249,8 @@ static func resolve_model_key(building_id: StringName, definition: Variant) -> S
 	# are resolved by the IconThumbnailCache subclass instead.
 	if key == &"" or not String(key).begins_with("building."):
 		return &""
+	if WallChainGhostPreview.is_ditch_model_key(key):
+		return key if WallChainGhostPreview.has_ditch_model() else &""
 	if key != &"building.wooden_bridge" and not PlaceholderModelFactory.is_known_key(key):
 		return &""
 	return key
@@ -413,8 +372,7 @@ static func texture_from_render(image: Image) -> Texture2D:
 	return ImageTexture.create_from_image(canvas)
 
 
-## Reads a viewport render target and returns the cropped square sprite image
-## (single source for both the GPU texture and the disk PNG).
+## Reads a viewport render target and returns the cropped square sprite image.
 func capture_viewport_image(viewport: SubViewport) -> Image:
 	if viewport == null:
 		return null
@@ -448,6 +406,8 @@ func _build_model(spec: Dictionary) -> Node3D:
 	var model_key: StringName = StringName(str(spec.get("key", &"")))
 	if model_key == &"building.wooden_bridge":
 		return WoodenBridgeModel.build()
+	if WallChainGhostPreview.is_ditch_model_key(model_key):
+		return WallChainGhostPreview.build_ditch_model()
 	if model_key == &"" or not PlaceholderModelFactory.is_known_key(model_key):
 		return null
 	return PlaceholderModelFactory.build_model(model_key)
@@ -466,7 +426,7 @@ func _viewport_node_name() -> String:
 	return "BuildingThumbnailViewport"
 
 
-func _request(building_id: StringName, definition: Variant) -> void:
+func _request(building_id: StringName, definition: Variant, wait_for_shared: bool) -> void:
 	if not is_available() or not is_inside_tree():
 		return
 	if _cache.has(building_id) or _pending.has(building_id) or _failed.has(building_id):
@@ -475,10 +435,174 @@ func _request(building_id: StringName, definition: Variant) -> void:
 	if spec.is_empty():
 		_failed[building_id] = true
 		return
+	_enqueue_spec(building_id, spec, true, wait_for_shared)
+
+
+## Claims a capture slot and queues [param building_id], or joins a capture
+## owned by another cache instance (registering a waiter when this cache needs
+## the [signal thumbnail_ready] notification for a visible tile).
+func _enqueue_spec(building_id: StringName, spec: Dictionary, auto_start: bool, wait_for_signal: bool = true) -> void:
+	if spec.is_empty() or not is_available() or not is_inside_tree():
+		return
+	if _cache.has(building_id) or _pending.has(building_id) or _failed.has(building_id):
+		return
+	if not _claim_shared_key(building_id):
+		if wait_for_signal:
+			_pending[building_id] = spec
+			_prioritize_external(building_id)
+		return
 	_pending[building_id] = spec
 	_queue.append(building_id)
-	if not _batch_running:
+	if auto_start and not _batch_running:
 		_run_batch()
+
+
+func _claim_shared_key(building_id: StringName) -> bool:
+	var key: String = _shared_sprite_key(building_id)
+	if _shared_sprites.has(key):
+		return false
+	if _inflight_owners.has(key):
+		var owner_ref: WeakRef = _inflight_owners[key] as WeakRef
+		if owner_ref != null:
+			var owner: Variant = owner_ref.get_ref()
+			if owner != null and is_instance_valid(owner):
+				return false
+		_inflight_owners.erase(key)
+	_inflight_owners[key] = weakref(self)
+	_claims[key] = building_id
+	return true
+
+
+func _owns_claim(building_id: StringName) -> bool:
+	return _claims.has(_shared_sprite_key(building_id))
+
+
+func _inflight_owner(building_id: StringName) -> BuildingThumbnailCache:
+	var key: String = _shared_sprite_key(building_id)
+	if not _inflight_owners.has(key):
+		return null
+	var owner_ref: WeakRef = _inflight_owners[key] as WeakRef
+	if owner_ref == null:
+		_inflight_owners.erase(key)
+		return null
+	var owner: Variant = owner_ref.get_ref()
+	if owner == null or not is_instance_valid(owner) or not (owner is BuildingThumbnailCache):
+		_inflight_owners.erase(key)
+		return null
+	return owner as BuildingThumbnailCache
+
+
+func _prioritize_external(building_id: StringName) -> void:
+	var owner: BuildingThumbnailCache = _inflight_owner(building_id)
+	if owner != null and owner != self:
+		owner._prioritize_id(building_id)
+
+
+func _prioritize_id(building_id: StringName) -> void:
+	if not _pending.has(building_id) or not _owns_claim(building_id):
+		return
+	var index: int = _queue.find(building_id)
+	if index > 0:
+		_queue.remove_at(index)
+		_queue.push_front(building_id)
+
+
+## Reorders this instance's queued captures so [param ids] render next
+## (preserving their order); ids not owned/queued here are ignored.
+func prioritize_keys(ids: Array[StringName]) -> void:
+	if _queue.is_empty() or ids.is_empty():
+		return
+	var head: Array[StringName] = []
+	var chosen: Dictionary = {}
+	for id: StringName in ids:
+		if id == &"" or chosen.has(id):
+			continue
+		if _pending.has(id) and _owns_claim(id) and _queue.has(id):
+			head.append(id)
+			chosen[id] = true
+	if head.is_empty():
+		return
+	var rest: Array[StringName] = []
+	for id: StringName in _queue:
+		if not chosen.has(id):
+			rest.append(id)
+	var merged: Array[StringName] = []
+	merged.append_array(head)
+	merged.append_array(rest)
+	_queue = merged
+
+
+## Asks whichever live cache instances own in-flight captures for [param ids]
+## in [param tag] to render them next (used by HUD setup to prioritize startup
+## prewarm without duplicating any capture).
+static func prioritize_shared_keys(tag: StringName, ids: Array[StringName]) -> void:
+	if ids.is_empty():
+		return
+	var grouped: Dictionary = {}
+	for id: StringName in ids:
+		if id == &"":
+			continue
+		var key: String = "%s|%s" % [String(tag), String(id)]
+		if not _inflight_owners.has(key):
+			continue
+		var owner_ref: WeakRef = _inflight_owners[key] as WeakRef
+		var owner: Variant = owner_ref.get_ref() if owner_ref != null else null
+		if owner == null or not is_instance_valid(owner) or not (owner is BuildingThumbnailCache):
+			continue
+		var owner_cache: BuildingThumbnailCache = owner as BuildingThumbnailCache
+		var owner_id: int = owner_cache.get_instance_id()
+		if not grouped.has(owner_id):
+			grouped[owner_id] = {"owner": owner_cache, "ids": []}
+		var entry: Dictionary = grouped[owner_id] as Dictionary
+		var raw_ids: Array = entry["ids"] as Array
+		raw_ids.append(id)
+	for raw_entry: Variant in grouped.values():
+		var entry: Dictionary = raw_entry as Dictionary
+		var owner_cache: BuildingThumbnailCache = entry["owner"] as BuildingThumbnailCache
+		var raw_ids: Array = entry["ids"] as Array
+		var typed_ids: Array[StringName] = []
+		for raw_id: Variant in raw_ids:
+			typed_ids.append(StringName(str(raw_id)))
+		owner_cache.prioritize_keys(typed_ids)
+
+
+func _release_claim(building_id: StringName, notify_waiters: bool = true) -> void:
+	var key: String = _shared_sprite_key(building_id)
+	if not _claims.has(key):
+		return
+	_claims.erase(key)
+	var removed: bool = false
+	if _inflight_owners.has(key):
+		var owner_ref: WeakRef = _inflight_owners[key] as WeakRef
+		if owner_ref != null and owner_ref.get_ref() == self:
+			_inflight_owners.erase(key)
+			removed = true
+	if removed and notify_waiters:
+		for other: BuildingThumbnailCache in _live_cache_instances():
+			if other != self and other._sprite_cache_tag() == _sprite_cache_tag():
+				other._receive_claim_released(building_id)
+
+
+func _release_all_claims() -> void:
+	if _claims.is_empty():
+		return
+	var released: Array[StringName] = []
+	for raw_key: Variant in _claims.keys():
+		var key: String = String(raw_key)
+		var building_id: StringName = _claims[raw_key] as StringName
+		if _inflight_owners.has(key):
+			var owner_ref: WeakRef = _inflight_owners[key] as WeakRef
+			if owner_ref != null and owner_ref.get_ref() == self:
+				_inflight_owners.erase(key)
+				released.append(building_id)
+	_claims.clear()
+	if released.is_empty():
+		return
+	for other: BuildingThumbnailCache in _live_cache_instances():
+		if other == self or other._sprite_cache_tag() != _sprite_cache_tag():
+			continue
+		for building_id: StringName in released:
+			other._receive_claim_released(building_id)
 
 
 func _run_batch() -> void:
@@ -487,10 +611,11 @@ func _run_batch() -> void:
 	_batch_running = true
 	var gen: int = _generation
 	while not _queue.is_empty():
+		var limit: int = maxi(batch_size, 1)
 		var batch: Array[StringName] = []
-		while not _queue.is_empty() and batch.size() < MAX_BATCH:
+		while not _queue.is_empty() and batch.size() < limit:
 			var next_id: StringName = _queue.pop_front()
-			if _pending.has(next_id):
+			if _pending.has(next_id) and _owns_claim(next_id):
 				batch.append(next_id)
 		if batch.is_empty():
 			continue
@@ -500,22 +625,34 @@ func _run_batch() -> void:
 		for id: StringName in batch:
 			_pending.erase(id)
 			if _cache.has(id):
+				_release_claim(id)
 				thumbnail_ready.emit(id)
 			else:
 				_failed[id] = true
+				_release_claim(id, false)
+				_broadcast_failure(id)
+		for _gap: int in range(maxi(inter_batch_frame_gap, 0)):
+			if gen != _generation or not is_inside_tree() or _queue.is_empty():
+				break
+			await get_tree().process_frame
 	if gen == _generation:
 		_batch_running = false
 
 
 ## Renders one batch in parallel (overridable seam for headless cache tests).
 func _render_batch(batch: Array[StringName]) -> void:
+	if not is_inside_tree():
+		return
 	var viewports: Dictionary = {}
 	for id: StringName in batch:
+		if not _pending.has(id) or not _owns_claim(id):
+			continue
 		var raw_spec: Variant = _pending.get(id, {})
 		var spec: Dictionary = raw_spec as Dictionary if raw_spec is Dictionary else {}
 		var viewport: SubViewport = _create_viewport(spec)
 		if viewport != null:
 			viewports[id] = viewport
+			_active_viewports[id] = viewport
 	if viewports.is_empty():
 		return
 	var tree: SceneTree = get_tree()
@@ -524,23 +661,82 @@ func _render_batch(batch: Array[StringName]) -> void:
 	await RenderingServer.frame_post_draw
 	for id: StringName in viewports.keys():
 		var viewport: SubViewport = viewports[id] as SubViewport
+		_active_viewports.erase(id)
 		if viewport == null or not is_instance_valid(viewport):
 			continue
 		var canvas: Image = capture_viewport_image(viewport)
 		_free_viewport(viewport)
-		# Only store results for batches that are still wanted: clear() drops
-		# `_pending`, so a capture finishing after clear() is discarded.
-		if canvas == null or not _pending.has(id) or _cache.has(id):
+		# Only store results for batches that are still wanted and owned:
+		# clear()/exit drops pending/claims so late captures are discarded.
+		if canvas == null or not _pending.has(id) or _cache.has(id) or not _owns_claim(id):
 			continue
-		# Persist the clean (non-mipmapped) square PNG once, then build the
-		# mipmapped 2D texture and share it process-wide.
-		_write_disk_sprite(id, canvas)
 		canvas.generate_mipmaps()
 		var texture: Texture2D = ImageTexture.create_from_image(canvas)
 		if texture == null:
 			continue
 		_cache[id] = texture
-		_shared_sprites[_shared_sprite_key(id)] = texture
+		_publish_shared_sprite(id, texture)
+
+
+func _publish_shared_sprite(building_id: StringName, texture: Texture2D) -> void:
+	if texture == null:
+		return
+	var key: String = _shared_sprite_key(building_id)
+	_shared_sprites[key] = texture
+	if _inflight_owners.has(key):
+		var owner_ref: WeakRef = _inflight_owners[key] as WeakRef
+		if owner_ref != null and owner_ref.get_ref() == self:
+			_inflight_owners.erase(key)
+	_claims.erase(key)
+	for other: BuildingThumbnailCache in _live_cache_instances():
+		if other == self or other._sprite_cache_tag() != _sprite_cache_tag():
+			continue
+		other._receive_shared_sprite(building_id, texture)
+
+
+func _broadcast_failure(building_id: StringName) -> void:
+	for other: BuildingThumbnailCache in _live_cache_instances():
+		if other == self or other._sprite_cache_tag() != _sprite_cache_tag():
+			continue
+		other._receive_remote_failure(building_id)
+
+
+func _receive_shared_sprite(building_id: StringName, texture: Texture2D) -> void:
+	if texture == null or not _pending.has(building_id) or _cache.has(building_id):
+		return
+	_pending.erase(building_id)
+	_failed.erase(building_id)
+	_cache[building_id] = texture
+	thumbnail_ready.emit(building_id)
+
+
+func _receive_remote_failure(building_id: StringName) -> void:
+	if not _pending.has(building_id):
+		return
+	_pending.erase(building_id)
+	_failed[building_id] = true
+
+
+func _receive_claim_released(building_id: StringName) -> void:
+	if not _pending.has(building_id) or _cache.has(building_id):
+		return
+	if not is_available() or not is_inside_tree():
+		return
+	var raw_spec: Variant = _pending[building_id]
+	if not (raw_spec is Dictionary):
+		return
+	var spec: Dictionary = raw_spec as Dictionary
+	if spec.is_empty():
+		return
+	_pending.erase(building_id)
+	_enqueue_spec(building_id, spec, true)
+
+
+func _free_active_viewports() -> void:
+	for raw_viewport: Variant in _active_viewports.values():
+		var viewport: SubViewport = raw_viewport as SubViewport
+		_free_viewport(viewport)
+	_active_viewports.clear()
 
 
 func _create_viewport(spec: Dictionary) -> SubViewport:
@@ -609,6 +805,45 @@ func _free_viewport(viewport: SubViewport) -> void:
 	if viewport.get_parent() == self:
 		remove_child(viewport)
 	viewport.queue_free()
+
+
+static func _register_instance(instance: BuildingThumbnailCache) -> void:
+	for raw_ref: Variant in _live_instances:
+		var ref: WeakRef = raw_ref as WeakRef
+		if ref != null and ref.get_ref() == instance:
+			return
+	_live_instances.append(weakref(instance))
+
+
+static func _unregister_instance(instance: BuildingThumbnailCache) -> void:
+	var kept: Array[WeakRef] = []
+	for raw_ref: Variant in _live_instances:
+		var ref: WeakRef = raw_ref as WeakRef
+		if ref == null:
+			continue
+		var target: Variant = ref.get_ref()
+		if target == null or not is_instance_valid(target):
+			continue
+		if target == instance:
+			continue
+		kept.append(ref)
+	_live_instances = kept
+
+
+static func _live_cache_instances() -> Array[BuildingThumbnailCache]:
+	var result: Array[BuildingThumbnailCache] = []
+	var kept: Array[WeakRef] = []
+	for raw_ref: Variant in _live_instances:
+		var ref: WeakRef = raw_ref as WeakRef
+		if ref == null:
+			continue
+		var target: Variant = ref.get_ref()
+		if target == null or not is_instance_valid(target) or not (target is BuildingThumbnailCache):
+			continue
+		result.append(target as BuildingThumbnailCache)
+		kept.append(ref)
+	_live_instances = kept
+	return result
 
 
 static func _accumulate_bounds(node: Node, parent_xform: Transform3D, state: Array) -> void:

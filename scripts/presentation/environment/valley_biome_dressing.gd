@@ -401,23 +401,27 @@ static func _add_multimesh(root: Node3D, node_name: String, mesh: Mesh, material
 ## visuals stay identical and fog per-instance anchors keep working.
 static func _add_scatter_multimeshes(ctx: Ctx, root: Node3D, node_name: String, spots: Array[Vector2], meshes: Array[Mesh], material: Material, s_min: float, s_max: float, cast_shadow: bool = false, prop_kind: StringName = &"") -> void:
 	var buckets: Array = []
+	var bucket_colors: Array = []
 	for _v: int in range(meshes.size()):
 		var list: Array[Transform3D] = []
 		buckets.append(list)
+		var cols: Array[Color] = []
+		bucket_colors.append(cols)
 	var rng: RandomNumberGenerator = ctx.rng
 	for i: int in range(spots.size()):
 		var p: Vector2 = spots[i]
 		var s: float = rng.randf_range(s_min, s_max)
 		var yaw: float = rng.randf() * TAU
-		var bucket: Array[Transform3D] = buckets[i % meshes.size()]
+		var bucket_index: int = i % meshes.size()
+		var bucket: Array[Transform3D] = buckets[bucket_index]
 		bucket.append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3(s, s, s)), _ground(ctx.definition, p.x, p.y)))
-	var no_colors: Array[Color] = []
+		(bucket_colors[bucket_index] as Array[Color]).append(FoliageVariation.tint(Color(0.96, 1.0, 0.93), rng, 0.025, 0.18, 0.12))
 	for variant: int in range(meshes.size()):
 		var transforms: Array[Transform3D] = buckets[variant]
 		if transforms.is_empty():
 			continue
 		var suffix: String = "" if meshes.size() == 1 else "_%d" % variant
-		var instance: MultiMeshInstance3D = _add_multimesh(root, "%s%sMultiMesh" % [node_name, suffix], meshes[variant], material, transforms, no_colors, cast_shadow)
+		var instance: MultiMeshInstance3D = _add_multimesh(root, "%s%sMultiMesh" % [node_name, suffix], meshes[variant], material, transforms, bucket_colors[variant] as Array[Color], cast_shadow)
 		if instance != null and prop_kind != &"":
 			instance.set_meta(&"biome_prop", prop_kind)
 
@@ -900,7 +904,7 @@ static func _build_desert(ctx: Ctx, root: Node3D) -> void:
 	for p: Vector2 in pebble_spots:
 		var s: float = rng.randf_range(0.1, 0.22)
 		peb_xf.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * 0.62, s * rng.randf_range(0.8, 1.1))), _ground(def, p.x, p.y) + Vector3.UP * s * 0.3))
-		var c: Color = pebble_mats[rng.randi_range(0, pebble_mats.size() - 1)]
+		var c: Color = FoliageVariation.tint(pebble_mats[rng.randi_range(0, pebble_mats.size() - 1)], rng, 0.03, 0.16, 0.18)
 		peb_cols.append(c)
 	_add_multimesh(root, "PebbleMultiMesh", _icosa(1.0, 6), _mat(Color.WHITE), peb_xf, peb_cols, false)
 	_add_soil_patches(ctx, root, int(spec["soil_patches"]))
@@ -954,7 +958,7 @@ static func _build_swamp(ctx: Ctx, root: Node3D) -> void:
 	var tree_meshes: Array[Mesh] = []
 	for v: int in range(6):
 		tree_meshes.append(_dead_tree_mesh(v))
-	_add_scatter_multimeshes(ctx, root, "DeadTree", tree_spots, tree_meshes, vmat, 0.9, 1.2, true)
+	_add_scatter_multimeshes(ctx, root, "DeadTree", tree_spots, tree_meshes, vmat, 0.8, 1.35, true)
 	for p: Vector2 in tree_spots:
 		_add_obstacle(ctx, Vector3(p.x, 0.0, p.y), 1.1)
 	var pad_spots: Array[Vector2] = _scatter_clustered(ctx, int(spec["lily_pads"]), 0.35, {"mode": "water", "trail_clear": 0.0, "obstacles": false, "attempts": 90}, 2, 4, 0.35, 1.15)

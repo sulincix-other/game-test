@@ -16,66 +16,112 @@ func _try_train_workers_early() -> void:
 	var town_center: BuildingEntity = _ai._get_own_town_center()
 	if town_center == null:
 		return
-	# Profile target_workers drives the desired land-worker count while keeping
-	# the legacy opening/post-outpost floors so default-profile progression and
-	# deterministic opening spends stay stable (boomer trains above the floor).
 	var profile_target: int = _ai._profile.target_workers if _ai._profile != null else _ai.TARGET_WORKERS
-	var worker_goal: int = maxi(_ai.TARGET_WORKERS if workers_count <= _ai.MIN_WORKERS_TO_KEEP else _ai.MIN_WORKERS_FOR_DRILL, profile_target)
-	if _ai._is_post_outpost():
-		worker_goal = maxi(_ai.MAX_WORKERS, profile_target)
-	if workers_count >= worker_goal:
+	var worker_goal: int = AiProgressionRules.worker_goal(
+		profile_target, _ai._own_age_order(), _ai._elapsed, workers_count
+	)
+	var queued_workers: int = 0
+	for queued_id: StringName in _ai._world.get_production_queue(town_center.entity_id):
+		if queued_id == &"unit.worker":
+			queued_workers += 1
+	if workers_count + queued_workers >= worker_goal:
 		return
 	if _queue_length(town_center) >= _ai.MAX_QUEUE_PER_BUILDING:
-		return
-	if _ai._is_saving_for_required_building():
-		return
-	# Extra Workers are affordable while an age advance is already running (its
-	# cost is paid) but not while banking the next age advance: food-priced
-	# Workers would otherwise eat the age stockpile.
-	if _ai._is_saving_for_age() and not _ai._world.is_advancing_age(_ai._player_id):
-		return
-	var pending_gate_id: StringName = _ai._pending_building_id()
-	if (
-		(
-			pending_gate_id == &"building.barracks"
-			or pending_gate_id == &"building.blacksmith"
-			or pending_gate_id == &"building.workshop"
-		)
-		and not _ai._can_afford_building(pending_gate_id)
-	):
 		return
 	var worker_definition: UnitDefinition = _ai._world.get_unit_definition(&"unit.worker")
 	if worker_definition == null:
 		return
+	var resources: Dictionary = _ai._world.get_player_resources(_ai._player_id)
 	var worker_cost: Dictionary = _ai._unit_cost(&"unit.worker")
-	if not _ai._can_afford_cost(worker_cost, _ai._world.get_player_resources(_ai._player_id)):
+	if not _ai._can_afford_cost(worker_cost, resources):
 		return
-	if not _ai._can_spend_preserving_age(worker_cost):
+	var pending_cost: Dictionary = _pending_required_or_gate_cost()
+	if not pending_cost.is_empty() and not AiProgressionRules.cost_preserves_pending_building(
+		worker_cost, resources, pending_cost
+	):
 		return
-	_ai._world.request_train(_ai._player_id, town_center.entity_id, &"unit.worker")
+	var population: Dictionary = _ai._world.get_population(_ai._player_id)
+	var queued_pop: int = _total_queued_population()
+	if int(population["used"]) + queued_pop + worker_definition.population_cost > int(population["cap"]):
+		return
+	var key: String = "train_worker"
+	if _ai._action_memory.is_blocked(key, _ai._elapsed):
+		return
+	var result: Dictionary = _ai._world.request_train(_ai._player_id, town_center.entity_id, &"unit.worker")
+	if bool(result.get("ok", false)):
+		_ai._action_memory.record_success(key)
+	else:
+		_ai._action_memory.record_failure(key, _ai._elapsed, String(result.get("reason", "")))
+
+
+## Cost of the next pending building that is still unaffordable (empty when
+## none is pending). Used to protect core building banks from other spending.
+func _pending_required_or_gate_cost() -> Dictionary:
+	if not _ai._is_saving_for_required_building() and not _ai._is_post_outpost():
+		return {}
+	var pending_id: StringName = _ai._pending_building_id()
+	if pending_id == &"" or _ai._can_afford_building(pending_id):
+		return {}
+	var definition: BuildingDefinition = _ai._world.get_building_definition(pending_id)
+	return definition.get_cost() if definition != null else {}
+
+
+func _total_queued_population() -> int:
+	var total: int = 0
+	for building: BuildingEntity in _ai._own_buildings():
+		if building == null or not building.is_alive() or not building.is_constructed():
+			continue
+		for entry: Dictionary in _ai._world.get_production_queue_entries(building.entity_id):
+			var unit_id: StringName = StringName(entry.get("unit_id", &""))
+			var definition: UnitDefinition = _ai._world.get_unit_definition(unit_id)
+			if definition != null:
+				total += definition.population_cost
+	return total
+
+
+func _total_queued_military_count() -> int:
+	var total: int = 0
+	for building: BuildingEntity in _ai._own_buildings():
+		if building == null or not building.is_alive() or not building.is_constructed():
+			continue
+		for entry: Dictionary in _ai._world.get_production_queue_entries(building.entity_id):
+			var unit_id: StringName = StringName(entry.get("unit_id", &""))
+			if unit_id == _ai.PRIEST_UNIT_ID:
+				continue
+			var definition: UnitDefinition = _ai._world.get_unit_definition(unit_id)
+			if definition != null and not definition.is_worker() and not definition.is_naval():
+				total += 1
+	return total
 
 
 func _try_train_units() -> void:
-	var holding: bool = _ai._is_post_outpost() and _ai._should_hold_for_building()
-	var core_pending: bool = _ai._core_economy_building_pending_unaffordable()
-	# Build a small strike force before banking for the next planned structure.
 	var fighters: int = _count_fighters()
-	# While banking an age advance the age cost reserve is mandatory so Castle
-	# and Imperial actually complete instead of draining into endless
-	# replacement units. During an age advance every unit is affordable again
-	# through _can_spend_preserving_age().
-	var holding_for_age_or_core: bool = _ai._is_saving_for_age() or _ai._is_saving_for_required_building()
-	var saving_for_age: bool = holding_for_age_or_core and not _ai._world.is_advancing_age(_ai._player_id)
-	var army_under_goal: bool = (
-		fighters < _ai.ARMY_GOAL_DURING_SAVE
-		and _ai._is_post_outpost()
-		and not holding_for_age_or_core
-		and not (_ai._tc_too_tough and _ai._own_age_order() < 4)
-	)
-	if (_ai._should_save_for_construction() or holding) and fighters >= _ai.ARMY_GOAL_DURING_SAVE:
-		# Priests are capped at MAX_PRIESTS, so keep training them while saving.
+	var age_order: int = _ai._own_age_order()
+	var aggression: float = _ai._profile.aggression if _ai._profile != null else 0.5
+	var economy: float = _ai._profile.economy if _ai._profile != null else 0.5
+	var advancing_age: bool = _ai._world.is_advancing_age(_ai._player_id)
+	var saving: bool = (
+		_ai._is_saving_for_age() or _ai._is_saving_for_required_building()
+	) and not advancing_age
+	var goal: int = AiProgressionRules.army_goal(age_order, _ai._elapsed, aggression, economy)
+	var save_floor: int = AiProgressionRules.save_army_floor(age_order, _ai._elapsed, aggression)
+	var resources: Dictionary = _ai._world.get_player_resources(_ai._player_id)
+	var total_resources: int = 0
+	for kind: StringName in _ai.RESOURCE_KIND_ORDER:
+		total_resources += maxi(int(resources.get(kind, 0)), 0)
+	# Count queued land fighters toward the goal/floor so multiple buildings
+	# cannot overfill the queue past the save floor and drain the age bank.
+	var effective_fighters: int = fighters + _total_queued_military_count()
+	if not AiProgressionRules.should_train_army(
+		effective_fighters, goal, save_floor, saving, total_resources, _ai._assault_engaged
+	):
 		_try_train_priest()
 		return
+	var pending_cost: Dictionary = _pending_required_or_gate_cost()
+	var population: Dictionary = _ai._world.get_population(_ai._player_id)
+	var used_pop: int = int(population["used"])
+	var cap_pop: int = int(population["cap"])
+	var queued_pop: int = _total_queued_population()
 	for building: BuildingEntity in _ai._own_buildings():
 		if not building.is_constructed() or building.definition == null or building.is_upgrading():
 			continue
@@ -90,22 +136,13 @@ func _try_train_units() -> void:
 			continue
 		var candidates: Array[StringName] = []
 		for unit_id: StringName in building.definition.trains:
-			# Priests are capped and trained separately in _try_train_priest.
 			if unit_id == _ai.PRIEST_UNIT_ID:
 				continue
 			if _ai._world.is_unit_unlocked(_ai._player_id, unit_id):
 				candidates.append(unit_id)
 		if candidates.is_empty():
 			continue
-		# Rotate through every trainable unit so the AI fields a diverse army
-		# while still falling back to whatever it can currently afford. Food
-		# (and every other resource) is checked up front so the rotation skips
-		# unaffordable wave-2 units deterministically instead of stalling.
-		# Each building keeps its own rotation index; after an in-place tier
-		# upgrade the index resets to the newest tier's first added unit so
-		# strong units (Swordsman, Crossbowman, Lancer, Man-at-Arms, ...) are
-		# trained immediately instead of waiting for a full lower-tier cycle.
-		var resources: Dictionary = _ai._world.get_player_resources(_ai._player_id)
+		resources = _ai._world.get_player_resources(_ai._player_id)
 		var rotation_state: Dictionary = _ai._building_train_rotations.get(building.entity_id, {}) as Dictionary
 		var start: int = 0
 		if (
@@ -115,18 +152,11 @@ func _try_train_units() -> void:
 			start = int(rotation_state.get("index", 0)) % candidates.size()
 		else:
 			start = _ai._tier_added_start_index(building.definition, candidates) % candidates.size()
-		# Counter-production: when hostile military has been observed, the
-		# deterministic CounterProduction ranking (profile counter weights +
-		# preferred units + observed composition) reorders the trainable pool
-		# ahead of the default rotation. Gates below still filter affordability,
-		# core-economy wood holds and age reserves, then rotation is fallback.
-		# Counter ordering starts once the minimum strike force exists so the
-		# cheap opening rotation still grows the first wave on schedule.
+		# Counter-production ranks observed enemy counters first; rotation is
+		# always the deterministic fallback, so every available building keeps
+		# producing a diverse army instead of stalling on one unit.
 		var ordered_candidates: Array[StringName] = []
-		if (
-			not _ai._observed_enemy_entries.is_empty() and _ai._profile != null
-			and fighters >= _ai.MIN_ATTACK_ARMY
-		):
+		if not _ai._observed_enemy_entries.is_empty() and _ai._profile != null:
 			var ranked: Array[Dictionary] = CounterProduction.rank_counters(
 				_ai._observed_enemy_entries, candidates, _ai._profile, {"has_water": _ai._world.has_water()}
 			)
@@ -139,25 +169,33 @@ func _try_train_units() -> void:
 			if not ordered_candidates.has(rotation_id):
 				ordered_candidates.append(rotation_id)
 		for candidate_id: StringName in ordered_candidates:
+			var key: String = "train:%s:%s" % [String(building.definition.building_id), String(candidate_id)]
+			if _ai._action_memory.is_blocked(key, _ai._elapsed):
+				continue
 			var candidate_def: UnitDefinition = _ai._world.get_unit_definition(candidate_id)
 			var candidate_cost: Dictionary = _ai._unit_cost(candidate_id)
 			if candidate_def == null or not _ai._can_afford_cost(candidate_cost, resources):
 				continue
-			if core_pending and int(candidate_cost.get("wood", 0)) > 0:
+			if not pending_cost.is_empty() and not AiProgressionRules.cost_preserves_pending_building(
+				candidate_cost, resources, pending_cost
+			):
 				continue
-			if saving_for_age:
-				continue
-			var reserve_ok: bool = _ai._can_spend_preserving_age(candidate_cost)
-			if not army_under_goal and not reserve_ok:
-				continue
+			if used_pop + queued_pop + candidate_def.population_cost > cap_pop:
+				# Pop capped: stop probing other buildings/units and let
+				# construction add a House instead of spamming failures.
+				_try_train_priest()
+				return
 			var result: Dictionary = _ai._world.request_train(_ai._player_id, building.entity_id, candidate_id)
 			if bool(result.get("ok", false)):
+				_ai._action_memory.record_success(key)
 				_ai._train_rotation += 1
 				_ai._building_train_rotations[building.entity_id] = {
 					"definition_id": building.definition.building_id,
 					"index": (candidates.find(candidate_id) + 1) % candidates.size(),
 				}
+				used_pop += candidate_def.population_cost
 				break
+			_ai._action_memory.record_failure(key, _ai._elapsed, String(result.get("reason", "")))
 	_try_train_priest()
 
 
@@ -494,6 +532,9 @@ func _count_fighters() -> int:
 	# Nation heroes are defenders/escorts, not a substitute for trained army.
 	var count: int = 0
 	for unit: SkirmishUnitEntity in _ai._own_units():
-		if not unit.is_worker() and unit.is_alive() and not _ai._is_hero_unit(unit):
+		if (
+			unit.is_alive() and not unit.is_worker() and not unit.is_naval()
+			and not _ai._is_hero_unit(unit)
+		):
 			count += 1
 	return count

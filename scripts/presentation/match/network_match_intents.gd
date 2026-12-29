@@ -131,15 +131,21 @@ static func build_gather(worker_ids: Array, node_id: int) -> Dictionary:
 	return {"action": &"gather", "params": {"worker_ids": _ids(worker_ids), "node_entity_id": node_id}}
 
 
-static func build_build(worker_ids: Array, building_id: StringName, position: Vector3) -> Dictionary:
+static func build_build(
+	worker_ids: Array, building_id: StringName, position: Vector3, yaw: float = 0.0
+) -> Dictionary:
 	return {"action": &"build", "params": {
 		"worker_ids": _ids(worker_ids), "building_id": building_id, "position": position,
+		"yaw": yaw,
 	}}
 
 
-static func build_wall_line(worker_ids: Array, building_id: StringName, positions: Array) -> Dictionary:
+static func build_wall_line(
+	worker_ids: Array, building_id: StringName, positions: Array, yaws: Array = []
+) -> Dictionary:
 	return {"action": &"build_wall_line", "params": {
-		"worker_ids": _ids(worker_ids), "building_id": building_id, "positions": positions.duplicate(),
+		"worker_ids": _ids(worker_ids), "building_id": building_id,
+		"positions": positions.duplicate(), "yaws": yaws.duplicate(),
 	}}
 
 
@@ -421,29 +427,105 @@ static func to_request(intent: Dictionary, request_id: int) -> Dictionary:
 
 # --- Local placement advisory --------------------------------------------------
 
-## Advisory-only placement check used for the ghost preview. The server remains
-## final for cost, terrain, overlap and build-limit validation. Returns &"ok"
-## or a short reason id (&"out_of_bounds" / &"water" / &"too_far").
+## Advisory wall/gate snap from mirrored wall/gate entries (never authoritative).
+## Returns {snapped, position, yaw} using the shared WallLinePlanner helper so
+## the network ghost sends the same aligned position/yaw the server will use.
+static func wall_snap_advisory(
+	mirror: NetworkMatchMirror, definition: BuildingDefinition, position: Vector3, yaw: float
+) -> Dictionary:
+	if definition == null:
+		return {"snapped": false, "position": position, "yaw": yaw}
+	var descriptors: Array = WallChainGhostPreview.collect_wall_descriptors_from_mirror(mirror)
+	return WallChainGhostPreview.snap_wall_placement(definition, position, yaw, descriptors)
+
+## Advisory-only placement check used for the ghost preview, mirroring the
+## authoritative rotated footprint/bounds and terrain rules (including after
+## wall/tower snap). The server remains final for cost, overlap and build-limit
+## validation. Returns &"ok" or a reason id (&"out_of_bounds" / &"water" /
+## &"mountain" / &"steep_slope" / &"too_far").
 static func placement_advisory(
-	map: TestValleyMap, definition: BuildingDefinition, position: Vector3, origin: Vector3 = Vector3.INF
+	map: TestValleyMap, definition: BuildingDefinition, position: Vector3,
+	origin: Vector3 = Vector3.INF, yaw: float = 0.0
 ) -> StringName:
 	if map == null or definition == null or not position.is_finite():
 		return &"invalid"
 	var bounds: Rect2 = map.get_playable_bounds()
 	if bounds.size.x <= 0.0 or bounds.size.y <= 0.0:
 		return &"out_of_bounds"
-	var half: float = maxf(definition.footprint.x, definition.footprint.y) * 0.5
-	if not bounds.grow(-half).has_point(Vector2(position.x, position.z)):
+	var footprint: Vector2 = definition.footprint
+	if footprint.x <= 0.0 or footprint.y <= 0.0:
+		return &"invalid"
+	var effective_yaw: float = yaw if is_finite(yaw) else 0.0
+	var obb: Dictionary = FootprintCollision.make_obb(
+		Vector2(position.x, position.z), footprint, effective_yaw
+	)
+	var rect: Rect2 = FootprintCollision.obb_bounds(obb)
+	if (
+		rect.position.x < bounds.position.x - 0.001
+		or rect.position.y < bounds.position.y - 0.001
+		or rect.end.x > bounds.end.x + 0.001
+		or rect.end.y > bounds.end.y + 0.001
+	):
 		return &"out_of_bounds"
 	var map_definition: MapDefinition = map.get_definition()
-	if map_definition != null and not definition.requires_water:
-		if TerrainShape.is_water(map_definition, position.x, position.z, 0.35):
-			return &"water"
+	# Wooden bridges may be built on any water or land; ditches may sit on land
+	# or shallow shoreline water (deep static water rejects like the server);
+	# other dry buildings reject water under their whole rotated footprint.
+	var is_ditch: bool = WallChainGhostPreview.is_ditch_definition(definition)
+	if map_definition != null:
+		if is_ditch:
+			if TerrainShape.is_water(map_definition, position.x, position.z, DitchRules.SHORE_DEPTH_LIMIT):
+				return &"water"
+		elif not definition.requires_water and not definition.is_bridge:
+			if definition.blocks_movement:
+				if TerrainShape.is_water(
+					map_definition, position.x, position.z, SkirmishWorld.WALL_CENTER_WATER_INSET
+				):
+					return &"water"
+				if TerrainShape.is_terrain_blocked(
+					map_definition, position.x, position.z,
+					-SkirmishWorld.WALL_CENTER_MOUNTAIN_INSET
+				):
+					return &"mountain"
+			else:
+				var terrain_reason: StringName = _dry_footprint_terrain_reason(
+					map_definition, position, footprint, effective_yaw
+				)
+				if terrain_reason != &"":
+					return terrain_reason
 	if origin != Vector3.INF and origin.is_finite():
-		var max_distance: float = 26.0 if definition.blocks_movement else 18.0
+		var max_distance: float = 26.0 if (definition.blocks_movement or is_ditch) else 18.0
 		if Vector2(position.x - origin.x, position.z - origin.z).length() > max_distance:
 			return &"too_far"
 	return &"ok"
+
+
+## Rotated 9-sample dry-building terrain check mirroring the server placement
+## validation (water, mountain core, steep slope). Returns &"" when valid.
+static func _dry_footprint_terrain_reason(
+	map_definition: MapDefinition, position: Vector3, footprint: Vector2, yaw: float
+) -> StringName:
+	var has_water: bool = map_definition.has_water()
+	var has_features: bool = map_definition.has_terrain_features()
+	if not has_water and not has_features:
+		return &""
+	var half: Vector2 = footprint * 0.5
+	var c: float = cos(yaw)
+	var s: float = sin(yaw)
+	for local_x: float in [-half.x, 0.0, half.x]:
+		for local_z: float in [-half.y, 0.0, half.y]:
+			var wx: float = position.x + local_x * c + local_z * s
+			var wz: float = position.z - local_x * s + local_z * c
+			if has_water and TerrainShape.is_water(map_definition, wx, wz, -0.3):
+				return &"water"
+			if has_features:
+				if TerrainShape.is_terrain_blocked(
+					map_definition, wx, wz, -SkirmishWorld.MOUNTAIN_BUILDING_CLEARANCE
+				):
+					return &"mountain"
+				if TerrainShape.get_slope_degrees(map_definition, wx, wz) > SkirmishWorld.MAX_BUILDING_SLOPE_DEGREES:
+					return &"steep_slope"
+	return &""
 
 
 ## Clamps an arbitrary world point into the playable map rect (ground picking

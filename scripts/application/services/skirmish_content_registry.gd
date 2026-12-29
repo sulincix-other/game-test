@@ -111,8 +111,11 @@ const BUILDING_FILES: Dictionary = {
 	&"building.command_post": "res://data/buildings/command_post.tres",
 	&"building.university": "res://data/buildings/university.tres",
 	&"building.grand_bastion": "res://data/buildings/grand_bastion.tres",
+	&"building.castle": "res://data/buildings/castle.tres",
+	&"building.grand_castle": "res://data/buildings/grand_castle.tres",
 	&"building.dock": "res://data/buildings/dock.tres",
 	&"building.wooden_bridge": "res://data/buildings/wooden_bridge.tres",
+	&"building.ditch": "res://data/buildings/ditch.tres",
 	&"building.farm": "res://data/buildings/farm.tres",
 	&"building.field": "res://data/buildings/field.tres",
 	&"building.mill": "res://data/buildings/mill.tres",
@@ -128,7 +131,6 @@ const BUILDING_FILES: Dictionary = {
 	&"building.wardengrove_lodge": "res://data/buildings/wardengrove_lodge.tres",
 	&"building.caravanserai": "res://data/buildings/caravanserai.tres",
 	# Gates (wall conversions; never directly buildable).
-	&"building.wooden_gate": "res://data/buildings/wooden_gate.tres",
 	&"building.stone_gate": "res://data/buildings/stone_gate.tres",
 	&"building.reinforced_gate": "res://data/buildings/reinforced_gate.tres",
 	&"building.great_gate": "res://data/buildings/great_gate.tres",
@@ -380,6 +382,8 @@ static func get_building_upgrade_errors(definitions: Dictionary) -> PackedString
 		graph[building_id] = targets
 		if definition.is_gate and not targets.is_empty():
 			errors.append("gate %s must not offer further upgrades." % String(building_id))
+		for message: String in BuildingUpgradeRules.validate_overrides(definition):
+			errors.append("%s: %s" % [String(building_id), message])
 		for target_id: StringName in targets:
 			if target_id == building_id:
 				errors.append("%s upgrades to itself." % String(building_id))

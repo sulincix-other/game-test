@@ -8,8 +8,7 @@ extends Control
 ## presentation layer: [DedicatedRoomClient] owns transport/chat/phase,
 ## [SkirmishRoomClient] mirrors the skirmish room state and [LobbyRosterModel]
 ## builds every roster row, control matrix and settings patch. Clients only
-## send intents; the server stays authoritative for roster, settings, ready-up
-## and match start.
+## send intents; the server stays authoritative for roster, settings, ready-up and match start.
 
 signal match_start_requested(room_state: Dictionary)
 signal back_to_browser_requested()
@@ -223,16 +222,12 @@ func _send_launch_request() -> void:
 
 func get_view() -> Dictionary:
 	return _view.duplicate(true)
-
 func get_room_state() -> Dictionary:
 	return _room_state.duplicate(true)
-
 func get_client() -> DedicatedRoomClient:
 	return _client
-
 func get_skirmish_client() -> SkirmishRoomClient:
 	return _skirmish
-
 func get_bridge() -> DedicatedServerBridge:
 	return _bridge
 
@@ -276,6 +271,8 @@ func _connect_ui_signals() -> void:
 	_ui._seed_random_button.pressed.connect(_on_seed_random_pressed)
 	for key: Variant in _ui._age_buttons.keys():
 		(_ui._age_buttons[key] as Button).pressed.connect(_on_starting_age_pressed.bind(key as StringName))
+	for key: Variant in _ui._starting_resources_buttons.keys():
+		(_ui._starting_resources_buttons[key] as Button).pressed.connect(_on_starting_resources_pressed.bind(float(key)))
 	for key: Variant in _ui._rule_buttons.keys():
 		(_ui._rule_buttons[key] as Button).pressed.connect(_on_rule_toggle_pressed.bind(String(key)))
 	_ui._local_nation_option.item_selected.connect(_on_local_nation_selected)
@@ -716,6 +713,8 @@ func _apply_local_rule_change(action: StringName, args: Dictionary) -> void:
 			_local_rules["map_type_id"] = String(MapArchetypeRegistry.normalize(StringName(String(args.get("map_type_id", "")))))
 		&"starting_age":
 			_local_rules["starting_age_id"] = String(GameSettings.normalize_starting_age_id(args.get("starting_age_id", "")))
+		&"starting_resources":
+			_local_rules["starting_resources_multiplier"] = GameSettings.normalize_starting_resources_multiplier(args.get("starting_resources_multiplier", 1.0))
 		&"rule":
 			var key: String = String(args.get("key", ""))
 			if LobbyRosterModel.RULE_TOGGLE_KEYS.has(key):
@@ -732,6 +731,7 @@ func _on_team_mode_pressed(mode_id: StringName) -> void:
 
 func _on_starting_age_pressed(age_id: StringName) -> void:
 	_request_settings_action(&"starting_age", {"starting_age_id": String(age_id)})
+func _on_starting_resources_pressed(multiplier: float) -> void: _request_settings_action(&"starting_resources", {"starting_resources_multiplier": multiplier})
 
 func _on_map_type_selected(index: int) -> void:
 	if index < 0 or index >= _ui._map_type_ids.size():
@@ -976,6 +976,8 @@ func get_chip_button(kind: StringName, id: StringName) -> Button:
 
 func get_age_button(age_id: StringName) -> Button:
 	return _ui._age_buttons.get(age_id, null) as Button
+func get_starting_resources_button(multiplier: float) -> Button:
+	return _ui._starting_resources_buttons.get(GameSettings.normalize_starting_resources_multiplier(multiplier), null) as Button
 
 func get_rule_button(key: String) -> Button:
 	return _ui._rule_buttons.get(key, null) as Button

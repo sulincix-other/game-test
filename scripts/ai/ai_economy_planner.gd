@@ -4,6 +4,11 @@ extends RefCounted
 ## Operates only on controller state/world queries and intent-only world
 ## requests; all decisions remain deterministic and server-authoritative.
 
+const STUCK_DETECT_SECONDS: float = 6.0
+const STUCK_MOVE_EPSILON: float = 0.25
+const NODE_BLOCK_SECONDS: float = 45.0
+const BOAR_DANGER_RADIUS: float = 8.0
+
 var _ai: SkirmishAiController = null
 
 
@@ -98,6 +103,13 @@ func _next_specialization_id(miner_count: int, farmer_count: int, builder_count:
 	# extra Worker becomes a Trader (+10% passive gold when the network is active).
 	if _count_own_trade_hubs() > 0 and _count_own_traders() == 0 and _ai._count_merchant_cogs() == 0:
 		return _ai.TRADER_SPECIALIZATION_ID
+	# Early game keeps a single Miner and specializes the rest as Farmers
+	# (wood + food +1.6x, fast sheep/berry/farm growth); a second Miner joins
+	# only from Castle when stone/gold demand rises.
+	if _ai._own_age_order() >= 3 and miner_count < 2:
+		return _ai.SPECIALIZATION_MINER
+	if _ai._own_age_order() < 3:
+		return _ai.SPECIALIZATION_FARMER
 	return (
 		_ai.SPECIALIZATION_FARMER if _ai._specialize_alternation % 2 == 0 else _ai.SPECIALIZATION_MINER
 	)
@@ -144,11 +156,17 @@ func _assign_idle_workers() -> void:
 	if nodes.is_empty():
 		return
 	var desired: Dictionary = _desired_worker_distribution(workers.size())
-	var assigned: Dictionary = {&"wood": 0, &"stone": 0, &"gold": 0}
+	var assigned: Dictionary = {&"wood": 0, &"stone": 0, &"gold": 0, &"food": 0}
+	var occupied: Dictionary = _gather_node_occupancy(workers, 0)
+	var boar_positions: Array[Vector3] = _live_boar_positions(nodes)
 	var idle_workers: Array[SkirmishUnitEntity] = []
 	for worker: SkirmishUnitEntity in workers:
 		var task: StringName = worker.get_worker_task()
 		if task == SkirmishUnitEntity.TASK_GATHER or task == SkirmishUnitEntity.TASK_DELIVER:
+			if _worker_is_stuck_en_route(worker, task, nodes):
+				# Node blacklisted for this worker; fall through to reassign.
+				idle_workers.append(worker)
+				continue
 			var node: ResourceNodeEntity = _ai._world.get_resource_node_by_id(worker.get_task_target_id())
 			if (
 				node != null and node.is_alive() and node.get_remaining() > 0
@@ -156,30 +174,31 @@ func _assign_idle_workers() -> void:
 			):
 				var gathered: StringName = _gather_category(node)
 				var spec_def: WorkerSpecializationDefinition = worker.get_specialization_definition()
-				# A worker specialized while already gathering keeps its old
-				# node otherwise; treat unsupported work as idle so it moves to
-				# a node matching its specialization.
 				if (
 					spec_def != null and not spec_def.bonus_resources.is_empty()
 					and not _specialty_supports_kind(spec_def, gathered)
 				):
+					# Only pull an off-role specialist back to its supported
+					# specialty when that slot has a real deficit and the current
+					# category has spare workers; otherwise keep it productive
+					# (prevents the Miner stone<->food ping-pong loop).
 					var fallback_kind: StringName = _pick_specialty_kind(spec_def, assigned, desired, nodes)
-					if fallback_kind == &"":
-						for candidate_kind: StringName in _ai.RESOURCE_KIND_ORDER:
-							if (
-								_specialty_supports_kind(spec_def, candidate_kind)
-								and _has_node_of_kind(nodes, candidate_kind)
-							):
-								fallback_kind = candidate_kind
-								break
-					if fallback_kind != &"":
-						var target_node: ResourceNodeEntity = _pick_node_of_kind(nodes, fallback_kind, worker.global_position)
-						if target_node != null:
-							var move_ids: Array[int] = [worker.entity_id]
-							if _ai._world.request_gather(_ai._player_id, move_ids, target_node.entity_id):
-								assigned[fallback_kind] = int(assigned.get(fallback_kind, 0)) + 1
-								continue
-					idle_workers.append(worker)
+					var specialty_behind: bool = (
+						fallback_kind != &""
+						and int(desired.get(fallback_kind, 0)) > int(assigned.get(fallback_kind, 0))
+						and int(assigned.get(gathered, 0)) >= int(desired.get(gathered, 0))
+					)
+					if specialty_behind:
+						var move_ids: Array[int] = [worker.entity_id]
+						var target_node: ResourceNodeEntity = _pick_safe_node_of_kind(
+							nodes, fallback_kind, worker.global_position, occupied,
+							boar_positions, worker.entity_id
+						)
+						if target_node != null and _request_gather_with_memory(worker, target_node):
+							occupied[target_node.entity_id] = int(occupied.get(target_node.entity_id, 0)) + 1
+							assigned[fallback_kind] = int(assigned.get(fallback_kind, 0)) + 1
+							continue
+					assigned[gathered] = int(assigned.get(gathered, 0)) + 1
 					continue
 				assigned[gathered] = int(assigned.get(gathered, 0)) + 1
 				continue
@@ -192,19 +211,20 @@ func _assign_idle_workers() -> void:
 	for worker: SkirmishUnitEntity in idle_workers:
 		var kind: StringName = _pick_needed_kind(worker, assigned, desired, nodes)
 		if kind != &"":
-			var node: ResourceNodeEntity = _pick_node_of_kind(nodes, kind, worker.global_position)
-			if node != null:
-				var ids: Array[int] = [worker.entity_id]
-				if _ai._world.request_gather(_ai._player_id, ids, node.entity_id):
-					assigned[kind] = int(assigned.get(kind, 0)) + 1
-					continue
+			var node: ResourceNodeEntity = _pick_safe_node_of_kind(
+				nodes, kind, worker.global_position, occupied, boar_positions, worker.entity_id
+			)
+			if node != null and _request_gather_with_memory(worker, node):
+				occupied[node.entity_id] = int(occupied.get(node.entity_id, 0)) + 1
+				assigned[kind] = int(assigned.get(kind, 0)) + 1
+				continue
 		# Field tending only takes workers with no unmet gathering slot so the
 		# farm/Field loop cannot starve wood or gold income.
 		_assign_worker_to_field(worker, field_slots)
 	for kind: StringName in _ai.RESOURCE_KIND_ORDER:
 		var deficit: int = int(desired.get(kind, 0)) - int(assigned.get(kind, 0))
 		if deficit > 0 and _has_node_of_kind(nodes, kind):
-			_rebalance_gatherer(kind, assigned, desired, nodes)
+			_rebalance_gatherer(kind, assigned, desired, nodes, occupied, boar_positions)
 
 
 func _ai_wants_field_now() -> bool:
@@ -324,7 +344,8 @@ func _assign_worker_to_field(worker: SkirmishUnitEntity, field_slots: Dictionary
 
 
 func _rebalance_gatherer(
-	kind: StringName, assigned: Dictionary, desired: Dictionary, nodes: Array[ResourceNodeEntity]
+	kind: StringName, assigned: Dictionary, desired: Dictionary, nodes: Array[ResourceNodeEntity],
+	occupied: Dictionary = {}, boar_positions: Array[Vector3] = []
 ) -> bool:
 	for worker: SkirmishUnitEntity in _ai._own_workers():
 		var task: StringName = worker.get_worker_task()
@@ -347,15 +368,183 @@ func _rebalance_gatherer(
 			and not _specialty_saturated(spec_def)
 		):
 			continue
-		var target_node: ResourceNodeEntity = _pick_node_of_kind(nodes, kind, worker.global_position)
+		var target_node: ResourceNodeEntity = _pick_safe_node_of_kind(
+			nodes, kind, worker.global_position, occupied, boar_positions, worker.entity_id
+		)
 		if target_node == null:
 			continue
-		var ids: Array[int] = [worker.entity_id]
-		if _ai._world.request_gather(_ai._player_id, ids, target_node.entity_id):
+		if _request_gather_with_memory(worker, target_node):
+			occupied[target_node.entity_id] = int(occupied.get(target_node.entity_id, 0)) + 1
 			assigned[current_kind] = int(assigned.get(current_kind, 0)) - 1
 			assigned[kind] = int(assigned.get(kind, 0)) + 1
 			return true
 	return false
+
+
+func _gather_node_occupancy(
+	workers: Array[SkirmishUnitEntity], exclude_worker_id: int
+) -> Dictionary:
+	var occupied: Dictionary = {}
+	for worker: SkirmishUnitEntity in workers:
+		if worker == null or worker.entity_id == exclude_worker_id:
+			continue
+		var task: StringName = worker.get_worker_task()
+		if task != SkirmishUnitEntity.TASK_GATHER and task != SkirmishUnitEntity.TASK_DELIVER:
+			continue
+		var target_id: int = worker.get_task_target_id()
+		if target_id > 0:
+			occupied[target_id] = int(occupied.get(target_id, 0)) + 1
+	return occupied
+
+
+func _live_boar_positions(nodes: Array[ResourceNodeEntity]) -> Array[Vector3]:
+	var positions: Array[Vector3] = []
+	for node: ResourceNodeEntity in nodes:
+		if node == null or not node.is_alive() or node.get_remaining() <= 0:
+			continue
+		if node.resource_kind == &"boar":
+			positions.append(node.global_position)
+	return positions
+
+
+func _is_near_boar(position: Vector3, boar_positions: Array[Vector3]) -> bool:
+	for boar_position: Vector3 in boar_positions:
+		if _ai._planar_distance(position, boar_position) <= BOAR_DANGER_RADIUS:
+			return true
+	return false
+
+
+func _worker_is_stuck_en_route(
+	worker: SkirmishUnitEntity, task: StringName, _nodes: Array[ResourceNodeEntity]
+) -> bool:
+	if task != SkirmishUnitEntity.TASK_GATHER:
+		_ai._worker_stuck_state.erase(worker.entity_id)
+		return false
+	if worker.get_gather_phase() != SkirmishUnitEntity.PHASE_TO_NODE:
+		_ai._worker_stuck_state.erase(worker.entity_id)
+		return false
+	var position: Vector3 = worker.global_position
+	var target_id: int = worker.get_task_target_id()
+	var entry: Variant = _ai._worker_stuck_state.get(worker.entity_id)
+	if not (entry is Dictionary):
+		_ai._worker_stuck_state[worker.entity_id] = {
+			"position": position, "since": _ai._elapsed, "target_id": target_id,
+		}
+		return false
+	var data: Dictionary = entry as Dictionary
+	if int(data.get("target_id", 0)) != target_id:
+		data["target_id"] = target_id
+		data["position"] = position
+		data["since"] = _ai._elapsed
+		return false
+	var last_position: Vector3 = data.get("position", position) as Vector3
+	if _ai._planar_distance(position, last_position) > STUCK_MOVE_EPSILON:
+		data["position"] = position
+		data["since"] = _ai._elapsed
+		return false
+	if _ai._elapsed - float(data.get("since", _ai._elapsed)) < STUCK_DETECT_SECONDS:
+		return false
+	_ai._worker_stuck_state.erase(worker.entity_id)
+	_block_worker_node(worker.entity_id, target_id)
+	return true
+
+
+func _block_worker_node(worker_id: int, node_id: int) -> void:
+	if node_id <= 0:
+		return
+	if not _ai._worker_blocked_nodes.has(worker_id):
+		_ai._worker_blocked_nodes[worker_id] = {}
+	(_ai._worker_blocked_nodes[worker_id] as Dictionary)[node_id] = _ai._elapsed + NODE_BLOCK_SECONDS
+
+
+func _is_worker_node_blocked(worker_id: int, node_id: int) -> bool:
+	var raw: Variant = _ai._worker_blocked_nodes.get(worker_id)
+	if not (raw is Dictionary):
+		return false
+	var until: float = float((raw as Dictionary).get(node_id, -1.0))
+	return _ai._elapsed < until
+
+
+func _request_gather_with_memory(worker: SkirmishUnitEntity, node: ResourceNodeEntity) -> bool:
+	if worker == null or node == null:
+		return false
+	var key: String = "gather:%d:%d" % [worker.entity_id, node.entity_id]
+	if _ai._action_memory.is_blocked(key, _ai._elapsed):
+		return false
+	if _ai._world.request_gather(_ai._player_id, [worker.entity_id], node.entity_id):
+		_ai._action_memory.record_success(key)
+		_ai._worker_stuck_state.erase(worker.entity_id)
+		return true
+	_block_worker_node(worker.entity_id, node.entity_id)
+	_ai._action_memory.record_failure(key, _ai._elapsed, "gather_rejected")
+	return false
+
+
+## Picks the nearest matching node skipping nodes blocked for this worker,
+## boar-danger nodes and nodes already occupied by another gatherer. Falls back
+## to occupied nodes (but never blocked/dangerous ones) when all are busy.
+func _pick_safe_node_of_kind(
+	nodes: Array[ResourceNodeEntity], kind: StringName, from: Vector3, occupied: Dictionary,
+	boar_positions: Array[Vector3], worker_id: int, allow_danger_fallback: bool = false
+) -> ResourceNodeEntity:
+	if kind == &"food":
+		# Preserve food tier preference: sheep/berry, then deer, then boar.
+		for allowed: Array[StringName] in [
+			[&"sheep", &"berry"] as Array[StringName],
+			[&"deer"] as Array[StringName],
+			[&"boar"] as Array[StringName],
+		]:
+			var tier_nodes: Array[ResourceNodeEntity] = []
+			for node: ResourceNodeEntity in nodes:
+				if not _node_matches_kind(node, kind) or not node.is_alive() or node.get_remaining() <= 0:
+					continue
+				if not allowed.has(node.resource_kind):
+					continue
+				if _is_worker_node_blocked(worker_id, node.entity_id):
+					continue
+				if _is_near_boar(node.global_position, boar_positions):
+					continue
+				tier_nodes.append(node)
+			var picked: ResourceNodeEntity = _pick_node_prefer_unoccupied(tier_nodes, from, occupied)
+			if picked != null:
+				return picked
+		return null
+	var candidates: Array[ResourceNodeEntity] = []
+	for node: ResourceNodeEntity in nodes:
+		if not _node_matches_kind(node, kind) or not node.is_alive() or node.get_remaining() <= 0:
+			continue
+		if _is_worker_node_blocked(worker_id, node.entity_id):
+			continue
+		if _is_near_boar(node.global_position, boar_positions):
+			continue
+		candidates.append(node)
+	var best: ResourceNodeEntity = _pick_node_prefer_unoccupied(candidates, from, occupied)
+	if best != null:
+		return best
+	if allow_danger_fallback:
+		return _pick_node_of_kind(nodes, kind, from)
+	return null
+
+
+func _pick_node_prefer_unoccupied(
+	candidates: Array[ResourceNodeEntity], from: Vector3, occupied: Dictionary
+) -> ResourceNodeEntity:
+	var best_free: ResourceNodeEntity = null
+	var best_free_distance: float = INF
+	var best_busy: ResourceNodeEntity = null
+	var best_busy_distance: float = INF
+	for node: ResourceNodeEntity in candidates:
+		var distance: float = _ai._planar_distance(node.global_position, from)
+		if int(occupied.get(node.entity_id, 0)) > 0:
+			if distance < best_busy_distance:
+				best_busy_distance = distance
+				best_busy = node
+		elif distance < best_free_distance:
+			best_free_distance = distance
+			best_free = node
+	if best_free != null:
+		return best_free
+	return best_busy
 
 
 func _desired_worker_distribution(worker_count: int) -> Dictionary:
@@ -375,13 +564,24 @@ func _desired_worker_distribution(worker_count: int) -> Dictionary:
 	var stone_slots: int = 0
 	if miner_count > 0:
 		var gold_goal: int = _gold_stock_goal()
-		# Put every Miner on gold while the gold age bank is still short; stone
-		# stock is already abundant for tier upgrades, so a second Miner on
-		# stone would only slow Castle/Imperial gold accumulation.
-		gold_slots = miner_count if int(resources.get("gold", 0)) < gold_goal else 0
+		var gold_stock: int = int(resources.get("gold", 0))
+		_ai._miner_gold_mode = AiProgressionRules.next_miner_gold_mode(
+			_ai._miner_gold_mode, gold_stock, gold_goal
+		)
+		if _ai._miner_gold_mode:
+			gold_slots = miner_count
+		elif miner_count >= 2 and gold_stock < gold_goal * 2:
+			gold_slots = 1
+		else:
+			gold_slots = 0
 		gold_slots = clampi(gold_slots, 0, miner_count)
 		stone_slots = miner_count - gold_slots
-		if gold_slots == 0 and int(resources.get("stone", 0)) >= _ai.STONE_STOCK_GOAL:
+		var stone_stock: int = int(resources.get("stone", 0))
+		if stone_stock >= _ai.STONE_STOCK_GOAL:
+			stone_slots = 0
+		elif _ai._is_saving_for_next_age_food() and stone_stock >= 80:
+			# While banking a food-priced age, a small stone cushion is enough:
+			# put Miners on food/wood instead of topping stone to 150 first.
 			stone_slots = 0
 	var flex_count: int = worker_count - gold_slots - stone_slots
 	var desired: Dictionary = {&"wood": 0, &"stone": 0, &"gold": 0, &"food": 0}
@@ -413,29 +613,13 @@ func _desired_worker_distribution(worker_count: int) -> Dictionary:
 				desired[&"food"] = 1
 		else:
 			desired[&"wood"] = 2
-	elif flex_count == 3:
-		if wants_food:
-			var wood_slots: int = 2
-			if _ai._is_saving_for_age() or _ai._is_post_outpost():
-				# While banking a food-priced age advance keep two food
-				# gatherers; wood-only structures still finish from the one
-				# wood gatherer and construction bank.
-				wood_slots = 1
-			else:
-				var wood_need: int = _pending_wood_need()
-				if int(resources.get("wood", 0)) >= wood_need:
-					wood_slots = 1
-			desired[&"wood"] = wood_slots
-			desired[&"food"] = flex_count - wood_slots
-		else:
-			desired[&"wood"] = 3
 	else:
-		if wants_food:
-			var food_slots: int = 3 if flex_count >= 5 else 2
-			desired[&"food"] = mini(food_slots, flex_count - 2)
-			desired[&"wood"] = maxi(flex_count - int(desired[&"food"]), 2)
-		else:
-			desired[&"wood"] = flex_count
+		var split: Dictionary = AiProgressionRules.worker_food_wood_split(
+			flex_count, wants_food, _ai._is_saving_for_age(), _ai._is_post_outpost(),
+			int(resources.get("wood", 0)), _pending_wood_need(), _ai._is_saving_for_next_age_food()
+		)
+		desired[&"wood"] = int(split[&"wood"])
+		desired[&"food"] = int(split[&"food"])
 	if miner_count > 0:
 		desired[&"gold"] = gold_slots
 		desired[&"stone"] = stone_slots
@@ -470,7 +654,11 @@ func _gold_stock_goal() -> int:
 func _prioritize_worker_cost_gatherer(
 	desired: Dictionary, worker_count: int, resources: Dictionary
 ) -> Dictionary:
-	if worker_count > _ai.TARGET_WORKERS:
+	var profile_target: int = _ai._profile.target_workers if _ai._profile != null else _ai.TARGET_WORKERS
+	var goal: int = AiProgressionRules.worker_goal(
+		profile_target, _ai._own_age_order(), _ai._elapsed, worker_count
+	)
+	if worker_count >= goal:
 		return desired
 	var cost: Dictionary = _ai._unit_cost(&"unit.worker")
 	var needed: Array[StringName] = []
