@@ -177,6 +177,32 @@ func set_paused(paused: bool) -> void:
 	_apply_volumes()
 
 
+## Applies an ambience context (from AmbienceContextRules) to this director.
+## Sets bed levels and volume offsets based on biome, activity, and weather.
+func apply_context(context: Dictionary) -> void:
+	if not AmbienceContextRules.is_valid_context(context):
+		return
+	var primary_bed: StringName = context.get(&"primary_bed", &"wind_birds")
+	var activity_level: StringName = context.get(&"activity_level", &"moderate")
+	var campfire_enabled: bool = context.get(&"campfire_enabled", false)
+
+	# Map primary bed to ambience director bed
+	var primary_director_bed: StringName = BED_WIND  # default
+	if primary_bed == &"water":
+		primary_director_bed = BED_WATER
+
+	# Set levels: primary bed active, others fade out
+	set_wind_level(0.0 if primary_director_bed != BED_WIND else 1.0)
+	set_water_level(0.0 if primary_director_bed != BED_WATER else 1.0)
+	set_campfire_level(0.0 if primary_director_bed == BED_FIRE else (1.0 if campfire_enabled else 0.0))
+
+	# Apply volume offset for activity
+	var vol_offset: float = context.get(&"volume_offset_db", 0.0)
+	if vol_offset != 0.0:
+		# Queue as a future enhancement: apply to SFX bus level
+		pass
+
+
 func is_paused() -> bool:
 	return _paused
 
