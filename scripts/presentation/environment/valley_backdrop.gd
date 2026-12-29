@@ -864,25 +864,30 @@ static func _build_clouds(definition: MapDefinition, root: Node3D) -> void:
 	var half: Vector2 = definition.ground_size * 0.5
 	var ref_half: float = maxf(half.x, half.y)
 	var size_scale: float = 1.0 + clampf((ref_half - 24.0) / 160.0, 0.0, 0.6)
+	var sphere := SphereMesh.new()
+	sphere.radius = 1.0
+	sphere.height = 1.25
+	sphere.radial_segments = 7
+	sphere.rings = 3
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for i: int in range(CLOUD_COUNT):
-		var cloud := Node3D.new()
-		cloud.name = "Cloud_%02d" % (i + 1)
 		var theta: float = TAU * float(i) / float(CLOUD_COUNT) + rng.randf_range(-0.25, 0.25)
 		var r: float = _border_distance(definition, theta) + rng.randf_range(52.0, 96.0) * size_scale
-		cloud.position = Vector3(cos(theta) * r, rng.randf_range(30.0, 46.0) + (ref_half - 24.0) * 0.15, sin(theta) * r)
-		cloud.rotation.y = rng.randf() * TAU
+		var cloud_xf := Transform3D(
+			Basis(Vector3.UP, rng.randf() * TAU),
+			Vector3(cos(theta) * r, rng.randf_range(30.0, 46.0) + (ref_half - 24.0) * 0.15, sin(theta) * r)
+		)
 		for puff: int in range(4):
-			var sphere := SphereMesh.new()
 			var radius: float = rng.randf_range(3.2, 5.6) * (1.0 - 0.12 * float(puff)) * size_scale
-			sphere.radius = radius
-			sphere.height = radius * 1.25
-			sphere.radial_segments = 7
-			sphere.rings = 3
-			var instance := MeshInstance3D.new()
-			instance.mesh = sphere
-			instance.material_override = material
-			instance.position = Vector3((float(puff) - 1.5) * radius * 0.95, rng.randf_range(-0.4, 0.6), rng.randf_range(-0.8, 0.8))
-			instance.scale = Vector3(1.0, 0.62, 0.9)
-			instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			cloud.add_child(instance)
-		clouds.add_child(cloud)
+			var local_pos := Vector3((float(puff) - 1.5) * radius * 0.95, rng.randf_range(-0.4, 0.6), rng.randf_range(-0.8, 0.8))
+			var puff_xf := cloud_xf * Transform3D(Basis().scaled(Vector3(radius, radius * 0.62, radius * 0.9)), local_pos)
+			surface.append_from(sphere, 0, puff_xf)
+	var mesh: ArrayMesh = surface.commit()
+	mesh.resource_name = "BackdropCloudMesh"
+	var puffs := MeshInstance3D.new()
+	puffs.name = "CloudPuffs"
+	puffs.mesh = mesh
+	puffs.material_override = material
+	puffs.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	clouds.add_child(puffs)

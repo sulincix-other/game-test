@@ -138,11 +138,15 @@ static func paint_legacy_ground_overlay(canvas: CanvasItem, map_rect: Rect2) -> 
 static func paint_grid(canvas: CanvasItem, map_rect: Rect2) -> void:
 	if canvas == null:
 		return
+	var lines := PackedVector2Array()
 	for index: int in range(1, 4):
 		var fx: float = map_rect.position.x + map_rect.size.x * float(index) / 4.0
 		var fy: float = map_rect.position.y + map_rect.size.y * float(index) / 4.0
-		canvas.draw_line(Vector2(fx, map_rect.position.y), Vector2(fx, map_rect.end.y), Color(0.0, 0.0, 0.0, 0.08), 1.0)
-		canvas.draw_line(Vector2(map_rect.position.x, fy), Vector2(map_rect.end.x, fy), Color(0.0, 0.0, 0.0, 0.08), 1.0)
+		lines.append(Vector2(fx, map_rect.position.y))
+		lines.append(Vector2(fx, map_rect.end.y))
+		lines.append(Vector2(map_rect.position.x, fy))
+		lines.append(Vector2(map_rect.end.x, fy))
+	canvas.draw_multiline(lines, Color(0.0, 0.0, 0.0, 0.08), 1.0)
 
 
 ## Paints prebuilt shapes onto [param canvas] in list order.

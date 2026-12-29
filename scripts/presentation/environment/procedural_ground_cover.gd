@@ -1,11 +1,9 @@
 class_name ProceduralGroundCover
 extends Node3D
-## Deterministic MultiMesh grass tufts and pebbles / small rocks (visual only).
-## Two MultiMeshInstance3D nodes (2 draw calls, no shadows) use shared meshes,
-## materials and per-instance transform/color. Placement rejects water, fords,
-## trails, spawn clearings, mountains, steep slopes, passes and resource nodes.
-## Building placement hides overlapping instances through a spatial grid and
-## restores them when buildings die; no per-frame CPU loop runs here.
+## Legacy ground-cover container kept API-compatible after the performance pass
+## removed non-gameplay grass tufts and pebble clutter (zero meshes / zero draw
+## calls). The terrain shader carries the ground colour; diagnostics still
+## report grass/rock counts as 0 and building masks remain safe no-ops.
 
 const CELL_SIZE: float = 4.0
 const MASK_GROW: float = 0.14
@@ -53,29 +51,11 @@ func build(map: Node3D, definition: MapDefinition, quality: int = -1) -> void:
 	set_meta(&"built", true)
 	set_meta(&"quality", _quality)
 	set_meta(&"biome", _biome)
-	if GraphicsSettingsApplier.is_headless():
-		set_meta(&"grass_count", 0)
-		set_meta(&"rock_count", 0)
-		return
-	var area: float = maxf(definition.playable_bounds.size.x * definition.playable_bounds.size.y, 1.0)
-	var biome_grass: float = 0.0
-	if _biome != &"desert":
-		biome_grass = 0.38 if _biome == &"swamp" else 1.0
-	var grass_target: int = clampi(int(round(area * float(GRASS_DENSITY[_quality]) * biome_grass)), 0, int(GRASS_CAP[_quality]))
-	var rock_target: int = clampi(int(round(area * float(ROCK_DENSITY[_quality]))), 0, int(ROCK_CAP[_quality]))
-	if biome_grass <= 0.0:
-		grass_target = 0
-	var rng := RandomNumberGenerator.new()
-	rng.seed = hash("%s.%d.%s" % [PAINT_RNG_SALT, definition.terrain_seed, String(_biome)])
-	var resources: Dictionary = _resource_grid(map, definition)
-	if grass_target > 0:
-		_build_grass(definition, grass_target, rng, resources)
-	if rock_target > 0:
-		_build_rocks(definition, rock_target, rng, resources)
-	_grass_total = _grass_positions.size()
-	_rock_total = _rock_positions.size()
-	set_meta(&"grass_count", _grass_total)
-	set_meta(&"rock_count", _rock_total)
+	# Ground-detail grass/pebbles are intentionally not built: they added
+	# thousands of instances/draw work without gameplay value. Full 3D trees,
+	# rocks, buildings and resource props stay untouched.
+	set_meta(&"grass_count", 0)
+	set_meta(&"rock_count", 0)
 
 
 ## Hides grass/rocks overlapped by building ground patches. Each descriptor is

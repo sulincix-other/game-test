@@ -59,6 +59,12 @@ var render_enabled: bool = true
 var batch_size: int = MAX_BATCH
 ## Extra process frames yielded between batches (lets menus/HUD stay responsive).
 var inter_batch_frame_gap: int = 0
+## Background capture caches (startup icon prewarm) suspend their queue while a
+## live SkirmishHud match scene is active so offscreen SubViewport lights and
+## render targets never compete with battle frames. Resumes after the match.
+var suspend_when_live_match: bool = false
+## Group that active match HUDs join (see SkirmishHud._enter_tree).
+const LIVE_HUD_GROUP: StringName = &"skirmish_hud_active"
 
 var _cache: Dictionary = {}
 var _pending: Dictionary = {}
@@ -605,12 +611,27 @@ func _release_all_claims() -> void:
 			other._receive_claim_released(building_id)
 
 
+## True while a live match HUD exists in the scene tree.
+static func live_match_hud_active(tree: SceneTree) -> bool:
+	return tree != null and tree.get_first_node_in_group(LIVE_HUD_GROUP) != null
+
+
+func _should_suspend_for_live_match() -> bool:
+	return suspend_when_live_match and is_inside_tree() and live_match_hud_active(get_tree())
+
+
 func _run_batch() -> void:
 	if _batch_running:
 		return
 	_batch_running = true
 	var gen: int = _generation
 	while not _queue.is_empty():
+		while _should_suspend_for_live_match():
+			if gen != _generation or not is_inside_tree():
+				return
+			await get_tree().process_frame
+		if gen != _generation or not is_inside_tree():
+			return
 		var limit: int = maxi(batch_size, 1)
 		var batch: Array[StringName] = []
 		while not _queue.is_empty() and batch.size() < limit:

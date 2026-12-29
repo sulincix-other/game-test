@@ -56,14 +56,19 @@ static func create_map_definition(map_id: String) -> MapDefinition:
 	if map_data.is_empty():
 		push_error("Map not found: %s" % map_id)
 		return null
+	return create_from_dict(map_data)
 
-	# JSON artık generation_config içerir, seed ile procedural generation yapacağız
-	var generation_config = map_data.get("generation_config", {})
 
-	if generation_config.is_empty():
-		push_error("Map %s has no generation_config" % map_id)
+## Builds a definition from a parsed JSON map dictionary in either supported
+## shape: legacy `generation_config` (procedural seed config) or the explicit
+## layout written by [MapDefinitionToJson.definition_to_dict].
+static func create_from_dict(map_data: Dictionary) -> MapDefinition:
+	if map_data.is_empty():
+		push_error("Map dictionary is empty")
 		return null
-
+	var generation_config: Dictionary = map_data.get("generation_config", {}) as Dictionary
+	if generation_config.is_empty():
+		return _create_from_layout_dict(map_data)
 	# MapGenerator kullanarak harita oluştur
 	var seed_value = map_data.get("seed", 42)
 	var archetype_id = StringName(map_data.get("archetype_id", "mainland"))
@@ -99,6 +104,164 @@ static func create_map_definition(map_id: String) -> MapDefinition:
 	_generate_strategic_resources(definition, generation_config, rng)
 
 	return definition
+
+
+static func _create_from_layout_dict(map_data: Dictionary) -> MapDefinition:
+	var definition := MapDefinition.new()
+	definition.map_id = StringName(String(map_data.get("map_id", "")))
+	definition.display_name = String(map_data.get("display_name", ""))
+	definition.biome = StringName(String(map_data.get("biome", "meadow")))
+	definition.player_capacity = clampi(int(map_data.get("player_capacity", 2)), 2, 8)
+	definition.map_size_id = MapSizePreset.normalize(StringName(String(map_data.get("map_size_id", "duel"))))
+	definition.map_type_id = MapArchetypeRegistry.normalize(StringName(String(map_data.get("archetype_id", "mainland"))))
+	var ground: Vector2 = _vec2_from(map_data.get("ground_size"), Vector2(144.0, 132.0))
+	definition.ground_size = ground
+	definition.playable_bounds = _rect_from(
+		map_data.get("playable_bounds"), Rect2(-ground * 0.5, ground)
+	)
+	var spawns := PackedVector2Array()
+	var raw_spawns: Variant = map_data.get("spawn_points", [])
+	if raw_spawns is Array:
+		for entry: Variant in raw_spawns as Array:
+			spawns.append(_vec2_from(entry, Vector2.ZERO))
+	definition.spawn_points = spawns
+	var spawn_pos: Vector3 = _vec3_from(map_data.get("spawn_position"), Vector3.ZERO)
+	var opposing_pos: Vector3 = _vec3_from(map_data.get("opposing_spawn"), Vector3.ZERO)
+	if spawns.size() >= 1:
+		definition.spawn_position = Vector3(spawns[0].x, 0.0, spawns[0].y)
+	elif spawn_pos != Vector3.ZERO:
+		definition.spawn_position = spawn_pos
+	if spawns.size() >= 2:
+		definition.opposing_spawn = Vector3(spawns[1].x, 0.0, spawns[1].y)
+	elif opposing_pos != Vector3.ZERO:
+		definition.opposing_spawn = opposing_pos
+	_apply_layout_water(definition, map_data.get("water", {}) as Dictionary)
+	_apply_layout_forests(definition, map_data.get("forests", {}) as Dictionary)
+	_apply_layout_terrain(definition, map_data.get("terrain_features", {}) as Dictionary)
+	return definition
+
+
+static func _apply_layout_water(definition: MapDefinition, water: Dictionary) -> void:
+	if water.get("primary_lake", false):
+		definition.water_center = _vec2_from(water.get("lake_center"), Vector2.ZERO)
+		definition.water_radius = float(water.get("lake_radius", 0.0))
+		definition.water_level = float(water.get("water_level", -0.35))
+		definition.water_depth = float(water.get("water_depth", 0.65))
+	if water.get("river_enabled", false):
+		definition.river_width = float(water.get("river_width", 3.0))
+		definition.river_depth = float(water.get("river_depth", 0.5))
+		definition.river_points = _vec2_points_from(water.get("river_points"))
+	var fords: PackedVector2Array = _vec2_points_from(water.get("ford_points"))
+	if not fords.is_empty():
+		definition.ford_points = fords
+		definition.ford_radius = float(water.get("ford_radius", 1.8))
+	var ponds: Variant = water.get("ponds", [])
+	if ponds is Array:
+		for raw_pond: Variant in ponds as Array:
+			if not (raw_pond is Dictionary):
+				continue
+			var pond: Dictionary = raw_pond as Dictionary
+			definition.extra_water_centers.append(_vec2_from(pond.get("center"), Vector2.ZERO))
+			definition.extra_water_radii.append(float(pond.get("radius", 0.0)))
+	var islands: Variant = water.get("islands", [])
+	if islands is Array:
+		for raw_island: Variant in islands as Array:
+			if not (raw_island is Dictionary):
+				continue
+			var island: Dictionary = raw_island as Dictionary
+			definition.land_centers.append(_vec2_from(island.get("center"), Vector2.ZERO))
+			definition.land_radii.append(float(island.get("radius", 0.0)))
+		definition.land_elevation = float(water.get("island_elevation", 0.35))
+
+
+static func _apply_layout_forests(definition: MapDefinition, forests: Dictionary) -> void:
+	if not forests.get("enabled", true):
+		return
+	var zones: Variant = forests.get("zones", [])
+	if not (zones is Array):
+		return
+	for raw_zone: Variant in zones as Array:
+		if not (raw_zone is Dictionary):
+			continue
+		var zone: Dictionary = raw_zone as Dictionary
+		definition.forest_centers.append(_vec2_from(zone.get("center"), Vector2.ZERO))
+		definition.forest_radii.append(float(zone.get("radius", 0.0)))
+		definition.forest_themes.append(String(zone.get("theme", "temperate")))
+		definition.forest_types.append(String(zone.get("type", "loose")))
+		definition.forest_densities.append(float(zone.get("density", 0.5)))
+
+
+static func _apply_layout_terrain(definition: MapDefinition, terrain: Dictionary) -> void:
+	var mountains: Variant = terrain.get("mountains", [])
+	if mountains is Array:
+		for raw_mountain: Variant in mountains as Array:
+			if not (raw_mountain is Dictionary):
+				continue
+			var mountain: Dictionary = raw_mountain as Dictionary
+			definition.mountain_centers.append(_vec2_from(mountain.get("center"), Vector2.ZERO))
+			definition.mountain_radii.append(float(mountain.get("radius", 0.0)))
+			definition.mountain_heights.append(float(mountain.get("height", 0.0)))
+	var hills: Variant = terrain.get("hills", [])
+	if hills is Array:
+		for raw_hill: Variant in hills as Array:
+			if not (raw_hill is Dictionary):
+				continue
+			var hill: Dictionary = raw_hill as Dictionary
+			definition.hill_centers.append(_vec2_from(hill.get("center"), Vector2.ZERO))
+			definition.hill_radii.append(float(hill.get("radius", 0.0)))
+			definition.hill_heights.append(float(hill.get("height", 0.0)))
+	var ridges: Variant = terrain.get("ridges", [])
+	if ridges is Array:
+		for raw_ridge: Variant in ridges as Array:
+			if not (raw_ridge is Dictionary):
+				continue
+			var ridge: Dictionary = raw_ridge as Dictionary
+			definition.ridge_centers.append(_vec2_from(ridge.get("center"), Vector2.ZERO))
+			definition.ridge_radius = float(ridge.get("radius", definition.ridge_radius))
+			definition.ridge_height = float(ridge.get("height", definition.ridge_height))
+
+
+static func _vec2_from(raw: Variant, fallback: Vector2) -> Vector2:
+	if raw is Vector2:
+		return raw as Vector2
+	if raw is Array and (raw as Array).size() >= 2:
+		var values: Array = raw as Array
+		if (values[0] is int or values[0] is float) and (values[1] is int or values[1] is float):
+			return Vector2(float(values[0]), float(values[1]))
+	return fallback
+
+
+static func _vec3_from(raw: Variant, fallback: Vector3) -> Vector3:
+	if raw is Vector3:
+		return raw as Vector3
+	if raw is Array and (raw as Array).size() >= 3:
+		var values: Array = raw as Array
+		if (values[0] is int or values[0] is float) and (values[1] is int or values[1] is float) and (values[2] is int or values[2] is float):
+			return Vector3(float(values[0]), float(values[1]), float(values[2]))
+	return fallback
+
+
+static func _rect_from(raw: Variant, fallback: Rect2) -> Rect2:
+	if raw is Rect2:
+		return raw as Rect2
+	if raw is Array and (raw as Array).size() >= 4:
+		var values: Array = raw as Array
+		if (values[0] is int or values[0] is float) and (values[1] is int or values[1] is float) and (values[2] is int or values[2] is float) and (values[3] is int or values[3] is float):
+			return Rect2(float(values[0]), float(values[1]), float(values[2]), float(values[3]))
+	return fallback
+
+
+static func _vec2_points_from(raw: Variant) -> PackedVector2Array:
+	var points := PackedVector2Array()
+	if raw is PackedVector2Array:
+		return raw as PackedVector2Array
+	if raw is Array:
+		for entry: Variant in raw as Array:
+			if entry is Array and (entry as Array).size() >= 2:
+				var pair: Array = entry as Array
+				if (pair[0] is int or pair[0] is float) and (pair[1] is int or pair[1] is float):
+					points.append(Vector2(float(pair[0]), float(pair[1])))
+	return points
 
 
 static func _apply_generation_config(definition: MapDefinition, config: Dictionary, rng: RandomNumberGenerator) -> void:
@@ -222,6 +385,8 @@ static func _generate_terrain(definition: MapDefinition, terrain_config: Diction
 			var center = _random_point_in_bounds(definition.playable_bounds, 0.2, rng)
 			var radius = rng.randf_range(radius_range[0], radius_range[1])
 			var height = rng.randf_range(height_range[0], height_range[1])
+			if not _mountain_spot_ok(definition, center, radius):
+				continue
 			definition.mountain_centers.append(center)
 			definition.mountain_radii.append(radius)
 			definition.mountain_heights.append(height)
@@ -246,6 +411,38 @@ static func _generate_terrain(definition: MapDefinition, terrain_config: Diction
 	for ridge_idx in range(ridges_count):
 		var center = _random_point_in_bounds(definition.playable_bounds, 0.2, rng)
 		definition.ridge_centers.append(center)
+
+
+## Mirrors MapDefinition mountain clearance: keep JSON-generated mountain
+## cores clear of water bodies and spawn flat clearings.
+static func _mountain_spot_ok(definition: MapDefinition, center: Vector2, radius: float) -> bool:
+	var core_radius: float = radius * MapDefinition.MOUNTAIN_CORE_FRACTION
+	for slot: int in range(definition.get_spawn_count()):
+		if center.distance_to(definition.get_spawn_xz(slot)) < core_radius + MapDefinition.SPAWN_CLEARING_PAD:
+			return false
+	if TerrainShape.is_water(definition, center.x, center.y, core_radius):
+		return false
+	if definition.water_radius > 0.0:
+		var lake_gap: float = definition.water_radius * 1.12 + core_radius + 0.5
+		if center.distance_to(definition.water_center) < lake_gap:
+			return false
+	for index: int in range(mini(definition.extra_water_centers.size(), definition.extra_water_radii.size())):
+		var pond_gap: float = definition.extra_water_radii[index] * 1.12 + core_radius + 0.5
+		if center.distance_to(definition.extra_water_centers[index]) < pond_gap:
+			return false
+	for ford: Vector2 in definition.ford_points:
+		if center.distance_to(ford) < definition.ford_radius + core_radius + 0.5:
+			return false
+	if definition.river_points.size() >= 2:
+		for index: int in range(definition.river_points.size() - 1):
+			var a: Vector2 = definition.river_points[index]
+			var b: Vector2 = definition.river_points[index + 1]
+			var ab: Vector2 = b - a
+			var length_sq: float = ab.length_squared()
+			var t: float = 0.0 if length_sq <= 0.000001 else clampf((center - a).dot(ab) / length_sq, 0.0, 1.0)
+			if center.distance_to(a + ab * t) < definition.river_width * 0.5 + core_radius + 0.5:
+				return false
+	return true
 
 
 static func _random_point_in_bounds(bounds: Rect2, edge_inset: float, rng: RandomNumberGenerator) -> Vector2:

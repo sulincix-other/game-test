@@ -1,7 +1,7 @@
 {
   "map_id": "riverlands",
-  "display_name": "Riverlands",
-  "description": "Lush lands crossed by multiple rivers and streams",
+  "display_name": "River Delta",
+  "description": "A broad main river with wide fords and oxbow channels cuts rich green land.",
   "archetype_id": "riverlands",
   "seed": 44,
   "player_capacity": 4,
@@ -38,5 +38,6 @@
       "stone_clusters_home": 2,
       "stone_clusters_contested": 2
     }
-  }
+  },
+  "biome": "meadow"
 }

@@ -10,6 +10,9 @@ extends RefCounted
 const SEPARATION_GAP: float = 0.06
 ## Legacy default spatial hash cell size (metres), kept for compatibility.
 const GRID_CELL_SIZE: float = 3.0
+## Safety margin added to the dynamic tight cell size so the 3x3 neighbourhood
+## invariant stays strictly greater than the widest pair distance.
+const CELL_SIZE_SAFETY: float = 0.01
 ## Land spacing cell size: must stay wider than the widest land pair distance
 ## (siege + siege + gap = 0.70 + 0.70 + 0.06 = 1.46 m < 1.5 m) so a 3x3
 ## neighbourhood still finds every overlapping pair while cutting density.
@@ -61,6 +64,15 @@ static func minimum_distance(
 		+ body_radius(second_definition, second_is_hero)
 		+ SEPARATION_GAP
 	)
+
+
+## Tightest safe spatial hash cell size for a domain whose widest living body
+## radius is [param max_radius]: strictly wider than 2*radius + gap so the 3x3
+## neighbourhood cannot miss a potentially overlapping pair.
+static func tight_cell_size(max_radius: float, gap: float = SEPARATION_GAP) -> float:
+	var safe_radius: float = max_radius if is_finite(max_radius) and max_radius > 0.0 else LAND_DEFAULT_RADIUS
+	var safe_gap: float = gap if is_finite(gap) and gap >= 0.0 else SEPARATION_GAP
+	return maxf(safe_radius * 2.0 + safe_gap + CELL_SIZE_SAFETY, 0.5)
 
 
 ## Spatial-hash invariant check: [param cell_size] must be strictly wider than

@@ -328,12 +328,11 @@ static func _build_zone(definition: MapDefinition, center: Vector2, radius: floa
 	var counter: int = 0
 	for _index: int in range(int(plan.logs)):
 		counter += _place_log(zone_root, definition, counter + 1, rng, center, radius, choppables, spawns, bounds, water_check, placed, piece_positions)
+	# Ground-detail ferns/mushrooms/flowers are omitted (non-gameplay clutter);
+	# logs, bushes and undergrowth rocks remain as readable silhouettes.
 	var piece_plan: Array = [
-		[&"fern", 0.56, 1.02, int(plan.ferns)],
 		[&"bush", 0.72, 1.06, int(plan.bushes)],
-		[&"mushroom", 0.36, 0.9, int(plan.mushrooms)],
 		[&"rock", 0.66, 1.08, int(plan.rocks)],
-		[&"flower", 0.78, 1.24, int(plan.flowers)],
 	]
 	for entry: Array in piece_plan:
 		var kind: StringName = entry[0] as StringName
@@ -551,6 +550,7 @@ static func _add_tree(zone_root: Node3D, definition: MapDefinition, node_name: S
 		model.name = "Model"
 		FoliageVariation.apply_model_tint(model, rng)
 		root.add_child(model)
+		StaticModelBatcher.merge_model(model, "forest|%s" % String(species))
 		return root
 	var mesh: ArrayMesh = _build_fallback_tree_mesh(species, rng.randi(), sapling)
 	var instance := MeshInstance3D.new()

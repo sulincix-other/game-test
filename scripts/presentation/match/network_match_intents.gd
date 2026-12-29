@@ -474,8 +474,25 @@ static func placement_advisory(
 	var is_ditch: bool = WallChainGhostPreview.is_ditch_definition(definition)
 	if map_definition != null:
 		if is_ditch:
-			if TerrainShape.is_water(map_definition, position.x, position.z, DitchRules.SHORE_DEPTH_LIMIT):
+			if not DitchRules.footprint_has_land(
+				map_definition, position, definition.footprint, effective_yaw
+			):
 				return &"water"
+			var half: Vector2 = definition.footprint * 0.5
+			var dc: float = cos(effective_yaw)
+			var ds: float = sin(effective_yaw)
+			for local_x: float in [-half.x, 0.0, half.x]:
+				for local_z: float in [-half.y, 0.0, half.y]:
+					var sx: float = position.x + local_x * dc + local_z * ds
+					var sz: float = position.z - local_x * ds + local_z * dc
+					if TerrainShape.is_water(map_definition, sx, sz, 0.0):
+						continue
+					if TerrainShape.is_terrain_blocked(
+						map_definition, sx, sz, -SkirmishWorld.MOUNTAIN_BUILDING_CLEARANCE
+					):
+						return &"mountain"
+					if TerrainShape.get_slope_degrees(map_definition, sx, sz) > SkirmishWorld.MAX_BUILDING_SLOPE_DEGREES:
+						return &"steep_slope"
 		elif not definition.requires_water and not definition.is_bridge:
 			if definition.blocks_movement:
 				if TerrainShape.is_water(

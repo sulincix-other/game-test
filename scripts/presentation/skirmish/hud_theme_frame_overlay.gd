@@ -3,6 +3,12 @@ extends Control
 ## Draws the inner brass/gold hairline of the double-layer HUD frame over a
 ## 2 px dark-bronze outer border, with optional corner ticks and top sheen.
 ## Non-interactive presentation-only overlay; attach with [method attach].
+##
+## When attached under a HUD's [SkirmishHudDecor] layer the frame is drawn by
+## that single full-screen decor CanvasItem instead of by this node, keeping
+## this node (same name/API) for accent updates while collapsing dozens of
+## per-button/per-tile draw items into one. Standalone overlays (result modal,
+## hidden hint, onboarding pill, isolated tests) keep drawing themselves.
 
 var radius: int = 6
 var inset: float = 2.5
@@ -14,11 +20,14 @@ var sheen: float = 0.0
 
 var _style: StyleBoxFlat = null
 var _style_key: String = ""
+var _decor: SkirmishHudDecor = null
+var _adopted: bool = false
 
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	set_process(false)
+	_try_adopt()
 
 
 ## Creates and attaches an overlay as the first child of [param host] so it
@@ -35,6 +44,8 @@ static func attach(host: Control, accent_color: Color, corner_radius: int = 6, t
 		existing.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		if not host.resized.is_connected(existing.queue_redraw):
 			host.resized.connect(existing.queue_redraw)
+	else:
+		existing._try_adopt()
 	existing.configure(accent_color, corner_radius, tick_ticks)
 	return existing
 
@@ -43,17 +54,48 @@ func configure(accent_color: Color, corner_radius: int = 6, tick_ticks: bool = f
 	accent = accent_color
 	radius = corner_radius
 	corner_ticks = tick_ticks
-	queue_redraw()
+	_notify_changed()
 
 
 func set_accent(accent_color: Color) -> void:
 	if accent == accent_color:
 		return
 	accent = accent_color
-	queue_redraw()
+	_notify_changed()
+
+
+func is_adopted_by_decor() -> bool:
+	return _adopted
+
+
+## Attempts adoption by the owning HUD decor layer. Safe to call repeatedly;
+## non-HUD overlays (modal result panel, hidden hint, onboarding pill) stay
+## self-drawing so their visibility/suppression rules remain unchanged.
+func _try_adopt() -> void:
+	if _adopted or not is_inside_tree():
+		return
+	var host: Control = get_parent() as Control
+	if host == null or host.name == &"OnboardingHintPill":
+		return
+	var decor: SkirmishHudDecor = SkirmishHudDecor.find_for_item(host, self)
+	if decor == null:
+		return
+	_decor = decor
+	_adopted = true
+	visible = false
+	decor._adopt_overlay(self, host)
+
+
+func _notify_changed() -> void:
+	if _adopted and _decor != null and is_instance_valid(_decor):
+		_decor._on_overlay_changed(self)
+	else:
+		queue_redraw()
 
 
 func _draw() -> void:
+	if _adopted:
+		return
 	var width: float = size.x - inset * 2.0
 	var height: float = size.y - inset * 2.0
 	if width <= 2.0 or height <= 2.0:
@@ -73,12 +115,12 @@ func _frame_style() -> StyleBoxFlat:
 	_style_key = key
 	if _style == null:
 		_style = StyleBoxFlat.new()
-	_style.bg_color = Color(0.0, 0.0, 0.0, 0.0)
-	_style.draw_center = false
-	_style.border_color = accent
-	_style.set_border_width_all(thickness)
-	_style.set_corner_radius_all(maxi(radius, 0))
-	_style.anti_aliasing = true
+		_style.bg_color = Color(0.0, 0.0, 0.0, 0.0)
+		_style.draw_center = false
+		_style.border_color = accent
+		_style.set_border_width_all(thickness)
+		_style.set_corner_radius_all(maxi(radius, 0))
+		_style.anti_aliasing = true
 	return _style
 
 

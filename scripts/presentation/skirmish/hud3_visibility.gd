@@ -35,6 +35,8 @@ func set_input_blocked(blocked: bool) -> void:
 		_host._close_chat_log(true)
 	_host._refresh_chat_input_state()
 	_host._sync_onboarding_hint_view()
+	if not blocked and _host.is_node_ready():
+		_host.refresh_resource_insights()
 
 
 func set_controls_visible(visible_now: bool) -> void:

@@ -1,7 +1,7 @@
 {
   "map_id": "marshlands",
   "display_name": "Marshlands",
-  "description": "Swampy terrain with many ponds and dense forests",
+  "description": "A dense swamp of reed beds and wetland ponds with plentiful fish and wood.",
   "archetype_id": "marshlands",
   "seed": 71,
   "player_capacity": 2,
@@ -37,5 +37,6 @@
       "stone_clusters_home": 2,
       "stone_clusters_contested": 2
     }
-  }
+  },
+  "biome": "swamp"
 }

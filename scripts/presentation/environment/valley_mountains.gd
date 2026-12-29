@@ -365,6 +365,7 @@ static func _commit_surface(root: Node3D, node_name: String, surface: SurfaceToo
 	material.roughness = 0.93
 	material.metallic = 0.0
 	instance.material_override = material
+	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(instance)
 
 

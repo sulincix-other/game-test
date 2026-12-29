@@ -13,7 +13,7 @@ Repository: `sulincix-other/game-test` · default branch `master` · Pages targe
 ### Automatic tag/release decision (`prepare-release`)
 
 - **Tag push `v*`:** always builds and publishes/updates the release for that tag (`--latest` for non-prerelease tags; tags containing `-` are marked prerelease).
-- **Push to `master`:** reads `config/version` from `project.godot` (currently `1.2.2`), derives `v1.2.2`, and checks `git ls-remote --tags origin refs/tags/v1.2.2`. If the tag does not exist, the same run builds all platforms and runs `gh release create v1.2.2 ... --latest --target <sha>` (which creates the tag and marks the release latest). If the tag already exists, the heavy export is skipped so ordinary pushes do not republish the same version.
+- **Push to `master`:** reads `config/version` from `project.godot` (currently `1.3.0`), derives `v1.3.0`, and checks `git ls-remote --tags origin refs/tags/v1.3.0`. If the tag does not exist, the same run builds all platforms and runs `gh release create v1.3.0 ... --latest --target <sha>` (which creates the tag and marks the release latest). If the tag already exists, the heavy export is skipped so ordinary pushes do not republish the same version.
 - **Manual dispatch:** optional `tag` input (empty = `v<project version>`), `publish_release` (default true) and `run_windows_smoke` (default true).
 
 ### Published Release assets
@@ -84,3 +84,8 @@ The WebGL build is single-threaded (`variant/thread_support=false`), uses relati
 - **CI** run [52481876829](https://github.com/sulincix-other/game-test/actions/runs/52481876829) completed **success**.
 - **Pages (WebGL)** run [52481876648](https://github.com/sulincix-other/game-test/actions/runs/52481876648) completed **success**; Pages build and deployment [52482033803](https://github.com/sulincix-other/game-test/actions/runs/52482033803) completed **success**.
 - **Local release validation (commit `9c5b30f`):** fast checks **4/4 PASS** (19 s); full tests **11 suites / 60 tests / 60 passed / 5,410 assertions PASS**; content validator **PASS** (218 `.tres`, 0 errors / 0 warnings); hygiene **4/4 PASS**; headless menu boot **20 frames, 0 errors**; `git diff --check` clean.
+
+
+## Hosted verification (2026-12-29, v1.3.0 — pending after release push)
+
+- Release commit bumps `project.godot` to `1.3.0` and pushes to `master`; `release.yml` should auto-tag and publish **v1.3.0** with fresh Linux/Windows/server/Web/Android artifacts, checksums/manifest, packaged Linux/server smoke and advisory Windows smoke, and `pages.yml` should refresh WebGL Pages. **Result pending — record run IDs/asset sizes here after the hosted workflow completes.**

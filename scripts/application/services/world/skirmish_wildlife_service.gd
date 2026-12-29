@@ -12,14 +12,13 @@ var _livestock_tick_accum: float = 0.0
 var _livestock_stall_time: Dictionary = {}
 ## deer entity_id -> previous-tick distressed state for fresh-startle detection.
 var _deer_distressed_last: Dictionary = {}
-## Reused deer buffer and flattened land-unit alert scan buffers.
+## Carrier entity_ids currently holding a sheep (fast empty-check for sync).
+var _carried_carriers: Dictionary = {}
+## Reused deer buffer and flattened alert scan buffers.
 var _deer_nodes_buffer: Array[ResourceNodeEntity] = []
-var _alert_positions: PackedVector3Array = PackedVector3Array()
-var _alert_ids: PackedInt32Array = PackedInt32Array()
 var _alert_found: bool = false
 var _alert_position: Vector3 = Vector3.ZERO
 var _alert_source_id: int = 0
-var _alert_count: int = 0
 var _alert_min_x: float = 0.0
 var _alert_max_x: float = 0.0
 var _alert_min_z: float = 0.0
@@ -34,6 +33,15 @@ func configure(world: SkirmishWorld) -> void:
 func reset_match() -> void:
 	_livestock_tick_accum = 0.0
 	_livestock_stall_time.clear()
+	_carried_carriers.clear()
+
+
+## True when the next livestock tick needs the full living-unit list (carried
+## sheep sync or the 0.5 s ownership cadence); otherwise callers may pass [].
+func requires_unit_list(delta: float) -> bool:
+	if not _carried_carriers.is_empty():
+		return true
+	return _livestock_tick_accum + maxf(delta, 0.0) + 0.000001 >= LivestockRules.OWNERSHIP_TICK_INTERVAL
 
 
 ## Orders owned live sheep to walk to [param target]. Server-authoritative:
@@ -164,7 +172,8 @@ func request_carry_sheep(player_id: int, worker_ids: Array[int], sheep_entity_id
 ## re-panicked by still-fleeing neighbours (no herd ping-pong). Deterministic
 ## entity-id order; O(deer * herd) only on ticks with a startle.
 func _startle_deer_herds(
-	nodes: Array[ResourceNodeEntity], units: Array[SkirmishUnitEntity]
+	nodes: Array[ResourceNodeEntity], units: Array[SkirmishUnitEntity],
+	unit_bounds: Rect2 = Rect2(), has_unit_bounds: bool = false
 ) -> void:
 	var deer_nodes: Array[ResourceNodeEntity] = _deer_nodes_buffer
 	deer_nodes.clear()
@@ -185,33 +194,23 @@ func _startle_deer_herds(
 		for stale_id: Variant in _deer_distressed_last.keys():
 			if not live_ids.has(stale_id):
 				_deer_distressed_last.erase(stale_id)
-	# Flatten living land units once for this herd pass (same order/skip rules as
-	# _nearest_alert_unit) so per-deer proximity checks avoid node/method calls.
-	_alert_positions.clear()
-	_alert_ids.clear()
-	var min_x: float = INF
-	var max_x: float = -INF
-	var min_z: float = INF
-	var max_z: float = -INF
-	for unit: SkirmishUnitEntity in units:
-		if not is_instance_valid(unit) or not unit.is_alive() or unit.is_naval():
-			continue
-		var unit_pos: Vector3 = unit.global_position
-		_alert_positions.append(unit_pos)
-		_alert_ids.append(unit.entity_id)
-		if unit_pos.x < min_x:
-			min_x = unit_pos.x
-		if unit_pos.x > max_x:
-			max_x = unit_pos.x
-		if unit_pos.z < min_z:
-			min_z = unit_pos.z
-		if unit_pos.z > max_z:
-			max_z = unit_pos.z
-	_alert_count = _alert_ids.size()
-	_alert_min_x = min_x
-	_alert_max_x = max_x
-	_alert_min_z = min_z
-	_alert_max_z = max_z
+	if has_unit_bounds:
+		var alert_reach: float = DeerBehavior.ALERT_RADIUS + 0.0001
+		var check_rect: Rect2 = unit_bounds.grow(alert_reach)
+		var min_x: float = check_rect.position.x
+		var max_x: float = check_rect.end.x
+		var min_z: float = check_rect.position.y
+		var max_z: float = check_rect.end.y
+		var any_near: bool = false
+		for deer: ResourceNodeEntity in deer_nodes:
+			var deer_pos: Vector3 = deer.global_position
+			if deer_pos.x >= min_x and deer_pos.x <= max_x and deer_pos.z >= min_z and deer_pos.z <= max_z:
+				any_near = true
+				break
+		if not any_near:
+			for deer: ResourceNodeEntity in deer_nodes:
+				_deer_distressed_last[deer.entity_id] = deer.is_wild_distressed()
+			return
 	# Fresh startles carry {position, source_id} so both herd neighbours and
 	# alerting deer keep the real attacker/unit id (matches DeerBehavior parity).
 	var threats: Dictionary = {}
@@ -287,24 +286,37 @@ func _find_nearest_alert_unit(from_pos: Vector3) -> bool:
 	var best_id: int = 0
 	var alert_limit: float = DeerBehavior.ALERT_RADIUS + 0.0001
 	var best_distance_sq: float = alert_limit * alert_limit
-	var count: int = _alert_count
-	if count == 0 or from_pos.x < _alert_min_x - alert_limit or from_pos.x > _alert_max_x + alert_limit or from_pos.z < _alert_min_z - alert_limit or from_pos.z > _alert_max_z + alert_limit:
+	if _world == null:
 		_alert_found = false
 		_alert_position = Vector3.ZERO
 		_alert_source_id = 0
 		return false
-	var index: int = 0
-	while index < count:
-		var unit_pos: Vector3 = _alert_positions[index]
+	var candidates: Array[SkirmishUnitEntity] = _world._unit_spacing.collect_land_units_in_rect(
+		Rect2(
+			from_pos.x - alert_limit, from_pos.z - alert_limit,
+			alert_limit * 2.0, alert_limit * 2.0
+		)
+	)
+	if _world._has_channeling_channels:
+		# Spacing excludes channeling priests; fall back to the maintained list
+		# so a nearby channeling unit still startles deer exactly as before.
+		candidates = _world._unit_entities
+	var best_index_in_order: int = -1
+	for unit: SkirmishUnitEntity in candidates:
+		if not is_instance_valid(unit) or not unit.is_alive() or unit.is_naval():
+			continue
+		var unit_pos: Vector3 = unit.global_position
 		var dx: float = unit_pos.x - from_pos.x
 		var dz: float = unit_pos.z - from_pos.z
 		var distance_sq: float = dx * dx + dz * dz
-		if distance_sq <= best_distance_sq:
+		if distance_sq > best_distance_sq:
+			continue
+		var wins_tie: bool = distance_sq == best_distance_sq
+		if distance_sq < best_distance_sq or (wins_tie and unit.entity_id > best_id):
 			best_distance_sq = distance_sq
 			best_pos = unit_pos
-			best_id = _alert_ids[index]
+			best_id = unit.entity_id
 			found = true
-		index += 1
 	_alert_found = found
 	_alert_position = best_pos
 	_alert_source_id = best_id
@@ -707,6 +719,7 @@ func _tick_carry_task(unit: SkirmishUnitEntity, delta: float) -> void:
 	var owner_id: int = sheep.get_owner_player_id()
 	sheep.set_carried_by(unit)
 	unit.set_carried_sheep_id(sheep.entity_id)
+	_carried_carriers[unit.entity_id] = true
 	unit.order_stop()
 	if owner_id == 0 or not _livestock_is_hostile(unit.owner_player_id, owner_id):
 		_apply_livestock_owner(sheep, unit.owner_player_id)
@@ -716,6 +729,8 @@ func _tick_carry_task(unit: SkirmishUnitEntity, delta: float) -> void:
 ## Mirrors every carried sheep to its carrier's transform and recovers stale
 ## links (dead/freed carrier, sheep already unlinked or turned carcass).
 func _sync_carried_livestock_nodes(units: Array) -> void:
+	if _carried_carriers.is_empty():
+		return
 	for raw_unit: Variant in units:
 		if not (raw_unit is SkirmishUnitEntity):
 			continue
@@ -732,12 +747,14 @@ func _sync_carried_livestock_nodes(units: Array) -> void:
 			or not carrier.is_alive() or not carrier.is_carrying_sheep()
 		):
 			carrier.clear_carried_sheep()
+			_carried_carriers.erase(carrier.entity_id)
 			continue
 		if not sheep.is_carried():
 			_drop_carried_sheep(carrier)
 			continue
 		if sheep.get_carrier_entity_id() != carrier.entity_id:
 			carrier.clear_carried_sheep()
+			_carried_carriers.erase(carrier.entity_id)
 			continue
 		_sync_carried_sheep_node(sheep, carrier)
 
@@ -758,6 +775,7 @@ func _sync_carried_sheep_node(sheep: ResourceNodeEntity, carrier: SkirmishUnitEn
 func _drop_carried_sheep(unit: SkirmishUnitEntity) -> ResourceNodeEntity:
 	if unit == null or not is_instance_valid(unit):
 		return null
+	_carried_carriers.erase(unit.entity_id)
 	var carried_id: int = unit.get_carried_sheep_id()
 	unit.clear_carried_sheep()
 	if carried_id <= 0:

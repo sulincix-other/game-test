@@ -5,6 +5,13 @@ extends RefCounted
 ## requests; all decisions remain deterministic and server-authoritative.
 
 var _ai: SkirmishAiController = null
+## Resource spatial hash for exact pre-rejection before full placement checks.
+const _RESOURCE_CELL_SIZE: float = 4.0
+var _resource_grid_time: float = -1.0
+var _resource_grid: Dictionary = {}
+var _resource_x: PackedFloat32Array = PackedFloat32Array()
+var _resource_z: PackedFloat32Array = PackedFloat32Array()
+var _resource_radius: PackedFloat32Array = PackedFloat32Array()
 
 
 func _init(ai: SkirmishAiController) -> void:
@@ -104,6 +111,71 @@ func _cached_water_placement_is_valid(
 	)
 
 
+func _ensure_resource_grid() -> void:
+	var now: float = _ai._world._world_sim_time
+	if _resource_grid_time == now:
+		return
+	_resource_grid_time = now
+	_resource_grid.clear()
+	_resource_x.clear()
+	_resource_z.clear()
+	_resource_radius.clear()
+	var nodes: Array[ResourceNodeEntity] = _ai._resource_nodes()
+	for node: ResourceNodeEntity in nodes:
+		if node == null or not is_instance_valid(node) or not node.is_alive() or node.is_carried():
+			continue
+		var index: int = _resource_x.size()
+		_resource_x.append(node.position.x)
+		_resource_z.append(node.position.z)
+		_resource_radius.append(node.get_selection_radius())
+		var cx: int = floori(node.position.x / _RESOURCE_CELL_SIZE)
+		var cz: int = floori(node.position.z / _RESOURCE_CELL_SIZE)
+		var key: int = ((cx & 0xffff) << 16) | (cz & 0xffff)
+		var bucket_variant: Variant = _resource_grid.get(key)
+		var bucket: Array[int]
+		if bucket_variant is Array:
+			bucket = bucket_variant as Array[int]
+		else:
+			bucket = [] as Array[int]
+			_resource_grid[key] = bucket
+		bucket.append(index)
+
+
+func _candidate_blocked_by_resources(definition: BuildingDefinition, candidate: Vector3) -> bool:
+	if definition == null or definition.is_bridge or definition.is_ditch or definition.blocks_movement:
+		return false
+	_ensure_resource_grid()
+	if _resource_x.is_empty():
+		return false
+	var snapped: Vector3 = BuildGrid.snap_for_definition(definition, candidate)
+	var obb: Dictionary = FootprintCollision.make_obb(
+		Vector2(snapped.x, snapped.z), definition.footprint, 0.0
+	)
+	var broad: Rect2 = FootprintCollision.obb_bounds(obb).grow(
+		SkirmishWorld.PLACEMENT_GAP + ResourceNodeEntity.DEFAULT_SELECTION_RADIUS
+	)
+	var min_cx: int = floori(broad.position.x / _RESOURCE_CELL_SIZE)
+	var max_cx: int = floori(broad.end.x / _RESOURCE_CELL_SIZE)
+	var min_cz: int = floori(broad.position.y / _RESOURCE_CELL_SIZE)
+	var max_cz: int = floori(broad.end.y / _RESOURCE_CELL_SIZE)
+	for cz: int in range(min_cz, max_cz + 1):
+		var z_bits: int = (cz & 0xffff) << 16
+		for cx: int in range(min_cx, max_cx + 1):
+			var bucket_variant: Variant = _resource_grid.get(z_bits | (cx & 0xffff))
+			if not (bucket_variant is Array):
+				continue
+			for index: int in (bucket_variant as Array[int]):
+				var px: float = _resource_x[index]
+				var pz: float = _resource_z[index]
+				if px < broad.position.x or px > broad.end.x or pz < broad.position.y or pz > broad.end.y:
+					continue
+				if FootprintCollision.circle_overlap(
+					obb, Vector2(px, pz), _resource_radius[index], SkirmishWorld.PLACEMENT_GAP
+				):
+					return true
+	return false
+
+
 func _find_placement_uncached(building_id: StringName) -> Vector3:
 	var definition: BuildingDefinition = _ai._world.get_building_definition(building_id)
 	var camp: BuildingEntity = _ai._get_own_town_center()
@@ -165,12 +237,14 @@ func _find_placement_uncached(building_id: StringName) -> Vector3:
 				continue
 			if _placement_is_rejected(building_id, candidate, definition):
 				continue
+			if _candidate_blocked_by_resources(definition, candidate):
+				continue
+			if not _ai_placement_has_spacing(building_id, candidate, definition, spacing_obbs):
+				continue
 			var check: Dictionary = _ai._world.can_place_building(
 				_ai._player_id, building_id, candidate, false, 0.0, true
 			)
 			if not bool(check.get("ok", false)):
-				continue
-			if not _ai_placement_has_spacing(building_id, candidate, definition, spacing_obbs):
 				continue
 			return candidate
 	return Vector3(INF, 0.0, 0.0)
@@ -252,12 +326,14 @@ func _find_placement_in_aura(anchor: Vector3, definition: BuildingDefinition, au
 				continue
 			if _placement_is_rejected(definition.building_id, candidate, definition):
 				continue
+			if _candidate_blocked_by_resources(definition, candidate):
+				continue
+			if not _ai_placement_has_spacing(definition.building_id, candidate, definition, spacing_obbs):
+				continue
 			var check: Dictionary = _ai._world.can_place_building(
 				_ai._player_id, definition.building_id, candidate, false, 0.0, true
 			)
 			if not bool(check.get("ok", false)):
-				continue
-			if not _ai_placement_has_spacing(definition.building_id, candidate, definition, spacing_obbs):
 				continue
 			var snapped: Vector3 = check.get("position", candidate) as Vector3
 			if Vector2(snapped.x - anchor.x, snapped.z - anchor.z).length() > aura_radius - 0.1:

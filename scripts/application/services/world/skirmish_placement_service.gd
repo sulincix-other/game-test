@@ -386,31 +386,26 @@ func _validate_building_terrain_uncached(
 	var z: float = position.z
 	var offsets: Array[Vector2] = footprint_sample_offsets(definition.footprint, yaw)
 	if definition.is_ditch:
-		# Ditches are dug on land or at the shoreline: the center may sit on
-		# land or overlap the shallow static-water edge by at most
-		# DITCH_SHORE_DEPTH_LIMIT, but deep static water is rejected. Water
-		# samples are skipped for slope/mountain checks; remaining land samples
-		# must be buildable ground (no mountain core, no steep slope).
+		# Ditches are buildable as long as the footprint is not entirely
+		# inside water: land samples must be buildable ground (no mountain
+		# core, no steep slope); water samples are skipped for terrain checks.
 		if map_definition == null:
 			return &""
-		if TerrainShape.is_water(
-			map_definition, x, z, DitchRules.SHORE_DEPTH_LIMIT
+		if not DitchRules.footprint_has_land(
+			map_definition, position, definition.footprint, yaw
 		):
 			return &"invalid_terrain"
-		if TerrainShape.is_terrain_blocked(
-			map_definition, x, z, -SkirmishWorld.MOUNTAIN_BUILDING_CLEARANCE
-		):
-			return &"mountain"
+		var land_points: Array[Vector2] = [Vector2(x, z)]
 		for offset: Vector2 in offsets:
-			var sx: float = x + offset.x
-			var sz: float = z + offset.y
-			if TerrainShape.is_water(map_definition, sx, sz, 0.0):
+			land_points.append(Vector2(x + offset.x, z + offset.y))
+		for point: Vector2 in land_points:
+			if TerrainShape.is_water(map_definition, point.x, point.y, 0.0):
 				continue
 			if TerrainShape.is_terrain_blocked(
-				map_definition, sx, sz, -SkirmishWorld.MOUNTAIN_BUILDING_CLEARANCE
+				map_definition, point.x, point.y, -SkirmishWorld.MOUNTAIN_BUILDING_CLEARANCE
 			):
 				return &"mountain"
-			if TerrainShape.get_slope_degrees(map_definition, sx, sz) > SkirmishWorld.MAX_BUILDING_SLOPE_DEGREES:
+			if TerrainShape.get_slope_degrees(map_definition, point.x, point.y) > SkirmishWorld.MAX_BUILDING_SLOPE_DEGREES:
 				return &"steep_slope"
 		return &""
 	if definition.is_bridge:

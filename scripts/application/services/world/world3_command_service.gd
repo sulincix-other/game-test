@@ -214,7 +214,12 @@ func _maybe_emit_under_attack_alert(
 		return
 	var cell_x: int = int(floor(position.x / SkirmishWorld.UNDER_ATTACK_ALERT_CELL_SIZE))
 	var cell_z: int = int(floor(position.z / SkirmishWorld.UNDER_ATTACK_ALERT_CELL_SIZE))
-	var key: String = "%d:%d:%d" % [player_id, cell_x, cell_z]
+	# Packed integer key avoids per-hit String formatting allocations.
+	var key: int = (
+		(player_id << 40)
+		| ((cell_x & 0xfffff) << 20)
+		| (cell_z & 0xfffff)
+	)
 	var next_allowed: float = float(_world._under_attack_alert_cooldowns.get(key, -INF))
 	if _world._world_sim_time < next_allowed:
 		return

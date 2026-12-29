@@ -70,6 +70,7 @@ static func rebuild(map: Node3D, definition: Object, biome: StringName) -> Node3
 			_build_swamp(ctx, root)
 		_:
 			_build_meadow(ctx, root)
+	_merge_static_meshes(root)
 	return root
 
 static func _apply_default_visibility(map: Node3D, biome: StringName) -> void:
@@ -347,22 +348,6 @@ static func _cluster_spacing_ok(spots: Array[Vector2], p: Vector2, min_dist: flo
 		if existing.distance_squared_to(p) < min_sq:
 			return false
 	return true
-
-## Small trampled soil wear patches blend scattered dressing into the painted
-## ground (dirt/water-side wear, no grass-tuft layers).
-static func _add_soil_patches(ctx: Ctx, root: Node3D, count: int) -> void:
-	var spots: Array[Vector2] = _scatter_clustered(ctx, count, 0.32, {"trail_clear": 1.2, "water_clear": 1.0, "obstacles": false}, 2, 4, 0.45, 1.55)
-	var mat: StandardMaterial3D = _vertex_mat(true, 0.96)
-	for i: int in range(spots.size()):
-		var p: Vector2 = spots[i]
-		var r: float = ctx.rng.randf_range(0.46, 0.9)
-		var normal: Vector3 = _ground_normal(ctx.definition, p.x, p.y)
-		var node: MeshInstance3D = _add_mesh(
-			root, "SoilPatch_%02d" % (i + 1), ValleyBiomeProps.soil_patch_mesh(i), mat,
-			_ground(ctx.definition, p.x, p.y) + normal * 0.022, 0.0, Vector3.ONE, false)
-		var yaw: float = ctx.rng.randf() * TAU
-		var basis: Basis = Basis(Quaternion(Vector3.UP, normal)) * Basis(Vector3.UP, yaw)
-		node.transform.basis = basis.scaled(Vector3(r, 1.0, r * 0.82))
 
 static func _ground(def: MapDefinition, x: float, z: float) -> Vector3:
 	return Vector3(x, TerrainShape.height_at(def, x, z), z)
@@ -659,119 +644,12 @@ static func _fallen_log_mesh(seed_value: int) -> ArrayMesh:
 	_meshes[key] = mesh
 	return mesh
 
-## Mushroom cluster: 3-4 caps on cream stems, optional pale spots.
-static func _mushroom_mesh(seed_value: int, variant: int) -> ArrayMesh:
-	var key: String = "mushroom:%d:%d" % [seed_value, variant]
-	if _meshes.has(key):
-		return _meshes[key] as ArrayMesh
-	var rng := RandomNumberGenerator.new()
-	rng.seed = seed_value * 509 + variant * 31 + 11
-	var surface := SurfaceTool.new()
-	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var stem_a := Color("#e4d8bc")
-	var stem_b := Color("#f2ead4")
-	var caps: Array[Array] = [
-		[Color("#c23a2c"), Color("#dc5a42"), Color("#f5d9b8")],
-		[Color("#b98a4e"), Color("#d6ab6a"), Color("#ecd6b0")],
-		[Color("#8f5d3a"), Color("#b07a4c"), Color("#e6cfa8")],
-		[Color("#d8cfb6"), Color("#efe8d2"), Color("#f8f3e4")],
-	]
-	var cap: Array = caps[variant % caps.size()]
-	var count: int = rng.randi_range(3, 4)
-	for i: int in range(count):
-		var angle: float = TAU * float(i) / float(count) + rng.randf_range(-0.4, 0.4)
-		var dist: float = 0.0 if i == 0 else rng.randf_range(0.14, 0.26)
-		var base: Vector3 = Vector3(cos(angle) * dist, 0.0, sin(angle) * dist)
-		var h: float = rng.randf_range(0.16, 0.3) * (1.15 if i == 0 else 0.85)
-		var r: float = rng.randf_range(0.1, 0.16) * (1.2 if i == 0 else 0.85)
-		var top: Vector3 = base + Vector3(rng.randf_range(-0.03, 0.03), h, rng.randf_range(-0.03, 0.03))
-		ValleyBiomeProps.add_prism(surface, base, top, 0.036, 0.028, 5, stem_a, stem_b, false)
-		ValleyBiomeProps.add_prism(surface, top - Vector3.UP * 0.03, top + Vector3.UP * 0.1, r, r * 0.45, 7, cap[0] as Color, cap[1] as Color, true)
-		if variant % caps.size() == 0:
-			for s: int in range(3):
-				var sa: float = TAU * float(s) / 3.0 + rng.randf() * TAU
-				var sp: Vector3 = top + Vector3(cos(sa) * r * 0.5, 0.045, sin(sa) * r * 0.5)
-				ValleyBiomeProps.add_prism(surface, sp, sp + Vector3.UP * 0.025 + (sp - top) * 0.15, 0.032, 0.018, 5, cap[2] as Color, cap[2] as Color, true)
-	var mesh: ArrayMesh = surface.commit()
-	_meshes[key] = mesh
-	return mesh
-
-## Crooked root arcs spreading from a bog-tree base.
-static func _root_mesh(seed_value: int) -> ArrayMesh:
-	var key: String = "root:%d" % seed_value
-	if _meshes.has(key):
-		return _meshes[key] as ArrayMesh
-	var rng := RandomNumberGenerator.new()
-	rng.seed = seed_value * 271 + 3
-	var surface := SurfaceTool.new()
-	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var dark := Color("#2c2219")
-	var mid := Color("#493a2a")
-	for i: int in range(4):
-		var angle: float = TAU * float(i) / 4.0 + rng.randf_range(-0.35, 0.35)
-		var dir := Vector3(cos(angle), 0.0, sin(angle))
-		var side := Vector3(-sin(angle), 0.0, cos(angle))
-		var length: float = rng.randf_range(0.7, 1.1)
-		var p1: Vector3 = dir * length * 0.45 + Vector3.UP * rng.randf_range(0.22, 0.36) - side * rng.randf_range(-0.15, 0.15)
-		var p2: Vector3 = dir * length + Vector3.UP * 0.02 + side * rng.randf_range(-0.3, 0.3)
-		ValleyBiomeProps.add_prism(surface, Vector3.UP * 0.18, p1, 0.1, 0.075, 5, dark, mid, true)
-		ValleyBiomeProps.add_prism(surface, p1, p2, 0.075, 0.03, 5, mid, mid.lightened(0.08), true)
-	var mesh: ArrayMesh = surface.commit()
-	_meshes[key] = mesh
-	return mesh
-
-## Small woodland flower cluster (pale star blooms on short stems).
 # --- Biome builders ---------------------------------------------------------
-
-static func _mm_transforms(ctx: Ctx, count: int, radius: float, cfg: Dictionary, s_min: float, s_max: float, lift: float) -> Array[Transform3D]:
-	var rng := ctx.rng
-	var out: Array[Transform3D] = []
-	var spots: Array[Vector2]
-	if cfg.has("cluster"):
-		var c: Array = cfg["cluster"] as Array
-		spots = _scatter_clustered(ctx, count, radius, cfg, int(c[0]), int(c[1]), float(c[2]), float(c[3]))
-	else:
-		spots = _scatter(ctx, count, radius, cfg)
-	for p: Vector2 in spots:
-		var s: float = rng.randf_range(s_min, s_max)
-		var basis: Basis = Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * rng.randf_range(0.85, 1.15), s))
-		out.append(Transform3D(basis, _ground(ctx.definition, p.x, p.y) + Vector3.UP * lift))
-	return out
-
-static func _mm_colors(ctx: Ctx, count: int, col_a: Color, col_b: Color) -> Array[Color]:
-	var out: Array[Color] = []
-	for _i: int in range(count):
-		out.append(col_a.lerp(col_b, ctx.rng.randf()))
-	return out
 
 static func _build_meadow(ctx: Ctx, root: Node3D) -> void:
 	var spec: Dictionary = _scaled_spec(ctx, &"meadow")
 	var rng := ctx.rng
 	var def := ctx.definition
-	var vmat: StandardMaterial3D = _vertex_mat(true)
-	var flower_spots: Array[Vector2] = _scatter_clustered(ctx, int(spec["wildflower_clusters"]), 0.35, {"trail_clear": 1.0, "obstacles": false}, 3, 6, 0.4, 1.25)
-	var flowers: Array[Color] = [Color("#f7f1e2"), Color("#f2cf4a"), Color("#b697e6"), Color("#ee9cb4"), Color("#8fc0ea"), Color("#e8685a")]
-	var stem_xf: Array[Transform3D] = []
-	var bloom_xf: Array[Transform3D] = []
-	var white_cols: Array[Color] = []
-	var bloom_cols: Array[Color] = []
-	for p: Vector2 in flower_spots:
-		var s: float = rng.randf_range(0.85, 1.3)
-		var t: Transform3D = Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s, s)), _ground(def, p.x, p.y))
-		stem_xf.append(t)
-		bloom_xf.append(t)
-		white_cols.append(Color.WHITE)
-		bloom_cols.append(flowers[rng.randi_range(0, flowers.size() - 1)])
-	_add_multimesh(root, "WildflowerStemsMultiMesh", ValleyBiomeProps.wildflower_mesh(false), vmat, stem_xf, white_cols, false)
-	_add_multimesh(root, "WildflowerBloomsMultiMesh", ValleyBiomeProps.wildflower_mesh(true), vmat, bloom_xf, bloom_cols, false)
-	var clover_spots: Array[Vector2] = _scatter_clustered(ctx, int(spec["clover_patches"]), 0.3, {"trail_clear": 0.9, "obstacles": false}, 3, 5, 0.35, 1.1)
-	var clover_xf: Array[Transform3D] = []
-	var clover_cols: Array[Color] = []
-	for p: Vector2 in clover_spots:
-		var s: float = rng.randf_range(0.9, 1.4)
-		clover_xf.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, 1.0, s)), _ground(def, p.x, p.y) + Vector3.UP * 0.012))
-		clover_cols.append(Color(1.0, rng.randf_range(0.94, 1.05), rng.randf_range(0.85, 0.98)))
-	_add_multimesh(root, "CloverPatchMultiMesh", ValleyBiomeProps.clover_patch_mesh(), vmat, clover_xf, clover_cols, false)
 	var bush_mats: Array[StandardMaterial3D] = [_mat(Color("#376631")), _mat(Color("#437a3a")), _mat(Color("#4f8a42"))]
 	var bush_spots: Array[Vector2] = _scatter_clustered(ctx, int(spec["meadow_bushes"]), 0.75, {"trail_clear": 1.7, "water_clear": 0.8}, 1, 2, 0.85, 1.8)
 	for i: int in range(bush_spots.size()):
@@ -779,21 +657,12 @@ static func _build_meadow(ctx: Ctx, root: Node3D) -> void:
 		var s: float = rng.randf_range(0.5, 0.82)
 		var pos: Vector3 = _ground(def, p.x, p.y) + Vector3.UP * s * 0.5
 		_add_mesh(root, "MeadowBush_%02d" % (i + 1), _icosa(1.0, i + 3), bush_mats[i % bush_mats.size()], pos, rng.randf() * TAU, Vector3(s, s * 0.72, s * rng.randf_range(0.85, 1.15)), false)
-	_add_soil_patches(ctx, root, int(spec["soil_patches"]))
 
 static func _build_forest(ctx: Ctx, root: Node3D) -> void:
 	var spec: Dictionary = _scaled_spec(ctx, &"forest")
 	var rng := ctx.rng
 	var def := ctx.definition
 	var vmat: StandardMaterial3D = _vertex_mat(true)
-	_add_multimesh(root, "FernMultiMesh", ValleyBiomeProps.fern_mesh(), vmat, _mm_transforms(ctx, int(spec["ferns"]), 0.35, {"forest_bias": 0.68, "trail_clear": 0.9, "water_clear": 0.5, "obstacles": false, "cluster": [4, 8, 0.5, 1.9]}, 0.8, 1.45, 0.0), _mm_colors(ctx, int(spec["ferns"]), Color(0.85, 0.92, 0.78), Color(1.05, 1.08, 0.95)), false)
-	_add_multimesh(root, "LeafLitterMultiMesh", ValleyBiomeProps.leaf_patch_mesh(), vmat, _mm_transforms(ctx, int(spec["leaf_litter"]), 0.4, {"forest_bias": 0.62, "trail_clear": 0.7, "water_clear": 0.5, "spawn_clear": 4.3, "obstacles": false, "cluster": [4, 7, 0.55, 2.0]}, 0.85, 1.55, 0.014), _mm_colors(ctx, int(spec["leaf_litter"]), Color(0.8, 0.72, 0.62), Color(1.05, 1.0, 0.92)), false)
-	_add_multimesh(root, "FlowerBMultiMesh", ValleyBiomeProps.wood_flower_mesh(), vmat, _mm_transforms(ctx, int(spec["flowers"]), 0.3, {"forest_bias": 0.55, "trail_clear": 0.8, "water_clear": 0.5, "obstacles": false, "cluster": [2, 4, 0.3, 1.0]}, 0.9, 1.35, 0.0), _mm_colors(ctx, int(spec["flowers"]), Color(0.86, 0.86, 0.86), Color(1.02, 1.02, 1.02)), false)
-	var mushroom_spots: Array[Vector2] = _scatter_clustered(ctx, int(spec["mushrooms"]), 0.25, {"forest_bias": 0.72, "trail_clear": 0.75, "water_clear": 0.5, "obstacles": false}, 2, 5, 0.24, 0.9)
-	var mushroom_meshes: Array[Mesh] = []
-	for v: int in range(28):
-		mushroom_meshes.append(_mushroom_mesh(v % 7, v % 4))
-	_add_scatter_multimeshes(ctx, root, "Mushroom", mushroom_spots, mushroom_meshes, vmat, 0.9, 1.5, false, &"mushroom")
 	var log_spots: Array[Vector2] = _scatter(ctx, int(spec["fallen_logs"]), 1.25, {"forest_bias": 0.45, "trail_clear": 2.2, "water_clear": 1.0, "spawn_clear": 5.2, "attempts": 140})
 	for i: int in range(log_spots.size()):
 		var p: Vector2 = log_spots[i]
@@ -821,7 +690,6 @@ static func _build_forest(ctx: Ctx, root: Node3D) -> void:
 		var p: Vector2 = bush_spots[i]
 		var s: float = rng.randf_range(0.6, 0.95)
 		_add_mesh(root, "BushB_%02d" % (i + 1), _icosa(1.0, i + 21), _mat(Color("#2a5230").lerp(Color("#3e7038"), rng.randf() * 0.7)), _ground(def, p.x, p.y) + Vector3.UP * s * 0.46, rng.randf() * TAU, Vector3(s, s * 0.75, s), false)
-	_add_soil_patches(ctx, root, int(spec["soil_patches"]))
 
 static func _build_desert(ctx: Ctx, root: Node3D) -> void:
 	var spec: Dictionary = _scaled_spec(ctx, &"desert")
@@ -871,43 +739,6 @@ static func _build_desert(ctx: Ctx, root: Node3D) -> void:
 		if i % 2 == 0:
 			_add_mesh(holder, "Side", _icosa(1.0, i + 11), strata[(i + 1) % strata.size()], Vector3(s * 0.78, s * 0.26, s * 0.22), 0.0, Vector3(s * 0.48, s * 0.5, s * 0.46), true)
 		_add_obstacle(ctx, Vector3(p.x, 0.0, p.y), s * 0.9 + 0.2)
-	var bone_mat: StandardMaterial3D = _mat(Color("#ece4cf"), 0.8)
-	var bone_dark: StandardMaterial3D = _mat(Color("#3a2f26"), 0.9)
-	var bone_spots: Array[Vector2] = _scatter_clustered(ctx, int(spec["bones"]), 0.3, {"trail_clear": 0.95, "water_clear": 0.7, "obstacles": false}, 1, 2, 0.55, 1.2)
-	for i: int in range(bone_spots.size()):
-		var p: Vector2 = bone_spots[i]
-		var s: float = rng.randf_range(0.85, 1.2)
-		var holder := Node3D.new()
-		holder.name = "Bone_%02d" % (i + 1)
-		holder.position = _ground(def, p.x, p.y) + Vector3.UP * 0.02
-		holder.rotation.y = rng.randf() * TAU
-		root.add_child(holder)
-		if i % 2 == 0:
-			_add_mesh(holder, "Skull", _icosa(0.16, i + 2), bone_mat, Vector3(0.0, 0.12 * s, 0.0), 0.0, Vector3(s, s * 0.82, s * 1.1), false)
-			_add_mesh(holder, "Snout", _icosa(0.09, i + 4), bone_mat, Vector3(0.0, 0.06 * s, 0.17 * s), 0.0, Vector3(s * 0.85, s * 0.7, s), false)
-			_add_mesh(holder, "EyeL", _icosa(0.035, 0), bone_dark, Vector3(-0.065 * s, 0.15 * s, 0.115 * s), 0.0, Vector3.ONE * s, false)
-			_add_mesh(holder, "EyeR", _icosa(0.035, 0), bone_dark, Vector3(0.065 * s, 0.15 * s, 0.115 * s), 0.0, Vector3.ONE * s, false)
-		else:
-			var rib := TorusMesh.new()
-			rib.inner_radius = 0.085
-			rib.outer_radius = 0.135
-			rib.rings = 8
-			rib.ring_segments = 5
-			_add_mesh(holder, "Spine", _icosa(0.06, 0), bone_mat, Vector3(0.0, 0.05, 0.0), 0.0, Vector3(0.8, 0.7, 5.4 * s), false)
-			for k: int in range(3):
-				var rnode: MeshInstance3D = _add_mesh(holder, "Rib_%d" % (k + 1), rib, bone_mat, Vector3(0.0, 0.06, (float(k) - 1.0) * 0.24 * s), 0.0, Vector3(s, s * 1.25, s), false)
-				rnode.rotation = Vector3(PI * 0.5, 0.0, 0.0)
-	var pebble_spots: Array[Vector2] = _scatter_clustered(ctx, int(spec["pebbles"]), 0.2, {"trail_clear": 0.8, "water_clear": 0.6, "obstacles": false}, 4, 7, 0.32, 1.15)
-	var peb_xf: Array[Transform3D] = []
-	var peb_cols: Array[Color] = []
-	var pebble_mats: Array[Color] = [Color("#c89a68"), Color("#b4814f"), Color("#d8b284"), Color("#9c6c46")]
-	for p: Vector2 in pebble_spots:
-		var s: float = rng.randf_range(0.1, 0.22)
-		peb_xf.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * 0.62, s * rng.randf_range(0.8, 1.1))), _ground(def, p.x, p.y) + Vector3.UP * s * 0.3))
-		var c: Color = FoliageVariation.tint(pebble_mats[rng.randi_range(0, pebble_mats.size() - 1)], rng, 0.03, 0.16, 0.18)
-		peb_cols.append(c)
-	_add_multimesh(root, "PebbleMultiMesh", _icosa(1.0, 6), _mat(Color.WHITE), peb_xf, peb_cols, false)
-	_add_soil_patches(ctx, root, int(spec["soil_patches"]))
 
 static func _puddle_water_mat() -> ShaderMaterial:
 	if _materials.has("puddle_water"):
@@ -948,12 +779,6 @@ static func _build_swamp(ctx: Ctx, root: Node3D) -> void:
 		var variant: int = rng.randi_range(0, 3)
 		_add_mesh(holder, "Water", ValleyBiomeProps.puddle_mesh(variant), water_mat, Vector3.ZERO, 0.0, Vector3(r, 1.0, r * squash), false)
 		_add_obstacle(ctx, Vector3(p.x, 0.0, p.y), r * 0.8)
-	var moss_mats: Array[StandardMaterial3D] = [_mat(Color("#3e5a2c")), _mat(Color("#496933")), _mat(Color("#557a3c")), _mat(Color("#344d26"))]
-	var moss_spots: Array[Vector2] = _scatter_clustered(ctx, int(spec["moss_clumps"]), 0.4, {"trail_clear": 1.0, "water_clear": 0.6, "obstacles": false}, 3, 5, 0.38, 1.3)
-	for i: int in range(moss_spots.size()):
-		var p: Vector2 = moss_spots[i]
-		var s: float = rng.randf_range(0.32, 0.6)
-		_add_mesh(root, "MossClump_%02d" % (i + 1), _icosa(1.0, i + 4), moss_mats[i % moss_mats.size()], _ground(def, p.x, p.y) + Vector3.UP * s * 0.16, rng.randf() * TAU, Vector3(s, s * 0.42, s * rng.randf_range(0.8, 1.15)), false)
 	var tree_spots: Array[Vector2] = _scatter_clustered(ctx, int(spec["dead_trees"]), 1.15, {"trail_clear": 2.3, "water_clear": 1.15, "attempts": 170}, 1, 2, 1.65, 2.8)
 	var tree_meshes: Array[Mesh] = []
 	for v: int in range(6):
@@ -970,14 +795,93 @@ static func _build_swamp(ctx: Ctx, root: Node3D) -> void:
 		pad_xf.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, 1.0, s)), Vector3(p.x, pad_y, p.y)))
 		pad_cols.append(Color(rng.randf_range(0.82, 1.02), rng.randf_range(0.9, 1.05), rng.randf_range(0.82, 0.98)))
 	_add_multimesh(root, "LilyPadMultiMesh", ValleyBiomeProps.lily_pad_mesh(), vmat, pad_xf, pad_cols, false)
-	var root_spots: Array[Vector2] = _scatter_clustered(ctx, int(spec["roots"]), 0.6, {"trail_clear": 1.3, "water_clear": 0.8, "obstacles": false}, 1, 2, 1.0, 1.9)
-	var root_meshes: Array[Mesh] = []
-	for v: int in range(5):
-		root_meshes.append(_root_mesh(v))
-	_add_scatter_multimeshes(ctx, root, "Root", root_spots, root_meshes, vmat, 0.85, 1.25)
-	var shroom_spots: Array[Vector2] = _scatter_clustered(ctx, int(spec["mushrooms"]), 0.28, {"trail_clear": 0.85, "water_clear": 0.5, "obstacles": false}, 2, 3, 0.25, 0.85)
-	var shroom_meshes: Array[Mesh] = []
-	for v: int in range(10):
-		shroom_meshes.append(_mushroom_mesh(v % 5 + 20, 2 + v % 2))
-	_add_scatter_multimeshes(ctx, root, "Mushroom", shroom_spots, shroom_meshes, vmat, 1.0, 1.55)
-	_add_soil_patches(ctx, root, int(spec["soil_patches"]))
+
+## Collapses all remaining static MeshInstance3D props (bushes, boulders, logs,
+## cacti, sandstone, puddles) into one multi-surface mesh node while keeping
+## exact transforms, geometry and cached materials. Reduces dozens of nodes and
+## draw calls to one mesh node (one surface per used material), no shadows.
+static func _merge_static_meshes(root: Node3D) -> void:
+	if root == null:
+		return
+	var items: Array[MeshInstance3D] = []
+	_collect_static_meshes(root, items)
+	if items.is_empty():
+		return
+	var buckets: Dictionary = {}
+	for mi: MeshInstance3D in items:
+		if mi == null or not is_instance_valid(mi) or mi.mesh == null:
+			continue
+		var xf: Transform3D = _relative_to_root(mi, root)
+		for surface_index: int in range(mi.mesh.get_surface_count()):
+			var material: Material = mi.material_override
+			if material == null:
+				material = mi.mesh.surface_get_material(surface_index)
+			var key: String = str(material.get_instance_id()) if material != null else "null"
+			var bucket: Dictionary = buckets.get(key, {}) as Dictionary
+			if bucket.is_empty():
+				bucket = {"material": material, "tool": SurfaceTool.new()}
+				(bucket["tool"] as SurfaceTool).begin(Mesh.PRIMITIVE_TRIANGLES)
+				buckets[key] = bucket
+			(bucket["tool"] as SurfaceTool).append_from(mi.mesh, surface_index, xf)
+	if buckets.is_empty():
+		return
+	var merged := ArrayMesh.new()
+	for key: String in buckets.keys():
+		var bucket: Dictionary = buckets[key] as Dictionary
+		var part: ArrayMesh = (bucket["tool"] as SurfaceTool).commit()
+		if part == null or part.get_surface_count() == 0:
+			continue
+		var arrays: Array = part.surface_get_arrays(0)
+		if arrays.is_empty():
+			continue
+		var surface_index: int = merged.get_surface_count()
+		merged.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		merged.surface_set_material(surface_index, bucket.get("material") as Material)
+	if merged.get_surface_count() == 0:
+		return
+	for mi: MeshInstance3D in items:
+		if mi == null or not is_instance_valid(mi):
+			continue
+		var parent: Node = mi.get_parent()
+		if parent != null:
+			parent.remove_child(mi)
+		mi.free()
+	_prune_empty_holders(root, root)
+	var node := MeshInstance3D.new()
+	node.name = "MergedBiomeProps"
+	node.mesh = merged
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(node)
+
+
+static func _collect_static_meshes(node: Node, out: Array[MeshInstance3D]) -> void:
+	if node is MultiMeshInstance3D:
+		return
+	if node is MeshInstance3D:
+		out.append(node as MeshInstance3D)
+		return
+	for child: Node in node.get_children():
+		_collect_static_meshes(child, out)
+
+
+static func _relative_to_root(node: Node3D, root: Node3D) -> Transform3D:
+	var xf := Transform3D.IDENTITY
+	var current: Node = node
+	var guard: int = 0
+	while current != null and current != root and guard < 32:
+		if current is Node3D:
+			xf = (current as Node3D).transform * xf
+		current = current.get_parent()
+		guard += 1
+	return xf
+
+
+static func _prune_empty_holders(node: Node, root: Node) -> void:
+	for child: Node in node.get_children():
+		if child == root:
+			continue
+		if child is Node3D and not (child is MultiMeshInstance3D) and not (child is MeshInstance3D):
+			_prune_empty_holders(child, root)
+			if child.get_child_count() == 0:
+				node.remove_child(child)
+				child.free()

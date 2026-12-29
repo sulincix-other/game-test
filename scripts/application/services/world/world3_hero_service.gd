@@ -4,6 +4,9 @@ extends RefCounted
 ## Owns no state; all authoritative state stays on the world facade.
 
 var _world: SkirmishWorld = null
+## Per-tick command-aura cache: player_id -> Vector2(radius, damage_multiplier).
+var _aura_cache_tick: float = -1.0
+var _aura_cache: Dictionary = {}
 
 
 func configure(world: SkirmishWorld) -> void:
@@ -674,14 +677,30 @@ func _get_hero_command_aura_damage_multiplier(
 	var hero: SkirmishUnitEntity = get_hero_unit(player_id)
 	if hero == null or hero.entity_id == source_unit.entity_id:
 		return 1.0
-	var modifiers: Dictionary = _world._hero_rpg_service.get_player_modifiers(player_id)
-	var radius: float = float(modifiers.get("command_aura_radius", 0.0))
+	var tick: float = _world._world_sim_time
+	if _aura_cache_tick != tick:
+		_aura_cache_tick = tick
+		_aura_cache.clear()
+	var cached: Variant = _aura_cache.get(player_id)
+	var radius: float
+	var multiplier: float
+	if cached is Vector2:
+		radius = (cached as Vector2).x
+		multiplier = (cached as Vector2).y
+	else:
+		var modifiers: Dictionary = _world._hero_rpg_service.get_player_modifiers(player_id)
+		radius = float(modifiers.get("command_aura_radius", 0.0))
+		multiplier = float(modifiers.get("command_aura_damage_multiplier", 1.0))
+		if not is_finite(radius) or radius < 0.0:
+			radius = 0.0
+		if not is_finite(multiplier) or multiplier <= 0.0:
+			multiplier = 1.0
+		_aura_cache[player_id] = Vector2(radius, multiplier)
 	if radius <= 0.0:
 		return 1.0
 	if _world._planar_distance_xz(source_unit.global_position, hero.global_position) > radius:
 		return 1.0
-	var multiplier: float = float(modifiers.get("command_aura_damage_multiplier", 1.0))
-	return multiplier if is_finite(multiplier) and multiplier > 0.0 else 1.0
+	return multiplier
 
 
 func _apply_hero_lifesteal(source_unit: SkirmishUnitEntity, applied_damage: float) -> void:

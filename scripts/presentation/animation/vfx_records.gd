@@ -59,3 +59,12 @@ class TrackedEntity:
 	var is_healing_building: bool = false
 	var is_tower: bool = false
 	var tower_range: float = 0.0
+	# Cached duck-typed callables and throttled visibility state (hot tick).
+	var alive_callable: Callable = Callable()
+	var health_callable: Callable = Callable()
+	var cooldown_callable: Callable = Callable()
+	var task_callable: Callable = Callable()
+	var visible_cached: bool = true
+	var visibility_checked: bool = false
+	var next_visibility_check: float = 0.0
+	var was_hidden: bool = false

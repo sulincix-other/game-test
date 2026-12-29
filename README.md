@@ -34,7 +34,7 @@
 </table>
 
 **Screenshots snapshot:**  
-Current gallery (v1.2.2) covers main menu, skirmish economy, army commands, hero relics, multiplayer lobby, map selection and hero progression. Screenshots use **Aurelith Compact** (Dawnmarshal hero), **Mainland Valley** map and **Outpost Age**.  
+Current gallery (v1.2.2 captures; not recaptured for 1.3.0) covers main menu, skirmish economy, army commands, hero relics, multiplayer lobby, map selection and hero progression. Screenshots use **Aurelith Compact** (Dawnmarshal hero), **Mainland Valley** map and **Outpost Age**.
 **Missing from gallery (candidates for next refresh):** WebGL/Web mode, mobile touch UI, Settings menu (graphics quality / control rebinding), deathmatch/hero mode selection, gameplay tutorial hints, end-of-match results screen.
 
 ## Quick start
@@ -80,22 +80,24 @@ All bindings are rebindable in Settings. See [`docs/GAME_DESIGN.md`](docs/GAME_D
 
 ## Release status & known limitations
 
-**Wars of Zurna 1.2.2 (`release`, menu stamp `RELEASE  ·  v1.2.2`)** is a Skirmish-only product: local Skirmish vs AI plus 2–8 seat dedicated-server skirmish rooms. The legacy 1v1 duel mode and its code/tests are removed. 1.2.2 packages the second and third long-file refactor waves (world 10,068→5,685, HUD 6,048→1,150, match 2,651→935, AI 2,060→992; only world/HUD remain grandfathered above 1,000 lines), the visual regression rollback with a strict full-3D/animation rule (no 2D impostors or animation-disabling shortcuts), and the WebGL benchmark + safe optimizations (`tools/webgl_bench.py`, Web/mobile first-run Low default with manual Low/Medium/High override persisted, early startup defaults, lazy loading overlay, `ShaderWarmupService`, read-only `WebglDebugProbe`). 1.2.1's headless music teardown fix, lag/stutter optimization wave and persisted **Low / Medium / High graphics quality presets** in Settings → Display remain included.
+**Wars of Zurna 1.3.0 (`release`, menu stamp `RELEASE  ·  v1.3.0`)** is a Skirmish-only product: local Skirmish vs AI plus 2–8 seat dedicated-server skirmish rooms. The legacy 1v1 duel mode and its code/tests are removed. 1.3.0 packages the large-battle rendering/simulation/HUD optimization wave (real X11 500v500 benchmark tool + 3D MultiMesh buffer batching, spatial-grid simulation, environment detail reduction, HUD draw-call/thumbnail-light cuts, dynamic minimap refresh cadence), map-data/selector consistency cleanup (removed 5 bogus legacy map entries; 10 authoritative archetypes), selected-only unit selection rings and ditch/bridge placement/visual fixes. Full 3D models and limb/pose animations are preserved — no 2D/impostor/animation-disabling shortcuts. Earlier 1.2.x refactor/WebGL/lag waves and persisted Low/Medium/High graphics presets remain included.
 
-Verified for the included Rev 82/83 waves: fast checks **4/4 PASS**, full lean suite **11 suites / 60 tests / 5,410 assertions PASS**, content validator **PASSED (218 `.tres`, 0 errors/warnings)**, hygiene **4/4 PASS**, X11 strict-3D probe **PASS** (`checked=4 limbs_total=16 pose_changed=true impostor=false unit_meshes=35`), and fast headless perf runs within budget except the known `route_planner` 25-sample tail (250.536 ms vs 250 ms; full baseline PASS). Final WebGL export/bench under headless Chrome SwiftShader measured **19.9 s load / 4.66 FPS with 0 errors** (baseline 25.375 s / 1.96 FPS); report in [`docs/performance/webgl_report.md`](docs/performance/webgl_report.md). Earlier cross-play evidence (Web main menu in headless Chrome, Android debug APK emulator boot, two-process WebSocket match) remains in `docs/integration/web_android_crossplay.md`.
+Verified for 1.3.0: full `tests/run_tests.gd` **52 suites / 541 tests / 541 passed / 11,078 assertions**, content validator **PASSED (220 `.tres`, 0 errors/0 warnings)**, hygiene **4/4**, editor class-cache import exit 0. Real X11 500v500 GUI benchmark (RX 7900 XT, 1280×720, 1000 mixed 3D units): baseline 3.41 FPS/301.9 ms + 4,171 draw calls + 25 lights → **7.43 FPS/144.6 ms + 702 draw calls + 1 light**; headless 1000-unit `world.advance` 37.25→15.65 ms avg. 60 FPS at 500v500 is **not yet reached**; 1000v1000+ and low-end optimization continues after release.
 
 **Known limitations** (authoritative list: [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md)):
 
-- WebGL numbers are **SwiftShader software-only** (no hardware-GPU FPS claim, shared-worktree noise), and the **X11 60 FPS target remains unresolved** with strict 3D fidelity (~5.6 FPS under llvmpipe); hardware-GPU profiling is pending.
+- 500v500 GUI still runs ~7.4 FPS on RX 7900 XT OpenGL Compatibility (not the 60 FPS target); 1000v1000+ and worst-hardware optimization continues. WebGL numbers remain SwiftShader software-only.
+- Ditch/bridge worker demolition, enemy health-bar combat-only filtering and AI captured-site hold/attack behavior remain pending.
 - Android is a **debug-signed test APK** (arm64-v8a + x86_64) verified only on an x86_64 emulator — no physical device test, no release signing/AAB/Play Store upload.
 - Web was tested locally over `http://` + `ws://`; browser click-through room join E2E and `https://`/`wss://` reverse-proxy hosting are not automated/verified. WebSocket server load/soak is not profiled.
-- Desktop release artifacts are unsigned portable builds; Windows interactive runtime, physical mobile touch feel, screen-reader/virtual keyboard and in-match gamepad commands remain unverified or unimplemented. Hosted `release.yml`/CI/Pages runs were verified for v1.2.1; the v1.2.2 hosted run is tracked after push.
+- Desktop release artifacts are unsigned portable builds; Windows interactive runtime, physical mobile touch feel, screen-reader/virtual keyboard and in-match gamepad commands remain unverified or unimplemented.
 - Balance passes with an honest caveat: finishes in the automated 4× batch are AI resignation concessions, and the other 9 map archetypes/transport/garrison AI use are not covered end-to-end. Automated regression coverage is the lean pure-logic unit core only.
-- Remaining architecture/perf residuals: two grandfathered facades (world 5,685 / HUD 1,150), `route_planner` fast 25-sample tail noise, manual gate control, unit repair, weather/event VFX wiring, mounted model mesh swap, and full network parity edge cases remain on the roadmap.
+- Remaining architecture/perf residuals: two grandfathered facades (world 6,364 / HUD 1,177), `route_planner` fast 25-sample tail noise, manual gate control, unit repair, weather/event VFX wiring, mounted model mesh swap, and full network parity edge cases remain on the roadmap.
 
 ## Documentation
 
-- [`docs/RELEASE_NOTES_1.2.2.md`](docs/RELEASE_NOTES_1.2.2.md) — 1.2.2 summary (current)
+- [`docs/RELEASE_NOTES_1.3.0.md`](docs/RELEASE_NOTES_1.3.0.md) — 1.3.0 summary (current)
+- [`docs/RELEASE_NOTES_1.2.2.md`](docs/RELEASE_NOTES_1.2.2.md) — 1.2.2 historical summary
 - [`docs/RELEASE_NOTES_1.2.1.md`](docs/RELEASE_NOTES_1.2.1.md) — 1.2.1 historical summary
 - [`docs/RELEASE_NOTES_1.2.0.md`](docs/RELEASE_NOTES_1.2.0.md) — 1.2.0 historical summary
 - [`docs/RELEASE_NOTES_1.1.0.md`](docs/RELEASE_NOTES_1.1.0.md) — 1.1.0 historical summary

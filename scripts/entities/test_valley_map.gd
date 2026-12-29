@@ -455,6 +455,8 @@ func _attach_terrain_presentation() -> void:
 	add_child(controller)
 	if controller.has_method("configure"):
 		controller.call("configure", self, definition)
+	# The controller owns the static resource-model MultiMesh batcher
+	# (EnvironmentResourceBatcher) and reconciles it against SkirmishWorld.
 
 
 # --- Terrain ----------------------------------------------------------------
@@ -579,7 +581,6 @@ func _add_ford_markers() -> void:
 	disc_mesh.height = 0.035
 	disc_mesh.radial_segments = 16
 	disc_mesh.rings = 0
-	var pebble_material: StandardMaterial3D = _make_material(ROCK_COLOR.lightened(0.12), false)
 	for index: int in range(definition.ford_points.size()):
 		var ford: Vector2 = definition.ford_points[index]
 		var patch := MeshInstance3D.new()
@@ -589,25 +590,8 @@ func _add_ford_markers() -> void:
 		patch.position = Vector3(ford.x, definition.water_level + 0.015, ford.y)
 		patch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		container.add_child(patch)
-		for pebble_index: int in range(7):
-			var angle: float = TAU * (float(pebble_index) + float(index) * 0.37) / 7.0
-			var radius: float = definition.ford_radius * (0.72 + 0.05 * float(pebble_index % 3))
-			var pebble_mesh := SphereMesh.new()
-			pebble_mesh.radius = 0.13 + 0.04 * float(pebble_index % 2)
-			pebble_mesh.height = pebble_mesh.radius * 1.1
-			pebble_mesh.radial_segments = 5
-			pebble_mesh.rings = 3
-			var pebble := MeshInstance3D.new()
-			pebble.name = "Pebble_%02d" % (pebble_index + 1)
-			pebble.mesh = pebble_mesh
-			pebble.material_override = pebble_material
-			pebble.position = Vector3(
-				ford.x + cos(angle) * radius,
-				definition.water_level + 0.05,
-				ford.y + sin(angle) * radius
-			)
-			pebble.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			container.add_child(pebble)
+	# Small ford pebbles were removed as non-gameplay ground clutter; the ford
+	# patch disc carries the gameplay-readable shallow crossing cue.
 
 
 ## Adds a triangle with guaranteed upward-facing winding (+Y normal).
@@ -738,6 +722,7 @@ func _add_spawn_banner(map_position: Vector2) -> void:
 	finial_mesh.rings = 3
 	_attach_mesh(root, finial_mesh, _make_material(BANNER_GOLD, false), Vector3(0.0, 3.1, 0.0))
 	add_child(root)
+	StaticModelBatcher.merge_model(root, "map|spawn_banner")
 
 
 func _attach_mesh(parent: Node3D, mesh: Mesh, material: Material, local_position: Vector3) -> MeshInstance3D:

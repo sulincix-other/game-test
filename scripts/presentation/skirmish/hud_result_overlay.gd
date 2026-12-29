@@ -137,6 +137,8 @@ func hide_result() -> void:
 	if _host.is_node_ready():
 		_host._result_details.clear()
 		_apply_result_view()
+		if _host._hud_visible:
+			_host.refresh_resource_insights()
 
 func get_result_reason_text() -> String:
 	if _host._result_details != null and _host._result_rich:

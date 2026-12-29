@@ -47,15 +47,19 @@ static func apply_to_model(
 	add_banner: bool = false,
 	banner_height: float = 1.9,
 	team_id: int = 0,
-	tier_level: int = 1
+	tier_level: int = 1,
+	add_base_marker: bool = true
 ) -> int:
 	if visual_root == null:
 		return 0
 	var radius: float = maxf(marker_radius, 0.05) if is_finite(marker_radius) else 0.6
 	var recolored: int = _recolor_team_meshes(visual_root, team_color)
 	recolored += UnitMultiMeshBatch.apply_team_color(visual_root, team_color)
-	_upsert_base_marker(visual_root, team_color, radius, MARKER_Y, team_id)
-	_upsert_shape_emblem(visual_root, team_color, radius, team_id)
+	if add_base_marker:
+		_upsert_base_marker(visual_root, team_color, radius, MARKER_Y, team_id)
+		_upsert_shape_emblem(visual_root, team_color, radius, team_id)
+	else:
+		remove_base_marker(visual_root)
 	if add_banner:
 		var height: float = maxf(banner_height, 0.6) if is_finite(banner_height) else 1.9
 		_upsert_banner(visual_root, team_color, radius, height, team_id, tier_level)
@@ -64,16 +68,36 @@ static func apply_to_model(
 	return recolored
 
 
-## Hero helper: recolors any palette team-blue meshes and adds/updates a wide
-## team ring (radius ~0.85). Returns the number of meshes recolored.
+## Hero helper: recolors any palette team-blue meshes; heroes no longer get a
+## ground ring (only selected entities show the selection ring). Returns the
+## number of meshes recolored.
 static func apply_to_hero(visual_root: Node3D, team_color: Color, team_id: int = 0) -> int:
 	if visual_root == null:
 		return 0
 	var recolored: int = _recolor_team_meshes(visual_root, team_color)
 	recolored += UnitMultiMeshBatch.apply_team_color(visual_root, team_color)
-	_upsert_base_marker(visual_root, team_color, HERO_MARKER_RADIUS, HERO_MARKER_Y)
-	_upsert_shape_emblem(visual_root, team_color, HERO_MARKER_RADIUS, team_id)
+	remove_base_marker(visual_root)
 	return recolored
+
+
+## Removes any ground team ring / shape emblem from [param visual_root].
+static func remove_base_marker(visual_root: Node3D) -> void:
+	if visual_root == null or not is_instance_valid(visual_root):
+		return
+	var marker: MeshInstance3D = get_base_marker(visual_root)
+	if marker != null:
+		marker.visible = false
+		var parent: Node = marker.get_parent()
+		if parent != null:
+			parent.remove_child(marker)
+		marker.queue_free()
+	var emblem: MeshInstance3D = get_shape_emblem(visual_root)
+	if emblem != null and not emblem.is_queued_for_deletion():
+		emblem.visible = false
+		var emblem_parent: Node = emblem.get_parent()
+		if emblem_parent != null:
+			emblem_parent.remove_child(emblem)
+		emblem.queue_free()
 
 
 static func get_base_marker(visual_root: Node) -> MeshInstance3D:

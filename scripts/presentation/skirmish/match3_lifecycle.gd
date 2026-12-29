@@ -197,7 +197,7 @@ func process(delta: float) -> void:
 	_match._refresh_accumulator = fmod(float(_match._refresh_accumulator), refresh_interval)
 	_match._selection.prune_invalid()
 	var cursor_controller: SkirmishCursorController = _match._cursor_controller as SkirmishCursorController
-	if cursor_controller != null:
+	if cursor_controller != null and not cursor_controller.is_processing():
 		cursor_controller.update_now()
 	var sync_interval: float = float(_match.TERRITORY_VISUAL_SYNC_INTERVAL)
 	if (

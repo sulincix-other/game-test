@@ -1,7 +1,7 @@
 # Wars of Zurna — Codebase Map (variables, scripts, scenes, data)
 
 > Auto-generated from the live filesystem by `tools/generate_codebase_map.py`; do not edit by hand. Regenerate after structural changes.
-> Generated: 2026-12-29 | Revision: `9762027-rev88` | Scope: live tree scan (702 `.gd`, 18 `.tscn`, 220 `.tres`).
+> Generated: 2026-12-29 | Revision: `1d403ae-rev89` | Scope: live tree scan (719 `.gd`, 18 `.tscn`, 220 `.tres`).
 > Structural inventory only; runtime wiring, rules and limitations live in `docs/TECHNICAL_DESIGN.md`, `docs/GAME_DESIGN.md`, `docs/integration/*.md` and `docs/KNOWN_LIMITATIONS.md`.
 > Reproducible refresh: `python3 tools/generate_codebase_map.py --date YYYY-MM-DD --revision REV`; verify with `--check`.
 
@@ -15,12 +15,12 @@
 | `.github/` | 3 | 0 | 0 | 0 | 0 | 0 |
 | `assets/` | 82 | 0 | 0 | 0 | 0 | 0 |
 | `data/` | 222 | 0 | 0 | 220 | 0 | 0 |
-| `docs/` | 62 | 0 | 0 | 0 | 0 | 0 |
+| `docs/` | 64 | 0 | 0 | 0 | 0 | 0 |
 | `scenes/` | 18 | 0 | 18 | 0 | 0 | 0 |
-| `scripts/` | 641 | 634 | 0 | 0 | 0 | 231,827 |
-| `tests/` | 52 | 52 | 0 | 0 | 48 | 10,907 |
-| `tools/` | 29 | 16 | 0 | 0 | 0 | 6,042 |
-| **Total** | 1,114 | 702 | 18 | 220 | 48 | 248,776 |
+| `scripts/` | 653 | 646 | 0 | 0 | 0 | 236,063 |
+| `tests/` | 56 | 56 | 0 | 0 | 52 | 11,533 |
+| `tools/` | 30 | 17 | 0 | 0 | 0 | 6,665 |
+| **Total** | 1,133 | 719 | 18 | 220 | 52 | 254,261 |
 
 ## 2. Scenes (`.tscn`) inventory
 
@@ -47,45 +47,45 @@
 
 ## 3. Scripts by layer (line counts, `class_name`)
 
-> 634 scripts in `scripts/`, 231,827 lines, 589 with `class_name` (`—` = none). Paths are relative to each layer directory and sorted by feature folder.
+> 646 scripts in `scripts/`, 236,063 lines, 594 with `class_name` (`—` = none). Paths are relative to each layer directory and sorted by feature folder.
 
-### `scripts/ai/` — 21 scripts, 9,078 lines
+### `scripts/ai/` — 22 scripts, 9,403 lines
 - `ai2_action_memory.gd` 172L `AiActionMemory` · `ai2_asset_maintenance.gd` 144L — · `ai2_controller_state.gd` 320L — · `ai2_cost_rules.gd` 72L —
   `ai2_decision_scheduler.gd` 142L — · `ai2_progression_rules.gd` 214L `AiProgressionRules` · `ai2_query_cache.gd` 188L — · `ai2_strategy_director.gd` 428L —
-  `ai_combat_strategy.gd` 708L `AiCombatStrategy` · `ai_construction_planner.gd` 666L `AiConstructionPlanner` · `ai_economy_planner.gd` 901L `AiEconomyPlanner`
-  `ai_hero_behavior.gd` 308L `AiHeroBehavior` · `ai_naval_crossing.gd` 542L `AiNavalCrossing` · `ai_placement_planner.gd` 338L `AiPlacementPlanner`
-  `ai_production_planner.gd` 540L `AiProductionPlanner` · `ai_profile_catalog.gd` 114L `AiProfileCatalog` · `ai_tactics_rules.gd` 323L `AiTacticsRules`
-  `counter_production.gd` 750L `CounterProduction` · `skirmish_ai_controller.gd` 992L `SkirmishAiController` · `strategic_planner.gd` 726L `StrategicPlanner`
-  `threat_assessor.gd` 490L `ThreatAssessor`
+  `ai_combat_strategy.gd` 708L `AiCombatStrategy` · `ai_construction_planner.gd` 666L `AiConstructionPlanner` · `ai_economy_planner.gd` 914L `AiEconomyPlanner`
+  `ai_hero_behavior.gd` 308L `AiHeroBehavior` · `ai_naval_crossing.gd` 542L `AiNavalCrossing` · `ai_nearest_point_index.gd` 141L —
+  `ai_placement_planner.gd` 414L `AiPlacementPlanner` · `ai_production_planner.gd` 540L `AiProductionPlanner` · `ai_profile_catalog.gd` 114L `AiProfileCatalog`
+  `ai_tactics_rules.gd` 323L `AiTacticsRules` · `counter_production.gd` 750L `CounterProduction` · `skirmish_ai_controller.gd` 992L `SkirmishAiController`
+  `strategic_planner.gd` 726L `StrategicPlanner` · `threat_assessor.gd` 585L `ThreatAssessor`
 
-### `scripts/application/` — 46 scripts, 28,001 lines
+### `scripts/application/` — 47 scripts, 28,926 lines
 - `services/ability_service.gd` 900L `AbilityService` · `services/age_service.gd` 381L `AgeService` · `services/conversion_service.gd` 360L `ConversionService`
   `services/hero_ranged_attack_service.gd` 555L `HeroRangedAttackService` · `services/hero_rpg_service.gd` 785L `HeroRpgService`
   `services/hero_skill_service.gd` 999L `HeroSkillService` · `services/skirmish_combat_resolver.gd` 239L `SkirmishCombatResolver`
   `services/skirmish_content_registry.gd` 928L `SkirmishContentRegistry` · `services/skirmish_hero_rpg_service.gd` 703L `SkirmishHeroRpgService`
   `services/skirmish_production_service.gd` 230L `SkirmishProductionService` · `services/skirmish_tech_bonuses.gd` 225L `SkirmishTechBonuses`
-  `services/skirmish_worker_service.gd` 966L `SkirmishWorkerService` · `services/skirmish_world.gd` 6290L `SkirmishWorld` · `services/stance_controller.gd` 273L `StanceController`
+  `services/skirmish_worker_service.gd` 966L `SkirmishWorkerService` · `services/skirmish_world.gd` 6364L `SkirmishWorld` · `services/stance_controller.gd` 273L `StanceController`
   `services/tactics_service.gd` 520L `TacticsService` · `services/technology_service.gd` 302L `TechnologyService` · `services/territory_service.gd` 426L `TerritoryService`
   `services/visibility_service.gd` 318L `VisibilityService` · `services/worker_gather_telemetry.gd` 52L `WorkerGatherTelemetry`
-  `services/worker_retarget_rules.gd` 116L `WorkerRetargetRules` · `services/world/skirmish_auto_attack_runtime.gd` 328L `SkirmishAutoAttackRuntime`
+  `services/worker_retarget_rules.gd` 116L `WorkerRetargetRules` · `services/world/skirmish_auto_attack_runtime.gd` 518L `SkirmishAutoAttackRuntime`
   `services/world/skirmish_bridge_rules.gd` 54L `SkirmishBridgeRules` · `services/world/skirmish_ditch_navigation.gd` 158L `SkirmishDitchNavigation`
   `services/world/skirmish_error_message_service.gd` 312L `SkirmishErrorMessageService` · `services/world/skirmish_garrison_service.gd` 611L `SkirmishGarrisonService`
-  `services/world/skirmish_placement_service.gd` 750L `SkirmishPlacementService` · `services/world/skirmish_transport_service.gd` 554L `SkirmishTransportService`
-  `services/world/skirmish_unit_spacing.gd` 238L `SkirmishUnitSpacing` · `services/world/skirmish_visibility_runtime.gd` 467L `SkirmishVisibilityRuntime`
-  `services/world/skirmish_wall_passage_rules.gd` 155L — · `services/world/skirmish_wildlife_service.gd` 797L `SkirmishWildlifeService`
-  `services/world/skirmish_world_navigation.gd` 983L `SkirmishWorldNavigation` · `services/world/wall_gate_upgrade_service.gd` 256L `WallGateUpgradeService`
-  `services/world/world3_build_production_service.gd` 818L `World3BuildProductionService` · `services/world/world3_combat_service.gd` 456L `World3CombatService`
-  `services/world/world3_command_service.gd` 650L `World3CommandService` · `services/world/world3_economy_service.gd` 430L `World3EconomyService`
-  `services/world/world3_entity_hooks_service.gd` 691L `World3EntityHooksService` · `services/world/world3_hero_service.gd` 715L `World3HeroService`
-  `services/world/world3_lifecycle_service.gd` 696L `World3LifecycleService` · `services/world/world3_match_service.gd` 288L `World3MatchService`
-  `services/world/world3_nation_tech_service.gd` 616L `World3NationTechService` · `services/world/world3_query_service.gd` 155L `World3QueryService`
-  `services/world/world3_tick_service.gd` 400L `World3TickService` · `services/world/world3_worker_orders_service.gd` 521L `World3WorkerOrdersService`
-  `services/world_sim_service.gd` 334L `WorldSimService`
+  `services/world/skirmish_land_clear_cache.gd` 140L `SkirmishLandClearCache` · `services/world/skirmish_placement_service.gd` 745L `SkirmishPlacementService`
+  `services/world/skirmish_transport_service.gd` 554L `SkirmishTransportService` · `services/world/skirmish_unit_spacing.gd` 618L `SkirmishUnitSpacing`
+  `services/world/skirmish_visibility_runtime.gd` 390L `SkirmishVisibilityRuntime` · `services/world/skirmish_wall_passage_rules.gd` 155L —
+  `services/world/skirmish_wildlife_service.gd` 815L `SkirmishWildlifeService` · `services/world/skirmish_world_navigation.gd` 989L `SkirmishWorldNavigation`
+  `services/world/wall_gate_upgrade_service.gd` 256L `WallGateUpgradeService` · `services/world/world3_build_production_service.gd` 855L `World3BuildProductionService`
+  `services/world/world3_combat_service.gd` 525L `World3CombatService` · `services/world/world3_command_service.gd` 655L `World3CommandService`
+  `services/world/world3_economy_service.gd` 430L `World3EconomyService` · `services/world/world3_entity_hooks_service.gd` 739L `World3EntityHooksService`
+  `services/world/world3_hero_service.gd` 734L `World3HeroService` · `services/world/world3_lifecycle_service.gd` 696L `World3LifecycleService`
+  `services/world/world3_match_service.gd` 288L `World3MatchService` · `services/world/world3_nation_tech_service.gd` 616L `World3NationTechService`
+  `services/world/world3_query_service.gd` 155L `World3QueryService` · `services/world/world3_tick_service.gd` 421L `World3TickService`
+  `services/world/world3_worker_orders_service.gd` 521L `World3WorkerOrdersService` · `services/world_sim_service.gd` 334L `WorldSimService`
 
 ### `scripts/core/` — 2 scripts, 148 lines
 - `collision_layers.gd` 15L `CollisionLayers` · `event_bus.gd` 133L `EventBus`
 
-### `scripts/domain/` — 138 scripts, 38,268 lines
+### `scripts/domain/` — 139 scripts, 38,609 lines
 - `chat/chat_history.gd` 159L `ChatHistory` · `chat/chat_policy.gd` 287L `ChatPolicy` · `chat/chat_rate_limiter.gd` 132L `ChatRateLimiter`
   `combat/ability_status_effect_rules.gd` 162L `AbilityStatusEffectRules` · `combat/amphibious_rules.gd` 277L `AmphibiousRules`
   `combat/auto_attack_rules.gd` 119L `AutoAttackRules` · `combat/castle_auto_fire_rules.gd` 196L `CastleAutoFireRules` · `combat/combat_rules.gd` 12L `CombatRules`
@@ -115,8 +115,8 @@
   `heroes/skirmish_hero_ranged_rules.gd` 563L `SkirmishHeroRangedRules` · `heroes/skirmish_hero_rules.gd` 174L `SkirmishHeroRules`
   `maps/configurable_map_archetype.gd` 41L `ConfigurableMapArchetype` · `maps/map_archetype.gd` 69L `MapArchetype` · `maps/map_archetype_builder.gd` 865L `MapArchetypeBuilder`
   `maps/map_archetype_config.gd` 297L `MapArchetypeConfig` · `maps/map_archetype_registry.gd` 177L `MapArchetypeRegistry` · `maps/map_biome_profile.gd` 827L `MapBiomeProfile`
-  `maps/map_coverage_metrics.gd` 237L `MapCoverageMetrics` · `maps/map_definition_from_json.gd` 391L `MapDefinitionFromJson`
-  `maps/map_definition_loader.gd` 83L `MapDefinitionLoader` · `maps/map_definition_to_json.gd` 200L `MapDefinitionToJson`
+  `maps/map_coverage_metrics.gd` 237L `MapCoverageMetrics` · `maps/map_definition_from_json.gd` 588L `MapDefinitionFromJson`
+  `maps/map_definition_loader.gd` 83L `MapDefinitionLoader` · `maps/map_definition_to_json.gd` 204L `MapDefinitionToJson`
   `maps/map_density_resources.gd` 526L `MapDensityResources` · `maps/map_edge_forests.gd` 330L `MapEdgeForests` · `maps/map_fish_layout.gd` 491L `MapFishLayout`
   `maps/map_forest_blob_core.gd` 237L `MapForestBlobCore` · `maps/map_forest_density.gd` 248L `MapForestDensity` · `maps/map_forest_visuals.gd` 227L `MapForestVisuals`
   `maps/map_gen_config.gd` 70L `MapGenConfig` · `maps/map_gen_corridors.gd` 130L `MapGenCorridors` · `maps/map_gen_forest_system.gd` 213L `MapGenForestSystem`
@@ -135,19 +135,19 @@
   `territory/capture_site_registry.gd` 71L `CaptureSiteRegistry` · `territory/territory_placement.gd` 232L `TerritoryPlacement`
   `territory/territory_rules.gd` 164L `TerritoryRules` · `territory/territory_victory_rules.gd` 136L `TerritoryVictoryRules` · `vision/fog_grid.gd` 227L `FogGrid`
   `world/diplomacy_state.gd` 314L `DiplomacyState` · `world/map_event_scheduler.gd` 325L `MapEventScheduler` · `world/natural_obstacle_rules.gd` 131L `NaturalObstacleRules`
-  `world/route_block_mask.gd` 934L — · `world/route_planner.gd` 856L `RoutePlanner` · `world/terrain_effects.gd` 234L `TerrainEffects`
-  `world/trade_network.gd` 411L `TradeNetwork` · `world/unit_spacing_rules.gd` 114L `UnitSpacingRules` · `world/weather_cycle.gd` 361L `WeatherCycle`
+  `world/route_block_mask.gd` 934L — · `world/route_planner.gd` 856L `RoutePlanner` · `world/terrain_effects.gd` 234L `TerrainEffects` · `world/terrain_height_cache.gd` 128L —
+  `world/trade_network.gd` 411L `TradeNetwork` · `world/unit_spacing_rules.gd` 126L `UnitSpacingRules` · `world/weather_cycle.gd` 361L `WeatherCycle`
 
-### `scripts/entities/` — 9 scripts, 4,744 lines
-- `skirmish/animal_behavior_bridge.gd` 105L `AnimalBehaviorBridge` · `skirmish/building_entity.gd` 707L `BuildingEntity` · `skirmish/ditch_rules.gd` 161L `DitchRules`
+### `scripts/entities/` — 9 scripts, 4,789 lines
+- `skirmish/animal_behavior_bridge.gd` 105L `AnimalBehaviorBridge` · `skirmish/building_entity.gd` 707L `BuildingEntity` · `skirmish/ditch_rules.gd` 185L `DitchRules`
   `skirmish/harvest_state.gd` 251L `HarvestState` · `skirmish/resource_node_entity.gd` 999L `ResourceNodeEntity`
-  `skirmish/resource_node_visual_sync.gd` 150L `ResourceNodeVisualSync` · `skirmish/skirmish_selection_indicator.gd` 412L `SkirmishSelectionIndicator`
-  `skirmish/skirmish_unit_entity.gd` 964L `SkirmishUnitEntity` · `test_valley_map.gd` 995L `TestValleyMap`
+  `skirmish/resource_node_visual_sync.gd` 150L `ResourceNodeVisualSync` · `skirmish/skirmish_selection_indicator.gd` 413L `SkirmishSelectionIndicator`
+  `skirmish/skirmish_unit_entity.gd` 999L `SkirmishUnitEntity` · `test_valley_map.gd` 980L `TestValleyMap`
 
-### `scripts/infrastructure/` — 8 scripts, 2,588 lines
+### `scripts/infrastructure/` — 8 scripts, 2,594 lines
 - `accessibility_palette.gd` 339L `AccessibilityPalette` · `audio_settings_applier.gd` 82L `AudioSettingsApplier` · `build_info.gd` 112L `BuildInfo`
   `game_settings.gd` 708L `GameSettings` · `graphics_settings_applier.gd` 240L `GraphicsSettingsApplier` · `key_binding_service.gd` 562L `KeyBindingService`
-  `map_type_catalog.gd` 163L `MapTypeCatalog` · `match_setup_state.gd` 382L `MatchSetupState`
+  `map_type_catalog.gd` 169L `MapTypeCatalog` · `match_setup_state.gd` 382L `MatchSetupState`
 
 ### `scripts/networking/` — 35 scripts, 14,555 lines
 - `command_rate_limiter.gd` 171L `CommandRateLimiter` · `dedicated/bridge_transport_guard.gd` 129L `BridgeTransportGuard` · `dedicated/dedicated_server.gd` 882L `DedicatedServer`
@@ -167,16 +167,16 @@
   `skirmish/skirmish_view_sync.gd` 328L `SkirmishViewSync` · `skirmish/skirmish_wire.gd` 947L `SkirmishWire` · `skirmish/skirmish_wire_decode.gd` 838L `SkirmishWireDecode`
   `skirmish/skirmish_wire_details.gd` 584L `SkirmishWireDetails` · `skirmish/skirmish_wire_relics.gd` 160L `SkirmishWireRelics`
 
-### `scripts/presentation/` — 375 scripts, 134,445 lines
-- `animation/battlefield_vfx_controller.gd` 710L `BattlefieldVfxController` · `animation/combat_animation_feedback.gd` 67L `CombatAnimationFeedback`
+### `scripts/presentation/` — 384 scripts, 137,039 lines
+- `animation/battlefield_vfx_controller.gd` 776L `BattlefieldVfxController` · `animation/combat_animation_feedback.gd` 67L `CombatAnimationFeedback`
   `animation/fish_shoal_animator.gd` 286L `FishShoalAnimator` · `animation/fish_shoal_tracker.gd` 272L `FishShoalTracker`
-  `animation/procedural_animation_binder.gd` 511L `ProceduralAnimationBinder` · `animation/procedural_animator.gd` 989L `ProceduralAnimator`
+  `animation/procedural_animation_binder.gd` 511L `ProceduralAnimationBinder` · `animation/procedural_animator.gd` 988L `ProceduralAnimator`
   `animation/procedural_attack_poses.gd` 286L `ProceduralAttackPoses` · `animation/procedural_pose_blender.gd` 129L `ProceduralPoseBlender`
-  `animation/procedural_pose_writer.gd` 63L `ProceduralPoseWriter` · `animation/procedural_ship_pose.gd` 196L `ProceduralShipPose`
-  `animation/sheep_animator.gd` 655L `SheepAnimator` · `animation/skirmish_animation_controller.gd` 989L `SkirmishAnimationController`
-  `animation/tree_felling_fx_controller.gd` 687L `TreeFellingFxController` · `animation/unit_gait_rules.gd` 220L `UnitGaitRules` · `animation/vfx_constants.gd` 44L `VfxConstants`
+  `animation/procedural_pose_writer.gd` 185L `ProceduralPoseWriter` · `animation/procedural_ship_pose.gd` 196L `ProceduralShipPose`
+  `animation/sheep_animator.gd` 655L `SheepAnimator` · `animation/sheep_tracker.gd` 224L — · `animation/skirmish_animation_controller.gd` 996L `SkirmishAnimationController`
+  `animation/tree_felling_fx_controller.gd` 687L `TreeFellingFxController` · `animation/unit_gait_rules.gd` 259L `UnitGaitRules` · `animation/vfx_constants.gd` 44L `VfxConstants`
   `animation/vfx_entity_readers.gd` 254L `VfxEntityReaders` · `animation/vfx_math.gd` 18L `VfxMath` · `animation/vfx_mesh_material_cache.gd` 127L `VfxMeshMaterialCache`
-  `animation/vfx_records.gd` 61L `VfxRecords` · `animation/vfx_spawner.gd` 221L `VfxSpawner` · `animation/weapon_stance_poses.gd` 143L `WeaponStancePoses`
+  `animation/vfx_records.gd` 70L `VfxRecords` · `animation/vfx_spawner.gd` 221L `VfxSpawner` · `animation/weapon_stance_poses.gd` 194L `WeaponStancePoses`
   `animation/wild_animal_animator.gd` 726L `WildAnimalAnimator` · `animation/wild_animal_tracker.gd` 533L `WildAnimalTracker`
   `animation/worker_tool_poses.gd` 147L `WorkerToolPoses` · `animation/worker_tool_rig.gd` 128L `WorkerToolRig` · `animation/worker_tool_rules.gd` 133L `WorkerToolRules`
   `animation/worker_work_animator.gd` 562L `WorkerWorkAnimator` · `audio/ambience_context_rules.gd` 108L `AmbienceContextRules`
@@ -220,90 +220,92 @@
   `content/wave2_infantry_factory.gd` 539L `Wave2InfantryFactory` · `content/wave2_siege_factory.gd` 334L `Wave2SiegeFactory`
   `content/wave2_structure_factory.gd` 912L `Wave2StructureFactory` · `content/wooden_bridge_model.gd` 40L `WoodenBridgeModel`
   `effects/accessibility_cue_kit.gd` 200L `AccessibilityCueKit` · `effects/ambient_fx_factory.gd` 473L `AmbientFxFactory`
-  `effects/atmosphere_director.gd` 180L `AtmosphereDirector` · `effects/building_damage_visual.gd` 460L `BuildingDamageVisual` · `effects/burning_effect.gd` 268L `BurningEffect`
+  `effects/atmosphere_director.gd` 180L `AtmosphereDirector` · `effects/building_damage_visual.gd` 460L `BuildingDamageVisual` · `effects/burning_effect.gd` 313L `BurningEffect`
   `effects/contact_shadow_field.gd` 371L `ContactShadowField` · `effects/match_ambient_fx_controller.gd` 583L `MatchAmbientFxController`
-  `effects/rubble_visual.gd` 233L `RubbleVisual` · `effects/team_color_applier.gd` 651L `TeamColorApplier` · `effects/team_colors.gd` 55L `TeamColors`
-  `environment/building_ground_patches.gd` 207L `BuildingGroundPatches` · `environment/foliage_variation.gd` 78L `FoliageVariation`
-  `environment/forest_placement_grid.gd` 22L `ForestPlacementGrid` · `environment/ground_cover_kit.gd` 131L `GroundCoverKit`
-  `environment/map_prepared_cache.gd` 127L `MapPreparedCache` · `environment/procedural_ground_cover.gd` 352L `ProceduralGroundCover`
-  `environment/procedural_terrain_controller.gd` 177L `ProceduralTerrainController` · `environment/terrain_noise_lut.gd` 131L `TerrainNoiseLut`
-  `environment/valley_backdrop.gd` 888L `ValleyBackdrop` · `environment/valley_biome_dressing.gd` 983L `ValleyBiomeDressing`
-  `environment/valley_biome_props.gd` 378L `ValleyBiomeProps` · `environment/valley_dressing.gd` 611L `ValleyDressing` · `environment/valley_forests.gd` 986L `ValleyForests`
-  `environment/valley_ground.gd` 630L `ValleyGround` · `environment/valley_mountains.gd` 619L `ValleyMountains` · `environment/valley_terrain_mesh.gd` 280L `ValleyTerrainMesh`
-  `environment/valley_water.gd` 889L `ValleyWater` · `fog/fog_building_ghost.gd` 228L `FogBuildingGhost` · `fog/fog_of_war_controller.gd` 483L `FogOfWarController`
-  `fog/fog_visibility_presenter.gd` 999L `FogVisibilityPresenter` · `heroes/hero_aim_marker.gd` 77L `HeroAimMarker` · `heroes/hero_card_divider.gd` 27L `HeroCardDivider`
-  `heroes/hero_crest_control.gd` 128L `HeroCrestControl` · `heroes/hero_crosshair_control.gd` 95L `HeroCrosshairControl`
-  `heroes/hero_health_bar_control.gd` 96L `HeroHealthBarControl` · `heroes/hero_mount_animator.gd` 491L `HeroMountAnimator`
-  `heroes/hero_mount_presenter.gd` 399L `HeroMountPresenter` · `heroes/hero_ranged_aim_solver.gd` 412L `HeroRangedAimSolver`
-  `heroes/hero_ranged_fx_factory.gd` 188L `HeroRangedFxFactory` · `heroes/hero_ranged_projectile_fx.gd` 413L `HeroRangedProjectileFx`
-  `heroes/hero_recall_notice.gd` 107L `HeroRecallNotice` · `heroes/hero_skill_bar.gd` 477L `HeroSkillBar` · `heroes/hero_skill_input.gd` 184L `HeroSkillInput`
-  `heroes/hero_skill_vfx.gd` 435L `HeroSkillVfx` · `hud/building_thumbnail_cache.gd` 863L `BuildingThumbnailCache` · `hud/chat_panel.gd` 925L `ChatPanel`
-  `hud/chat_panel_builder.gd` 189L `ChatPanelBuilder` · `hud/chat_panel_style.gd` 78L `ChatPanelStyle` · `hud/chat_review.gd` 107L —
-  `hud/hud_icon_prewarm.gd` 135L `HudIconPrewarm` · `hud/icon_prop_emblem_factory.gd` 539L `IconPropEmblemFactory` · `hud/icon_prop_factory.gd` 335L `IconPropFactory`
+  `effects/rubble_visual.gd` 233L `RubbleVisual` · `effects/team_color_applier.gd` 675L `TeamColorApplier` · `effects/team_colors.gd` 55L `TeamColors`
+  `environment/building_ground_patches.gd` 207L `BuildingGroundPatches` · `environment/environment_resource_batcher.gd` 639L `EnvironmentResourceBatcher`
+  `environment/foliage_variation.gd` 78L `FoliageVariation` · `environment/forest_placement_grid.gd` 22L `ForestPlacementGrid`
+  `environment/ground_cover_kit.gd` 131L `GroundCoverKit` · `environment/map_prepared_cache.gd` 127L `MapPreparedCache`
+  `environment/procedural_ground_cover.gd` 332L `ProceduralGroundCover` · `environment/procedural_terrain_controller.gd` 190L `ProceduralTerrainController`
+  `environment/terrain_noise_lut.gd` 131L `TerrainNoiseLut` · `environment/valley_backdrop.gd` 893L `ValleyBackdrop`
+  `environment/valley_biome_dressing.gd` 887L `ValleyBiomeDressing` · `environment/valley_biome_props.gd` 378L `ValleyBiomeProps`
+  `environment/valley_dressing.gd` 611L `ValleyDressing` · `environment/valley_forests.gd` 986L `ValleyForests` · `environment/valley_ground.gd` 630L `ValleyGround`
+  `environment/valley_mountains.gd` 620L `ValleyMountains` · `environment/valley_terrain_mesh.gd` 280L `ValleyTerrainMesh` · `environment/valley_water.gd` 889L `ValleyWater`
+  `fog/fog_building_ghost.gd` 228L `FogBuildingGhost` · `fog/fog_of_war_controller.gd` 483L `FogOfWarController` · `fog/fog_visibility_presenter.gd` 999L `FogVisibilityPresenter`
+  `heroes/hero_aim_marker.gd` 77L `HeroAimMarker` · `heroes/hero_card_divider.gd` 27L `HeroCardDivider` · `heroes/hero_crest_control.gd` 128L `HeroCrestControl`
+  `heroes/hero_crosshair_control.gd` 95L `HeroCrosshairControl` · `heroes/hero_health_bar_control.gd` 96L `HeroHealthBarControl`
+  `heroes/hero_mount_animator.gd` 491L `HeroMountAnimator` · `heroes/hero_mount_presenter.gd` 399L `HeroMountPresenter`
+  `heroes/hero_ranged_aim_solver.gd` 412L `HeroRangedAimSolver` · `heroes/hero_ranged_fx_factory.gd` 188L `HeroRangedFxFactory`
+  `heroes/hero_ranged_projectile_fx.gd` 413L `HeroRangedProjectileFx` · `heroes/hero_recall_notice.gd` 107L `HeroRecallNotice` · `heroes/hero_skill_bar.gd` 477L `HeroSkillBar`
+  `heroes/hero_skill_input.gd` 184L `HeroSkillInput` · `heroes/hero_skill_vfx.gd` 435L `HeroSkillVfx` · `hud/building_thumbnail_cache.gd` 884L `BuildingThumbnailCache`
+  `hud/chat_panel.gd` 925L `ChatPanel` · `hud/chat_panel_builder.gd` 189L `ChatPanelBuilder` · `hud/chat_panel_style.gd` 78L `ChatPanelStyle` · `hud/chat_review.gd` 107L —
+  `hud/hud_icon_prewarm.gd` 144L `HudIconPrewarm` · `hud/icon_prop_emblem_factory.gd` 539L `IconPropEmblemFactory` · `hud/icon_prop_factory.gd` 335L `IconPropFactory`
   `hud/icon_thumbnail_cache.gd` 247L `IconThumbnailCache` · `hud/resource_hud_rates.gd` 318L `ResourceHudRates` · `hud/stance_morale_indicators.gd` 160L `StanceMoraleIndicators`
   `input/skirmish_touch_controls.gd` 492L `SkirmishTouchControls` · `input/touch_command_controller.gd` 31L `TouchCommandController`
   `input/touch_gesture_rules.gd` 319L `TouchGestureRules` · `match/network_behind_marker_bridge.gd` 77L `NetworkBehindBuildingMarkerBridge`
-  `match/network_build_ghost.gd` 314L `NetworkBuildGhost` · `match/network_command_mode.gd` 43L `NetworkCommandMode` · `match/network_entity_view.gd` 445L `NetworkEntityView`
+  `match/network_build_ghost.gd` 314L `NetworkBuildGhost` · `match/network_command_mode.gd` 43L `NetworkCommandMode` · `match/network_entity_view.gd` 460L `NetworkEntityView`
   `match/network_hud_entity.gd` 387L `NetworkHudEntity` · `match/network_hud_passive_breakdown.gd` 163L `NetworkHudPassiveBreakdown`
   `match/network_hud_presenter.gd` 978L `NetworkHudPresenter` · `match/network_hud_world.gd` 766L `NetworkHudWorld` · `match/network_hud_world_rules.gd` 999L `NetworkHudWorldRules`
   `match/network_match_chat.gd` 191L `NetworkMatchChat` · `match/network_match_flow.gd` 358L `NetworkMatchFlow` · `match/network_match_hud_glue.gd` 328L `NetworkMatchHudGlue`
-  `match/network_match_input.gd` 998L `NetworkMatchInput` · `match/network_match_intents.gd` 554L `NetworkMatchIntents`
+  `match/network_match_input.gd` 998L `NetworkMatchInput` · `match/network_match_intents.gd` 571L `NetworkMatchIntents`
   `match/network_match_map_cache.gd` 186L `NetworkMatchMapCache` · `match/network_match_menu.gd` 158L `NetworkMatchMenu` · `match/network_match_mirror.gd` 487L `NetworkMatchMirror`
-  `match/network_match_presenter.gd` 563L `NetworkMatchPresenter` · `match/network_match_rematch.gd` 97L `NetworkMatchRematch`
+  `match/network_match_presenter.gd` 585L `NetworkMatchPresenter` · `match/network_match_rematch.gd` 97L `NetworkMatchRematch`
   `match/network_match_result_rules.gd` 413L `NetworkMatchResultRules` · `match/network_match_selection_rules.gd` 63L — · `match/network_match_touch.gd` 40L `NetworkMatchTouch`
   `match/network_match_view_model.gd` 210L `NetworkMatchViewModel` · `match/network_skirmish_match.gd` 999L `NetworkSkirmishMatch`
   `match/reconnect_overlay.gd` 226L `ReconnectOverlay` · `menus/game_setup.gd` 995L `GameSetup` · `menus/game_setup_ai_profiles.gd` 113L `GameSetupAiProfiles`
   `menus/lobby_moderation_model.gd` 112L `LobbyModerationModel` · `menus/lobby_roster_model.gd` 996L `LobbyRosterModel` · `menus/lobby_ux_helpers.gd` 150L `LobbyUxHelpers`
   `menus/lobby_widgets.gd` 800L `LobbyWidgets` · `menus/main_menu.gd` 998L `MainMenu` · `menus/map_preview.gd` 878L `MapPreview` · `menus/map_preview_3d.gd` 793L `MapPreview3D`
-  `menus/map_preview_3d_model.gd` 437L `MapPreview3DModel` · `menus/map_preview_model.gd` 781L `MapPreviewModel` · `menus/map_select.gd` 905L `MapSelect`
-  `menus/match_setup_bar.gd` 359L `MatchSetupBar` · `menus/nation_emblem.gd` 113L `NationEmblem` · `menus/nation_select.gd` 820L `NationSelect`
+  `menus/map_preview_3d_model.gd` 437L `MapPreview3DModel` · `menus/map_preview_model.gd` 783L `MapPreviewModel` · `menus/map_select.gd` 906L `MapSelect`
+  `menus/match_setup_bar.gd` 359L `MatchSetupBar` · `menus/nation_emblem.gd` 113L `NationEmblem` · `menus/nation_select.gd` 831L `NationSelect`
   `menus/server_browser.gd` 768L `ServerBrowser` · `menus/server_browser_filter_bar.gd` 152L `ServerBrowserFilterBar`
   `menus/server_browser_lobby_actions.gd` 254L `ServerBrowserLobbyActions` · `menus/server_browser_room_row.gd` 55L `ServerBrowserRoomRow`
   `menus/skirmish_lobby.gd` 998L `SkirmishLobby` · `performance/hero_view_scene_profile.gd` 275L `HeroViewSceneProfile`
   `performance/scenery_detail_lod.gd` 185L `SceneryDetailLod` · `performance/shader_warmup_service.gd` 342L `ShaderWarmupService`
   `performance/static_model_batcher.gd` 504L `StaticModelBatcher` · `performance/unit_model_batcher.gd` 156L `UnitModelBatcher`
-  `performance/unit_multimesh_batch.gd` 577L `UnitMultiMeshBatch` · `performance/visibility_culling_controller.gd` 995L `VisibilityCullingController`
+  `performance/unit_multimesh_batch.gd` 631L `UnitMultiMeshBatch` · `performance/visibility_culling_controller.gd` 995L `VisibilityCullingController`
   `performance/visibility_culling_ranges.gd` 33L `VisibilityCullingRanges` · `performance/webgl_debug_probe.gd` 61L `WebglDebugProbe`
   `rendering/occlusion_culling.gd` 119L `OcclusionCulling` · `selection/world_picker.gd` 115L `WorldPicker`
   `skirmish/behind_building_marker_layer.gd` 797L `BehindBuildingMarkerLayer` · `skirmish/behind_building_marker_math.gd` 99L `BehindBuildingMarkerMath`
   `skirmish/garrison_alarm_input.gd` 69L `GarrisonAlarmInput` · `skirmish/garrison_aura_visual_layer.gd` 383L `GarrisonAuraVisualLayer`
-  `skirmish/guided_tutorial_panel.gd` 530L `GuidedTutorialPanel` · `skirmish/health_bar_rules.gd` 482L `HealthBarRules`
-  `skirmish/hero_camera_occlusion_math.gd` 43L `HeroCameraOcclusionMath` · `skirmish/hero_mode_overlay.gd` 977L `HeroModeOverlay`
-  `skirmish/hero_third_person_controller.gd` 999L `HeroThirdPersonController` · `skirmish/hud3_commands.gd` 356L — · `skirmish/hud3_input.gd` 146L —
-  `skirmish/hud3_layout.gd` 157L — · `skirmish/hud3_queries.gd` 71L — · `skirmish/hud3_setup.gd` 107L — · `skirmish/hud3_state_updates.gd` 253L —
-  `skirmish/hud3_visibility.gd` 195L — · `skirmish/hud_chat_panel.gd` 293L — · `skirmish/hud_command_layer.gd` 160L — · `skirmish/hud_definition_glue.gd` 255L —
+  `skirmish/guided_tutorial_panel.gd` 530L `GuidedTutorialPanel` · `skirmish/health_bar_candidates.gd` 118L — · `skirmish/health_bar_painter.gd` 106L —
+  `skirmish/health_bar_rules.gd` 482L `HealthBarRules` · `skirmish/hero_camera_occlusion_math.gd` 43L `HeroCameraOcclusionMath`
+  `skirmish/hero_mode_overlay.gd` 977L `HeroModeOverlay` · `skirmish/hero_third_person_controller.gd` 999L `HeroThirdPersonController` · `skirmish/hud3_commands.gd` 356L —
+  `skirmish/hud3_input.gd` 146L — · `skirmish/hud3_layout.gd` 157L — · `skirmish/hud3_queries.gd` 71L — · `skirmish/hud3_setup.gd` 128L — · `skirmish/hud3_state_updates.gd` 253L —
+  `skirmish/hud3_visibility.gd` 197L — · `skirmish/hud_chat_panel.gd` 293L — · `skirmish/hud_command_layer.gd` 160L — · `skirmish/hud_definition_glue.gd` 255L —
   `skirmish/hud_definition_rules.gd` 138L `HudDefinitionRules` · `skirmish/hud_hero_view.gd` 196L — · `skirmish/hud_icon_actions.gd` 210L `HudIconActions`
   `skirmish/hud_icon_buildings.gd` 531L `HudIconBuildings` · `skirmish/hud_icon_catalog.gd` 170L `HudIconCatalog` · `skirmish/hud_icon_draw.gd` 174L `HudIconDraw`
   `skirmish/hud_icon_loader.gd` 63L `HudIconLoader` · `skirmish/hud_icon_naval.gd` 194L `HudIconNaval` · `skirmish/hud_icon_progression.gd` 208L `HudIconProgression`
   `skirmish/hud_icon_resources.gd` 212L `HudIconResources` · `skirmish/hud_icon_units.gd` 316L `HudIconUnits` · `skirmish/hud_icon_units_expansion.gd` 285L `HudIconUnitsExpansion`
   `skirmish/hud_input_guard.gd` 102L `HudInputGuard` · `skirmish/hud_inspect_targets.gd` 250L `HudInspectTargets` · `skirmish/hud_menu_building_view.gd` 775L —
-  `skirmish/hud_menu_handlers.gd` 184L — · `skirmish/hud_menu_state.gd` 743L — · `skirmish/hud_menu_views.gd` 738L — · `skirmish/hud_multi_building_rules.gd` 468L —
+  `skirmish/hud_menu_handlers.gd` 184L — · `skirmish/hud_menu_state.gd` 769L — · `skirmish/hud_menu_views.gd` 738L — · `skirmish/hud_multi_building_rules.gd` 468L —
   `skirmish/hud_multi_building_view.gd` 483L — · `skirmish/hud_multi_selection_presenter.gd` 165L — · `skirmish/hud_onboarding_hint.gd` 243L `HudOnboardingHint`
   `skirmish/hud_overlays.gd` 195L — · `skirmish/hud_resource_insights.gd` 314L `HudResourceInsights` · `skirmish/hud_resource_view.gd` 185L —
-  `skirmish/hud_result_overlay.gd` 181L — · `skirmish/hud_selection_view.gd` 110L — · `skirmish/hud_theme_badges.gd` 65L `HudThemeResourceBadge`
-  `skirmish/hud_theme_frame_overlay.gd` 102L `HudThemeFrameOverlay` · `skirmish/hud_theme_motion.gd` 108L `HudThemeMotion` · `skirmish/hud_theme_runtime.gd` 261L `HudThemeRuntime`
+  `skirmish/hud_result_overlay.gd` 183L — · `skirmish/hud_selection_view.gd` 110L — · `skirmish/hud_theme_badges.gd` 65L `HudThemeResourceBadge`
+  `skirmish/hud_theme_frame_overlay.gd` 144L `HudThemeFrameOverlay` · `skirmish/hud_theme_motion.gd` 108L `HudThemeMotion` · `skirmish/hud_theme_runtime.gd` 261L `HudThemeRuntime`
   `skirmish/hud_theme_tokens.gd` 182L `HudThemeTokens` · `skirmish/hud_upgrade_state.gd` 309L — · `skirmish/income_aura_visual_layer.gd` 572L `IncomeAuraVisualLayer`
-  `skirmish/match2_hud_sync.gd` 272L — · `skirmish/match2_menu_flow.gd` 337L — · `skirmish/match2_presentation_bindings.gd` 307L — · `skirmish/match2_scene_setup.gd` 283L —
+  `skirmish/match2_hud_sync.gd` 317L — · `skirmish/match2_menu_flow.gd` 337L — · `skirmish/match2_presentation_bindings.gd` 307L — · `skirmish/match2_scene_setup.gd` 283L —
   `skirmish/match2_tutorial.gd` 279L — · `skirmish/match2_ui_intents.gd` 441L — · `skirmish/match2_world_signals.gd` 384L — · `skirmish/match3_lifecycle.gd` 217L —
   `skirmish/match3_presentation_proxies.gd` 118L — · `skirmish/match_order_presenter.gd` 215L `MatchOrderPresenter`
-  `skirmish/match_presentation_queries.gd` 47L `MatchPresentationQueries` · `skirmish/match_progression_presenter.gd` 326L `MatchProgressionPresenter`
+  `skirmish/match_presentation_queries.gd` 47L `MatchPresentationQueries` · `skirmish/match_progression_presenter.gd` 334L `MatchProgressionPresenter`
   `skirmish/match_result_model.gd` 392L `MatchResultModel` · `skirmish/match_result_panel.gd` 260L `MatchResultPanel`
   `skirmish/match_selection_presenter.gd` 946L `MatchSelectionPresenter` · `skirmish/match_stats_tracker.gd` 123L `MatchStatsTracker`
-  `skirmish/match_worker_panel_presenter.gd` 259L `MatchWorkerPanelPresenter` · `skirmish/minimap_blip_renderer.gd` 167L `MinimapBlipRenderer`
-  `skirmish/minimap_chrome_layer.gd` 69L `MinimapChromeLayer` · `skirmish/minimap_objective_layer.gd` 179L `MinimapObjectiveLayer`
-  `skirmish/minimap_ocean_layer.gd` 177L `MinimapOceanLayer` · `skirmish/minimap_ping_layer.gd` 76L `MinimapPingLayer` · `skirmish/minimap_relic_blips.gd` 74L `MinimapRelicBlips`
-  `skirmish/minimap_terrain_layer.gd` 233L `MinimapTerrainLayer` · `skirmish/order_queue_strip.gd` 231L `OrderQueueStrip`
+  `skirmish/match_worker_panel_presenter.gd` 259L `MatchWorkerPanelPresenter` · `skirmish/minimap_blip_batch.gd` 262L `MinimapBlipBatch`
+  `skirmish/minimap_blip_renderer.gd` 167L `MinimapBlipRenderer` · `skirmish/minimap_chrome_layer.gd` 68L `MinimapChromeLayer`
+  `skirmish/minimap_objective_layer.gd` 179L `MinimapObjectiveLayer` · `skirmish/minimap_ocean_layer.gd` 177L `MinimapOceanLayer`
+  `skirmish/minimap_ping_layer.gd` 76L `MinimapPingLayer` · `skirmish/minimap_relic_blips.gd` 74L `MinimapRelicBlips` · `skirmish/minimap_static_bake.gd` 175L —
+  `skirmish/minimap_terrain_layer.gd` 237L `MinimapTerrainLayer` · `skirmish/minimap_view_polygon.gd` 47L — · `skirmish/order_queue_strip.gd` 231L `OrderQueueStrip`
   `skirmish/placement_hold_rotate.gd` 89L `PlacementHoldRotate` · `skirmish/production_queue_strip.gd` 301L `ProductionQueueStrip`
   `skirmish/relic_pickup_visual_layer.gd` 507L `RelicPickupVisualLayer` · `skirmish/skirmish_build_placer.gd` 969L `SkirmishBuildPlacer`
   `skirmish/skirmish_build_rotate_input.gd` 68L — · `skirmish/skirmish_carry_indicator.gd` 223L `SkirmishCarryIndicators`
   `skirmish/skirmish_command_input.gd` 99L `SkirmishCommandInput` · `skirmish/skirmish_command_menu.gd` 828L `SkirmishCommandMenu`
-  `skirmish/skirmish_command_menu_styles.gd` 119L `SkirmishCommandMenuStyles` · `skirmish/skirmish_command_menu_tiles.gd` 775L `SkirmishCommandMenuTiles`
-  `skirmish/skirmish_command_section.gd` 528L `SkirmishCommandSectionPanel` · `skirmish/skirmish_cursor_controller.gd` 647L `SkirmishCursorController`
-  `skirmish/skirmish_cursor_rules.gd` 295L `SkirmishCursorRules` · `skirmish/skirmish_hud.gd` 1162L `SkirmishHud` · `skirmish/skirmish_hud_decor.gd` 128L `SkirmishHudDecor`
+  `skirmish/skirmish_command_menu_cost_overlay.gd` 64L `SkirmishCommandMenuCostOverlay` · `skirmish/skirmish_command_menu_cost_strip.gd` 192L `SkirmishCommandMenuCostStrip`
+  `skirmish/skirmish_command_menu_styles.gd` 119L `SkirmishCommandMenuStyles` · `skirmish/skirmish_command_menu_tiles.gd` 783L `SkirmishCommandMenuTiles`
+  `skirmish/skirmish_command_section.gd` 562L `SkirmishCommandSectionPanel` · `skirmish/skirmish_cursor_controller.gd` 647L `SkirmishCursorController`
+  `skirmish/skirmish_cursor_rules.gd` 295L `SkirmishCursorRules` · `skirmish/skirmish_hud.gd` 1177L `SkirmishHud` · `skirmish/skirmish_hud_decor.gd` 279L `SkirmishHudDecor`
   `skirmish/skirmish_hud_format.gd` 748L `SkirmishHudFormat` · `skirmish/skirmish_hud_icons.gd` 54L `SkirmishHudIcons`
   `skirmish/skirmish_input_controller.gd` 997L `SkirmishInputController` · `skirmish/skirmish_inspect_live_fields.gd` 215L `SkirmishInspectLiveFields`
   `skirmish/skirmish_livestock_input.gd` 86L `SkirmishLivestockInput` · `skirmish/skirmish_match.gd` 935L `SkirmishMatch`
-  `skirmish/skirmish_match_result_adapter.gd` 124L `SkirmishMatchResultAdapter` · `skirmish/skirmish_minimap.gd` 983L `SkirmishMinimap`
+  `skirmish/skirmish_match_result_adapter.gd` 124L `SkirmishMatchResultAdapter` · `skirmish/skirmish_minimap.gd` 968L `SkirmishMinimap`
   `skirmish/skirmish_order_requests.gd` 200L `SkirmishOrderRequests` · `skirmish/skirmish_order_router.gd` 87L `SkirmishOrderRouter`
   `skirmish/skirmish_picking.gd` 279L `SkirmishPicking` · `skirmish/skirmish_rally_marker.gd` 140L `SkirmishRallyMarker` · `skirmish/skirmish_selection.gd` 354L `SkirmishSelection`
   `skirmish/skirmish_selection_box_rules.gd` 96L — · `skirmish/skirmish_selection_hotkeys.gd` 357L `SkirmishSelectionHotkeys`
@@ -311,7 +313,7 @@
   `skirmish/skirmish_tutorial_adapter.gd` 261L `SkirmishTutorialAdapter` · `skirmish/territory_hud_model.gd` 392L `TerritoryHudModel`
   `skirmish/territory_hud_panel.gd` 578L `TerritoryHudPanel` · `skirmish/territory_site_visual.gd` 159L `TerritorySiteVisual`
   `skirmish/territory_site_visual_layer.gd` 218L `TerritorySiteVisualLayer` · `skirmish/unit_selection_radius_rules.gd` 69L `UnitSelectionRadiusRules`
-  `skirmish/wall_chain_ghost_preview.gd` 938L `WallChainGhostPreview` · `skirmish/world_health_bar_layer.gd` 985L `WorldHealthBarLayer`
+  `skirmish/wall_chain_ghost_preview.gd` 938L `WallChainGhostPreview` · `skirmish/world_health_bar_layer.gd` 993L `WorldHealthBarLayer`
   `ui/controller_hint_bar.gd` 181L `ControllerHintBar` · `ui/guided_tutorial_state.gd` 108L `GuidedTutorialState` · `ui/help_content_builder.gd` 914L `HelpContentBuilder`
   `ui/help_content_sections.gd` 528L `HelpContentSections` · `ui/help_overlay.gd` 569L `HelpOverlay` · `ui/inspect_building_tier_info.gd` 190L `InspectBuildingTierInfo`
   `ui/inspect_character_guide.gd` 974L `InspectCharacterGuide` · `ui/inspect_content_builder.gd` 995L `InspectContentBuilder`
@@ -422,12 +424,12 @@
 
 ## 5. Tests inventory (`tests/**`)
 
-> 48 test suites (46 unit, 2 integration, 0 other), 10,502 lines, 523 `func test_*` cases; plus 4 framework/runner scripts.
+> 52 test suites (50 unit, 2 integration, 0 other), 11,128 lines, 541 `func test_*` cases; plus 4 framework/runner scripts.
 
 ### Test suites
 
 - `tests/integration/test_map_generator_integration.gd` — 121 L, 8 tests
-- `tests/integration/test_map_json_loader.gd` — 151 L, 18 tests
+- `tests/integration/test_map_json_loader.gd` — 167 L, 19 tests
 - `tests/unit/test_ability_status_effects.gd` — 177 L, 39 tests
 - `tests/unit/test_ai_archetype_counter_composition.gd` — 342 L, 17 tests
 - `tests/unit/test_ai_strength_rules.gd` — 188 L, 9 tests
@@ -438,17 +440,21 @@
 - `tests/unit/test_combat_rules.gd` — 88 L, 3 tests
 - `tests/unit/test_command_layer_codec.gd` — 118 L, 4 tests
 - `tests/unit/test_counter_rules.gd` — 117 L, 7 tests
+- `tests/unit/test_environment_render_optimization.gd` — 163 L, 5 tests
 - `tests/unit/test_formation_debug_overlay.gd` — 186 L, 11 tests
 - `tests/unit/test_free_build_snap.gd` — 279 L, 6 tests
 - `tests/unit/test_free_wall_bridge_rules.gd` — 455 L, 11 tests
 - `tests/unit/test_harvest_logic.gd` — 321 L, 8 tests
 - `tests/unit/test_hero_damage_modifiers.gd` — 136 L, 26 tests
 - `tests/unit/test_hierarchical_pathfinding.gd` — 75 L, 7 tests
+- `tests/unit/test_hud_perf_optimizations.gd` — 142 L, 4 tests
 - `tests/unit/test_hud_visual_anchors.gd` — 346 L, 7 tests
 - `tests/unit/test_input_rebinding_persistence.gd` — 120 L, 7 tests
 - `tests/unit/test_kinematic_and_networking.gd` — 107 L, 10 tests
+- `tests/unit/test_map_menu_consistency.gd` — 245 L, 5 tests
 - `tests/unit/test_map_variety_determinism.gd` — 400 L, 15 tests
 - `tests/unit/test_match_countdown_and_rematch.gd` — 178 L, 12 tests
+- `tests/unit/test_minimap_refresh_cadence.gd` — 41 L, 2 tests
 - `tests/unit/test_morale_ai_awareness.gd` — 168 L, 29 tests
 - `tests/unit/test_multi_building_hud.gd` — 502 L, 7 tests
 - `tests/unit/test_network_protocol.gd` — 58 L, 3 tests
@@ -464,7 +470,7 @@
 - `tests/unit/test_route_planner.gd` — 118 L, 6 tests
 - `tests/unit/test_security_fuzz.gd` — 974 L, 8 tests
 - `tests/unit/test_selection_contrast_audit.gd` — 109 L, 7 tests
-- `tests/unit/test_selection_validity_feedback.gd` — 98 L, 7 tests
+- `tests/unit/test_selection_validity_feedback.gd` — 117 L, 8 tests
 - `tests/unit/test_stance_morale_audit.gd` — 385 L, 24 tests
 - `tests/unit/test_starting_resources.gd` — 244 L, 6 tests
 - `tests/unit/test_tactical_analysis.gd` — 199 L, 12 tests
@@ -485,12 +491,12 @@
 
 ## 6. Tools inventory (`tools/**`)
 
-> 29 files (16 `.gd`, 2 `.py`, 11 `.sh`).
+> 30 files (17 `.gd`, 2 `.py`, 11 `.sh`).
 
 - `tools/balance_match_simulator.gd` — 963 L, `BalanceMatchSimulator` · `tools/balance_simulator.gd` — 622 L, `BalanceSimulator` · `tools/bench_100v100_x11.gd` — 562 L
-  `tools/bench_lib.gd` — 349 L · `tools/building_scene_benchmark.gd` — 188 L · `tools/capture_screenshots.gd` — 133 L · `tools/check_perf_regression.gd` — 45 L
-  `tools/content_validator.gd` — 977 L, `ContentValidator` · `tools/export_all.sh` — 87 L · `tools/export_android.sh` — 162 L · `tools/export_common.sh` — 331 L
-  `tools/export_dedicated_server.sh` — 21 L · `tools/export_linux.sh` — 19 L · `tools/export_web.sh` — 59 L · `tools/export_windows.sh` — 22 L
+  `tools/bench_500v500_x11.gd` — 623 L · `tools/bench_lib.gd` — 349 L · `tools/building_scene_benchmark.gd` — 188 L · `tools/capture_screenshots.gd` — 133 L
+  `tools/check_perf_regression.gd` — 45 L · `tools/content_validator.gd` — 977 L, `ContentValidator` · `tools/export_all.sh` — 87 L · `tools/export_android.sh` — 162 L
+  `tools/export_common.sh` — 331 L · `tools/export_dedicated_server.sh` — 21 L · `tools/export_linux.sh` — 19 L · `tools/export_web.sh` — 59 L · `tools/export_windows.sh` — 22 L
   `tools/generate_codebase_map.py` — 496 L · `tools/prerender_hud_icons.gd` — 103 L · `tools/release_manifest.sh` — 130 L · `tools/release_smoke.sh` — 272 L
   `tools/run_balance_loop.gd` — 184 L · `tools/run_content_validation.gd` — 18 L · `tools/run_fast_checks.sh` — 96 L · `tools/run_perf_benchmarks.gd` — 801 L
   `tools/start_dedicated_server.sh` — 37 L · `tools/validate_content.gd` — 13 L · `tools/validators/folder_rules.gd` — 683 L · `tools/validators/reachability.gd` — 278 L
@@ -498,23 +504,23 @@
 
 ## 7. Docs inventory (`docs/**`)
 
-> 62 files in 5 folders.
+> 64 files in 5 folders.
 
 | Folder | Files | Extensions |
 |---|---:|---|
-| `docs/` | 26 | `.json` 1, `.md` 25 |
+| `docs/` | 27 | `.json` 1, `.md` 26 |
 | `docs/adr/` | 6 | `.md` 6 |
 | `docs/images/readme/` | 9 | `(none)` 1, `.webp` 8 |
 | `docs/integration/` | 8 | `.md` 8 |
-| `docs/performance/` | 13 | `.json` 4, `.md` 9 |
+| `docs/performance/` | 14 | `.json` 4, `.md` 10 |
 
-### `docs/` (26 files)
+### `docs/` (27 files)
 
 ```text
 ASSET_CREDITS.md · CATEGORY_8_COMBAT_MODIFIERS_FINAL.md · CHANGELOG.md · CODEBASE_MAP.md · CONTRIBUTING.md · DEDICATED_SERVER.md · GAME_DESIGN.md · HANDOFF.md
 KNOWN_LIMITATIONS.md · NETWORKING.md · NEXT_TODO.md · PROJECT_SCORECARD.md · RELEASE.md · RELEASE_ARTIFACTS.md · RELEASE_CHECKLIST.md · RELEASE_NOTES_1.0.0.md
-RELEASE_NOTES_1.1.0.md · RELEASE_NOTES_1.2.0.md · RELEASE_NOTES_1.2.1.md · RELEASE_NOTES_1.2.2.md · SCREENSHOT_EVALUATION_2026.md · STANCE_MORALE_SYSTEM.md · TECHNICAL_DESIGN.md
-TESTING.md · balance_loop_latest.json · economy_improvements_rev86.md
+RELEASE_NOTES_1.1.0.md · RELEASE_NOTES_1.2.0.md · RELEASE_NOTES_1.2.1.md · RELEASE_NOTES_1.2.2.md · RELEASE_NOTES_1.3.0.md · SCREENSHOT_EVALUATION_2026.md · STANCE_MORALE_SYSTEM.md
+TECHNICAL_DESIGN.md · TESTING.md · balance_loop_latest.json · economy_improvements_rev86.md
 ```
 
 ### `docs/adr/` (6 files)
@@ -537,11 +543,12 @@ LEAD_CHECKLIST.md · ai_tactics_difficulty.md · github_release_pages.md · hero
 web_android_crossplay.md
 ```
 
-### `docs/performance/` (13 files)
+### `docs/performance/` (14 files)
 
 ```text
 ai_strength_report.md · animation_continuity_polish.md · audio_enhancements_rev86.md · audio_listening_pass.md · audio_network_parity.md · bench_100v100_baseline_fast.json
-bench_fast_rev77.json · bench_fast_rev80.json · bench_latest.json · forest_perlin_poisson.md · hud_tile_sprite_cache.md · wall_upgrade_economics_report.md · webgl_report.md
+bench_fast_rev77.json · bench_fast_rev80.json · bench_latest.json · environment_render_optimization.md · forest_perlin_poisson.md · hud_tile_sprite_cache.md
+wall_upgrade_economics_report.md · webgl_report.md
 ```
 
-<!-- summary: 634 scripts/231827 lines/589 class_names; 18 scenes; 220 resources; 48 suites/52 test .gd; 29 tool files; 62 docs -->
+<!-- summary: 646 scripts/236063 lines/594 class_names; 18 scenes; 220 resources; 52 suites/56 test .gd; 30 tool files; 64 docs -->

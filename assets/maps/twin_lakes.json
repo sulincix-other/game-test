@@ -1,7 +1,7 @@
 {
   "map_id": "twin_lakes",
   "display_name": "Twin Lakes",
-  "description": "Two large lakes separated by narrow land corridor",
+  "description": "Two large lakes flank open central plains with balanced, fish-rich bases.",
   "archetype_id": "twin_lakes",
   "seed": 86,
   "player_capacity": 4,
@@ -40,5 +40,6 @@
       "stone_clusters_home": 2,
       "stone_clusters_contested": 2
     }
-  }
+  },
+  "biome": "meadow"
 }

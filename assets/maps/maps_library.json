@@ -1,11 +1,11 @@
 {
-  "version": "1.0",
-  "description": "Map generation configurations. Each map is procedurally generated from seed and config.",
+  "version": "1.1",
+  "description": "Authored metadata/configs for the 10 registry map archetypes (data/maps/archetypes/*.tres) plus the authored Test Valley map.",
   "maps": [
     {
       "map_id": "badlands",
       "display_name": "Badlands",
-      "description": "Rocky terrain with dangerous cliffs and narrow passages",
+      "description": "Arid steppe plains ringed by rocky mesas with sparse scrub and a contested middle.",
       "archetype_id": "badlands",
       "seed": 29,
       "player_capacity": 2,
@@ -59,12 +59,13 @@
           "stone_clusters_home": 2,
           "stone_clusters_contested": 2
         }
-      }
+      },
+      "biome": "desert"
     },
     {
       "map_id": "highlands",
       "display_name": "Highlands",
-      "description": "Elevated terrain with ridges, passes and mountain valleys",
+      "description": "Terraced ridges and rocky peaks framing elevated lanes and chokepoints.",
       "archetype_id": "highlands",
       "seed": 91,
       "player_capacity": 2,
@@ -104,12 +105,13 @@
           "stone_clusters_home": 2,
           "stone_clusters_contested": 2
         }
-      }
+      },
+      "biome": "meadow"
     },
     {
       "map_id": "island",
       "display_name": "Island",
-      "description": "Multiple islands in ocean, requires naval transport",
+      "description": "Large shared island plus size-scaled neutral satellite islands.",
       "archetype_id": "island",
       "seed": 78,
       "player_capacity": 4,
@@ -143,12 +145,13 @@
           "stone_clusters_home": 2,
           "stone_clusters_contested": 2
         }
-      }
+      },
+      "biome": "meadow"
     },
     {
       "map_id": "mainland",
-      "display_name": "Mainland",
-      "description": "Open central plain with a lake and river, surrounded by forests",
+      "display_name": "Mainland Valley",
+      "description": "Open central plain with a lake, corner river and wide fords.",
       "archetype_id": "mainland",
       "seed": 42,
       "player_capacity": 2,
@@ -186,12 +189,13 @@
           "stone_clusters_home": 2,
           "stone_clusters_contested": 2
         }
-      }
+      },
+      "biome": "meadow"
     },
     {
       "map_id": "marshlands",
       "display_name": "Marshlands",
-      "description": "Swampy terrain with many ponds and dense forests",
+      "description": "A dense swamp of reed beds and wetland ponds with plentiful fish and wood.",
       "archetype_id": "marshlands",
       "seed": 71,
       "player_capacity": 2,
@@ -227,12 +231,13 @@
           "stone_clusters_home": 2,
           "stone_clusters_contested": 2
         }
-      }
+      },
+      "biome": "swamp"
     },
     {
       "map_id": "oasis",
-      "display_name": "Oasis",
-      "description": "Sparse desert with water oases as critical resource points",
+      "display_name": "Desert Oasis",
+      "description": "Dry desert plain with oasis ponds and sparse scrub.",
       "archetype_id": "oasis",
       "seed": 33,
       "player_capacity": 2,
@@ -269,12 +274,13 @@
           "stone_clusters_home": 2,
           "stone_clusters_contested": 2
         }
-      }
+      },
+      "biome": "desert"
     },
     {
       "map_id": "ponds",
-      "display_name": "Ponds",
-      "description": "Wide meadow dotted with ponds and forest patches",
+      "display_name": "Ponds Plain",
+      "description": "Wide meadow dotted with ponds and an optional corner creek.",
       "archetype_id": "ponds",
       "seed": 55,
       "player_capacity": 4,
@@ -309,12 +315,13 @@
           "stone_clusters_home": 2,
           "stone_clusters_contested": 2
         }
-      }
+      },
+      "biome": "meadow"
     },
     {
       "map_id": "riverlands",
-      "display_name": "Riverlands",
-      "description": "Lush lands crossed by multiple rivers and streams",
+      "display_name": "River Delta",
+      "description": "A broad main river with wide fords and oxbow channels cuts rich green land.",
       "archetype_id": "riverlands",
       "seed": 44,
       "player_capacity": 4,
@@ -351,12 +358,13 @@
           "stone_clusters_home": 2,
           "stone_clusters_contested": 2
         }
-      }
+      },
+      "biome": "meadow"
     },
     {
       "map_id": "sea",
-      "display_name": "Sea",
-      "description": "Vast ocean with scattered islands",
+      "display_name": "Sea Archipelago",
+      "description": "Size-scaled archipelago of large settlement islands, naval crossings.",
       "archetype_id": "sea",
       "seed": 67,
       "player_capacity": 4,
@@ -391,7 +399,8 @@
           "stone_clusters_home": 2,
           "stone_clusters_contested": 2
         }
-      }
+      },
+      "biome": "meadow"
     },
     {
       "map_id": "map.test_valley",
@@ -439,7 +448,7 @@
     {
       "map_id": "twin_lakes",
       "display_name": "Twin Lakes",
-      "description": "Two large lakes separated by narrow land corridor",
+      "description": "Two large lakes flank open central plains with balanced, fish-rich bases.",
       "archetype_id": "twin_lakes",
       "seed": 86,
       "player_capacity": 4,
@@ -478,92 +487,8 @@
           "stone_clusters_home": 2,
           "stone_clusters_contested": 2
         }
-      }
-    },
-    {
-      "map_id": "black_forest",
-      "display_name": "Black Forest",
-      "description": "Dense forests with open clearings - perfect for ambushes",
-      "archetype_id": "forest",
-      "seed": 42,
-      "player_capacity": 2,
-      "generation_config": {
-        "ground_size": [
-          100,
-          100
-        ],
-        "biome": "forest",
-        "forests": {
-          "enabled": true,
-          "zones_count": 15,
-          "placement_strategy": "clustered",
-          "dense_coverage": true
-        }
-      }
-    },
-    {
-      "map_id": "nomad",
-      "display_name": "Nomad",
-      "description": "No starting resources - survive by raiding",
-      "archetype_id": "nomad",
-      "seed": 51,
-      "player_capacity": 2,
-      "generation_config": {
-        "ground_size": [
-          100,
-          100
-        ],
-        "biome": "grassland",
-        "resources_sparse": true
-      }
-    },
-    {
-      "map_id": "arena",
-      "display_name": "Arena",
-      "description": "Closed map with walls - early aggression rewarded",
-      "archetype_id": "arena",
-      "seed": 60,
-      "player_capacity": 2,
-      "generation_config": {
-        "ground_size": [
-          80,
-          80
-        ],
-        "biome": "grassland",
-        "has_walls": true
-      }
-    },
-    {
-      "map_id": "migration",
-      "display_name": "Migration",
-      "description": "Path-based map - force players along corridors",
-      "archetype_id": "migration",
-      "seed": 69,
-      "player_capacity": 4,
-      "generation_config": {
-        "ground_size": [
-          100,
-          100
-        ],
-        "biome": "mixed",
-        "corridor_paths": 3
-      }
-    },
-    {
-      "map_id": "michi",
-      "display_name": "Michi",
-      "description": "Water-heavy with islands and bridges",
-      "archetype_id": "water_islands",
-      "seed": 78,
-      "player_capacity": 2,
-      "generation_config": {
-        "ground_size": [
-          100,
-          100
-        ],
-        "biome": "water",
-        "water_coverage_percent": 35
-      }
+      },
+      "biome": "meadow"
     }
   ]
 }

@@ -31,8 +31,9 @@ const CARD_HOVER_BG: Color = Color(0.078, 0.105, 0.142, 0.99)
 const CARD_SELECTED_BG: Color = Color(0.082, 0.112, 0.15, 0.99)
 const CARD_SELECTED_HOVER_BG: Color = Color(0.1, 0.132, 0.172, 1.0)
 const COLUMNS: int = 2
-## Compact cards keep four rows (8 of 10 archetypes) visible at 1600x900 and
-## 1280x720 while the fifth row peeks above the footer as a scroll affordance.
+## Compact cards keep four rows visible at 1600x900 and 1280x720 while a
+## fifth row peeks above the footer as a scroll affordance for larger registry
+## sets (currently 10 archetypes = 8 visible + 2 below).
 const CARD_MIN_HEIGHT: float = 156.0
 const CARD_PREVIEW_MIN_HEIGHT: float = 62.0
 const CARD_SEPARATION: int = 12

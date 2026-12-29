@@ -57,6 +57,7 @@ var _built_model_key: StringName = &""
 var _yaw: float = 0.0
 var _has_facing: bool = false
 var _natural_feature: bool = false
+var _ditch_water_filled: bool = false
 
 
 ## Builds a view for a mirrored unit/building snapshot entry.
@@ -111,8 +112,11 @@ func rebuild_for_entity(entry: Dictionary, p_team_color: Color, allied: bool, ow
 
 
 ## Applies latest mirrored health/construction/state fields.
-func apply_visual_state(entry: Dictionary, allied: bool, own: bool) -> void:
-	_natural_feature = _is_natural_bridge_entry(entry)
+func apply_visual_state(
+	entry: Dictionary, allied: bool, own: bool, ditch_water_filled: bool = false
+) -> void:
+	_natural_feature = _is_natural_feature_entry(entry)
+	_apply_ditch_water_state(entry, ditch_water_filled)
 	var construction: float = clampf(float(entry.get("construction", 1.0)), 0.0, 1.0)
 	var under_construction: bool = view_kind == &"building" and construction < 0.999
 	if _visual_root != null:
@@ -171,17 +175,22 @@ func get_visual_root() -> Node3D:
 
 # --- Setup ---------------------------------------------------------------------
 
+static func _is_natural_feature_entry(entry: Dictionary) -> bool:
+	if StringName(String(entry.get("kind", &""))) != &"building":
+		return false
+	var def_id: StringName = StringName(String(entry.get("def_id", &"")))
+	if def_id != &"building.wooden_bridge" and def_id != &"building.ditch":
+		return false
+	return int(entry.get("owner", 0)) == 0 and float(entry.get("construction", 1.0)) >= 0.999
+
+
+## Backward-compatible alias (now covers completed neutral ditches too).
 static func _is_natural_bridge_entry(entry: Dictionary) -> bool:
-	return (
-		StringName(String(entry.get("kind", &""))) == &"building"
-		and StringName(String(entry.get("def_id", &""))) == &"building.wooden_bridge"
-		and int(entry.get("owner", 0)) == 0
-		and float(entry.get("construction", 1.0)) >= 0.999
-	)
+	return _is_natural_feature_entry(entry)
 
 
 func _setup_entity(entry: Dictionary, p_team_color: Color, allied: bool, own: bool) -> void:
-	_natural_feature = _is_natural_bridge_entry(entry)
+	_natural_feature = _is_natural_feature_entry(entry)
 	entity_id = int(entry.get("id", 0))
 	view_kind = StringName(String(entry.get("kind", &"unit")))
 	owner_player_id = int(entry.get("owner", 0))
@@ -196,7 +205,7 @@ func _setup_entity(entry: Dictionary, p_team_color: Color, allied: bool, own: bo
 
 
 func _setup_entity_visuals(entry: Dictionary, p_team_color: Color, own: bool = true) -> void:
-	_natural_feature = _is_natural_bridge_entry(entry)
+	_natural_feature = _is_natural_feature_entry(entry)
 	view_kind = StringName(String(entry.get("kind", &"unit")))
 	def_id = StringName(String(entry.get("def_id", &"")))
 	owner_player_id = int(entry.get("owner", 0))
@@ -248,6 +257,12 @@ func _setup_entity_visuals(entry: Dictionary, p_team_color: Color, own: bool = t
 	pick_radius_px = 46.0 if view_kind == &"building" else UnitSelectionRadiusRules.mirror_pick_radius_px(
 		_radius, 34.0 if is_hero else 28.0
 	)
+
+
+func _apply_ditch_water_state(entry: Dictionary, water_filled: bool) -> void:
+	_ditch_water_filled = water_filled if StringName(String(entry.get("def_id", &""))) == &"building.ditch" else false
+	if StringName(String(entry.get("def_id", &""))) == &"building.ditch" and _model != null:
+		DitchModel.apply_water_state(_model, _ditch_water_filled)
 
 
 func _setup_resource(node: Dictionary, p_owner_color: Color, owned: bool) -> void:

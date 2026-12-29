@@ -11,19 +11,19 @@ extends Node
 ## The controller only reads gameplay state (`get_worker_task`, `is_moving`,
 ## `get_attack_cooldown`, `get_health`, `is_alive`, task target id) and never
 ## mutates entity transforms, health, orders or any world state.
-
 signal entity_attached(entity_id: int, animator: ProceduralAnimator)
 signal entity_detached(entity_id: int)
-
 const KIND_UNIT: StringName = &"unit"
 const KIND_BUILDING: StringName = &"building"
 const KIND_ANIMAL: StringName = &"animal"
 const SHEEP_WALK_SPEED_RATIO: float = 0.55
 const COOLDOWN_JUMP_EPSILON: float = 0.0001
 const HEALTH_DROP_EPSILON: float = 0.0001
+const SHEEP_TRACKER: GDScript = preload("res://scripts/presentation/animation/sheep_tracker.gd")
 const RECONCILE_INTERVAL: float = 0.2
-
-
+const ANIMAL_REFRESH_INTERVAL: float = 1.0
+const VISIBILITY_CHECK_INTERVAL: float = 0.5
+const HIDDEN_BASELINE_INTERVAL: float = 0.25
 class TrackedEntity:
 	extends RefCounted
 	var entity: Node3D = null
@@ -44,24 +44,26 @@ class TrackedEntity:
 	var last_work_target_id: int = -1
 	var work_strike_pending: bool = false
 	var is_worker_unit: bool = false
-
-
-## One live/dead sheep resource node tracked for [SheepAnimator]. Kept apart
-## from [member _tracked] so unit/building animator queries stay unchanged.
-class AnimalRecord:
-	extends RefCounted
-	var entity: Node3D = null
-	var entity_id: int = 0
-	var animator: SheepAnimator = null
+	# Cached duck-typed method callables (immutable per entity instance).
+	var alive_callable: Callable = Callable()
+	var health_callable: Callable = Callable()
+	var cooldown_callable: Callable = Callable()
+	var task_callable: Callable = Callable()
+	var moving_callable: Callable = Callable()
+	var target_id_callable: Callable = Callable()
+	var attack_range_callable: Callable = Callable()
+	# Throttled presentation visibility state.
+	var visible_cached: bool = true
+	var visibility_checked: bool = false
+	var next_visibility_check: float = 0.0
+	var next_hidden_baseline: float = 0.0
+	var was_hidden: bool = false
 	var visual_root: Node3D = null
-	var bound_root: Node3D = null
-	var rebuild_callback: Callable = Callable()
-	var rebuild_connected: bool = false
-
+	var lod_idle: bool = false
 
 var _world: Node3D = null
 var _tracked: Dictionary = {}        # int entity_id -> TrackedEntity
-var _animals: Dictionary = {}        # int entity_id -> AnimalRecord
+var _sheep_tracker: SHEEP_TRACKER = null
 var _wild_tracker: WildAnimalTracker = null
 var _fish_tracker: FishShoalTracker = null
 var _world_connections: Array = []   # [Signal, Callable]
@@ -69,10 +71,15 @@ var _auto_process: bool = true
 var _visibility_provider: Callable = Callable()
 var _ambient_animator: BuildingAmbientAnimator = null
 var _reconcile_elapsed: float = RECONCILE_INTERVAL
+var _animal_refresh_elapsed: float = ANIMAL_REFRESH_INTERVAL
+var _clock: float = 0.0
 var _candidate_scratch: Array = []
 var _seen_scratch: Dictionary = {}
-
-
+var _tracked_list: Array[TrackedEntity] = []
+var _tracked_list_dirty: bool = false
+var _world_get_entity_callable: Callable = Callable()
+var _target_entity_cache: Dictionary = {}
+var _target_radius_cache: Dictionary = {}
 func _ready() -> void:
 	set_process(_auto_process)
 
@@ -106,6 +113,8 @@ func set_visibility_provider(provider: Callable) -> void:
 		_wild_tracker.set_visibility_provider(provider)
 	if _fish_tracker != null:
 		_fish_tracker.set_visibility_provider(provider)
+	if _sheep_tracker != null:
+		_sheep_tracker.set_visibility_provider(provider)
 
 
 func clear_visibility_provider() -> void:
@@ -114,6 +123,8 @@ func clear_visibility_provider() -> void:
 		_wild_tracker.clear_visibility_provider()
 	if _fish_tracker != null:
 		_fish_tracker.clear_visibility_provider()
+	if _sheep_tracker != null:
+		_sheep_tracker.clear_visibility_provider()
 
 
 func has_visibility_provider() -> bool:
@@ -127,6 +138,24 @@ func _is_entity_visible(entity: Node3D, kind: StringName) -> bool:
 	if value is bool:
 		return bool(value)
 	return true
+
+
+func _record_visible(record: TrackedEntity) -> bool:
+	if not _visibility_provider.is_valid():
+		record.was_hidden = false
+		return true
+	if _tracked.size() <= 64:
+		record.was_hidden = false
+		return _is_entity_visible(record.entity, record.kind)
+	var vroot: Node3D = record.visual_root
+	if vroot != null and is_instance_valid(vroot) and not vroot.visible:
+		record.next_visibility_check = 0.0
+		return false
+	if not record.visibility_checked or _clock >= record.next_visibility_check:
+		record.visibility_checked = true
+		record.next_visibility_check = _clock + VISIBILITY_CHECK_INTERVAL
+		record.visible_cached = _is_entity_visible(record.entity, record.kind)
+	return record.visible_cached
 
 
 ## Keeps gameplay-state baselines current while culled so no stale hit recoil
@@ -149,6 +178,9 @@ func configure(world: Node3D) -> void:
 	if world == null or not is_instance_valid(world):
 		return
 	_world = world
+	_world_get_entity_callable = (
+		Callable(world, &"get_entity_by_id") if world.has_method(&"get_entity_by_id") else Callable()
+	)
 	_connect_world_signal(&"entity_spawned", _on_entity_spawned)
 	_connect_world_signal(&"entity_removed", _on_entity_removed)
 	_connect_world_signal(&"unit_trained", _on_entity_spawned)
@@ -165,10 +197,16 @@ func detach_all() -> void:
 			ProceduralAnimationBinder.detach(record.entity)
 		entity_detached.emit(entity_id)
 	_tracked.clear()
+	_tracked_list.clear()
+	_tracked_list_dirty = false
+	_world_get_entity_callable = Callable()
+	_clock = 0.0
+	_animal_refresh_elapsed = ANIMAL_REFRESH_INTERVAL
 	if _ambient_animator != null:
 		_ambient_animator.unregister_all()
 		_ambient_animator.reset()
-	_detach_all_animals()
+	if _sheep_tracker != null:
+		_sheep_tracker.detach_all()
 	for entry: Variant in _world_connections:
 		if entry is Array and (entry as Array).size() == 2:
 			var sig: Signal = (entry as Array)[0] as Signal
@@ -197,7 +235,7 @@ func _on_entity_spawned(entity: Variant) -> void:
 
 
 func _on_entity_removed(entity_id: int) -> void:
-	_retire_animal(entity_id)
+	_get_sheep_tracker().retire(entity_id)
 	if _wild_tracker != null:
 		_wild_tracker.retire(entity_id)
 	if _fish_tracker != null:
@@ -207,9 +245,11 @@ func _on_entity_removed(entity_id: int) -> void:
 	if record == null:
 		return
 	_tracked.erase(entity_id)
+	_tracked_list_dirty = true
 	# The world queue_frees removed entities right after emitting. Trigger the
 	# death topple now and hand the animator back to its own clock so the corpse
 	# settles safely whether the node lingers or is freed this frame.
+	_clear_record_lod(record)
 	if record.animator != null and is_instance_valid(record.animator):
 		if record.entity != null and is_instance_valid(record.entity):
 			ProceduralAnimationBinder.notify_death(record.entity)
@@ -251,22 +291,20 @@ func get_tracked_ids() -> Array[int]:
 ## Sheep animator bound to a tracked live/carcass sheep node (null if the node
 ## is not tracked or its model has no animation pivots, e.g. a carcass).
 func get_sheep_animator_for(entity_id: int) -> SheepAnimator:
-	var record: AnimalRecord = _animals.get(entity_id) as AnimalRecord
-	if record == null or record.animator == null or not is_instance_valid(record.animator):
-		return null
-	if record.entity == null or not is_instance_valid(record.entity):
-		return null
-	return record.animator
+	return _get_sheep_tracker().get_animator_for(entity_id)
 
 
 ## Number of valid sheep nodes currently tracked (alive, carried or carcass).
 func get_tracked_animal_count() -> int:
-	var count: int = 0
-	for entity_id: int in _animals.keys():
-		var record: AnimalRecord = _animals[entity_id] as AnimalRecord
-		if record != null and record.entity != null and is_instance_valid(record.entity):
-			count += 1
-	return count
+	return _get_sheep_tracker().get_count()
+
+
+func _get_sheep_tracker() -> SHEEP_TRACKER:
+	if _sheep_tracker == null:
+		_sheep_tracker = SHEEP_TRACKER.new()
+		if _visibility_provider.is_valid():
+			_sheep_tracker.set_visibility_provider(_visibility_provider)
+	return _sheep_tracker
 
 
 ## Deer/boar animator bound to a tracked wild node (null when untracked; a
@@ -381,6 +419,9 @@ func refresh_from_world() -> void:
 	for entity_id: int in _tracked.keys():
 		if not seen.has(entity_id):
 			_retire(entity_id)
+	if _tracked.size() > 64 and _animal_refresh_elapsed < ANIMAL_REFRESH_INTERVAL:
+		return
+	_animal_refresh_elapsed = 0.0
 	var nodes_list: Array = []
 	if _world.has_method("get_resource_nodes"):
 		var nodes_value: Variant = _world.call("get_resource_nodes")
@@ -389,7 +430,7 @@ func refresh_from_world() -> void:
 			_get_fish_tracker().refresh(nodes_list)
 	_candidate_scratch.assign(selectables as Array)
 	_candidate_scratch.append_array(nodes_list)
-	_refresh_animals(_candidate_scratch)
+	_get_sheep_tracker().refresh(_candidate_scratch)
 	_get_wild_tracker().refresh(_candidate_scratch)
 
 
@@ -400,9 +441,12 @@ func _drop_all_records() -> void:
 			record.animator.set_auto_process(true)
 		entity_detached.emit(entity_id)
 	_tracked.clear()
+	_tracked_list.clear()
+	_tracked_list_dirty = false
 	if _ambient_animator != null:
 		_ambient_animator.unregister_all()
-	_detach_all_animals()
+	if _sheep_tracker != null:
+		_sheep_tracker.detach_all()
 
 
 ## Retires a tracked entity that left the world without entity_removed.
@@ -412,6 +456,8 @@ func _retire(entity_id: int) -> void:
 	if record == null:
 		return
 	_tracked.erase(entity_id)
+	_tracked_list_dirty = true
+	_clear_record_lod(record)
 	if record.animator != null and is_instance_valid(record.animator):
 		if record.entity != null and is_instance_valid(record.entity):
 			ProceduralAnimationBinder.notify_death(record.entity)
@@ -457,23 +503,43 @@ func _ensure_tracked(entity: Node3D) -> void:
 		animator.set_phase_offset(float(variation.get("phase", 0.0)))
 	# Single clock: the controller advances tracked animators in advance().
 	animator.set_auto_process(false)
+	if kind == KIND_UNIT:
+		# Controller owns unit mode/death/health sync; avoid the duplicate binder
+		# sync hook work every frame. Buildings keep it for construction mode.
+		animator.clear_sync_hook()
 	var record: TrackedEntity = TrackedEntity.new()
 	record.entity = entity
 	record.entity_id = entity_id
 	record.animator = animator
 	record.kind = kind
-	record.last_task = _read_task(entity)
-	record.has_health = entity.has_method("get_health")
-	if record.has_health:
+	record.visual_root = animator.get_visual_root()
+	if entity.has_method("is_alive"):
+		record.alive_callable = Callable(entity, &"is_alive")
+	if entity.has_method("get_health"):
+		record.has_health = true
+		record.health_callable = Callable(entity, &"get_health")
 		record.last_health = _read_float(entity, &"get_health", 0.0)
+	if entity.has_method("get_worker_task"):
+		record.task_callable = Callable(entity, &"get_worker_task")
+	elif entity.has_method("get_task"):
+		record.task_callable = Callable(entity, &"get_task")
+	record.last_task = _read_record_task(record)
+	if entity.has_method("is_moving"):
+		record.moving_callable = Callable(entity, &"is_moving")
 	record.has_cooldown = kind == KIND_UNIT and entity.has_method("get_attack_cooldown")
 	if record.has_cooldown:
+		record.cooldown_callable = Callable(entity, &"get_attack_cooldown")
 		record.last_cooldown = _read_float(entity, &"get_attack_cooldown", 0.0)
-	record.dead = not _is_alive(entity)
+	if entity.has_method("get_task_target_id"):
+		record.target_id_callable = Callable(entity, &"get_task_target_id")
+	if entity.has_method("get_attack_range"):
+		record.attack_range_callable = Callable(entity, &"get_attack_range")
+	record.dead = not _record_alive(record)
 	record.seen_hit_count = animator.get_hit_pulse_count()
 	record.is_worker_unit = entity.has_method("is_worker") and bool(entity.call("is_worker"))
 	_update_worker_tool(record)
 	_tracked[entity_id] = record
+	_tracked_list_dirty = true
 	if kind == KIND_BUILDING:
 		_ambient_sync_model(entity, entity_id)
 	entity_attached.emit(entity_id, animator)
@@ -485,31 +551,103 @@ func _ensure_tracked(entity: Node3D) -> void:
 ## throttled to RECONCILE_INTERVAL (immediate first pass); order per tick:
 ## validity/death -> mode mapping -> health-drop hit recoil (units only) ->
 ## attack cooldown-jump pulse -> animator.advance(delta).
+func _clear_record_lod(record: TrackedEntity) -> void:
+	if record != null and record.lod_idle:
+		record.lod_idle = false
+		UnitMultiMeshBatch.set_binding_idle_lod(record.visual_root, false, 0)
+
+
+func _ensure_tracked_list() -> void:
+	if not _tracked_list_dirty:
+		return
+	_tracked_list.clear()
+	for record: TrackedEntity in _tracked.values():
+		if record != null:
+			_tracked_list.append(record)
+	_tracked_list_dirty = false
+
+
 func advance(delta: float) -> void:
 	var step: float = maxf(delta, 0.0)
+	_clock += step
+	_animal_refresh_elapsed += step
 	_reconcile_elapsed += step
 	if _reconcile_elapsed >= RECONCILE_INTERVAL:
 		_reconcile_elapsed = 0.0
 		refresh_from_world()
-	for entity_id: int in _tracked.keys():
-		var record: TrackedEntity = _tracked.get(entity_id) as TrackedEntity
+	_ensure_tracked_list()
+	var index: int = _tracked_list.size() - 1
+	while index >= 0:
+		var record: TrackedEntity = _tracked_list[index]
+		index -= 1
 		if record == null:
 			continue
-		if record.entity == null or not is_instance_valid(record.entity) \
+		var entity: Node3D = record.entity
+		if entity == null or not is_instance_valid(entity) \
 				or record.animator == null or not is_instance_valid(record.animator):
-			if record != null:
-				_ambient_unregister(entity_id)
-				_tracked.erase(entity_id)
-				entity_detached.emit(entity_id)
+			_ambient_unregister(record.entity_id)
+			_tracked.erase(record.entity_id)
+			_tracked_list_dirty = true
+			entity_detached.emit(record.entity_id)
 			continue
-		if _visibility_provider.is_valid() and not _is_entity_visible(record.entity, record.kind):
+		if _visibility_provider.is_valid() and not _record_visible(record):
+			record.was_hidden = true
 			if record.kind == KIND_BUILDING:
-				get_ambient_animator().set_entity_active(entity_id, false)
-			_sync_hidden_baseline(record, record.entity)
+				get_ambient_animator().set_entity_active(record.entity_id, false)
+			if _clock >= record.next_hidden_baseline:
+				record.next_hidden_baseline = _clock + HIDDEN_BASELINE_INTERVAL
+				_sync_hidden_baseline(record, entity)
 			continue
+		if record.was_hidden:
+			record.was_hidden = false
+			_sync_hidden_baseline(record, entity)
 		_update_record(record, step)
 	get_ambient_animator().advance(step)
-	_advance_animals(step)
+	_get_sheep_tracker().advance(step)
+	_get_wild_tracker().advance(step)
+	_get_fish_tracker().advance(step)
+
+
+func _record_alive(record: TrackedEntity) -> bool:
+	if record.alive_callable.is_valid():
+		return bool(record.alive_callable.call())
+	return _is_alive(record.entity)
+
+
+func _record_health(record: TrackedEntity, fallback: float) -> float:
+	if not record.health_callable.is_valid():
+		return fallback
+	var value: Variant = record.health_callable.call()
+	if value is float or value is int:
+		return float(value)
+	return fallback
+
+
+func _record_cooldown(record: TrackedEntity, fallback: float) -> float:
+	if not record.cooldown_callable.is_valid():
+		return fallback
+	var value: Variant = record.cooldown_callable.call()
+	if value is float or value is int:
+		return float(value)
+	return fallback
+
+
+func _read_record_task(record: TrackedEntity) -> StringName:
+	if not record.task_callable.is_valid():
+		return &""
+	var value: Variant = record.task_callable.call()
+	if value is StringName:
+		return value as StringName
+	if value is String:
+		return StringName(value)
+	return &""
+
+
+func _record_is_moving(record: TrackedEntity) -> bool:
+	if not record.moving_callable.is_valid():
+		return _read_bool(record.entity, &"is_moving", false)
+	var value: Variant = record.moving_callable.call()
+	return bool(value) if value is bool else false
 
 
 func _update_record(record: TrackedEntity, step: float) -> void:
@@ -517,24 +655,25 @@ func _update_record(record: TrackedEntity, step: float) -> void:
 	var animator: ProceduralAnimator = record.animator
 	if record.kind == KIND_BUILDING:
 		_ambient_sync_model(entity, record.entity_id)
-	if not _is_alive(entity):
+	if not _record_alive(record):
 		# Death topple comes from UnitState.died via the binder; this
 		# explicit notify covers states that died without emitting the signal.
 		if record.kind == KIND_BUILDING:
 			get_ambient_animator().set_entity_active(record.entity_id, false)
 		ProceduralAnimationBinder.notify_death(entity)
 		record.dead = true
+		_clear_record_lod(record)
 		animator.advance(step)
 		return
 
 	# 1. Mode mapping (units only; buildings are fully handled by their binder).
 	var task: StringName = &""
 	if record.kind == KIND_UNIT:
-		task = _read_task(entity)
+		task = _read_record_task(record)
 		if record.is_worker_unit:
 			_update_worker_tool(record)
 			_update_worker_work_state(record)
-		var desired: int = _desired_unit_mode(entity, task)
+		var desired: int = _desired_unit_mode(record, task)
 		if animator.get_mode() != desired:
 			animator.set_mode(desired)
 
@@ -545,7 +684,7 @@ func _update_record(record: TrackedEntity, step: float) -> void:
 	#    burning and rubble are owned by BuildingDamageVisual), but their health
 	#    baseline still updates so no stale pulse accumulates.
 	if record.has_health:
-		var health_now: float = _read_float(entity, &"get_health", record.last_health)
+		var health_now: float = _record_health(record, record.last_health)
 		if record.kind != KIND_BUILDING \
 				and health_now < record.last_health - HEALTH_DROP_EPSILON and health_now > 0.0:
 			if animator.get_hit_pulse_count() == record.seen_hit_count:
@@ -556,7 +695,7 @@ func _update_record(record: TrackedEntity, step: float) -> void:
 	# 3. Attack pulse: a new swing starts when the attack cooldown jumps upward
 	#    (world calls start_attack_cooldown right before applying damage).
 	if record.has_cooldown:
-		var cooldown_now: float = _read_float(entity, &"get_attack_cooldown", record.last_cooldown)
+		var cooldown_now: float = _record_cooldown(record, record.last_cooldown)
 		if task == &"attack" and cooldown_now > record.last_cooldown + COOLDOWN_JUMP_EPSILON:
 			ProceduralAnimationBinder.notify_attack(entity)
 		record.last_cooldown = cooldown_now
@@ -570,6 +709,14 @@ func _update_record(record: TrackedEntity, step: float) -> void:
 		get_ambient_animator().set_entity_active(record.entity_id, constructed and rendered)
 
 	animator.advance(step)
+	var idle_lod_now: bool = record.kind == KIND_UNIT \
+		and animator.get_mode() == ProceduralAnimator.Mode.IDLE \
+		and animator._idle_cache_valid and animator._attack_timer <= 0.0 \
+		and animator._hit_timer <= 0.0 and animator._pop_timer <= 0.0 \
+		and not animator._blender.is_transitioning() and not animator._ship_mode
+	if idle_lod_now != record.lod_idle:
+		record.lod_idle = idle_lod_now
+		UnitMultiMeshBatch.set_binding_idle_lod(record.visual_root, idle_lod_now, record.entity_id)
 
 
 ## Job-aware worker tool sync (presentation only): reads the worker's live
@@ -659,16 +806,16 @@ func _update_worker_work_state(record: TrackedEntity) -> void:
 ## gather/deliver/harvest -> GATHER, build/repair -> BUILD, attack -> ATTACK
 ## only inside weapon reach (otherwise MOVE while approaching the target),
 ## moving -> MOVE, otherwise IDLE.
-func _desired_unit_mode(entity: Node3D, task: StringName) -> int:
+func _desired_unit_mode(record: TrackedEntity, task: StringName) -> int:
 	if task == &"gather" or task == &"deliver" or task == &"harvest":
 		return ProceduralAnimator.Mode.GATHER
 	if task == &"build" or task == &"repair":
 		return ProceduralAnimator.Mode.BUILD
 	if task == &"attack":
-		if _is_attack_target_in_reach(entity):
+		if _is_attack_target_in_reach(record):
 			return ProceduralAnimator.Mode.ATTACK
 		return ProceduralAnimator.Mode.MOVE
-	if task == &"move" or _read_bool(entity, &"is_moving", false):
+	if task == &"move" or _record_is_moving(record):
 		return ProceduralAnimator.Mode.MOVE
 	return ProceduralAnimator.Mode.IDLE
 
@@ -676,19 +823,35 @@ func _desired_unit_mode(entity: Node3D, task: StringName) -> int:
 ## True when the entity's current attack-task target lies within weapon reach
 ## (same planar reach rule the world uses: attack range + target body radius).
 ## Missing world/target info falls back to true so the strike pose still plays.
-func _is_attack_target_in_reach(entity: Node3D) -> bool:
+func _is_attack_target_in_reach(record: TrackedEntity) -> bool:
 	if _world == null or not is_instance_valid(_world):
 		return true
-	if not entity.has_method("get_task_target_id") or not entity.has_method("get_attack_range"):
+	if not record.target_id_callable.is_valid() or not record.attack_range_callable.is_valid():
 		return true
-	var target_id: int = _read_int(entity, &"get_task_target_id", 0)
-	if target_id == 0 or not _world.has_method("get_entity_by_id"):
+	var target_id_value: Variant = record.target_id_callable.call()
+	var target_id: int = int(target_id_value) if target_id_value is int or target_id_value is float else 0
+	if target_id == 0 or not _world_get_entity_callable.is_valid():
 		return true
-	var target_value: Variant = _world.call("get_entity_by_id", target_id)
-	if not (target_value is Node3D) or not is_instance_valid(target_value as Node3D):
-		return true
-	var target: Node3D = target_value as Node3D
-	var reach: float = _read_float(entity, &"get_attack_range", 0.0) + _read_target_body_radius(target)
+	var target: Node3D = _target_entity_cache.get(target_id) as Node3D
+	if target == null or not is_instance_valid(target):
+		var target_value: Variant = _world_get_entity_callable.call(target_id)
+		if not (target_value is Node3D) or not is_instance_valid(target_value as Node3D):
+			return true
+		target = target_value as Node3D
+		if _target_entity_cache.size() > 512:
+			_target_entity_cache.clear()
+		_target_entity_cache[target_id] = target
+	var range_value: Variant = record.attack_range_callable.call()
+	var attack_range: float = float(range_value) if range_value is float or range_value is int else 0.0
+	var target_id_key: int = target.get_instance_id()
+	var body_radius: float = float(_target_radius_cache.get(target_id_key, -1.0))
+	if body_radius < 0.0:
+		body_radius = _read_target_body_radius(target)
+		if _target_radius_cache.size() > 1024:
+			_target_radius_cache.clear()
+		_target_radius_cache[target_id_key] = body_radius
+	var reach: float = attack_range + body_radius
+	var entity: Node3D = record.entity
 	var dx: float = entity.global_position.x - target.global_position.x
 	var dz: float = entity.global_position.z - target.global_position.z
 	return dx * dx + dz * dz <= reach * reach
@@ -831,159 +994,3 @@ static func _read_bool(source: Object, method: StringName, fallback: bool) -> bo
 		return fallback
 	var value: Variant = source.call(method)
 	return bool(value) if value is bool else fallback
-
-
-# --- Sheep / livestock animal records ----------------------------------------
-
-## Reconciles animal records with [param candidates] (selectable nodes, plus
-## optional resource-node lists). Records stay alive while their node is valid
-## even when absent from the lists (carried sheep are not selectable); they are
-## retired only when freed, invalid or no longer a sheep resource node.
-func _refresh_animals(candidates: Array) -> void:
-	_discover_animals(candidates)
-	for entity_id: int in _animals.keys():
-		var record: AnimalRecord = _animals[entity_id] as AnimalRecord
-		if record == null or record.entity == null or not is_instance_valid(record.entity) \
-				or not _is_sheep_node(record.entity):
-			_retire_animal(entity_id)
-			continue
-		var current_root: Node3D = _read_unit_visual_root(record.entity)
-		if current_root != null and current_root != record.bound_root:
-			_rebind_animal(record, record.entity)
-
-
-func _discover_animals(candidates: Array) -> void:
-	for candidate: Variant in candidates:
-		if candidate is Node3D and is_instance_valid(candidate as Node3D):
-			var entity: Node3D = candidate as Node3D
-			if _is_sheep_node(entity):
-				_ensure_animal_tracked(entity)
-
-
-static func _is_sheep_node(entity: Node) -> bool:
-	if entity == null or not is_instance_valid(entity):
-		return false
-	if not entity.has_method("get_entity_kind") or not entity.has_method("get_resource_kind"):
-		return false
-	var kind: Variant = entity.call("get_entity_kind")
-	if StringName(kind) != &"resource_node":
-		return false
-	var resource_kind: Variant = entity.call("get_resource_kind")
-	return StringName(resource_kind) == &"sheep"
-
-
-func _ensure_animal_tracked(entity: Node3D) -> void:
-	if entity == null or not is_instance_valid(entity):
-		return
-	var entity_id: int = _read_entity_id(entity)
-	if entity_id == 0:
-		return
-	var existing: AnimalRecord = _animals.get(entity_id) as AnimalRecord
-	if existing != null:
-		if existing.entity == entity and existing.animator != null and is_instance_valid(existing.animator):
-			var existing_root: Node3D = _read_unit_visual_root(entity)
-			if existing_root != null and existing_root != existing.bound_root:
-				_rebind_animal(existing, entity)
-			return
-		_retire_animal(entity_id)
-	var record: AnimalRecord = AnimalRecord.new()
-	record.entity = entity
-	record.entity_id = entity_id
-	record.animator = SheepAnimator.new()
-	_animals[entity_id] = record
-	if entity.has_signal("visual_rebuilt"):
-		var callback: Callable = Callable(self, "_on_animal_visual_rebuilt").bind(entity_id)
-		var sig: Signal = Signal(entity, &"visual_rebuilt")
-		if not sig.is_connected(callback):
-			sig.connect(callback)
-			record.rebuild_callback = callback
-			record.rebuild_connected = true
-	_rebind_animal(record, entity)
-
-
-func _rebind_animal(record: AnimalRecord, entity: Node3D) -> void:
-	if record == null or record.animator == null or not is_instance_valid(record.animator):
-		return
-	if entity == null or not is_instance_valid(entity):
-		return
-	record.entity = entity
-	var root: Node3D = _read_unit_visual_root(entity)
-	record.visual_root = root
-	record.bound_root = null
-	if root == null or not is_instance_valid(root):
-		record.animator.unbind()
-		return
-	if record.animator.bind(root, record.entity_id):
-		record.bound_root = root
-
-
-func _on_animal_visual_rebuilt(_node: Variant, entity_id: int) -> void:
-	var record: AnimalRecord = _animals.get(entity_id) as AnimalRecord
-	if record == null:
-		return
-	if record.entity == null or not is_instance_valid(record.entity):
-		_retire_animal(entity_id)
-		return
-	# Carcass swaps replace the pivoted model; bind then fails -> static pose.
-	_rebind_animal(record, record.entity)
-
-
-func _advance_animals(step: float) -> void:
-	for entity_id: int in _animals.keys():
-		var record: AnimalRecord = _animals[entity_id] as AnimalRecord
-		if record == null or record.entity == null or not is_instance_valid(record.entity) \
-				or record.animator == null or not is_instance_valid(record.animator):
-			_retire_animal(entity_id)
-			continue
-		if _visibility_provider.is_valid() and not _is_entity_visible(record.entity, KIND_ANIMAL):
-			continue
-		if not record.animator.is_bound():
-			continue
-		var mode_value: Variant = &"graze"
-		if record.entity.has_method("get_behavior_mode"):
-			mode_value = record.entity.call("get_behavior_mode")
-		var mode: StringName = StringName(mode_value)
-		var moving: bool = mode == &"walk"
-		var ratio: float = 0.0
-		if moving:
-			ratio = SHEEP_WALK_SPEED_RATIO
-			if record.entity.has_method("get_behavior_speed_ratio"):
-				ratio = float(record.entity.call("get_behavior_speed_ratio"))
-		record.animator.advance(step, mode, moving, ratio)
-	_get_wild_tracker().advance(step)
-	_get_fish_tracker().advance(step)
-
-
-func _retire_animal(entity_id: int) -> void:
-	var record: AnimalRecord = _animals.get(entity_id) as AnimalRecord
-	if record == null:
-		return
-	_animals.erase(entity_id)
-	_disconnect_animal(record)
-
-
-func _disconnect_animal(record: AnimalRecord) -> void:
-	if record == null:
-		return
-	if record.rebuild_connected and record.rebuild_callback.is_valid() \
-			and record.entity != null and is_instance_valid(record.entity):
-		var sig: Signal = Signal(record.entity, &"visual_rebuilt")
-		if sig.is_connected(record.rebuild_callback):
-			sig.disconnect(record.rebuild_callback)
-	record.rebuild_connected = false
-	record.rebuild_callback = Callable()
-	if record.animator != null and is_instance_valid(record.animator):
-		record.animator.unbind()
-	record.visual_root = null
-	record.bound_root = null
-
-
-func _detach_all_animals() -> void:
-	for entity_id: int in _animals.keys():
-		var record: AnimalRecord = _animals[entity_id] as AnimalRecord
-		_disconnect_animal(record)
-	_animals.clear()
-	if _wild_tracker != null:
-		_wild_tracker.detach_all()
-	if _fish_tracker != null:
-		_fish_tracker.detach_all()

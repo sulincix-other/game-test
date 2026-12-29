@@ -69,6 +69,7 @@ static func create(
 ) -> MeshInstance3D:
 	var instance := MeshInstance3D.new()
 	instance.name = "SelectionIndicator"
+	instance.visible = false
 	instance.rotation = Vector3.ZERO
 	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	instance.set_meta(META_RADIUS, radius)

@@ -342,7 +342,7 @@ size_flags_vertical = 4
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.66, 0.72, 0.78, 0.9)
 theme_override_font_sizes/font_size = 12
-text = "5 available"
+text = "10 available"
 horizontal_alignment = 2
 
 [node name="CardsScroll" type="ScrollContainer" parent="PageMargin/Page/Body/PickerColumn"]

@@ -64,6 +64,7 @@ var _header_icon: TextureRect = null
 var _body: Control = null
 var _grid_holder: Control = null
 var _list_holder: Control = null
+var _cost_overlay: SkirmishCommandMenuCostOverlay = null
 
 
 ## Plans side-by-side widths, columns and tile width for every section so all
@@ -256,6 +257,15 @@ func configure(styles: Dictionary, font: Font, icon_resolver: Callable, render_r
 	text_list.add_theme_constant_override("separation", 4)
 	_list_holder.add_child(text_list)
 	_list_holder.visible = false
+	_cost_overlay = SkirmishCommandMenuCostOverlay.new()
+	_cost_overlay.name = "TileCostOverlay"
+	_cost_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_body.add_child(_cost_overlay)
+	_cost_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	if not _body.resized.is_connected(_cost_overlay.queue_redraw):
+		_body.resized.connect(_cost_overlay.queue_redraw)
+	if not grid.resized.is_connected(_cost_overlay.queue_redraw):
+		grid.resized.connect(_cost_overlay.queue_redraw)
 
 
 func _build_pager(parent: Control) -> void:
@@ -344,6 +354,7 @@ func apply_section(section: Dictionary, layout: Dictionary, next_page: int) -> v
 		_tiles_page.append(_tiles_all[index])
 	_build_page()
 	_apply_page_visuals()
+	_refresh_cost_overlay()
 	_apply_pager()
 
 
@@ -452,6 +463,29 @@ func _apply_page_visuals() -> void:
 			button, tile, _styles, is_list, tile_width, _label_font,
 			render_texture, _icon_resolver
 		)
+
+
+func _refresh_cost_overlay() -> void:
+	if _cost_overlay == null:
+		return
+	var strips: Array[SkirmishCommandMenuCostStrip] = []
+	var locks: Array[TextureRect] = []
+	for raw_button: Variant in _tile_buttons.values():
+		if not (raw_button is Button) or not is_instance_valid(raw_button as Object):
+			continue
+		var button: Button = raw_button as Button
+		var strip: SkirmishCommandMenuCostStrip = button.get_node_or_null(
+			^"CostStrip"
+		) as SkirmishCommandMenuCostStrip
+		if strip != null and strip.visible:
+			strips.append(strip)
+		var lock_icon: TextureRect = button.get_node_or_null(^"LockIcon") as TextureRect
+		if lock_icon != null and lock_icon.visible:
+			locks.append(lock_icon)
+		for signal_name: StringName in [&"resized", &"item_rect_changed", &"visibility_changed"]:
+			if button.has_signal(signal_name) and not button.is_connected(signal_name, _cost_overlay.queue_redraw):
+				button.connect(signal_name, _cost_overlay.queue_redraw)
+	_cost_overlay.set_strips(strips, locks)
 
 
 func _apply_pager() -> void:

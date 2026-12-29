@@ -18,6 +18,7 @@ signal effect_spawned(kind: StringName)
 
 const MAX_ACTIVE_EFFECTS: int = VfxConstants.MAX_ACTIVE_EFFECTS
 const RECONCILE_INTERVAL: float = 0.5
+const VISIBILITY_REFRESH_INTERVAL: float = 0.2
 const PARTICLE_SHADER_PATH: String = VfxConstants.PARTICLE_SHADER_PATH
 const KIND_PROJECTILE: StringName = VfxConstants.KIND_PROJECTILE
 const KIND_TOWER_SHOT: StringName = VfxConstants.KIND_TOWER_SHOT
@@ -71,6 +72,8 @@ var _reconcile_removed: Array[int] = []
 var _tower_scratch: Array[VfxRecords.TowerInfo] = []
 var _effect_scratch: Array[VfxRecords.EffectRecord] = []
 var _reconcile_elapsed: float = 0.0
+var _clock: float = 0.0
+var _scan_frame: int = 0
 
 
 func _init() -> void:
@@ -205,6 +208,8 @@ func advance(delta: float) -> void:
 	var step: float = maxf(delta, 0.0)
 	if step <= 0.0:
 		return
+	_clock += step
+	_scan_frame += 1
 	_reconcile_elapsed += step
 	if _reconcile_elapsed >= RECONCILE_INTERVAL:
 		_reconcile_elapsed = 0.0
@@ -294,12 +299,20 @@ func _track_entity(entity: Node3D, entity_id: int) -> void:
 	record.entity = entity
 	record.entity_id = entity_id
 	record.kind = kind
+	if entity.has_method("is_alive"):
+		record.alive_callable = Callable(entity, &"is_alive")
 	record.has_health = entity.has_method("get_health")
 	if record.has_health:
+		record.health_callable = Callable(entity, &"get_health")
 		record.last_health = VfxEntityReaders.read_float(entity, &"get_health", 0.0)
 	record.has_cooldown = kind == &"unit" and entity.has_method("get_attack_cooldown")
 	if record.has_cooldown:
+		record.cooldown_callable = Callable(entity, &"get_attack_cooldown")
 		record.last_cooldown = VfxEntityReaders.read_float(entity, &"get_attack_cooldown", 0.0)
+	if entity.has_method("get_worker_task"):
+		record.task_callable = Callable(entity, &"get_worker_task")
+	elif entity.has_method("get_task"):
+		record.task_callable = Callable(entity, &"get_task")
 	record.last_pos = VfxEntityReaders.entity_position(entity)
 	record.dead = not VfxEntityReaders.is_alive(entity)
 	if record.dead:
@@ -386,9 +399,12 @@ func _tick_tracked(step: float) -> void:
 				tower_count += 1
 	if _tower_scratch.size() > tower_count:
 		_tower_scratch.resize(tower_count)
+	var stagger_units: bool = ids.size() > 64
 	for entity_id: int in ids:
 		var record: VfxRecords.TrackedEntity = _tracked.get(entity_id) as VfxRecords.TrackedEntity
 		if record == null:
+			continue
+		if stagger_units and record.kind == &"unit" and ((entity_id + _scan_frame) & 1) != 0:
 			continue
 		if not is_instance_valid(record.entity):
 			_erase_tracked(entity_id)
@@ -400,13 +416,63 @@ func _tick_tracked(step: float) -> void:
 		_tick_entity(record, step, _tower_scratch)
 
 
+func _record_alive(record: VfxRecords.TrackedEntity, entity: Node3D) -> bool:
+	if record.alive_callable.is_valid():
+		return bool(record.alive_callable.call())
+	return VfxEntityReaders.is_alive(entity)
+
+
+func _record_health(record: VfxRecords.TrackedEntity, entity: Node3D) -> float:
+	if record.health_callable.is_valid():
+		var value: Variant = record.health_callable.call()
+		if value is float or value is int:
+			return float(value)
+		return record.last_health
+	return VfxEntityReaders.read_float(entity, &"get_health", record.last_health)
+
+
+func _record_cooldown(record: VfxRecords.TrackedEntity, entity: Node3D) -> float:
+	if record.cooldown_callable.is_valid():
+		var value: Variant = record.cooldown_callable.call()
+		if value is float or value is int:
+			return float(value)
+		return record.last_cooldown
+	return VfxEntityReaders.read_float(entity, &"get_attack_cooldown", record.last_cooldown)
+
+
+func _record_task(record: VfxRecords.TrackedEntity, entity: Node3D) -> StringName:
+	if record.task_callable.is_valid():
+		var value: Variant = record.task_callable.call()
+		if value is StringName:
+			return value as StringName
+		if value is String:
+			return StringName(value)
+		return &""
+	return VfxEntityReaders.read_task(entity)
+
+
+func _record_anchor_visible(record: VfxRecords.TrackedEntity, pos: Vector3, radius: float) -> bool:
+	if not _visibility_provider.is_valid():
+		record.was_hidden = false
+		return true
+	if not record.visibility_checked or _clock >= record.next_visibility_check:
+		record.visibility_checked = true
+		record.next_visibility_check = _clock + VISIBILITY_REFRESH_INTERVAL
+		record.visible_cached = _is_anchor_visible(pos, radius)
+	return record.visible_cached
+
+
 func _tick_entity(record: VfxRecords.TrackedEntity, step: float, towers: Array[VfxRecords.TowerInfo]) -> void:
 	var entity: Node3D = record.entity
 	var pos: Vector3 = VfxEntityReaders.entity_position(entity)
-	if _visibility_provider.is_valid() and not _is_anchor_visible(pos, 2.0 if record.kind == &"unit" else 3.5):
+	if not _record_anchor_visible(record, pos, 2.0 if record.kind == &"unit" else 3.5):
+		record.was_hidden = true
 		_sync_hidden_baseline(record, entity, pos)
 		return
-	if not VfxEntityReaders.is_alive(entity):
+	if record.was_hidden:
+		record.was_hidden = false
+		_sync_hidden_baseline(record, entity, pos)
+	if not _record_alive(record, entity):
 		if not record.death_puffed:
 			record.death_puffed = true
 			record.dead = true
@@ -416,9 +482,9 @@ func _tick_entity(record: VfxRecords.TrackedEntity, step: float, towers: Array[V
 
 	# Health drops: hit spark + optional tower-shot inference; zero HP = death.
 	if record.has_health:
-		var health_now: float = VfxEntityReaders.read_float(entity, &"get_health", record.last_health)
+		var health_now: float = _record_health(record, entity)
 		if health_now < record.last_health - HEALTH_DROP_EPSILON:
-			if health_now <= 0.0 or not VfxEntityReaders.is_alive(entity):
+			if health_now <= 0.0 or not _record_alive(record, entity):
 				record.dead = true
 			else:
 				var hurt_y: float = 1.0 if record.kind == &"unit" else 1.2
@@ -439,17 +505,17 @@ func _tick_entity(record: VfxRecords.TrackedEntity, step: float, towers: Array[V
 func _sync_hidden_baseline(record: VfxRecords.TrackedEntity, entity: Node3D, pos: Vector3) -> void:
 	record.last_pos = pos
 	if record.has_health:
-		record.last_health = VfxEntityReaders.read_float(entity, &"get_health", record.last_health)
+		record.last_health = _record_health(record, entity)
 	if record.has_cooldown:
-		record.last_cooldown = VfxEntityReaders.read_float(entity, &"get_attack_cooldown", record.last_cooldown)
+		record.last_cooldown = _record_cooldown(record, entity)
 	record.gather_timer = 0.0
 	record.ambient_timer = 0.0
 
 
 func _tick_unit(record: VfxRecords.TrackedEntity, entity: Node3D, pos: Vector3, step: float) -> void:
-	var task: StringName = VfxEntityReaders.read_task(entity)
+	var task: StringName = _record_task(record, entity)
 	if record.has_cooldown:
-		var cooldown_now: float = VfxEntityReaders.read_float(entity, &"get_attack_cooldown", record.last_cooldown)
+		var cooldown_now: float = _record_cooldown(record, entity)
 		if task == &"attack" and cooldown_now > record.last_cooldown + COOLDOWN_JUMP_EPSILON:
 			if record.is_ranged:
 				var target_id: int = VfxEntityReaders.read_int(entity, &"get_task_target_id", 0)

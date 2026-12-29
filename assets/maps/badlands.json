@@ -1,7 +1,7 @@
 {
   "map_id": "badlands",
   "display_name": "Badlands",
-  "description": "Rocky terrain with dangerous cliffs and narrow passages",
+  "description": "Arid steppe plains ringed by rocky mesas with sparse scrub and a contested middle.",
   "archetype_id": "badlands",
   "seed": 29,
   "player_capacity": 2,
@@ -55,5 +55,6 @@
       "stone_clusters_home": 2,
       "stone_clusters_contested": 2
     }
-  }
+  },
+  "biome": "desert"
 }

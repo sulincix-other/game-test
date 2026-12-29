@@ -1,7 +1,7 @@
 {
   "map_id": "island",
   "display_name": "Island",
-  "description": "Multiple islands in ocean, requires naval transport",
+  "description": "Large shared island plus size-scaled neutral satellite islands.",
   "archetype_id": "island",
   "seed": 78,
   "player_capacity": 4,
@@ -35,5 +35,6 @@
       "stone_clusters_home": 2,
       "stone_clusters_contested": 2
     }
-  }
+  },
+  "biome": "meadow"
 }

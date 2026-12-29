@@ -1,7 +1,7 @@
 {
   "map_id": "oasis",
-  "display_name": "Oasis",
-  "description": "Sparse desert with water oases as critical resource points",
+  "display_name": "Desert Oasis",
+  "description": "Dry desert plain with oasis ponds and sparse scrub.",
   "archetype_id": "oasis",
   "seed": 33,
   "player_capacity": 2,
@@ -38,5 +38,6 @@
       "stone_clusters_home": 2,
       "stone_clusters_contested": 2
     }
-  }
+  },
+  "biome": "desert"
 }

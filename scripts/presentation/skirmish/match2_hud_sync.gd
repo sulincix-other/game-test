@@ -8,10 +8,24 @@ const ORDER_PRESENTER: GDScript = preload("res://scripts/presentation/skirmish/m
 const WORKER_PANEL_PRESENTER: GDScript = preload("res://scripts/presentation/skirmish/match_worker_panel_presenter.gd")
 
 var _match: Node3D = null
+var _last_resources: Dictionary = {}
+var _last_population: Dictionary = {}
+var _last_selection_empty: bool = false
+var _last_order_queue_empty: bool = false
+var _last_hint_build: String = "__init__"
+var _last_hint_context: String = "__init__"
+var _last_build_menu_available: bool = false
 
 
 func setup(match_node: Node3D) -> void:
 	_match = match_node
+	_last_resources.clear()
+	_last_population.clear()
+	_last_selection_empty = false
+	_last_order_queue_empty = false
+	_last_hint_build = "__init__"
+	_last_hint_context = "__init__"
+	_last_build_menu_available = false
 
 
 func sync_initial_state() -> void:
@@ -24,7 +38,9 @@ func sync_initial_state() -> void:
 		int(_match._resources.gold), int(_match._resources.food)
 	)
 	hud.update_population(int(_match._population.used), int(_match._population.cap))
-	refresh_selection_card()
+	_last_resources = _match._resources.duplicate()
+	_last_population = _match._population.duplicate()
+	refresh_selection_card(true)
 	sync_train_panel(true)
 	sync_worker_panel(true)
 	update_build_hint()
@@ -46,18 +62,22 @@ func refresh_hud(force_train_panel: bool) -> void:
 	var previous_cap: int = int(_match._population.get("cap", 0))
 	hud.begin_menu_batch()
 	read_world_state()
-	hud.update_resources(
-		int(_match._resources.wood), int(_match._resources.stone),
-		int(_match._resources.gold), int(_match._resources.food)
-	)
+	if force_train_panel or _match._resources != _last_resources:
+		_last_resources = _match._resources.duplicate()
+		hud.update_resources(
+			int(_match._resources.wood), int(_match._resources.stone),
+			int(_match._resources.gold), int(_match._resources.food)
+		)
 	if (
 		force_train_panel
 		or int(_match._population.used) != previous_used
 		or int(_match._population.cap) != previous_cap
+		or _match._population != _last_population
 	):
+		_last_population = _match._population.duplicate()
 		hud.update_population(int(_match._population.used), int(_match._population.cap))
-	refresh_selection_card()
-	refresh_order_queue_strip()
+	refresh_selection_card(force_train_panel)
+	refresh_order_queue_strip(force_train_panel)
 	sync_train_panel(force_train_panel)
 	sync_worker_panel(force_train_panel)
 	update_build_hint()
@@ -94,9 +114,13 @@ func read_world_state() -> void:
 		}
 
 
-func refresh_selection_card() -> void:
+func refresh_selection_card(force: bool = false) -> void:
 	if _match._selection != null and _match._selection.has_method("prune_invalid"):
 		_match._selection.prune_invalid()
+	var is_empty: bool = _match._selection == null or _match._selection.get_count() == 0
+	if not force and is_empty and _last_selection_empty:
+		return
+	_last_selection_empty = is_empty
 	_match._selection_presenter.refresh_selection_card(
 		_match._hud, _match._world, _match._selection, bool(_match._match_over), _match._counter_hints,
 		int(_match.LOCAL_PLAYER_ID), int(_match.ENEMY_PLAYER_ID)
@@ -136,14 +160,17 @@ func update_build_hint() -> void:
 	if _match._selection != null and not bool(_match._match_over):
 		worker_count = _match._selection.get_owned_worker_ids(int(_match.LOCAL_PLAYER_ID)).size()
 	# Contextual BuildBar: visible only while at least one own Worker is selected.
-	hud.set_build_menu_available(not bool(_match._match_over) and worker_count > 0)
+	var menu_available: bool = not bool(_match._match_over) and worker_count > 0
+	if menu_available != _last_build_menu_available:
+		_last_build_menu_available = menu_available
+		hud.set_build_menu_available(menu_available)
 	if bool(_match._match_over):
-		hud.set_context_hint("")
-		hud.set_build_hint("Skirmish complete — press Enter to skirmish again.")
+		_set_context_hint_cached(hud, "")
+		_set_build_hint_cached(hud, "Skirmish complete — press Enter to skirmish again.")
 		return
 	var build_placer: SkirmishBuildPlacer = _match._build_placer as SkirmishBuildPlacer
 	if build_placer != null and build_placer.is_active():
-		hud.set_context_hint("")
+		_set_context_hint_cached(hud, "")
 		var building_id: StringName = build_placer.get_active_building_id()
 		var definition: Variant = build_placer.get_active_definition()
 		var display_name: String = _match._building_display_name(building_id)
@@ -194,21 +221,35 @@ func update_build_hint() -> void:
 				instruction = (
 					"drag a %s line: %d segments (%d valid · %d wood) · LMB place · RMB/Esc cancels"
 				) % [line_kind, chain_positions.size(), valid_count, unit_wood * valid_count]
-		hud.set_build_hint("Placing %s (%s) — %s%s  ·  Workers ready: %d" % [
+		_set_build_hint_cached(hud, "Placing %s (%s) — %s%s  ·  Workers ready: %d" % [
 			display_name, cost_text, instruction, reason_text, worker_count,
 		])
 		return
 	var cursor_hint: String = ""
 	if _match._cursor_controller != null and is_instance_valid(_match._cursor_controller):
 		cursor_hint = _match._cursor_controller.get_context_hint().strip_edges()
-	hud.set_context_hint(cursor_hint)
+	_set_context_hint_cached(hud, cursor_hint)
 	if not cursor_hint.is_empty():
-		hud.set_build_hint(cursor_hint)
+		_set_build_hint_cached(hud, cursor_hint)
 		return
 	if worker_count > 0:
-		hud.set_build_hint("Workers ready: %d — pick a building to place it." % worker_count)
+		_set_build_hint_cached(hud, "Workers ready: %d — pick a building to place it." % worker_count)
 	else:
-		hud.set_build_hint("Select a Worker, then choose a building to place.")
+		_set_build_hint_cached(hud, "Select a Worker, then choose a building to place.")
+
+
+func _set_context_hint_cached(hud: SkirmishHud, text: String) -> void:
+	if text == _last_hint_context:
+		return
+	_last_hint_context = text
+	hud.set_context_hint(text)
+
+
+func _set_build_hint_cached(hud: SkirmishHud, text: String) -> void:
+	if text == _last_hint_build:
+		return
+	_last_hint_build = text
+	hud.set_build_hint(text)
 
 
 func selected_own_unit_ids() -> Array[int]:
@@ -217,7 +258,11 @@ func selected_own_unit_ids() -> Array[int]:
 
 ## Pushes the first non-empty pending order queue among the selected own units
 ## to the HUD strip and highlights the current group formation.
-func refresh_order_queue_strip() -> void:
+func refresh_order_queue_strip(force: bool = false) -> void:
+	var ids_empty: bool = _match._selection == null or selected_own_unit_ids().is_empty()
+	if not force and ids_empty and _last_order_queue_empty and not bool(_match._match_over):
+		return
+	_last_order_queue_empty = ids_empty
 	ORDER_PRESENTER.refresh_order_queue_strip(
 		_match._hud, _match._world, _match._selection, bool(_match._match_over), int(_match.LOCAL_PLAYER_ID)
 	)

@@ -10,6 +10,9 @@ const NODE_BLOCK_SECONDS: float = 45.0
 const BOAR_DANGER_RADIUS: float = 8.0
 
 var _ai: SkirmishAiController = null
+## Per-decision filtered resource-node cache (kind -> alive, non-empty nodes).
+var _kind_nodes_time: float = -1.0
+var _kind_nodes_cache: Dictionary = {}
 
 
 func _init(ai: SkirmishAiController) -> void:
@@ -149,6 +152,8 @@ func _assign_idle_boats() -> void:
 
 
 func _assign_idle_workers() -> void:
+	_kind_nodes_time = -1.0
+	_kind_nodes_cache.clear()
 	var workers: Array[SkirmishUnitEntity] = _ai._own_workers()
 	if workers.is_empty():
 		return
@@ -495,9 +500,7 @@ func _pick_safe_node_of_kind(
 			[&"boar"] as Array[StringName],
 		]:
 			var tier_nodes: Array[ResourceNodeEntity] = []
-			for node: ResourceNodeEntity in nodes:
-				if not _node_matches_kind(node, kind) or not node.is_alive() or node.get_remaining() <= 0:
-					continue
+			for node: ResourceNodeEntity in _nodes_of_kind(nodes, kind):
 				if not allowed.has(node.resource_kind):
 					continue
 				if _is_worker_node_blocked(worker_id, node.entity_id):
@@ -510,9 +513,7 @@ func _pick_safe_node_of_kind(
 				return picked
 		return null
 	var candidates: Array[ResourceNodeEntity] = []
-	for node: ResourceNodeEntity in nodes:
-		if not _node_matches_kind(node, kind) or not node.is_alive() or node.get_remaining() <= 0:
-			continue
+	for node: ResourceNodeEntity in _nodes_of_kind(nodes, kind):
 		if _is_worker_node_blocked(worker_id, node.entity_id):
 			continue
 		if _is_near_boar(node.global_position, boar_positions):
@@ -849,11 +850,25 @@ func _is_hostile_owned_live_sheep(node: ResourceNodeEntity) -> bool:
 	return owner_id != _ai._player_id
 
 
-func _has_node_of_kind(nodes: Array[ResourceNodeEntity], kind: StringName) -> bool:
+func _nodes_of_kind(nodes: Array[ResourceNodeEntity], kind: StringName) -> Array[ResourceNodeEntity]:
+	if _kind_nodes_time != _ai._elapsed:
+		_kind_nodes_time = _ai._elapsed
+		_kind_nodes_cache.clear()
+	var cached_variant: Variant = _kind_nodes_cache.get(kind)
+	if cached_variant is Array:
+		return cached_variant as Array[ResourceNodeEntity]
+	var result: Array[ResourceNodeEntity] = []
 	for node: ResourceNodeEntity in nodes:
-		if _node_matches_kind(node, kind) and node.get_remaining() > 0 and node.is_alive():
-			return true
-	return false
+		if not node.is_alive() or node.get_remaining() <= 0:
+			continue
+		if _node_matches_kind(node, kind):
+			result.append(node)
+	_kind_nodes_cache[kind] = result
+	return result
+
+
+func _has_node_of_kind(nodes: Array[ResourceNodeEntity], kind: StringName) -> bool:
+	return not _nodes_of_kind(nodes, kind).is_empty()
 
 
 func _pick_node_of_kind(
@@ -872,9 +887,7 @@ func _pick_node_of_kind(
 		return null
 	var best: ResourceNodeEntity = null
 	var best_distance: float = INF
-	for node: ResourceNodeEntity in nodes:
-		if not _node_matches_kind(node, kind) or not node.is_alive() or node.get_remaining() <= 0:
-			continue
+	for node: ResourceNodeEntity in _nodes_of_kind(nodes, kind):
 		var distance: float = _ai._planar_distance(node.global_position, from)
 		if distance < best_distance:
 			best_distance = distance

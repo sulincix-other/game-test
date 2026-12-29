@@ -67,7 +67,7 @@ func _build_planner_state() -> Dictionary:
 		var entry: Dictionary = {
 			"unit_id": unit_id,
 			"role": definition.role if definition != null else &"",
-			"value": ThreatAssessor.estimate_unit_value({"definition": definition}),
+			"value": ThreatAssessor.estimate_definition_value(definition),
 			"health_ratio": unit.get_health() / maxf(unit.get_max_health(), 1.0),
 			"morale": morale_value, "state": morale_state,
 			"position": unit.global_position,
@@ -91,7 +91,7 @@ func _build_planner_state() -> Dictionary:
 			if fog_visibility and not bool(_ai._world.is_entity_visible_to(_ai._player_id, unit)):
 				continue
 			var definition: UnitDefinition = unit.definition
-			var value: float = ThreatAssessor.estimate_unit_value({"definition": definition})
+			var value: float = ThreatAssessor.estimate_definition_value(definition)
 			var entry: Dictionary = {
 				"unit_id": definition.unit_id if definition != null else &"",
 				"definition": definition,

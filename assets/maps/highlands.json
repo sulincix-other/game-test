@@ -1,7 +1,7 @@
 {
   "map_id": "highlands",
   "display_name": "Highlands",
-  "description": "Elevated terrain with ridges, passes and mountain valleys",
+  "description": "Terraced ridges and rocky peaks framing elevated lanes and chokepoints.",
   "archetype_id": "highlands",
   "seed": 91,
   "player_capacity": 2,
@@ -41,5 +41,6 @@
       "stone_clusters_home": 2,
       "stone_clusters_contested": 2
     }
-  }
+  },
+  "biome": "meadow"
 }

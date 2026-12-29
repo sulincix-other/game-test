@@ -14,6 +14,8 @@ var _boar_unit_grid: Dictionary = {}
 var _boar_unit_grid_cells: Array[int] = []
 var _boar_index_scratch: Array[int] = []
 var _boar_subset_scratch: Array = []
+var _empty_unit_list: Array[SkirmishUnitEntity] = []
+var _dynamic_node_buffer: Array[ResourceNodeEntity] = []
 
 
 func _build_boar_unit_grid(units: Array[SkirmishUnitEntity]) -> void:
@@ -69,56 +71,102 @@ func _tick_resource_nodes(delta: float) -> void:
 	var sheep_nodes: Array[ResourceNodeEntity] = _world._tick_sheep_node_buffer
 	animal_nodes.clear()
 	sheep_nodes.clear()
+	var dynamic_nodes: Array[ResourceNodeEntity] = _dynamic_node_buffer
+	dynamic_nodes.clear()
 	var any_node: bool = false
 	var has_calm_boar: bool = false
+	var has_enraged_boar: bool = false
+	var has_distressed_sheep: bool = false
 	for resource_entity: ResourceNodeEntity in _world._resource_node_entities:
 		any_node = true
 		var kind: StringName = resource_entity.resource_kind
 		if kind == &"sheep":
 			animal_nodes.append(resource_entity)
 			sheep_nodes.append(resource_entity)
+			dynamic_nodes.append(resource_entity)
+			if resource_entity.is_sheep_distressed():
+				has_distressed_sheep = true
 		elif kind == &"deer":
 			animal_nodes.append(resource_entity)
+			dynamic_nodes.append(resource_entity)
 		elif kind == &"boar":
 			animal_nodes.append(resource_entity)
-			if not resource_entity.is_boar_enraged():
+			dynamic_nodes.append(resource_entity)
+			if resource_entity.is_boar_enraged():
+				has_enraged_boar = true
+			else:
 				has_calm_boar = true
+		elif kind == &"berry":
+			dynamic_nodes.append(resource_entity)
+		elif kind == &"sapling":
+			dynamic_nodes.append(resource_entity)
+		elif kind == &"tree":
+			if resource_entity.get_stage() == ResourceNodeEntity.STAGE_FELLED:
+				dynamic_nodes.append(resource_entity)
 	if not any_node:
 		return
-	var units: Array[SkirmishUnitEntity] = _world._tick_resource_unit_buffer
-	units.clear()
-	for unit_entity: SkirmishUnitEntity in _world._unit_entities:
-		if is_instance_valid(unit_entity) and unit_entity.is_alive():
-			units.append(unit_entity)
+	var units: Array[SkirmishUnitEntity] = _empty_unit_list
+	var need_units: bool = (
+		has_distressed_sheep or has_enraged_boar
+		or (not sheep_nodes.is_empty() and _world._wildlife.requires_unit_list(delta))
+	)
+	if need_units:
+		var units_buffer: Array[SkirmishUnitEntity] = _world._tick_resource_unit_buffer
+		units_buffer.clear()
+		for unit_entity: SkirmishUnitEntity in _world._unit_entities:
+			if is_instance_valid(unit_entity) and unit_entity.is_alive():
+				units_buffer.append(unit_entity)
+		units = units_buffer
 	var map_context: Dictionary = _world._resource_map_context
 	if map_context.is_empty():
 		_world._rebuild_resource_map_context()
 		map_context = _world._resource_map_context
-	_world._startle_deer_herds(animal_nodes, units)
+	var has_unit_bounds: bool = _world._unit_spacing.has_unit_bounds()
+	var unit_bounds: Rect2 = (
+		_world._unit_spacing.get_all_bounds() if has_unit_bounds else Rect2()
+	)
+	_world._startle_deer_herds(animal_nodes, units, unit_bounds, has_unit_bounds)
 	var boar_reach: float = AnimalBehaviorBridge.boar_prefilter_reach(delta) if has_calm_boar else 0.0
-	if has_calm_boar:
-		_build_boar_unit_grid(units)
-	for node: ResourceNodeEntity in _world._resource_node_entities:
+	for node: ResourceNodeEntity in dynamic_nodes:
 		if not is_instance_valid(node):
 			continue
 		var kind: StringName = node.resource_kind
 		if kind == &"sapling":
 			if node.advance_sapling_growth(delta):
 				_mature_sapling_node(node)
-		elif kind == &"sheep" or kind == &"deer":
-			# The world's herd pass above already performed the per-tick deer
-			# proximity scan; skip the duplicate per-deer unit scan.
-			node.advance_behavior(delta, units, map_context, kind == &"deer")
+		elif kind == &"sheep":
+			node.advance_behavior(
+				delta, units if has_distressed_sheep else _empty_unit_list,
+				map_context, false
+			)
+			handle_game_killed(node, false, 0)
+		elif kind == &"deer":
+			node.advance_behavior(delta, _empty_unit_list, map_context, true)
 			handle_game_killed(node, false, 0)
 		elif kind == &"boar":
-			var boar_units: Array = units
-			if not node.is_boar_enraged():
-				boar_units = _boar_prefilter_candidates(units, node.global_position, boar_reach)
+			var boar_units: Array = _empty_unit_list
+			if node.is_boar_enraged():
+				boar_units = units
+			elif has_calm_boar:
+				var boar_pos: Vector3 = node.global_position
+				var boar_candidates: Array[SkirmishUnitEntity] = (
+					_world._unit_spacing.collect_land_units_in_rect(
+						Rect2(
+							boar_pos.x - boar_reach, boar_pos.z - boar_reach,
+							boar_reach * 2.0, boar_reach * 2.0
+						)
+					)
+				)
+				if boar_candidates.size() > 1:
+					boar_candidates.sort_custom(func(a: SkirmishUnitEntity, b: SkirmishUnitEntity) -> bool:
+						return a.entity_id < b.entity_id
+					)
+				boar_units = boar_candidates
 			node.advance_behavior(delta, boar_units, map_context, false)
 			handle_game_killed(node, false, 0)
 		elif kind == &"berry":
 			if node.get_stage() == ResourceNodeEntity.STAGE_REGROWING:
-				node.advance_behavior(delta, units, map_context)
+				node.advance_behavior(delta, _empty_unit_list, map_context)
 			if node.consume_regrow_event():
 				_on_berry_bush_regrown(node)
 		elif kind == &"tree":

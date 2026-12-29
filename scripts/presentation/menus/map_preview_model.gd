@@ -87,8 +87,10 @@ const BIOME_PALETTES: Dictionary = {
 }
 const KIND_BIOMES: Dictionary = {
 	&"mainland": &"temperate", &"ponds": &"marsh", &"island": &"coastal", &"sea": &"archipelago",
-	&"oasis": &"desert", &"arabia": &"desert", &"woodland": &"woodland", &"marsh": &"marsh",
-	&"highlands": &"highlands", &"river_crossing": &"riverlands", &"archipelago": &"archipelago",
+	&"oasis": &"desert", &"highlands": &"highlands", &"riverlands": &"riverlands",
+	&"twin_lakes": &"temperate", &"badlands": &"desert", &"marshlands": &"marsh",
+	&"arabia": &"desert", &"woodland": &"woodland", &"marsh": &"marsh",
+	&"river_crossing": &"riverlands", &"archipelago": &"archipelago",
 	&"savanna": &"savanna", &"steppe": &"savanna", &"tundra": &"tundra", &"volcanic": &"volcanic",
 }
 

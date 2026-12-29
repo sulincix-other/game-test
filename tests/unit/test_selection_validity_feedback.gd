@@ -5,6 +5,8 @@ extends "res://tests/framework/test_case.gd"
 func test_selection_indicator_friendly_vs_enemy() -> void:
 	var friendly_ring := SkirmishSelectionIndicator.create(1.5, 0.08, true, 1, false)
 	var enemy_ring := SkirmishSelectionIndicator.create(1.5, 0.08, false, 2, false)
+	assert_false(friendly_ring.visible, "Selection ring starts hidden until selected")
+	assert_false(enemy_ring.visible, "Enemy selection ring starts hidden until selected")
 	assert_true(friendly_ring.get_meta(SkirmishSelectionIndicator.META_FRIENDLY), "Friendly ring marks friendly")
 	assert_false(enemy_ring.get_meta(SkirmishSelectionIndicator.META_FRIENDLY), "Enemy ring marks enemy")
 	friendly_ring.free()
@@ -96,3 +98,20 @@ func _color_distance(first: Color, second: Color) -> float:
 	var dg: float = first.g - second.g
 	var db: float = first.b - second.b
 	return sqrt(dr * dr + dg * dg + db * db)
+
+
+func test_team_base_marker_optional_for_units_and_heroes() -> void:
+	var root := Node3D.new()
+	var model := Node3D.new()
+	root.add_child(model)
+	TeamColorApplier.apply_to_model(
+		model, Color("#3f7fbf"), 0.6, false, 1.9, 1, 1, false
+	)
+	assert_null(TeamColorApplier.get_base_marker(model), "units get no team ground ring")
+	TeamColorApplier.apply_to_model(
+		model, Color("#3f7fbf"), 0.6, false, 1.9, 1, 1, true
+	)
+	assert_not_null(TeamColorApplier.get_base_marker(model), "default callers keep team marker")
+	TeamColorApplier.apply_to_hero(model, Color("#3f7fbf"), 1)
+	assert_null(TeamColorApplier.get_base_marker(model), "heroes drop the team ground ring")
+	root.free()

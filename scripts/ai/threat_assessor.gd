@@ -1,5 +1,7 @@
 class_name ThreatAssessor
 extends RefCounted
+
+const NearestPointIndexScript = preload("res://scripts/ai/ai_nearest_point_index.gd")
 ## Real-time threat assessment for one AI player.
 ##
 ## Consumes lightweight snapshots (own entities + enemy units) and produces a
@@ -166,26 +168,60 @@ func get_threat_at(position: Vector3, radius: float = -1.0) -> float:
 
 ## Estimated combat value of a unit from explicit value, definition stats or
 ## weighted cost. Works with UnitDefinition duck-typing (`get_cost`, fields).
+static func estimate_definition_value(definition: Variant) -> float:
+	var weighted: float = 0.0
+	var health: float = 0.0
+	var damage: float = 0.0
+	if definition is UnitDefinition:
+		var unit_def: UnitDefinition = definition as UnitDefinition
+		weighted = (
+			float(unit_def.wood_cost)
+			+ float(unit_def.stone_cost) * 1.25
+			+ float(unit_def.gold_cost) * 2.0
+			+ float(unit_def.food_cost) * 1.25
+			+ float(unit_def.iron_cost) * 2.5
+			+ float(unit_def.mana_cost) * 3.0
+		)
+		health = unit_def.max_health
+		damage = unit_def.attack_damage
+	elif definition is BuildingDefinition:
+		var building_def: BuildingDefinition = definition as BuildingDefinition
+		weighted = (
+			float(building_def.wood_cost)
+			+ float(building_def.stone_cost) * 1.25
+			+ float(building_def.gold_cost) * 2.0
+			+ float(building_def.food_cost) * 1.25
+			+ float(building_def.iron_cost) * 2.5
+			+ float(building_def.mana_cost) * 3.0
+		)
+		health = building_def.max_health
+		damage = building_def.attack_damage
+	elif definition != null and definition is Object:
+		var cost: Dictionary = {}
+		var cost_value: Variant = (definition as Object).call("get_cost")
+		if cost_value is Dictionary:
+			cost = cost_value as Dictionary
+		for raw_kind: Variant in cost.keys():
+			weighted += float(COST_VALUE_WEIGHTS.get(String(raw_kind), 1.0)) * float(cost[raw_kind])
+		health = float((definition as Object).get("max_health"))
+		damage = float((definition as Object).get("attack_damage"))
+	return maxf(15.0, 15.0 + weighted * 0.5 + health * 0.15 + damage * 1.5)
+
+
 static func estimate_unit_value(entry: Dictionary) -> float:
 	var explicit: Variant = entry.get("value", null)
 	if explicit != null and float(explicit) > 0.0:
 		return float(explicit)
 	var definition: Variant = entry.get("definition", null)
+	if definition != null:
+		return estimate_definition_value(definition)
 	var cost: Dictionary = {}
-	var health: float = 0.0
-	var damage: float = 0.0
-	if definition != null and definition is Object:
-		var cost_value: Variant = (definition as Object).call("get_cost")
-		if cost_value is Dictionary:
-			cost = cost_value as Dictionary
-		health = float((definition as Object).get("max_health"))
-		damage = float((definition as Object).get("attack_damage"))
-	if cost.is_empty() and entry.get("cost", null) is Dictionary:
+	if entry.get("cost", null) is Dictionary:
 		cost = entry.get("cost", {}) as Dictionary
 	var weighted: float = 0.0
 	for raw_kind: Variant in cost.keys():
 		weighted += float(COST_VALUE_WEIGHTS.get(String(raw_kind), 1.0)) * float(cost[raw_kind])
-	return maxf(15.0, 15.0 + weighted * 0.5 + health * 0.15 + damage * 1.5)
+	return maxf(15.0, 15.0 + weighted * 0.5 + 0.0 * 0.15 + 0.0 * 1.5)
 
 
 ## Duck-typed convenience adapter for SkirmishWorld: collects own units and
@@ -197,7 +233,13 @@ func evaluate_world(world: Object, enemy_player_ids: Array[int] = []) -> Diction
 	var own_entities: Array = snapshot["own_entities"] as Array
 	var base_position: Variant = null
 	for raw: Variant in _world_list(world, "get_units", _player_id):
-		if raw is Object:
+		if raw is SkirmishUnitEntity:
+			var typed_own: SkirmishUnitEntity = raw as SkirmishUnitEntity
+			own_entities.append({
+				"id": typed_own.entity_id, "position": typed_own.global_position, "kind": &"unit",
+				"definition": typed_own.definition, "is_worker": typed_own._is_worker_cached,
+			})
+		elif raw is Object:
 			var unit: Object = raw as Object
 			var definition: Variant = _entity_definition(unit)
 			var is_worker: bool = bool(unit.call("is_worker")) if unit.has_method("is_worker") else false
@@ -207,6 +249,19 @@ func evaluate_world(world: Object, enemy_player_ids: Array[int] = []) -> Diction
 			})
 	for raw: Variant in _world_list(world, "get_buildings", _player_id):
 		if not (raw is Object):
+			continue
+		if raw is BuildingEntity:
+			var typed_building: BuildingEntity = raw as BuildingEntity
+			own_entities.append({
+				"id": typed_building.entity_id, "position": typed_building.global_position,
+				"kind": &"building",
+			})
+			if (
+				typed_building.definition != null
+				and typed_building.definition.building_id == &"building.campfire"
+				and base_position == null
+			):
+				base_position = typed_building.global_position
 			continue
 		var building: Object = raw as Object
 		var building_id: StringName = _definition_id(_entity_definition(building))
@@ -222,6 +277,21 @@ func evaluate_world(world: Object, enemy_player_ids: Array[int] = []) -> Diction
 			continue
 		for raw: Variant in _world_list(world, "get_units", enemy_player_id):
 			if not (raw is Object):
+				continue
+			if raw is SkirmishUnitEntity:
+				var typed_enemy: SkirmishUnitEntity = raw as SkirmishUnitEntity
+				var enemy_def: UnitDefinition = typed_enemy.definition
+				var typed_entry: Dictionary = {
+					"id": typed_enemy.entity_id, "position": typed_enemy.global_position,
+					"unit_id": enemy_def.unit_id if enemy_def != null else &"",
+					"definition": enemy_def,
+				}
+				if enemy_def != null:
+					typed_entry["role"] = enemy_def.role
+					typed_entry["tags"] = enemy_def.tags
+				if typed_enemy._is_worker_cached:
+					typed_entry["is_worker"] = true
+				enemies.append(typed_entry)
 				continue
 			var enemy: Object = raw as Object
 			var definition: Variant = _entity_definition(enemy)
@@ -274,30 +344,54 @@ func _collect_enemy_candidates(
 	var candidates: Array[Dictionary] = []
 	if own_points.is_empty():
 		return candidates
+	var threat_radius: float = _threat_radius
+	if not is_finite(threat_radius) or threat_radius < 0.0:
+		threat_radius = DEFAULT_THREAT_RADIUS
+	var threat_sq: float = threat_radius * threat_radius
+	var own_positions: PackedVector3Array = PackedVector3Array()
+	own_positions.resize(own_points.size())
+	for point_index: int in range(own_points.size()):
+		own_positions[point_index] = own_points[point_index]["position"] as Vector3
+	var index := NearestPointIndexScript.new()
+	index.build(own_positions)
+	var sorted_ok: bool = true
+	var previous_id: int = -1
+	var previous_unit_id: StringName = &""
+	var empty_tags: Array[StringName] = []
 	for raw: Variant in enemy_units:
 		if not (raw is Dictionary):
 			continue
 		var entry: Dictionary = raw as Dictionary
 		var position: Vector3 = _to_vector3(entry.get("position", Vector3.ZERO))
-		var nearest_distance: float = INF
-		for point: Dictionary in own_points:
-			nearest_distance = minf(nearest_distance, _planar_distance(position, point["position"] as Vector3))
-		if nearest_distance > _threat_radius:
+		var nearest_sq: float = index.nearest_distance_sq(position.x, position.z)
+		if nearest_sq > threat_sq:
 			continue
-		var proximity: float = clampf(1.0 - nearest_distance / _threat_radius, 0.0, 1.0)
+		var nearest_distance: float = sqrt(nearest_sq)
+		var proximity: float = (
+			clampf(1.0 - nearest_distance / threat_radius, 0.0, 1.0)
+			if threat_radius > 0.0 else 0.0
+		)
 		var value: float = estimate_unit_value(entry)
 		if bool(entry.get("is_worker", false)):
 			value *= WORKER_VALUE_FACTOR
-		var tags: Array[StringName] = []
 		var raw_tags: Variant = entry.get("tags", null)
-		if raw_tags is Array:
+		var tags: Array[StringName] = empty_tags
+		if raw_tags is Array and not (raw_tags as Array).is_empty():
+			tags = []
 			for tag: Variant in raw_tags as Array:
 				tags.append(StringName(String(tag)))
 		var unit_id: StringName = StringName(String(entry.get("unit_id", &"")))
 		if unit_id == &"" and entry.get("definition", null) != null:
 			unit_id = _definition_id(entry.get("definition", null))
+		var candidate_id: int = int(entry.get("id", 0))
+		if candidate_id < previous_id or (
+			candidate_id == previous_id and String(unit_id) < String(previous_unit_id)
+		):
+			sorted_ok = false
+		previous_id = candidate_id
+		previous_unit_id = unit_id
 		candidates.append({
-			"id": int(entry.get("id", 0)),
+			"id": candidate_id,
 			"unit_id": unit_id,
 			"role": StringName(String(entry.get("role", &""))),
 			"tags": tags,
@@ -306,10 +400,11 @@ func _collect_enemy_candidates(
 			"proximity": proximity,
 			"nearest_distance": nearest_distance,
 		})
-	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-		if int(a["id"]) != int(b["id"]):
-			return int(a["id"]) < int(b["id"])
-		return String(a["unit_id"]) < String(b["unit_id"]))
+	if not sorted_ok:
+		candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			if int(a["id"]) != int(b["id"]):
+				return int(a["id"]) < int(b["id"])
+			return String(a["unit_id"]) < String(b["unit_id"]))
 	return candidates
 
 

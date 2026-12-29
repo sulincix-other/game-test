@@ -83,6 +83,7 @@ const TERRAIN_WATER_EXACT: int = 3
 const TERRAIN_MOUNTAIN_FREE: int = 1
 const TERRAIN_MOUNTAIN_EXACT: int = 3
 var _terrain_class_cells: PackedByteArray = PackedByteArray()
+var _land_clear_cache: SkirmishLandClearCache = SkirmishLandClearCache.new()
 var _terrain_class_origin: Vector2 = Vector2.ZERO
 var _terrain_class_cols: int = 0
 var _terrain_class_rows: int = 0
@@ -116,6 +117,7 @@ func reset_for_configure() -> void:
 	_obstacle_present_cols = 0
 	_obstacle_present_rows = 0
 	_terrain_class_cells = PackedByteArray()
+	_land_clear_cache.reset()
 	_terrain_class_definition = null
 	_terrain_last_cell_x = -1
 	_terrain_last_cell_z = -1
@@ -545,6 +547,9 @@ func is_position_blocked_for_unit(
 		return not TerrainShape.is_naval_water(
 			definition, x, z, SkirmishWorld.SHIP_WATER_MARGIN
 		)
+	if definition != null and radius <= SkirmishWorld.UNIT_BODY_RADIUS + 0.0001:
+		if _land_clear_cache.is_guaranteed_clear(self, definition, x, z):
+			return false
 	if _blocked_by_obb_flat(_hard_land_blocker_obbs, x, z, radius):
 		return true
 	if SkirmishDitchNavigation.flat_overlaps(_bridge_deck_obbs, x, z, 0.0):
@@ -652,6 +657,7 @@ func _cell_near_ford(definition: MapDefinition, x: float, z: float, slack: float
 func _build_terrain_class_grid(definition: MapDefinition) -> void:
 	_terrain_class_definition = definition
 	_terrain_class_cells = PackedByteArray()
+	_land_clear_cache.reset()
 	_terrain_class_cols = 0
 	_terrain_class_rows = 0
 	_terrain_last_cell_x = -1

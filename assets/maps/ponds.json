@@ -1,7 +1,7 @@
 {
   "map_id": "ponds",
-  "display_name": "Ponds",
-  "description": "Wide meadow dotted with ponds and forest patches",
+  "display_name": "Ponds Plain",
+  "description": "Wide meadow dotted with ponds and an optional corner creek.",
   "archetype_id": "ponds",
   "seed": 55,
   "player_capacity": 4,
@@ -36,5 +36,6 @@
       "stone_clusters_home": 2,
       "stone_clusters_contested": 2
     }
-  }
+  },
+  "biome": "meadow"
 }

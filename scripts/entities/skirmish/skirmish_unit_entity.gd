@@ -66,6 +66,9 @@ var _hero_level_max_health_bonus: float = 0.0
 var _hero_level_attack_damage_bonus: float = 0.0
 var _hero_armor_bonus: float = 0.0
 var _movement_blocker: Callable = Callable()
+var _movement_blocker_nav: SkirmishWorldNavigation = null
+var _movement_blocker_radius: float = 0.0
+var _movement_blocker_domain: StringName = &"land"
 var _movement_blocked: bool = false
 var _step_blocked: bool = false
 ## Last XZ position snapped to terrain height; spacing pushes only re-sample
@@ -74,6 +77,13 @@ var _ground_anchor_x: float = NAN
 var _ground_anchor_z: float = NAN
 ## Resolved stat overrides from technology/age effects (empty = definition stats).
 var _resolved_stats: Dictionary = {}
+var _is_worker_cached: bool = false
+var _is_naval_cached: bool = false
+var _base_attack_damage: float = 0.0
+var _base_attack_range: float = 0.0
+var _base_move_speed: float = 0.0
+var _vision_range_cached: float = 9.0
+var _spacing_body_radius: float = -1.0
 
 
 ## Configures the unit before it enters the tree. Call once per instance.
@@ -90,6 +100,7 @@ func setup(
 	definition = p_definition
 	owner_player_id = p_owner_player_id
 	_resolved_stats = _sanitize_resolved_stats(p_stats)
+	_refresh_cached_stats()
 	_state = UnitState.new(owner_player_id, _base_max_health())
 	name = "Unit_%d" % entity_id
 	_ensure_visuals()
@@ -123,7 +134,7 @@ func refresh_accessibility_visuals() -> void:
 			get_selection_radius() + 0.1,
 			false,
 			1.9,
-			owner_player_id
+			owner_player_id, 1, false
 		)
 		var fallback: MeshInstance3D = _visual_root.get_node_or_null("FallbackVisual") as MeshInstance3D
 		if fallback != null:
@@ -169,11 +180,11 @@ func set_owner_player_id(new_owner_player_id: int) -> void:
 
 
 func is_worker() -> bool:
-	return definition != null and definition.is_worker()
+	return _is_worker_cached
 
 
 func is_naval() -> bool:
-	return definition != null and definition.is_naval()
+	return _is_naval_cached
 
 
 func is_alive() -> bool:
@@ -194,10 +205,9 @@ func get_max_health() -> float:
 ## [constant LivestockRules.CARRY_SPEED_MULTIPLIER] while carrying a sheep and
 ## scaled by the hero mount multiplier (1.0 unless mounted via Warhorse).
 func get_move_speed() -> float:
-	var base_speed: float = definition.move_speed if definition != null else 0.0
-	if _resolved_stats.has("move_speed"):
-		base_speed = float(_resolved_stats["move_speed"])
-	return base_speed * LivestockRules.get_carry_speed_multiplier(is_carrying_sheep()) \
+	if _carried_sheep_id <= 0:
+		return _base_move_speed * _mount_speed_multiplier * _relic_move_speed_multiplier
+	return _base_move_speed * LivestockRules.get_carry_speed_multiplier(true) \
 		* _mount_speed_multiplier * _relic_move_speed_multiplier
 
 
@@ -274,30 +284,18 @@ func get_hero_armor_bonus() -> float:
 ## Effective attack damage used by the world combat tick (resolved stats plus
 ## hero RPG level damage bonus).
 func get_attack_damage() -> float:
-	var base_damage: float = (
-		float(_resolved_stats["attack_damage"])
-		if _resolved_stats.has("attack_damage")
-		else (definition.attack_damage if definition != null else 0.0)
-	)
-	return base_damage + _hero_level_attack_damage_bonus
+	return _base_attack_damage + _hero_level_attack_damage_bonus
 
 
 ## Effective attack range used by the world combat tick.
 func get_attack_range() -> float:
-	if _resolved_stats.has("attack_range"):
-		return float(_resolved_stats["attack_range"])
-	return definition.attack_range if definition != null else 0.0
+	return _base_attack_range
 
 
 ## Vision radius in metres (definition value; fallback 9.0 when unavailable
 ## or invalid). Used for fog-of-war reveal and auto-attack acquisition.
 func get_vision_range() -> float:
-	if definition == null:
-		return 9.0
-	var value: float = definition.vision_range
-	if not is_finite(value) or value < 0.0:
-		return 9.0
-	return value
+	return _vision_range_cached
 
 
 ## Effective base training time (tech/age adjusted; may differ from the
@@ -314,9 +312,22 @@ func get_train_time_seconds() -> float:
 ## [method set_economy_multipliers] so specializations still stack.
 func apply_resolved_stats(stats: Dictionary) -> void:
 	_resolved_stats = _sanitize_resolved_stats(stats)
+	_refresh_cached_stats()
 	if _state == null or not is_alive():
 		return
 	_state.rescale_max_health(_base_max_health() + _hero_level_max_health_bonus, true)
+
+func _refresh_cached_stats() -> void:
+	_is_worker_cached = definition != null and definition.is_worker()
+	_is_naval_cached = definition != null and definition.is_naval()
+	var attack_fallback: float = definition.attack_damage if definition != null else 0.0
+	_base_attack_damage = float(_resolved_stats.get("attack_damage", attack_fallback))
+	var range_fallback: float = definition.attack_range if definition != null else 0.0
+	_base_attack_range = float(_resolved_stats.get("attack_range", range_fallback))
+	var speed_fallback: float = definition.move_speed if definition != null else 0.0
+	_base_move_speed = float(_resolved_stats.get("move_speed", speed_fallback))
+	var vision: float = definition.vision_range if definition != null else 9.0
+	_vision_range_cached = vision if is_finite(vision) and vision >= 0.0 else 9.0
 
 
 func _base_max_health() -> float:
@@ -447,6 +458,10 @@ func set_economy_multipliers(gather_rate_multiplier: float, build_speed_multipli
 		else 1.0
 	)
 
+func get_spacing_body_radius() -> float:
+	if _spacing_body_radius < 0.0:
+		_spacing_body_radius = UnitSpacingRules.body_radius(definition, has_meta(&"is_hero"))
+	return _spacing_body_radius
 
 func get_selection_radius() -> float:
 	if definition == null:
@@ -756,8 +771,24 @@ func start_attack_cooldown() -> void:
 ## (x, z) and returns true when that position is blocked.
 func set_movement_blocker(check: Callable) -> void:
 	_movement_blocker = check
+	_movement_blocker_nav = null
 	_step_blocked = false
 	_movement_blocked = false
+
+func set_navigation_blocker(navigation: SkirmishWorldNavigation, radius: float, domain: StringName) -> void:
+	_movement_blocker_nav = navigation
+	_movement_blocker_radius = radius
+	_movement_blocker_domain = domain
+	_movement_blocker = Callable()
+	_step_blocked = false
+	_movement_blocked = false
+
+func _is_blocked_at(x: float, z: float) -> bool:
+	if _movement_blocker_nav != null:
+		return _movement_blocker_nav.is_position_blocked_for_unit(
+			x, z, _movement_blocker_radius, _movement_blocker_domain
+		)
+	return _movement_blocker.is_valid() and bool(_movement_blocker.call(x, z))
 
 
 ## True when the unit's last movement step could not follow its full desired
@@ -774,50 +805,54 @@ func was_step_blocked() -> bool:
 ## Steps the unit toward [param target] on the XZ plane, stopping at
 ## [param stop_distance]. Returns true when within stopping distance.
 func advance_towards(target: Vector3, stop_distance: float, delta: float) -> bool:
-	var offset := Vector2(target.x - global_position.x, target.z - global_position.z)
-	var distance: float = offset.length()
+	var pos: Vector3 = global_position
+	var current_x: float = pos.x
+	var current_z: float = pos.z
+	var offset_x: float = target.x - current_x
+	var offset_z: float = target.z - current_z
+	var distance: float = sqrt(offset_x * offset_x + offset_z * offset_z)
 	_step_blocked = false
 	if distance <= stop_distance or delta <= 0.0 or definition == null:
 		_is_moving = false
 		_movement_blocked = false
 		return true
 	var step: float = minf(get_move_speed() * delta, distance - stop_distance)
-	var direction: Vector2 = offset / distance
-	if not _movement_blocker.is_valid():
+	var dir_x: float = offset_x / distance
+	var dir_z: float = offset_z / distance
+	if _movement_blocker_nav == null and not _movement_blocker.is_valid():
 		global_position = Vector3(
-			global_position.x + direction.x * step,
-			global_position.y,
-			global_position.z + direction.y * step
+			current_x + dir_x * step, pos.y, current_z + dir_z * step
 		)
-		rotation.y = atan2(direction.x, direction.y)
+		rotation.y = atan2(dir_x, dir_z)
 		_is_moving = true
 		_movement_blocked = false
 		return distance - step <= stop_distance + 0.0001
-	var desired_x: float = direction.x * step
-	var desired_z: float = direction.y * step
-	var current_x: float = global_position.x
-	var current_z: float = global_position.z
+	var desired_x: float = dir_x * step
+	var desired_z: float = dir_z * step
 	var moved_x: float = 0.0
 	var moved_z: float = 0.0
-	if not bool(_movement_blocker.call(current_x + desired_x, current_z + desired_z)):
+	if not _is_blocked_at(current_x + desired_x, current_z + desired_z):
 		moved_x = desired_x
 		moved_z = desired_z
 	else:
 		_step_blocked = true
 		_movement_blocked = true
 		# Axis-separated sliding: try X-only, then Z-only from the moved X.
-		if desired_x != 0.0 and not bool(_movement_blocker.call(current_x + desired_x, current_z)):
+		if desired_x != 0.0 and not _is_blocked_at(current_x + desired_x, current_z):
 			moved_x = desired_x
-		if desired_z != 0.0 and not bool(_movement_blocker.call(current_x + moved_x, current_z + desired_z)):
+		if desired_z != 0.0 and not _is_blocked_at(current_x + moved_x, current_z + desired_z):
 			moved_z = desired_z
 	if moved_x == 0.0 and moved_z == 0.0:
 		_is_moving = false
 		return false
-	global_position = Vector3(current_x + moved_x, global_position.y, current_z + moved_z)
+	var new_x: float = current_x + moved_x
+	var new_z: float = current_z + moved_z
+	global_position = Vector3(new_x, pos.y, new_z)
 	rotation.y = atan2(moved_x, moved_z)
 	_is_moving = true
-	var remaining := Vector2(target.x - global_position.x, target.z - global_position.z)
-	return remaining.length() <= stop_distance + 0.0001
+	var remaining_x: float = target.x - new_x
+	var remaining_z: float = target.z - new_z
+	return remaining_x * remaining_x + remaining_z * remaining_z <= (stop_distance + 0.0001) * (stop_distance + 0.0001)
 
 
 # --- Visuals ----------------------------------------------------------------

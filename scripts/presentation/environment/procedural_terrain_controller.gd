@@ -9,12 +9,15 @@ extends Node3D
 const PATCH_SCALE: float = 1.60
 const PATCH_MARGIN: float = 0.80
 const POLL_INTERVAL: float = 0.35
-const PATCH_SKIP_IDS: Array[StringName] = [&"building.campfire"]
+const PATCH_SKIP_IDS: Array[StringName] = [
+	&"building.campfire", &"building.ditch", &"building.wooden_bridge",
+]
 
 var _map: Node3D = null
 var _definition: MapDefinition = null
 var _cover: ProceduralGroundCover = null
 var _patches: BuildingGroundPatches = null
+var _batcher: EnvironmentResourceBatcher = null
 var _timer: Timer = null
 var _world: Node = null
 var _fingerprint: String = ""
@@ -31,6 +34,8 @@ func configure(map: Node3D, definition: MapDefinition, quality: int = -1) -> voi
 	_ensure_children()
 	_cover.build(map, definition, quality)
 	_patches.configure(definition, ValleyGround.resolve_biome(definition))
+	if _batcher != null:
+		_batcher.clear()
 	_world = null
 	_fingerprint = ""
 	_poll_world()
@@ -49,6 +54,8 @@ func get_diagnostics() -> Dictionary:
 		out["cover"] = cover
 	if _patches != null:
 		out["patches"] = _patches.get_diagnostics()
+	if _batcher != null:
+		out["resource_batcher"] = _batcher.get_diagnostics()
 	return out
 
 
@@ -66,6 +73,10 @@ func _ensure_children() -> void:
 		_patches = BuildingGroundPatches.new()
 		_patches.name = "BuildingGroundPatches"
 		add_child(_patches)
+	if _batcher == null:
+		_batcher = EnvironmentResourceBatcher.new()
+		_batcher.name = "ResourceVisualBatches"
+		add_child(_batcher)
 	if _timer == null:
 		_timer = Timer.new()
 		_timer.name = "BuildingPollTimer"
@@ -96,6 +107,8 @@ func _poll_world() -> void:
 	_world = _resolve_world()
 	if _world == null:
 		return
+	if _batcher != null:
+		_batcher.sync(_world)
 	var raw: Variant = _world.call("get_alive_entities_by_owner")
 	if not (raw is Dictionary):
 		return

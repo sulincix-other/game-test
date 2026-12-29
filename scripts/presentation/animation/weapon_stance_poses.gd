@@ -25,8 +25,29 @@ static func set_arm_target(animator: ProceduralAnimator, slot: StringName, targe
 	animator._set_limb_rot(slot, target_deg * DEG - base)
 
 
+static var _ready_pose_cache: Dictionary = {}
+
 ## Resolves canonical guard arm targets + weapon aim directions for a kind set.
+## Results are cached and shared (read-only): the per-frame hot path calls this
+## for every equipped unit.
 static func ready_pose(weapon_kind: StringName, offhand_kind: StringName, tool_kind: StringName) -> Dictionary:
+	var by_weapon: Dictionary = _ready_pose_cache.get(weapon_kind, {}) as Dictionary
+	var by_offhand: Dictionary = by_weapon.get(offhand_kind, {}) as Dictionary
+	var cached: Variant = by_offhand.get(tool_kind)
+	if cached != null:
+		return cached as Dictionary
+	var computed: Dictionary = _compute_ready_pose(weapon_kind, offhand_kind, tool_kind)
+	if not _ready_pose_cache.has(weapon_kind):
+		_ready_pose_cache[weapon_kind] = {}
+	by_weapon = _ready_pose_cache[weapon_kind] as Dictionary
+	if not by_weapon.has(offhand_kind):
+		by_weapon[offhand_kind] = {}
+	by_offhand = by_weapon[offhand_kind] as Dictionary
+	by_offhand[tool_kind] = computed
+	return computed
+
+
+static func _compute_ready_pose(weapon_kind: StringName, offhand_kind: StringName, tool_kind: StringName) -> Dictionary:
 	var right: Vector3 = Vector3(-42.0, 0.0, 16.0)
 	var left: Vector3 = Vector3(-44.0, 0.0, -18.0)
 	var aim_r: Vector3 = Vector3(0.16, 0.85, 0.50)
@@ -103,7 +124,9 @@ static func ready_pose(weapon_kind: StringName, offhand_kind: StringName, tool_k
 
 
 ## Applies the ready guard stance: slight crouch/lean, staggered leg stance,
-## arms in guard, and model-space weapon aim requests.
+## arms in guard, and model-space weapon aim requests. Static guard targets are
+## cached on the animator per equipment/rig set so the per-frame hot path is a
+## handful of direct field/dictionary writes.
 static func apply_ready_stance(
 	animator: ProceduralAnimator,
 	weapon_kind: StringName,
@@ -112,32 +135,60 @@ static func apply_ready_stance(
 	breathe: float = 0.0,
 	running: float = 0.0,
 ) -> void:
-	if not has_equipment(weapon_kind, offhand_kind, tool_kind):
+	if not animator._stance_valid:
+		if weapon_kind != animator._weapon_kind:
+			animator._weapon_kind = weapon_kind
+		_prepare_stance(animator)
+	if not animator._stance_has_equipment:
 		return
-	var pose: Dictionary = ready_pose(weapon_kind, offhand_kind, tool_kind)
-	animator._add_root_pos(Vector3(0.0, -0.022 + 0.006 * breathe - 0.012 * running, 0.0))
-	animator._add_root_rot(Vector3(0.035 + 0.03 * running, 0.0, 0.008 * breathe))
-	animator._add_limb_rot(&"leg_l", Vector3(-0.10, 0.0, -0.04))
-	animator._add_limb_rot(&"leg_r", Vector3(0.08, 0.0, 0.04))
-	animator._add_limb_rot(&"head", Vector3(-0.035, 0.0, 0.0))
+	animator._root_pos_offset.y += -0.022 + 0.006 * breathe - 0.012 * running
+	animator._root_rot_offset.x += 0.035 + 0.03 * running
+	animator._root_rot_offset.z += 0.008 * breathe
+	var offsets: Dictionary = animator._limb_offsets
+	offsets[&"leg_l"] = (offsets.get(&"leg_l", Vector3.ZERO) as Vector3) + Vector3(-0.10, 0.0, -0.04)
+	offsets[&"leg_r"] = (offsets.get(&"leg_r", Vector3.ZERO) as Vector3) + Vector3(0.08, 0.0, 0.04)
+	offsets[&"head"] = (offsets.get(&"head", Vector3.ZERO) as Vector3) + Vector3(-0.035, 0.0, 0.0)
+	if not animator._stance_two_handed:
+		offsets[&"arm_r"] = animator._stance_arm_r
+		offsets[&"arm_l"] = animator._stance_arm_l
+	if animator._stance_request_r:
+		animator._weapon_aim_r = animator._stance_aim_r
+		animator._weapon_aim_r_requested = true
+	if animator._stance_request_l:
+		animator._weapon_aim_l = animator._stance_aim_l
+		animator._weapon_aim_l_requested = true
+
+
+static func _prepare_stance(animator: ProceduralAnimator) -> void:
+	animator._stance_valid = true
+	var armed: bool = has_equipment(animator._weapon_kind, animator._offhand_kind, animator._tool_kind)
+	animator._stance_has_equipment = armed
+	animator._stance_request_l = false
+	animator._stance_request_r = false
+	if not armed:
+		return
+	var pose: Dictionary = ready_pose(animator._weapon_kind, animator._offhand_kind, animator._tool_kind)
 	var two_handed: bool = animator.is_two_handed_weapon()
+	animator._stance_two_handed = two_handed
 	if not two_handed:
-		set_arm_target(animator, &"arm_r", pose["right"] as Vector3)
-		set_arm_target(animator, &"arm_l", pose["left"] as Vector3)
+		var arm_r_base: Vector3 = animator.get_limb_base_rotation(&"arm_r")
+		var arm_l_base: Vector3 = animator.get_limb_base_rotation(&"arm_l")
+		animator._stance_arm_r = (pose["right"] as Vector3) * DEG - arm_r_base
+		animator._stance_arm_l = (pose["left"] as Vector3) * DEG - arm_l_base
 	var kind: StringName = pose["kind"] as StringName
 	var aim_r: Vector3 = pose["aim_r"] as Vector3
 	var aim_l: Vector3 = pose["aim_l"] as Vector3
-	# Right-hand items (melee, polearms, staves, slings, tools). The bow is held
-	# in the left hand and an offhand-only kit leaves the right hand unarmed.
-	if not two_handed and kind != &"bow" and kind != &"unarmed" and offhand_kind != &"banner":
-		if aim_r.length_squared() > 0.0001:
-			animator._request_weapon_aim(&"right", aim_r)
-	elif kind == &"unarmed" and offhand_kind != &"banner":
-		pass
-	# Left-hand items: bow limbs and offhand weapons; shield/book/banner are
-	# auto-braced by the animator's offhand aim handling.
-	if not two_handed and (kind == &"bow" or kind == &"dual_axe" or (kind == &"dagger" and offhand_kind == &"none")):
-		if aim_l.length_squared() > 0.0001:
-			animator._request_weapon_aim(&"left", aim_l)
-	elif offhand_kind == &"shield":
-		animator._request_weapon_aim(&"left", Vector3(0.0, 1.0, 0.0))
+	var offhand: StringName = animator._offhand_kind
+	if not two_handed and kind != &"bow" and kind != &"unarmed" and offhand != &"banner":
+		if aim_r.length_squared() > 0.0001 and animator._limbs.has(&"wrist_r"):
+			animator._stance_aim_r = aim_r.normalized()
+			animator._stance_request_r = true
+	if not two_handed and (
+		kind == &"bow" or kind == &"dual_axe" or (kind == &"dagger" and offhand == &"none")
+	):
+		if aim_l.length_squared() > 0.0001 and animator._limbs.has(&"wrist_l"):
+			animator._stance_aim_l = aim_l.normalized()
+			animator._stance_request_l = true
+	elif offhand == &"shield" and animator._limbs.has(&"wrist_l"):
+		animator._stance_aim_l = Vector3(0.0, 1.0, 0.0)
+		animator._stance_request_l = true

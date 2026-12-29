@@ -449,6 +449,11 @@ func _setup() -> HUD3_SETUP_SCRIPT:
 		_setup_helper = HUD3_SETUP_SCRIPT.new(self)
 	return _setup_helper
 
+func _enter_tree() -> void:
+	# Lets background icon prewarm suspend offscreen SubViewport captures while a
+	# live match HUD is active (see BuildingThumbnailCache.suspend_when_live_match).
+	add_to_group(&"skirmish_hud_active")
+
 func _ready() -> void: _setup().ready()
 func configure(world: Node3D) -> void:
 	_setup().configure(world)
@@ -466,7 +471,17 @@ func _process(delta: float) -> void:
 		var prompt_visible: bool = not ControllerHintBar.is_gamepad_last_input()
 		if _result_prompt_label.visible != prompt_visible:
 			_result_prompt_label.visible = prompt_visible
-	if _resource_insights.advance(delta, RESOURCE_INSIGHTS_INTERVAL):
+	# Insights only drive visible HUD widgets; skip the scattered world/unit
+	# scans while hidden, paused, in hero mode or behind the result overlay.
+	if not _hud_visible or _result_visible or _hero_mode_hud_active or _input_blocked:
+		return
+	var interval: float = RESOURCE_INSIGHTS_INTERVAL
+	if not _selection_present and _resource_insights.get_idle_worker_count() <= 0:
+		# With no selection and no idle workers, the expensive unit scan only
+		# needs to catch newly idle workers; half-frequency keeps the button fresh
+		# without a 2 Hz scan of 500+ units during large battles.
+		interval = maxf(RESOURCE_INSIGHTS_INTERVAL, 1.0)
+	if _resource_insights.advance(delta, interval):
 		refresh_resource_insights()
 
 func _exit_tree() -> void:

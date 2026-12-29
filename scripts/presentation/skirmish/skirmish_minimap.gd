@@ -3,14 +3,15 @@ extends Control
 ## Square minimap panel for Skirmish: world<->minimap mapping, blips, camera
 ## footprint polygon, left click/drag camera focus and right-click move orders.
 ## Presentation-only; forwards camera focus / move intents via world contracts.
-
 signal feedback(message: String, is_error: bool)
-
 const PANEL_SIZE: Vector2 = Vector2(200.0, 216.0)
 const MAP_RECT: Rect2 = Rect2(8.0, 24.0, 184.0, 184.0)
-const REFRESH_INTERVAL: float = 0.1
+## Minimap refresh cadence: update frequency is inversely proportional to the
+## unit count (period grows with unit count), never faster than 300 ms.
+const REFRESH_INTERVAL: float = 0.300
+const MIN_REFRESH_INTERVAL: float = 0.300
+const REFRESH_SECONDS_PER_UNIT: float = 0.0005
 const LOCAL_PLAYER_FALLBACK: int = 1
-
 const COLOR_PANEL := Color(0.106, 0.137, 0.169, 0.98)
 const COLOR_PANEL_BORDER := Color(0.847, 0.722, 0.451, 0.95)
 const COLOR_TITLE := Color(0.847, 0.722, 0.451, 1.0)
@@ -38,12 +39,14 @@ const COLOR_COMBAT := Color("#ff8a3c")
 const COLOR_MARKER_OUTLINE := Color(0.03, 0.04, 0.055, 0.95)
 const DEFAULT_BOUNDS := Rect2(-22.0, -19.0, 44.0, 38.0)
 const MINIMAP_OCEAN_LAYER: GDScript = preload("res://scripts/presentation/skirmish/minimap_ocean_layer.gd")
+const MINIMAP_BLIP_BATCH: GDScript = preload("res://scripts/presentation/skirmish/minimap_blip_batch.gd")
+const MINIMAP_VIEW_POLYGON: GDScript = preload("res://scripts/presentation/skirmish/minimap_view_polygon.gd")
+const MINIMAP_STATIC_BAKE: GDScript = preload("res://scripts/presentation/skirmish/minimap_static_bake.gd")
 const THREAT_PULSE_SPEED: float = 5.2
 const THREAT_REFRESH_INTERVAL: float = 0.2
 const PING_DEFAULT_DURATION: float = MinimapPingLayer.PING_DEFAULT_DURATION
 const COLOR_PING_BUILDING := MinimapPingLayer.COLOR_PING_BUILDING
 const COLOR_PING_UNIT := MinimapPingLayer.COLOR_PING_UNIT
-
 var _world: Node3D = null
 var _camera_rig: Node = null
 var _selection: Object = null
@@ -56,6 +59,7 @@ var _camera_marker: Vector2 = Vector2.ZERO
 var _camera_marker_valid: bool = false
 var _refresh_accumulator: float = 0.0
 var _threat_accumulator: float = 0.0
+var _world_unit_count: int = 0
 var _has_refreshed: bool = false
 var _left_dragging: bool = false
 var _panel_style_cache: StyleBoxFlat = null
@@ -71,13 +75,19 @@ var _fog_grid: FogGrid = null
 var _fog_revision: int = -1
 var _fog_active: bool = false
 var _pings: Array[Dictionary] = []
-
-
+var _blip_batch: Variant = null
+var _last_blip_signature: int = 0
+var _static_bake: Variant = null
+var _baked_map_definition: MapDefinition = null
+var _blip_fog_checked: bool = false
+var _blip_fog_enabled: bool = true
+var _blip_has_entity_vis: bool = false
+var _blip_has_explored: bool = false
+var _blip_has_position_vis: bool = false
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	custom_minimum_size = PANEL_SIZE
 	refresh()
-
 
 func _process(delta: float) -> void:
 	if not _auto_process:
@@ -85,7 +95,6 @@ func _process(delta: float) -> void:
 	if not is_visible_in_tree():
 		return
 	advance(delta)
-
 
 func configure(
 	world: Node3D,
@@ -98,6 +107,9 @@ func configure(
 	_selection = selection_control
 	_input_controller = input_controller
 	_has_refreshed = false
+	_baked_map_definition = null
+	if _static_bake != null:
+		_static_bake.invalidate()
 	if is_inside_tree():
 		refresh()
 
@@ -105,6 +117,8 @@ func configure(
 func set_map_name(map_name: String) -> void:
 	var trimmed: String = map_name.strip_edges()
 	_map_title = trimmed if not trimmed.is_empty() else "Test Valley"
+	if _static_bake != null:
+		_static_bake.invalidate()
 	if is_inside_tree():
 		queue_redraw()
 
@@ -137,6 +151,9 @@ func get_threat_provider() -> MinimapThreatProvider:
 
 func set_map_definition(definition: MapDefinition) -> void:
 	_map_definition = definition
+	_baked_map_definition = null
+	if _static_bake != null:
+		_static_bake.invalidate()
 	if is_inside_tree():
 		queue_redraw()
 
@@ -280,7 +297,21 @@ func advance_pings(delta: float) -> bool:
 	return changed
 
 
-## Advances the refresh timer + marker pulse; refreshes blips/polygon every 0.1 s.
+## Minimap refresh interval for [param unit_count] units. Frequency is
+## inversely proportional to unit count: interval = max(300 ms, 0.5 ms * units),
+## so 1000 units refresh every 500 ms and 2000 units every 1000 ms.
+static func refresh_interval_for_unit_count(unit_count: int) -> float:
+	var count: int = maxi(unit_count, 0)
+	return maxf(MIN_REFRESH_INTERVAL, float(count) * REFRESH_SECONDS_PER_UNIT)
+
+
+## Current unit count used by the dynamic refresh cadence.
+func get_world_unit_count() -> int:
+	return _world_unit_count
+
+
+## Advances the refresh timer + marker pulse; blips/polygon refresh at the
+## unit-scaled interval (minimum 300 ms).
 func advance(delta: float) -> void:
 	if not _auto_process:
 		return
@@ -291,7 +322,7 @@ func advance(delta: float) -> void:
 	advance_pings(step)
 	_refresh_accumulator += step
 	_threat_accumulator += step
-	if _refresh_accumulator >= REFRESH_INTERVAL:
+	if _refresh_accumulator >= refresh_interval_for_unit_count(_world_unit_count):
 		_refresh_accumulator = 0.0
 		_refresh_state(false)
 	if _threat_accumulator >= THREAT_REFRESH_INTERVAL and (_contested_objective_active or _threat_provider != null):
@@ -306,6 +337,14 @@ func refresh() -> void:
 
 func _refresh_state(include_threats: bool) -> void:
 	_resolve_map_definition()
+	var panel_size: Vector2 = size
+	if panel_size.x <= 0.0 or panel_size.y <= 0.0:
+		panel_size = PANEL_SIZE
+	if _static_bake == null:
+		_static_bake = MINIMAP_STATIC_BAKE.new()
+	var invalidate_static: bool = _baked_map_definition != _map_definition
+	_baked_map_definition = _map_definition
+	_static_bake.ensure(self, panel_size, invalidate_static)
 	var old_tex: ImageTexture = _fog_texture
 	var old_rev: int = _fog_revision
 	_refresh_fog_cache()
@@ -315,7 +354,14 @@ func _refresh_state(include_threats: bool) -> void:
 	)
 	var contested: bool = MinimapObjectiveLayer.has_contested(objectives)
 	var blips: Array[Dictionary] = _collect_blips()
-	var polygon: PackedVector2Array = _compute_view_polygon()
+	var polygon := PackedVector2Array()
+	if _world != null and is_instance_valid(_world):
+		var viewport_size := Vector2(1600.0, 900.0)
+		if is_inside_tree() and get_viewport() != null:
+			viewport_size = get_viewport().get_visible_rect().size
+		polygon = MINIMAP_VIEW_POLYGON.compute(
+			_camera_rig, _world_bounds(), viewport_size, Callable(self, "world_to_minimap")
+		)
 	var marker_valid: bool = false
 	var marker: Vector2 = Vector2.ZERO
 	if polygon.is_empty() and _camera_rig != null and is_instance_valid(_camera_rig) and _camera_rig.has_method("get_focus_point"):
@@ -326,7 +372,11 @@ func _refresh_state(include_threats: bool) -> void:
 	var changed: bool = not _has_refreshed or old_tex != _fog_texture or old_rev != _fog_revision
 	changed = changed or contested != _contested_objective_active or marker_valid != _camera_marker_valid
 	changed = changed or marker != _camera_marker or polygon != _view_polygon or threats != _last_threat_markers
-	changed = changed or objectives != _last_objective_markers or blips != _last_blips
+	changed = changed or objectives != _last_objective_markers
+	var blip_signature: int = _blip_signature(blips)
+	if not changed:
+		changed = blips.size() != _last_blips.size() or blip_signature != _last_blip_signature
+	_last_blip_signature = blip_signature
 	_has_refreshed = true
 	_last_threat_markers = threats
 	_last_objective_markers = objectives
@@ -488,10 +538,35 @@ func get_camera_marker() -> Vector2:
 
 # --- Blips + camera footprint ------------------------------------------------
 
+func _blip_signature(blips: Array[Dictionary]) -> int:
+	var sig: int = 17
+	for blip: Dictionary in blips:
+		var p: Vector2 = blip.get("minimap_position", Vector2.ZERO) as Vector2
+		var kind_hash: int = StringName(str(blip.get("kind", &""))).hash()
+		var flags: int = (
+			(int(blip.get("owner", 0)) << 3)
+			| (4 if bool(blip.get("selected", false)) else 0)
+			| (2 if bool(blip.get("friendly", false)) else 0)
+			| (1 if bool(blip.get("dropped", false)) else 0)
+		)
+		sig = (sig * 31 + int(p.x * 4.0) * 73856093 + int(p.y * 4.0) * 19349663 + kind_hash + flags) & 0x7fffffff
+	return sig
+
+
 func _collect_blips() -> Array[Dictionary]:
 	var blips: Array[Dictionary] = []
+	_world_unit_count = 0
 	if _world == null or not is_instance_valid(_world):
 		return blips
+	_blip_fog_checked = true
+	_blip_fog_enabled = true
+	if _world.has_method("is_fog_enabled"):
+		var fog_raw: Variant = _world.call("is_fog_enabled")
+		if fog_raw is bool:
+			_blip_fog_enabled = bool(fog_raw)
+	_blip_has_entity_vis = _world.has_method("is_entity_visible_to")
+	_blip_has_explored = _world.has_method("is_position_explored_to")
+	_blip_has_position_vis = _world.has_method("is_position_visible_to")
 	var selectables: Array = []
 	if _world.has_method("get_selectables"):
 		var raw: Variant = _world.call("get_selectables")
@@ -507,6 +582,7 @@ func _collect_blips() -> Array[Dictionary]:
 		var kind: StringName = &""
 		if entity_kind == &"unit":
 			kind = &"unit"
+			_world_unit_count += 1
 		elif entity_kind == &"building":
 			kind = &"building"
 		elif entity_kind == &"resource_node":
@@ -634,11 +710,17 @@ func _fog_blocks_markers() -> bool:
 func _is_blip_visible(entity: Variant, _kind: StringName, owner_id: int, local_id: int, world_pos: Vector3) -> bool:
 	if _world == null or not is_instance_valid(_world):
 		return true
-	if _world.has_method("is_fog_enabled"):
-		var fog_enabled_raw: Variant = _world.call("is_fog_enabled")
-		if fog_enabled_raw is bool and not bool(fog_enabled_raw):
-			return true
-	if not _world.has_method("is_entity_visible_to"):
+	if not _blip_fog_checked:
+		_blip_fog_checked = true
+		_blip_fog_enabled = true
+		if _world.has_method("is_fog_enabled"):
+			var fog_raw: Variant = _world.call("is_fog_enabled")
+			if fog_raw is bool and not bool(fog_raw):
+				_blip_fog_enabled = false
+		_blip_has_entity_vis = _world.has_method("is_entity_visible_to")
+		_blip_has_explored = _world.has_method("is_position_explored_to")
+		_blip_has_position_vis = _world.has_method("is_position_visible_to")
+	if not _blip_fog_enabled or not _blip_has_entity_vis:
 		return true
 	if local_id > 0 and owner_id == local_id:
 		return true
@@ -648,10 +730,10 @@ func _is_blip_visible(entity: Variant, _kind: StringName, owner_id: int, local_i
 			return _as_bool(_world.call("is_entity_visible_to", local_id, entity), false)
 		var has_position_check: bool = false
 		var discovered: bool = false
-		if _world.has_method("is_position_explored_to"):
+		if _blip_has_explored:
 			has_position_check = true
 			discovered = _as_bool(_world.call("is_position_explored_to", local_id, world_pos), false)
-		if not discovered and _world.has_method("is_position_visible_to"):
+		if not discovered and _blip_has_position_vis:
 			has_position_check = true
 			discovered = _as_bool(_world.call("is_position_visible_to", local_id, world_pos), false)
 		if has_position_check:
@@ -693,44 +775,6 @@ func _is_blip_selected(entity: Variant) -> bool:
 	if entity.has_method("is_selected"):
 		return bool(entity.call("is_selected"))
 	return false
-
-
-func _compute_view_polygon() -> PackedVector2Array:
-	var empty: PackedVector2Array = PackedVector2Array()
-	if _world == null or not is_instance_valid(_world):
-		return empty
-	if _camera_rig == null or not is_instance_valid(_camera_rig) or not _camera_rig.has_method("get_camera"):
-		return empty
-	var camera_raw: Variant = _camera_rig.call("get_camera")
-	if not (camera_raw is Camera3D):
-		return empty
-	var camera: Camera3D = camera_raw as Camera3D
-	if not camera.is_inside_tree():
-		return empty
-	var viewport_size := Vector2(1600.0, 900.0)
-	if is_inside_tree() and get_viewport() != null:
-		viewport_size = get_viewport().get_visible_rect().size
-	if viewport_size.x <= 0.0 or viewport_size.y <= 0.0:
-		return empty
-	if _world_bounds().size.x <= 0.0:
-		return empty
-	var corners: Array[Vector2] = [
-		Vector2(0.0, 0.0),
-		Vector2(viewport_size.x, 0.0),
-		Vector2(viewport_size.x, viewport_size.y),
-		Vector2(0.0, viewport_size.y),
-	]
-	var polygon := PackedVector2Array()
-	for corner: Vector2 in corners:
-		var origin: Vector3 = camera.project_ray_origin(corner)
-		var direction: Vector3 = camera.project_ray_normal(corner)
-		if direction.y >= -0.0001:
-			return empty
-		var distance: float = -origin.y / direction.y
-		if distance <= 0.0:
-			return empty
-		polygon.append(world_to_minimap(origin + direction * distance))
-	return polygon
 
 
 # --- Interaction -------------------------------------------------------------
@@ -810,20 +854,33 @@ func _draw() -> void:
 	var panel_size: Vector2 = size
 	if panel_size.x <= 0.0 or panel_size.y <= 0.0:
 		panel_size = PANEL_SIZE
-	draw_style_box(_panel_style(), Rect2(Vector2.ZERO, panel_size))
 	var font: Font = get_theme_default_font()
-	if font != null:
-		var title_size: int = WarsOfZurnaTheme.scale_font_size(11)
-		draw_string(font, Vector2(12.0, 19.0), _map_title, HORIZONTAL_ALIGNMENT_LEFT, -1.0, title_size, Color(0.0, 0.0, 0.0, 0.6))
-		draw_string(font, Vector2(11.0, 18.0), _map_title, HORIZONTAL_ALIGNMENT_LEFT, -1.0, title_size, COLOR_TITLE)
+	var static_texture: Texture2D = null
+	if _static_bake != null:
+		static_texture = _static_bake.get_texture()
+	if static_texture != null:
+		draw_texture_rect(static_texture, Rect2(Vector2.ZERO, panel_size), false)
+	else:
+		if _static_bake == null:
+			_static_bake = MINIMAP_STATIC_BAKE.new()
+		_static_bake.draw_static_content(self, self, panel_size)
 	var map: Rect2 = get_map_rect()
-	_draw_terrain(map)
 	_draw_fog(map)
 	MinimapObjectiveLayer.draw(self, _last_objective_markers, _pulse_time, font)
 	_draw_view_polygon()
 	var local_id: int = _local_player_id()
-	for blip: Dictionary in _last_blips:
-		_draw_blip(blip, local_id)
+	if _last_blips.size() > 24:
+		if _blip_batch == null:
+			_blip_batch = MINIMAP_BLIP_BATCH.new()
+		var remaining: Array[Dictionary] = _blip_batch.prepare(
+			_last_blips, local_id, -1, _pulse_time
+		)
+		_blip_batch.draw_into(self)
+		for blip: Dictionary in remaining:
+			_draw_blip(blip, local_id)
+	else:
+		for blip: Dictionary in _last_blips:
+			_draw_blip(blip, local_id)
 	_draw_pings()
 	_draw_threat_markers(map)
 	if _camera_marker_valid:
@@ -845,108 +902,36 @@ func _panel_style() -> StyleBoxFlat:
 	return _panel_style_cache
 
 
-func _draw_terrain(map: Rect2) -> void:
-	_resolve_map_definition()
-	var is_ocean: bool = _map_definition != null and _map_definition.has_ocean()
-	if is_ocean:
-		MINIMAP_OCEAN_LAYER.draw(self, map, get_ocean_island_shapes())
-	else:
-		# Legacy hardcoded grass, meadow and woodland base.
-		MinimapTerrainLayer.paint_legacy_ground_base(self, map)
-	_draw_water(map)
-	if not is_ocean:
-		# Subtle contours, dirt path and forest canopies sit above water.
-		MinimapTerrainLayer.paint_legacy_ground_overlay(self, map)
-	# Mountains and hills sit above decorative terrain, below fog and blips.
-	MinimapTerrainLayer.draw(self, get_terrain_feature_shapes())
-	MinimapTerrainLayer.paint_grid(self, map)
-
-
-func _draw_water(map: Rect2) -> void:
-	_resolve_map_definition()
-	if _map_definition == null or not _map_definition.has_water():
-		return
-	var bounds: Rect2 = _water_bounds()
-	var scale_x: float = map.size.x / maxf(bounds.size.x, 0.001)
-	var scale_y: float = map.size.y / maxf(bounds.size.y, 0.001)
-	# Lake: ellipse mapped from world XZ radius with a darker shore ring.
-	if _map_definition.water_radius > 0.0:
-		var lake_center: Vector2 = _world_xz_to_minimap(_map_definition.water_center)
-		var lake_rx: float = _map_definition.water_radius * scale_x
-		var lake_ry: float = _map_definition.water_radius * scale_y
-		draw_colored_polygon(_ellipse_points(lake_center, lake_rx + 2.0, lake_ry + 2.0), Color(0.16, 0.24, 0.22, 0.72))
-		draw_colored_polygon(_ellipse_points(lake_center, lake_rx, lake_ry), COLOR_WATER_DEEP)
-		draw_colored_polygon(_ellipse_points(lake_center + Vector2(-1.5, -1.5), lake_rx * 0.78, lake_ry * 0.78), COLOR_WATER)
-		draw_arc(lake_center, minf(lake_rx, lake_ry) * 0.55, 3.5, 5.2, 16, Color(COLOR_WATER_HIGHLIGHT, 0.55), 1.2, true)
-	# River: rounded polyline from authored river points; width scaled to map.
-	if _map_definition.has_river():
-		var river_points: PackedVector2Array = PackedVector2Array()
-		for point: Vector2 in _map_definition.river_points:
-			river_points.append(_world_xz_to_minimap(point))
-		var river_px: float = clampf(_map_definition.river_width * (scale_x + scale_y) * 0.5, 3.0, 14.0)
-		_draw_river_stroke(river_points, river_px + 2.6, Color(0.12, 0.2, 0.2, 0.72))
-		_draw_river_stroke(river_points, river_px, COLOR_WATER)
-		_draw_river_stroke(river_points, maxf(river_px * 0.38, 1.2), Color(COLOR_WATER_HIGHLIGHT, 0.6))
-	# Fords: sandy crossings drawn over the river.
-	for ford: Vector2 in _map_definition.ford_points:
-		var ford_center: Vector2 = _world_xz_to_minimap(ford)
-		var ford_rx: float = maxf(_map_definition.ford_radius * scale_x, 2.6)
-		var ford_ry: float = maxf(_map_definition.ford_radius * scale_y, 2.6)
-		draw_colored_polygon(_ellipse_points(ford_center, ford_rx + 1.0, ford_ry + 1.0), COLOR_FORD_EDGE)
-		draw_colored_polygon(_ellipse_points(ford_center, ford_rx, ford_ry), COLOR_FORD)
-		draw_line(ford_center - Vector2(ford_rx * 0.55, 0.0), ford_center + Vector2(ford_rx * 0.55, 0.0), Color(0.35, 0.28, 0.2, 0.55), 1.0)
-		draw_line(ford_center - Vector2(0.0, ford_ry * 0.55), ford_center + Vector2(0.0, ford_ry * 0.55), Color(0.35, 0.28, 0.2, 0.55), 1.0)
-
-
-func _ellipse_points(center: Vector2, rx: float, ry: float) -> PackedVector2Array:
-	var points := PackedVector2Array()
-	var steps: int = 24
-	for index: int in range(steps):
-		var angle: float = TAU * float(index) / float(steps)
-		points.append(center + Vector2(cos(angle) * rx, sin(angle) * ry))
-	return points
-
-
-func _draw_river_stroke(points: PackedVector2Array, width: float, color: Color) -> void:
-	if points.size() < 2:
-		return
-	draw_polyline(points, color, width, true)
-	var cap_radius: float = width * 0.5
-	for point: Vector2 in points:
-		draw_circle(point, cap_radius, color)
-
-
 func _draw_threat_markers(map: Rect2) -> void:
 	if _last_threat_markers.is_empty():
 		return
-	for marker: Dictionary in _last_threat_markers:
-		var normalized := Vector2(float(marker.get("x", 0.0)), float(marker.get("y", 0.0)))
-		var pos: Vector2 = map.position + Vector2(
-			clampf(normalized.x, 0.0, 1.0) * map.size.x,
-			clampf(normalized.y, 0.0, 1.0) * map.size.y
-		)
-		var kind: StringName = StringName(str(marker.get("kind", &"threat")))
-		var severity: float = clampf(float(marker.get("severity", 0.5)), 0.05, 1.0)
-		var marker_id: int = int(marker.get("id", 0))
-		var phase: float = _pulse_time * THREAT_PULSE_SPEED + float(marker_id) * 0.9
-		var pulse: float = 0.5 + 0.5 * sin(phase)
-		var color: Color = COLOR_THREAT
-		if kind == &"event":
-			color = COLOR_EVENT
-		elif kind == &"combat":
-			color = COLOR_COMBAT
-		var radius: float = 3.2 + 1.4 * severity
-		var pulse_radius: float = radius + 2.2 + 3.6 * pulse
-		# Expanding pulse ring + solid core, clipped visually by severity alpha.
-		draw_arc(pos, pulse_radius, 0.0, TAU, 18, Color(color, 0.22 + 0.5 * (1.0 - pulse) * severity), 1.6, true)
-		if kind == &"event":
-			_draw_diamond(pos, radius + 1.4, COLOR_MARKER_OUTLINE)
-			_draw_diamond(pos, radius + 0.2, color)
-			draw_circle(pos, radius * 0.45, Color(1.0, 0.97, 0.88, 0.85))
-		else:
-			draw_circle(pos, radius + 1.4, COLOR_MARKER_OUTLINE)
-			draw_circle(pos, radius, color)
-			draw_circle(pos + Vector2(-radius * 0.3, -radius * 0.3), radius * 0.34, Color(1.0, 1.0, 1.0, 0.72))
+	if _blip_batch == null:
+		_blip_batch = MINIMAP_BLIP_BATCH.new()
+	var remaining: Array[Dictionary] = _blip_batch.prepare_threat(
+		_last_threat_markers, map, _pulse_time, THREAT_PULSE_SPEED
+	)
+	_blip_batch.draw_threat_into(self)
+	for marker: Dictionary in remaining:
+		_draw_threat_marker_legacy(marker, map)
+
+
+func _draw_threat_marker_legacy(marker: Dictionary, map: Rect2) -> void:
+	var normalized := Vector2(float(marker.get("x", 0.0)), float(marker.get("y", 0.0)))
+	var pos: Vector2 = map.position + Vector2(
+		clampf(normalized.x, 0.0, 1.0) * map.size.x,
+		clampf(normalized.y, 0.0, 1.0) * map.size.y
+	)
+	var severity: float = clampf(float(marker.get("severity", 0.5)), 0.05, 1.0)
+	var marker_id: int = int(marker.get("id", 0))
+	var phase: float = _pulse_time * THREAT_PULSE_SPEED + float(marker_id) * 0.9
+	var pulse: float = 0.5 + 0.5 * sin(phase)
+	var color: Color = COLOR_EVENT
+	var radius: float = 3.2 + 1.4 * severity
+	var pulse_radius: float = radius + 2.2 + 3.6 * pulse
+	draw_arc(pos, pulse_radius, 0.0, TAU, 18, Color(color, 0.22 + 0.5 * (1.0 - pulse) * severity), 1.6, true)
+	_draw_diamond(pos, radius + 1.4, COLOR_MARKER_OUTLINE)
+	_draw_diamond(pos, radius + 0.2, color)
+	draw_circle(pos, radius * 0.45, Color(1.0, 0.97, 0.88, 0.85))
 
 
 func _draw_view_polygon() -> void:

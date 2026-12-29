@@ -2,7 +2,7 @@ class_name NationSelect
 extends Control
 ## Presentation-only nation selection screen shown before a skirmish.
 ##
-## Shows four fictional nation cards plus a Random card; selecting a card
+## Shows every registered fictional nation card plus a Random card; selecting a card
 ## updates the detail panel (description, strengths, weaknesses, unique
 ## building and units) and the status line. The player also picks the AI
 ## opponent's nation (Random by default). "Start Skirmish" resolves both
@@ -20,7 +20,6 @@ const SCENE_MAIN_MENU: String = "res://scenes/menus/main_menu.tscn"
 const SCENE_GAME_SETUP: String = "res://scenes/menus/game_setup.tscn"
 const DESIGN_SIZE: Vector2 = Vector2(1600.0, 900.0)
 const RANDOM_CHOICE: StringName = &"random"
-const NATION_SHORTS: Array[StringName] = [&"aurelith", &"ironvale", &"thornwood", &"dunescar"]
 const DEFAULT_PLAYER_CHOICE: StringName = &"nation.aurelith"
 const DEFAULT_ENEMY_CHOICE: StringName = &"random"
 
@@ -376,14 +375,16 @@ func _ensure_refs() -> void:
 	_enemy_value_label = get_node_or_null(^"%EnemyValue") as Label
 	_start_button = get_node_or_null(^"%StartButton") as Button
 	_back_button = get_node_or_null(^"%BackButton") as Button
-	for short_id: StringName in NATION_SHORTS:
+	var short_ids: Array[StringName] = _nation_short_ids()
+	for short_id: StringName in short_ids:
 		var card: Button = get_node_or_null(NodePath("%%NationCard_%s" % String(short_id))) as Button
 		if card != null:
 			_card_buttons[short_id] = card
 	var random_card: Button = get_node_or_null(^"%NationCard_random") as Button
 	if random_card != null:
 		_card_buttons[RANDOM_CHOICE] = random_card
-	var enemy_keys: Array[StringName] = [RANDOM_CHOICE, &"nation.aurelith", &"nation.ironvale", &"nation.thornwood", &"nation.dunescar"]
+	var enemy_keys: Array[StringName] = [RANDOM_CHOICE]
+	enemy_keys.append_array(NationRegistry.get_nation_ids())
 	for enemy_key: StringName in enemy_keys:
 		var enemy_button: Button = get_node_or_null(NodePath("%%EnemyButton_%s" % String(_choice_key(enemy_key)))) as Button
 		if enemy_button != null:
@@ -392,10 +393,12 @@ func _ensure_refs() -> void:
 	var setup_ready: bool = _setup_bar.configure(self)
 	if setup_ready:
 		_setup_bar.game_setup_requested.connect(press_game_setup)
+	var expected_cards: int = short_ids.size() + 1
 	_refs_ready = (
 		_detail_emblem != null and _detail_strengths != null and _detail_weaknesses != null
 		and _detail_roster != null and _status_label != null and _start_button != null
-		and _back_button != null and _card_buttons.size() == 5 and _enemy_buttons.size() == 5
+		and _back_button != null
+		and _card_buttons.size() == expected_cards and _enemy_buttons.size() == expected_cards
 		and setup_ready
 	)
 	if not _refs_ready:
@@ -438,7 +441,7 @@ func _on_back_pressed() -> void:
 # ---------------------------------------------------------------------------
 
 func _build_player_cards() -> void:
-	for short_id: StringName in NATION_SHORTS:
+	for short_id: StringName in _nation_short_ids():
 		var card: Button = _card_buttons.get(short_id) as Button
 		var definition: NationDefinition = NationRegistry.get_nation_definition(StringName("nation.%s" % String(short_id)))
 		if card == null or definition == null:
@@ -598,9 +601,9 @@ func _refresh_detail() -> void:
 		_detail_name.text = "Random"
 		_detail_motto.text = "\"Surprise me — the fates choose.\""
 		_detail_description.text = (
-			"Let the fates pick your nation when the skirmish begins. One of the four nations is "
+			"Let the fates pick your nation when the skirmish begins. One of the %d nations is "
 			+ "rolled at random, and the result is shown on the loading banner."
-		)
+		) % NationRegistry.get_nation_ids().size()
 		_detail_nation_info.visible = false
 		_detail_random_note.visible = true
 		_detail_random_note.text = (
@@ -708,6 +711,14 @@ func _update_status() -> void:
 # ---------------------------------------------------------------------------
 # Small UI builders
 # ---------------------------------------------------------------------------
+
+## Short node-key ids (e.g. &"aurelith") derived from [NationRegistry] order.
+static func _nation_short_ids() -> Array[StringName]:
+	var ids: Array[StringName] = []
+	for nation_id: StringName in NationRegistry.get_nation_ids():
+		ids.append(StringName(String(nation_id).trim_prefix("nation.")))
+	return ids
+
 
 func _choice_key(choice: StringName) -> StringName:
 	var normalized: StringName = NationRegistry.normalize_choice(choice)

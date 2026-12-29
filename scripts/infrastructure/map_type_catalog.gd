@@ -106,13 +106,19 @@ static func get_preview(id: StringName) -> Dictionary:
 static func get_biome(id: StringName) -> StringName:
 	var preview: Dictionary = get_preview(id)
 	var raw: Variant = preview.get("biome", &"meadow")
-	return StringName(String(raw)) if raw != null else &"meadow"
+	var biome: StringName = StringName(String(raw)) if raw != null else &"meadow"
+	return MapBiomeProfile.normalize_biome(biome)
 
 
 static func get_biome_label(id: StringName) -> String:
 	var preview: Dictionary = get_preview(id)
 	var raw: Variant = preview.get("biome_label", "")
-	return String(raw) if raw is String or raw is StringName else ""
+	if raw is String or raw is StringName:
+		var text: String = String(raw).strip_edges()
+		if not text.is_empty():
+			return text
+	var biome: StringName = get_biome(id)
+	return String(MapBiomeProfile.BIOME_LABELS.get(biome, String(biome).capitalize()))
 
 
 static func get_features(id: StringName) -> PackedStringArray:

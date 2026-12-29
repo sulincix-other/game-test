@@ -196,7 +196,26 @@ func sync_from_mirror() -> void:
 		return
 	var live_ids: Dictionary = {}
 	var team_colors: Dictionary = {}
-	for entry: Dictionary in _mirror.get_entities():
+	var entities: Array[Dictionary] = _mirror.get_entities()
+	var ditch_entries: Array[Dictionary] = []
+	for ditch_entry: Dictionary in entities:
+		if StringName(String(ditch_entry.get("def_id", &""))) != &"building.ditch":
+			continue
+		if float(ditch_entry.get("construction", 1.0)) < 0.999:
+			continue
+		var ditch_pos := Vector2(float(ditch_entry.get("x", 0.0)), float(ditch_entry.get("z", 0.0)))
+		ditch_entries.append({
+			"id": int(ditch_entry.get("id", 0)),
+			"obb": FootprintCollision.make_obb(
+				ditch_pos, Vector2(2.2, 2.2), float(ditch_entry.get("yaw", 0.0))
+			),
+			"completed": true,
+		})
+	var map_def: MapDefinition = _map_definition
+	if map_def == null and _map != null:
+		map_def = _map.definition
+	var ditch_filled: Dictionary = DitchRules.compute_filled_flags(ditch_entries, map_def)
+	for entry: Dictionary in entities:
 		var entity_id: int = int(entry["id"])
 		live_ids[entity_id] = true
 		var owner: int = int(entry.get("owner", 0))
@@ -213,7 +232,9 @@ func sync_from_mirror() -> void:
 			view.team_color = team_color
 			view.rebuild_for_entity(entry, team_color, allied, own)
 			_view_position(view, entry, true)
-		view.apply_visual_state(entry, allied, own)
+		view.apply_visual_state(
+			entry, allied, own, bool(ditch_filled.get(entity_id, false))
+		)
 		view.set_selected(_selected_ids.has(entity_id))
 		var snap_yaw: float = float(entry.get("yaw", 0.0))
 		_snapshot_yaws[entity_id] = snap_yaw
@@ -320,7 +341,8 @@ static func is_natural_bridge_entry(entry: Dictionary) -> bool:
 		return false
 	if StringName(String(entry.get("kind", &""))) != &"building":
 		return false
-	if StringName(String(entry.get("def_id", &""))) != &"building.wooden_bridge":
+	var def_id: StringName = StringName(String(entry.get("def_id", &"")))
+	if def_id != &"building.wooden_bridge" and def_id != &"building.ditch":
 		return false
 	if int(entry.get("owner", 0)) != 0:
 		return false
@@ -372,14 +394,14 @@ func pick_at_screen(screen_pos: Vector2, camera: Camera3D) -> Dictionary:
 	return _pick_at_screen(screen_pos, camera, false)
 
 
-## Right-click/attack target picker: completed natural bridges are excluded so
-## clicks over them fall through to ground move orders.
+## Right-click/command target picker: includes completed neutral bridges/ditches
+## so Workers can be ordered to dismantle them.
 func pick_attack_target_at_screen(screen_pos: Vector2, camera: Camera3D) -> Dictionary:
-	return _pick_at_screen(screen_pos, camera, false)
+	return _pick_at_screen(screen_pos, camera, true)
 
 
 func _pick_at_screen(
-	screen_pos: Vector2, camera: Camera3D, include_attackable: bool
+	screen_pos: Vector2, camera: Camera3D, include_natural_features: bool
 ) -> Dictionary:
 	if camera == null or _mirror == null:
 		return {"type": "none", "id": 0}
@@ -389,7 +411,7 @@ func _pick_at_screen(
 		var view: NetworkEntityView = _views[raw_id] as NetworkEntityView
 		if view == null or not is_instance_valid(view):
 			continue
-		if is_natural_bridge_entry(_mirror.get_entity(entity_id)):
+		if not include_natural_features and is_natural_bridge_entry(_mirror.get_entity(entity_id)):
 			continue
 		var height: float = BUILDING_PICK_HEIGHT if view.view_kind == &"building" else UNIT_PICK_HEIGHT
 		var score: float = _screen_pick_score(view.position + Vector3(0.0, height, 0.0), screen_pos, camera, view.pick_radius_px)

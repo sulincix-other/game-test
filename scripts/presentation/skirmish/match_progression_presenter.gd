@@ -7,6 +7,7 @@ extends RefCounted
 const QUERIES: GDScript = preload("res://scripts/presentation/skirmish/match_presentation_queries.gd")
 
 var _research_snapshot_signature: String = ""
+var _age_snapshot_signature: String = ""
 
 
 func sync(
@@ -57,21 +58,28 @@ func sync(
 	if not can_advance and next_age != null:
 		age_block = _age_block_text(world, reason, next_age as Variant)
 	var age_host_raw: Variant = QUERIES.world_call(world, &"get_age_host_building_id", [local_player_id])
-	hud.update_age_status({
-		"current_age_id": current_age_id,
-		"current_age_name": current_age_name,
-		"next_age_id": next_age_id,
-		"next_age_name": next_age_name,
-		"advancing": age_advancing,
-		"progress": age_progress,
-		"remaining": age_remaining,
-		"cost": age_cost,
-		"cost_text": cost_text,
-		"can_advance": can_advance,
-		"block_reason_text": age_block,
-		"advance_visible": next_age != null,
-		"host_building_id": StringName(str(age_host_raw)) if age_host_raw != null else &"",
-	})
+	var age_signature: String = "%s|%s|%s|%s|%s|%s|%.3f|%.1f|%s|%s|%s|%s|%s" % [
+		current_age_id, current_age_name, next_age_id, next_age_name,
+		str(age_advancing), str(age_cost), age_progress, age_remaining,
+		cost_text, str(can_advance), age_block, str(age_host_raw), str(next_age != null),
+	]
+	if force or age_signature != _age_snapshot_signature:
+		_age_snapshot_signature = age_signature
+		hud.update_age_status({
+			"current_age_id": current_age_id,
+			"current_age_name": current_age_name,
+			"next_age_id": next_age_id,
+			"next_age_name": next_age_name,
+			"advancing": age_advancing,
+			"progress": age_progress,
+			"remaining": age_remaining,
+			"cost": age_cost,
+			"cost_text": cost_text,
+			"can_advance": can_advance,
+			"block_reason_text": age_block,
+			"advance_visible": next_age != null,
+			"host_building_id": StringName(str(age_host_raw)) if age_host_raw != null else &"",
+		})
 	_sync_research_snapshot(
 		hud, world, local_player_id, resources, population, current_age_name, next_age_name,
 		age_advancing, age_progress, age_remaining, cost_text, can_advance,

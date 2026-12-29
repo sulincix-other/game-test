@@ -60,6 +60,8 @@ class Tracker:
 	var phase_delta: float = 0.0
 	var _window_distance: float = 0.0
 	var _window_time: float = 0.0
+	var _host_3d: Node3D = null
+	var _speed_callable: Callable = Callable()
 
 	## Clears history. Pass the host position so teleport-free tracking resumes.
 	func reset(host_position: Vector3 = Vector3.ZERO, has_position: bool = false) -> void:
@@ -80,12 +82,41 @@ class Tracker:
 		var cycle: float = UnitGaitRules.QUAD_STRIDE_CYCLE_METERS if quad else UnitGaitRules.HUMAN_STRIDE_CYCLE_METERS
 		tick(pos, step, ref_speed, cycle, allow_motion and has_pos)
 
+	## Cached-host tick used by [ProceduralAnimator] in the per-frame hot loop:
+	## avoids per-tick get_parent/has_method/call lookups for host speed.
+	func tick_cached(step: float, quad: bool, allow_motion: bool) -> void:
+		phase_delta = 0.0
+		if step <= 0.0:
+			return
+		if not allow_motion and speed == 0.0 and _window_distance == 0.0 and _window_time == 0.0 and has_last:
+			return
+		var host_valid: bool = _host_3d != null and is_instance_valid(_host_3d)
+		var pos: Vector3 = _host_3d.global_position if host_valid else last_position
+		var ref_speed: float = UnitGaitRules.REFERENCE_SPEED
+		if _speed_callable.is_valid():
+			var value: Variant = _speed_callable.call()
+			if value is float or value is int:
+				var speed_value: float = float(value)
+				if is_finite(speed_value) and speed_value >= MIN_REFERENCE_SPEED:
+					ref_speed = speed_value
+		var cycle: float = UnitGaitRules.QUAD_STRIDE_CYCLE_METERS if quad else UnitGaitRules.HUMAN_STRIDE_CYCLE_METERS
+		tick(pos, step, ref_speed, cycle, allow_motion and host_valid)
+
 	## Re-seeds the last position from [param host] so re-binding or resetting
 	## never produces a phantom stride kick.
 	func reset_host(host: Node) -> void:
 		if host is Node3D and is_instance_valid(host):
+			_host_3d = host as Node3D
+			var speed_callable: Callable = Callable()
+			if host.has_method(&"get_move_speed"):
+				speed_callable = Callable(host, &"get_move_speed")
+			elif host.has_method(&"get_effective_move_speed"):
+				speed_callable = Callable(host, &"get_effective_move_speed")
+			_speed_callable = speed_callable
 			reset((host as Node3D).global_position, true)
 		else:
+			_host_3d = null
+			_speed_callable = Callable()
 			reset()
 
 	## Samples [param host_position] for [param step] seconds. [param allow_motion]
@@ -186,35 +217,43 @@ static func apply_move_pose(a: ProceduralAnimator, phase: float, amplitude: floa
 
 
 static func _apply_humanoid_pose(a: ProceduralAnimator, s: float, energy: float, arm_factors: Vector2) -> void:
-	a._add_root_pos(Vector3(HUMAN_SIDE_SWAY * s * energy, HUMAN_BOB * absf(s) * energy, 0.0))
-	a._add_root_rot(Vector3(HUMAN_LEAN * energy, 0.0, HUMAN_ROLL * s * energy))
+	_apply_root_move(a, Vector3(HUMAN_SIDE_SWAY * s * energy, HUMAN_BOB * absf(s) * energy, 0.0), Vector3(HUMAN_LEAN * energy, 0.0, HUMAN_ROLL * s * energy))
+	var offsets: Dictionary = a._limb_offsets
 	var legs: float = LEG_SWING * s * energy
-	a._add_limb_rot(&"leg_l", Vector3(legs, 0.0, 0.0))
-	a._add_limb_rot(&"leg_r", Vector3(-legs, 0.0, 0.0))
+	_add_offset(offsets, &"leg_l", Vector3(legs, 0.0, 0.0))
+	_add_offset(offsets, &"leg_r", Vector3(-legs, 0.0, 0.0))
 	var arms: float = ARM_SWING * s * energy
-	a._add_limb_rot(&"arm_l", Vector3(-arms * arm_factors.x, 0.0, 0.02 * s * energy))
-	a._add_limb_rot(&"arm_r", Vector3(arms * arm_factors.y, 0.0, -0.02 * s * energy))
-	a._add_limb_rot(&"head", Vector3(-0.02 * absf(s) * energy, 0.0, 0.0))
-	a._add_limb_rot(&"tool", Vector3(-TOOL_SWAY * s * energy, 0.0, 0.0))
+	_add_offset(offsets, &"arm_l", Vector3(-arms * arm_factors.x, 0.0, 0.02 * s * energy))
+	_add_offset(offsets, &"arm_r", Vector3(arms * arm_factors.y, 0.0, -0.02 * s * energy))
+	_add_offset(offsets, &"head", Vector3(-0.02 * absf(s) * energy, 0.0, 0.0))
+	_add_offset(offsets, &"tool", Vector3(-TOOL_SWAY * s * energy, 0.0, 0.0))
+
+
+static func _add_offset(offsets: Dictionary, slot: StringName, delta: Vector3) -> void:
+	offsets[slot] = (offsets.get(slot, Vector3.ZERO) as Vector3) + delta
+
+
+static func _apply_root_move(a: ProceduralAnimator, pos_delta: Vector3, rot_delta: Vector3) -> void:
+	a._root_pos_offset += pos_delta
+	a._root_rot_offset += rot_delta
 
 
 static func _apply_quad_pose(a: ProceduralAnimator, phase: float, s: float, energy: float, arm_factors: Vector2) -> void:
 	var leg: float = QUAD_SWING * s * energy
-	a._add_root_pos(Vector3(0.0, QUAD_BOB * absf(s) * energy, 0.0))
-	var pitch: float = QUAD_PITCH + QUAD_PITCH_SWAY * sin(phase * 2.0)
-	a._add_root_rot(Vector3(pitch * energy, 0.0, QUAD_ROLL * s * energy))
-	# Trot diagonal pairs: front-left moves with rear-right, front-right with rear-left.
-	a._add_limb_rot(&"quad_fl", Vector3(leg, 0.0, 0.0))
-	a._add_limb_rot(&"quad_rr", Vector3(leg, 0.0, 0.0))
-	a._add_limb_rot(&"quad_fr", Vector3(-leg, 0.0, 0.0))
-	a._add_limb_rot(&"quad_rl", Vector3(-leg, 0.0, 0.0))
+	_apply_root_move(a, Vector3(0.0, QUAD_BOB * absf(s) * energy, 0.0), Vector3((QUAD_PITCH + QUAD_PITCH_SWAY * sin(phase * 2.0)) * energy, 0.0, QUAD_ROLL * s * energy))
+	var offsets: Dictionary = a._limb_offsets
+	_add_offset(offsets, &"quad_fl", Vector3(leg, 0.0, 0.0))
+	_add_offset(offsets, &"quad_rr", Vector3(leg, 0.0, 0.0))
+	_add_offset(offsets, &"quad_fr", Vector3(-leg, 0.0, 0.0))
+	_add_offset(offsets, &"quad_rl", Vector3(-leg, 0.0, 0.0))
 	var arm: float = ARM_SWING * s * energy * MOUNT_RIDER_ARM_SCALE
-	a._add_limb_rot(&"arm_l", Vector3(-arm * arm_factors.x, 0.0, 0.0))
-	a._add_limb_rot(&"arm_r", Vector3(arm * arm_factors.y, 0.0, 0.0))
-	a._add_limb_rot(&"tool", Vector3(-TOOL_SWAY * s * energy * MOUNT_RIDER_ARM_SCALE, 0.0, 0.0))
+	_add_offset(offsets, &"arm_l", Vector3(-arm * arm_factors.x, 0.0, 0.0))
+	_add_offset(offsets, &"arm_r", Vector3(arm * arm_factors.y, 0.0, 0.0))
+	_add_offset(offsets, &"tool", Vector3(-TOOL_SWAY * s * energy * MOUNT_RIDER_ARM_SCALE, 0.0, 0.0))
 
 
 static func _apply_rider_grip(a: ProceduralAnimator, s: float, energy: float) -> void:
+	var offsets: Dictionary = a._limb_offsets
 	var swing: float = RIDER_SWING * s * energy
-	a._add_limb_rot(&"rider_l", Vector3(swing, 0.0, RIDER_GRIP_Z * energy))
-	a._add_limb_rot(&"rider_r", Vector3(-swing, 0.0, -RIDER_GRIP_Z * energy))
+	_add_offset(offsets, &"rider_l", Vector3(swing, 0.0, RIDER_GRIP_Z * energy))
+	_add_offset(offsets, &"rider_r", Vector3(-swing, 0.0, -RIDER_GRIP_Z * energy))

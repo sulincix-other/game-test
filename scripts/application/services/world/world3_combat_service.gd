@@ -4,6 +4,19 @@ extends RefCounted
 ## Owns no state; all authoritative state stays on the world facade.
 
 var _world: SkirmishWorld = null
+## Per-tick player armor relic multiplier cache for incoming unit hits.
+var _armor_cache_tick: float = -1.0
+var _armor_cache: Dictionary = {}
+var _definition_id_cache: Dictionary = {}
+## Cached ford discs + union bounding box per map definition.
+var _ford_definition: MapDefinition = null
+var _ford_points: PackedVector2Array = PackedVector2Array()
+var _ford_radius_sq: float = 0.0
+var _ford_min_x: float = 0.0
+var _ford_max_x: float = 0.0
+var _ford_min_z: float = 0.0
+var _ford_max_z: float = 0.0
+var _ford_bounds_valid: bool = false
 
 
 func configure(world: SkirmishWorld) -> void:
@@ -13,69 +26,67 @@ func configure(world: SkirmishWorld) -> void:
 func _apply_damage_to_entity(target: Node3D, amount: float, source: Node3D = null) -> void:
 	if target == null or not is_instance_valid(target) or not is_finite(amount) or amount <= 0.0:
 		return
-	if target is BuildingEntity:
-		var defending_building: BuildingEntity = target as BuildingEntity
-		if defending_building.definition != null and SiegeRules.requires_siege_attacker(defending_building.definition):
+	var target_unit: SkirmishUnitEntity = target as SkirmishUnitEntity
+	var target_building: BuildingEntity = target as BuildingEntity
+	var target_animal: ResourceNodeEntity = target as ResourceNodeEntity
+	var source_unit: SkirmishUnitEntity = source as SkirmishUnitEntity
+	var source_building: BuildingEntity = source as BuildingEntity
+	if target_building != null:
+		if target_building.definition != null and SiegeRules.requires_siege_attacker(target_building.definition):
 			var incoming_def: Variant = null
-			if source is SkirmishUnitEntity:
-				incoming_def = (source as SkirmishUnitEntity).definition
-			elif source is BuildingEntity:
-				incoming_def = (source as BuildingEntity).definition
+			if source_unit != null:
+				incoming_def = source_unit.definition
+			elif source_building != null:
+				incoming_def = source_building.definition
 			if not SiegeRules.is_siege_attacker(incoming_def):
-				if source is SkirmishUnitEntity:
-					_world._emit_feedback((source as SkirmishUnitEntity).owner_player_id, SkirmishWorld.SIEGE_REQUIRED_MESSAGE, true)
+				if source_unit != null:
+					_world._emit_feedback(source_unit.owner_player_id, SkirmishWorld.SIEGE_REQUIRED_MESSAGE, true)
 				return
 	var attacker_def: Variant = null
 	var attacker_id: int = 0
 	var attacker_owner: int = 0
-	if source is SkirmishUnitEntity:
-		var attacker_unit: SkirmishUnitEntity = source as SkirmishUnitEntity
-		attacker_def = attacker_unit.definition
-		attacker_id = attacker_unit.entity_id
-		attacker_owner = attacker_unit.owner_player_id
-	elif source is BuildingEntity:
-		var attacker_building: BuildingEntity = source as BuildingEntity
-		attacker_def = attacker_building.definition
-		attacker_id = attacker_building.entity_id
-		attacker_owner = attacker_building.owner_player_id
+	if source_unit != null:
+		attacker_def = source_unit.definition
+		attacker_id = source_unit.entity_id
+		attacker_owner = source_unit.owner_player_id
+	elif source_building != null:
+		attacker_def = source_building.definition
+		attacker_id = source_building.entity_id
+		attacker_owner = source_building.owner_player_id
 	var final_amount: float = amount
-	if source is SkirmishUnitEntity:
+	if source_unit != null:
 		# Formation damage modifier scales outgoing unit damage once per hit.
-		var attacker_multipliers: Vector4 = _world._formation_multipliers_for(
-			source as SkirmishUnitEntity
-		)
+		var attacker_multipliers: Vector4 = _world._formation_multipliers_for(source_unit)
 		final_amount = _world._formation_scaled_value(final_amount, attacker_multipliers.z)
-	if source is SkirmishUnitEntity and attacker_def is UnitDefinition:
-		# Nation melee/ranged damage multipliers scale outgoing unit damage.
-		final_amount *= _world.get_nation_unit_damage_multiplier(attacker_owner, attacker_def as UnitDefinition)
-	if target is SkirmishUnitEntity and source is SkirmishUnitEntity:
-		var target_unit: SkirmishUnitEntity = target as SkirmishUnitEntity
-		var source_unit: SkirmishUnitEntity = source as SkirmishUnitEntity
+		if attacker_def is UnitDefinition:
+			# Nation melee/ranged damage multipliers scale outgoing unit damage.
+			final_amount *= _world.get_nation_unit_damage_multiplier(
+				attacker_owner, attacker_def as UnitDefinition
+			)
+	if target_unit != null and source_unit != null:
 		if (
 			target_unit.definition != null and target_unit.definition.is_naval()
 			and source_unit.definition != null
 			and source_unit.definition.damage_multiplier_vs_naval > 1.0
 		):
 			final_amount *= source_unit.definition.damage_multiplier_vs_naval
-	if source is SkirmishUnitEntity and attacker_owner > 0:
+	if source_unit != null and attacker_owner > 0:
 		final_amount *= _world._get_hero_command_aura_damage_multiplier(
-			attacker_owner, source as SkirmishUnitEntity
+			attacker_owner, source_unit
 		)
 	var target_def: Variant = null
 	var target_id: int = 0
 	var target_kind: StringName = &"entity"
-	if target is SkirmishUnitEntity:
-		var typed_target_unit: SkirmishUnitEntity = target as SkirmishUnitEntity
-		target_def = typed_target_unit.definition
-		target_id = typed_target_unit.entity_id
+	if target_unit != null:
+		target_def = target_unit.definition
+		target_id = target_unit.entity_id
 		target_kind = &"unit"
-	elif target is BuildingEntity:
-		var typed_target_building: BuildingEntity = target as BuildingEntity
-		target_def = typed_target_building.definition
-		target_id = typed_target_building.entity_id
+	elif target_building != null:
+		target_def = target_building.definition
+		target_id = target_building.entity_id
 		target_kind = &"building"
-	elif target is ResourceNodeEntity:
-		target_id = (target as ResourceNodeEntity).entity_id
+	elif target_animal != null:
+		target_id = target_animal.entity_id
 		target_kind = &"animal"
 	var context: Dictionary = {"attacker_id": attacker_id, "target_id": target_id}
 	if _world._combat_resolver.is_morale_enabled() and attacker_id > 0 and attacker_def is UnitDefinition:
@@ -84,49 +95,62 @@ func _apply_damage_to_entity(target: Node3D, amount: float, source: Node3D = nul
 			context["bonus_multiplier"] = morale_multiplier
 	var resolution: Dictionary = _world._combat_resolver.resolve_damage(attacker_def, target_def, final_amount, context)
 	var applied_amount: float = float(resolution.get("damage", 0.0))
-	if target is SkirmishUnitEntity:
-		var target_unit_for_armor: SkirmishUnitEntity = target as SkirmishUnitEntity
-		if _world._hero_rpg_service != null and _world._hero_rpg_service.has_player(target_unit_for_armor.owner_player_id):
-			applied_amount = HeroRpgRules.apply_relic_armor(
-				applied_amount,
-				_world._hero_rpg_service.get_relic_bonus(target_unit_for_armor.owner_player_id, "armor_multiplier")
-			)
-		if target_unit_for_armor.get_hero_armor_bonus() > 0.0:
+	if target_unit != null:
+		if _world._hero_rpg_service != null:
+			var armor_owner: int = target_unit.owner_player_id
+			var tick: float = _world._world_sim_time
+			if _armor_cache_tick != tick:
+				_armor_cache_tick = tick
+				_armor_cache.clear()
+			var armor_bonus: float
+			if _armor_cache.has(armor_owner):
+				armor_bonus = float(_armor_cache[armor_owner])
+			elif _world._hero_rpg_service.has_player(armor_owner):
+				armor_bonus = _world._hero_rpg_service.get_relic_bonus(armor_owner, "armor_multiplier")
+				_armor_cache[armor_owner] = armor_bonus
+			else:
+				_armor_cache[armor_owner] = 0.0
+				armor_bonus = 0.0
+			if armor_bonus > 0.0:
+				applied_amount = HeroRpgRules.apply_relic_armor(applied_amount, armor_bonus)
+		var hero_armor_bonus: float = target_unit.get_hero_armor_bonus()
+		if hero_armor_bonus > 0.0:
 			applied_amount = HeroRpgRules.apply_hero_armor_bonus(
-				applied_amount, target_unit_for_armor.get_hero_armor_bonus()
+				applied_amount, hero_armor_bonus
 			)
-		if target_unit_for_armor.has_method("get_mount_damage_taken_multiplier"):
-			var mount_vulnerability: float = float(
-				target_unit_for_armor.call("get_mount_damage_taken_multiplier")
-			)
-			if is_finite(mount_vulnerability) and mount_vulnerability > 0.0:
-				applied_amount *= mount_vulnerability
+		var mount_vulnerability: float = target_unit.get_mount_damage_taken_multiplier()
+		if is_finite(mount_vulnerability) and mount_vulnerability > 0.0:
+			applied_amount *= mount_vulnerability
 		# Formation armor modifier scales incoming unit damage (< 1.0 reduces it).
-		var target_multipliers: Vector4 = _world._formation_multipliers_for(target_unit_for_armor)
+		var target_multipliers: Vector4 = _world._formation_multipliers_for(target_unit)
 		applied_amount = _world._formation_scaled_value(applied_amount, target_multipliers.w)
 	if applied_amount <= 0.0 or not is_finite(applied_amount):
 		return
-	if target is ResourceNodeEntity:
+	if target_animal != null:
 		# Living game animals take combat damage; the killing hit turns them
 		# into a harvestable carcass and stops their attackers.
-		var animal: ResourceNodeEntity = target as ResourceNodeEntity
-		if source is Node3D and animal.is_live_animal():
-			animal.note_threat((source as Node3D).global_position, attacker_id)
-		var killed: bool = animal.apply_damage(applied_amount)
+		if source != null and target_animal.is_live_animal():
+			target_animal.note_threat(source.global_position, attacker_id)
+		var killed: bool = target_animal.apply_damage(applied_amount)
 		_emit_combat_hit(resolution, applied_amount, attacker_def, target_def, attacker_id, target_id, target_kind, 0, not killed)
 		if killed:
-			var killer_player_id: int = 0
-			if source is SkirmishUnitEntity:
-				killer_player_id = (source as SkirmishUnitEntity).owner_player_id
-			_world.handle_game_killed(animal, true, killer_player_id)
+			var killer_player_id: int = source_unit.owner_player_id if source_unit != null else 0
+			_world.handle_game_killed(target_animal, true, killer_player_id)
 		return
-	var state: UnitState = target.call("get_state") as UnitState
+	var state: UnitState = null
+	var target_owner: int = 0
+	if target_unit != null:
+		state = target_unit.get_state()
+		target_owner = target_unit.owner_player_id
+	elif target_building != null:
+		state = target_building.get_state()
+		target_owner = target_building.owner_player_id
 	if state == null:
 		return
-	var target_owner: int = int(target.get("owner_player_id"))
+	var morale_enabled: bool = _world._combat_resolver.is_morale_enabled()
 	var health_before: float = state.get_current_health()
 	var max_health: float = state.get_max_health()
-	if _world._combat_resolver.is_morale_enabled():
+	if morale_enabled:
 		if attacker_id > 0:
 			_world._combat_resolver.mark_in_combat(attacker_id)
 		if target_kind == &"unit":
@@ -139,8 +163,8 @@ func _apply_damage_to_entity(target: Node3D, amount: float, source: Node3D = nul
 		attacker_owner > 0 and target_owner > 0 and attacker_owner != target_owner
 		and _world.is_hostile(attacker_owner, target_owner)
 	)
-	if hostile_hit and source is SkirmishUnitEntity:
-		_world._apply_hero_lifesteal(source as SkirmishUnitEntity, applied_amount)
+	if hostile_hit and source_unit != null:
+		_world._apply_hero_lifesteal(source_unit, applied_amount)
 	if hostile_hit and target_was_alive and not still_alive:
 		_world._award_hero_kill_xp(attacker_owner, target_owner, target_kind)
 	_emit_combat_hit(resolution, applied_amount, attacker_def, target_def, attacker_id, target_id, target_kind, target_owner, still_alive)
@@ -148,12 +172,9 @@ func _apply_damage_to_entity(target: Node3D, amount: float, source: Node3D = nul
 		_world._note_garrison_host_damage(target_id, _world._world_sim_time)
 	if hostile_hit and target_owner > 0 and (target_kind == &"unit" or target_kind == &"building"):
 		_world._maybe_emit_under_attack_alert(target_owner, target_id, target.global_position, target_kind)
-	if target_kind == &"building":
-		_update_wall_breach_state(target as BuildingEntity, attacker_def)
-	if (
-		_world._combat_resolver.is_morale_enabled() and target_kind == &"unit"
-		and still_alive and health_before > health_after
-	):
+	if target_building != null:
+		_update_wall_breach_state(target_building, attacker_def)
+	if morale_enabled and target_kind == &"unit" and still_alive and health_before > health_after:
 		var shock: float = _world._combat_resolver.compute_damage_shock(health_before, health_after, max_health)
 		if not is_zero_approx(shock):
 			_apply_morale_delta_and_emit(target_id, shock, &"damage")
@@ -187,26 +208,64 @@ func _emit_combat_hit(
 		"target_kind": target_kind,
 		"target_owner_player_id": target_owner,
 		"target_alive": target_alive,
-		"attacker_def_id": CounterRules.get_definition_id(attacker_def),
-		"target_def_id": CounterRules.get_definition_id(target_def),
+		"attacker_def_id": _cached_definition_id(attacker_def),
+		"target_def_id": _cached_definition_id(target_def),
 	}
 	_world.combat_hit_resolved.emit(payload)
 	EventBus.publish(&"combat_hit", payload)
 
 
-func is_ford_at(x: float, z: float) -> bool:
-	# Equivalent to AmphibiousRules.is_ford_position(map_definition, x, z)
-	# without per-call reflective property lookups on the map definition.
-	var definition: MapDefinition = _world.get_map_definition()
-	if definition == null:
-		return false
-	var points: PackedVector2Array = definition.ford_points
+func _cached_definition_id(definition: Variant) -> StringName:
+	if definition is Object:
+		var instance_id: int = (definition as Object).get_instance_id()
+		if _definition_id_cache.has(instance_id):
+			return _definition_id_cache[instance_id] as StringName
+		var resolved: StringName = CounterRules.get_definition_id(definition)
+		_definition_id_cache[instance_id] = resolved
+		return resolved
+	return CounterRules.get_definition_id(definition)
+
+
+func _refresh_ford_cache(definition: MapDefinition) -> void:
+	_ford_definition = definition
+	_ford_points = definition.ford_points if definition != null else PackedVector2Array()
+	_ford_bounds_valid = false
+	_ford_radius_sq = 0.0
+	if definition == null or _ford_points.is_empty() or definition.ford_radius <= 0.0:
+		return
 	var radius: float = definition.ford_radius
-	if points.is_empty() or radius <= 0.0:
+	_ford_radius_sq = radius * radius
+	var min_x: float = _ford_points[0].x - radius
+	var max_x: float = _ford_points[0].x + radius
+	var min_z: float = _ford_points[0].y - radius
+	var max_z: float = _ford_points[0].y + radius
+	for index: int in range(1, _ford_points.size()):
+		var point: Vector2 = _ford_points[index]
+		if point.x - radius < min_x: min_x = point.x - radius
+		if point.x + radius > max_x: max_x = point.x + radius
+		if point.y - radius < min_z: min_z = point.y - radius
+		if point.y + radius > max_z: max_z = point.y + radius
+	_ford_min_x = min_x
+	_ford_max_x = max_x
+	_ford_min_z = min_z
+	_ford_max_z = max_z
+	_ford_bounds_valid = true
+
+
+func is_ford_at(x: float, z: float) -> bool:
+	# Cached ford discs + union bbox; avoids per-call map definition and
+	# reflective property lookups.
+	var definition: MapDefinition = _world._cached_map_definition
+	if definition != _ford_definition:
+		_refresh_ford_cache(_world.get_map_definition())
+	if not _ford_bounds_valid:
 		return false
 	if not is_finite(x) or not is_finite(z):
 		return false
-	var radius_sq: float = radius * radius
+	if x < _ford_min_x or x > _ford_max_x or z < _ford_min_z or z > _ford_max_z:
+		return false
+	var points: PackedVector2Array = _ford_points
+	var radius_sq: float = _ford_radius_sq
 	for point: Vector2 in points:
 		var dx: float = x - point.x
 		var dz: float = z - point.y
@@ -216,9 +275,19 @@ func is_ford_at(x: float, z: float) -> bool:
 
 
 func _is_unit_in_ford(unit: SkirmishUnitEntity) -> bool:
-	if unit == null or unit.definition == null or unit.definition.is_naval():
+	if unit == null or unit._is_naval_cached:
 		return false
+	if not _ford_bounds_valid:
+		if _world._cached_map_definition != _ford_definition:
+			_refresh_ford_cache(_world.get_map_definition())
+		if not _ford_bounds_valid:
+			return false
 	var pos: Vector3 = unit.global_position
+	if (
+		pos.x < _ford_min_x or pos.x > _ford_max_x
+		or pos.z < _ford_min_z or pos.z > _ford_max_z
+	):
+		return false
 	return is_ford_at(pos.x, pos.z)
 
 

@@ -43,14 +43,13 @@ static func draw_corner_ticks(canvas: CanvasItem, panel_size: Vector2) -> void:
 	var tr: Vector2 = Vector2(panel_size.x - inset, inset)
 	var bl: Vector2 = Vector2(inset, panel_size.y - inset)
 	var br: Vector2 = Vector2(panel_size.x - inset, panel_size.y - inset)
-	canvas.draw_line(tl + Vector2(0.0, length), tl, color, 1.0)
-	canvas.draw_line(tl, tl + Vector2(length, 0.0), color, 1.0)
-	canvas.draw_line(tr + Vector2(-length, 0.0), tr, color, 1.0)
-	canvas.draw_line(tr, tr + Vector2(0.0, length), color, 1.0)
-	canvas.draw_line(bl + Vector2(0.0, -length), bl, color, 1.0)
-	canvas.draw_line(bl, bl + Vector2(length, 0.0), color, 1.0)
-	canvas.draw_line(br + Vector2(-length, 0.0), br, color, 1.0)
-	canvas.draw_line(br, br + Vector2(0.0, -length), color, 1.0)
+	var ticks := PackedVector2Array([
+		tl + Vector2(0.0, length), tl, tl, tl + Vector2(length, 0.0),
+		tr + Vector2(-length, 0.0), tr, tr, tr + Vector2(0.0, length),
+		bl + Vector2(0.0, -length), bl, bl, bl + Vector2(length, 0.0),
+		br + Vector2(-length, 0.0), br, br, br + Vector2(0.0, -length),
+	])
+	canvas.draw_multiline(ticks, color, 1.0)
 
 
 static func _inner_frame_style() -> StyleBoxFlat:

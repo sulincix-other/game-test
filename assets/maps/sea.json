@@ -1,7 +1,7 @@
 {
   "map_id": "sea",
-  "display_name": "Sea",
-  "description": "Vast ocean with scattered islands",
+  "display_name": "Sea Archipelago",
+  "description": "Size-scaled archipelago of large settlement islands, naval crossings.",
   "archetype_id": "sea",
   "seed": 67,
   "player_capacity": 4,
@@ -36,5 +36,6 @@
       "stone_clusters_home": 2,
       "stone_clusters_contested": 2
     }
-  }
+  },
+  "biome": "meadow"
 }

@@ -13,10 +13,10 @@ const TRENCH_NODE_NAME: String = "DitchTrench"
 const FOOTPRINT: Vector2 = Vector2(2.2, 2.2)
 const WATER_SURFACE_OFFSET: float = DitchRules.WATER_SURFACE_OFFSET
 const CHANNEL_WIDTH: float = DitchRules.CHANNEL_HALF_WIDTH * 2.0
-const WATER_COLOR: Color = Color(0.40, 0.74, 0.76, 0.66)
+const WATER_COLOR: Color = Color(0.36, 0.73, 0.78, 0.80)
 const BANK_TOP_Y: float = 0.38
 const TRENCH_TOP_Y: float = 0.13
-const BED_STRIPE_Y: float = 0.145
+const BED_STRIPE_Y: float = 0.125
 
 
 ## Builds a fresh ditch model. [param water_filled] shows the water plane at

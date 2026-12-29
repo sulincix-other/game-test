@@ -3,34 +3,61 @@ extends RefCounted
 ## Per-tick unit spacing separation runtime for [SkirmishWorld].
 ##
 ## Deterministic pairwise separation for living land units and ships. Uses a
-## spatial hash so cost scales with nearby neighbours, pushes symmetric halves
-## apart on XZ, and respects blockers/bounds so units never clip or tunnel.
-## Buffers and grid buckets are reused across ticks to avoid per-tick churn.
+## reusable flat spatial-grid array (no per-cell Dictionary lookups) so cost
+## scales with nearby neighbours, pushes symmetric halves apart on XZ, and
+## respects blockers/bounds so units never clip or tunnel. Cell buckets are
+## linked lists in ascending unit order and each unordered cell pair is
+## visited once via the positive half-neighbourhood.
 
-const GRID_KEY_STRIDE: int = 2097152
-const GRID_KEY_OFFSET: int = 1048576
+const GRID_PADDING_CELLS: int = 3
 ## Ground re-snap threshold while spacing pushes accumulate (0.3 m squared).
 const GROUND_SNAP_DRIFT_SQ: float = 0.09
+## Fallback grid bounds when the world has no playable bounds configured.
+const FALLBACK_BOUNDS: Rect2 = Rect2(-128.0, -128.0, 256.0, 256.0)
 
 var _world: SkirmishWorld = null
 var _land_units: Array[SkirmishUnitEntity] = []
 var _naval_units: Array[SkirmishUnitEntity] = []
-var _positions: PackedVector2Array = PackedVector2Array()
+var _pos_x: PackedFloat32Array = PackedFloat32Array()
+var _pos_z: PackedFloat32Array = PackedFloat32Array()
 var _radii: PackedFloat32Array = PackedFloat32Array()
-var _deltas: PackedVector2Array = PackedVector2Array()
+var _delta_x: PackedFloat32Array = PackedFloat32Array()
+var _delta_z: PackedFloat32Array = PackedFloat32Array()
 var _ids: PackedInt32Array = PackedInt32Array()
-var _cell_keys: PackedInt64Array = PackedInt64Array()
-var _grid: Dictionary = {}
-var _grid_touched: Array[int] = []
+var _next_indices: PackedInt32Array = PackedInt32Array()
+var _unit_cell_indices: PackedInt32Array = PackedInt32Array()
+## Flat cell index -> cell_id grid (-1 = empty). Reused across ticks.
+var _cell_id_grid: PackedInt32Array = PackedInt32Array()
+var _touched_cells: Array[int] = []
+var _cell_heads: PackedInt32Array = PackedInt32Array()
+var _cell_tails: PackedInt32Array = PackedInt32Array()
+var _cell_indices_by_id: PackedInt32Array = PackedInt32Array()
+var _cell_count: int = 0
+var _grid_origin_x: float = 0.0
+var _grid_origin_z: float = 0.0
+var _grid_cols: int = 0
+var _grid_rows: int = 0
+var _grid_cell_size: float = 0.0
+var _grid_domain: StringName = &""
 var _dirty_indices: Array[int] = []
-## unit entity_id -> cached body radius (definition/hero state is immutable per match).
-var _body_radius_cache: Dictionary = {}
+var _neighbour_offsets: PackedInt32Array = PackedInt32Array()
 ## Cached bounds clamp range for the current spacing domain.
 var _clamp_active: bool = false
 var _clamp_min_x: float = 0.0
 var _clamp_max_x: float = 0.0
 var _clamp_min_z: float = 0.0
 var _clamp_max_z: float = 0.0
+## Post-spacing bounds of living units (invalid when no living units existed).
+var _land_bounds_valid: bool = false
+var _land_min_x: float = 0.0
+var _land_max_x: float = 0.0
+var _land_min_z: float = 0.0
+var _land_max_z: float = 0.0
+var _all_bounds_valid: bool = false
+var _all_min_x: float = 0.0
+var _all_max_x: float = 0.0
+var _all_min_z: float = 0.0
+var _all_max_z: float = 0.0
 
 
 func configure(world: SkirmishWorld) -> void:
@@ -39,12 +66,21 @@ func configure(world: SkirmishWorld) -> void:
 
 ## Clears reusable buffers at match/configure boundaries.
 func reset() -> void:
-	_grid.clear()
-	_grid_touched.clear()
+	_cell_id_grid = PackedInt32Array()
+	_touched_cells.clear()
 	_dirty_indices.clear()
 	_land_units.clear()
 	_naval_units.clear()
-	_body_radius_cache.clear()
+	_grid_domain = &""
+	_grid_cols = 0
+	_grid_rows = 0
+	_grid_cell_size = 0.0
+	_cell_heads = PackedInt32Array()
+	_cell_tails = PackedInt32Array()
+	_cell_indices_by_id = PackedInt32Array()
+	_cell_count = 0
+	_land_bounds_valid = false
+	_all_bounds_valid = false
 
 
 ## Splits living units by movement domain and resolves each domain in order.
@@ -53,6 +89,9 @@ func resolve_unit_spacing(units: Array[SkirmishUnitEntity]) -> void:
 		return
 	_land_units.clear()
 	_naval_units.clear()
+	_land_bounds_valid = false
+	_all_bounds_valid = false
+	_grid_domain = &""
 	var conversion_service: ConversionService = _world._conversion_service
 	var has_channels: bool = (
 		conversion_service != null and not conversion_service._channels.is_empty()
@@ -60,36 +99,116 @@ func resolve_unit_spacing(units: Array[SkirmishUnitEntity]) -> void:
 	for unit: SkirmishUnitEntity in units:
 		if unit == null or not is_instance_valid(unit) or not unit.is_alive():
 			continue
-		if has_channels and conversion_service.is_channeling(unit.entity_id):
-			continue
 		if unit.is_naval():
 			_naval_units.append(unit)
-		else:
-			_land_units.append(unit)
+			continue
+		if has_channels and conversion_service.is_channeling(unit.entity_id):
+			var position: Vector3 = unit.global_position
+			_include_channeling_bounds(position.x, position.z)
+			continue
+		_land_units.append(unit)
 	if _land_units.size() >= 2:
 		_resolve_spacing_domain(&"land", _land_units)
+	elif _land_units.size() == 1:
+		var single_land: SkirmishUnitEntity = _land_units[0]
+		var land_pos: Vector3 = single_land.global_position
+		_include_all_bounds(land_pos.x, land_pos.z)
+		_include_land_bounds(land_pos.x, land_pos.z)
 	if _naval_units.size() >= 2:
 		_resolve_spacing_domain(&"naval", _naval_units)
+	elif _naval_units.size() == 1:
+		var single_naval: SkirmishUnitEntity = _naval_units[0]
+		var naval_pos: Vector3 = single_naval.global_position
+		_include_all_bounds(naval_pos.x, naval_pos.z)
+
+
+func _include_all_bounds(px: float, pz: float) -> void:
+	if not _all_bounds_valid:
+		_all_bounds_valid = true
+		_all_min_x = px
+		_all_max_x = px
+		_all_min_z = pz
+		_all_max_z = pz
+		return
+	if px < _all_min_x: _all_min_x = px
+	elif px > _all_max_x: _all_max_x = px
+	if pz < _all_min_z: _all_min_z = pz
+	elif pz > _all_max_z: _all_max_z = pz
+
+
+func _include_land_bounds(px: float, pz: float) -> void:
+	if not _land_bounds_valid:
+		_land_bounds_valid = true
+		_land_min_x = px
+		_land_max_x = px
+		_land_min_z = pz
+		_land_max_z = pz
+		return
+	if px < _land_min_x: _land_min_x = px
+	elif px > _land_max_x: _land_max_x = px
+	if pz < _land_min_z: _land_min_z = pz
+	elif pz > _land_max_z: _land_max_z = pz
+
+
+func _include_channeling_bounds(px: float, pz: float) -> void:
+	_include_all_bounds(px, pz)
+	_include_land_bounds(px, pz)
+
+
+## True when the last spacing pass observed at least one living land unit.
+func has_land_unit_bounds() -> bool:
+	return _land_bounds_valid
+
+
+## True when the last spacing pass observed at least one living unit.
+func has_unit_bounds() -> bool:
+	return _all_bounds_valid
+
+
+## Bounds of living land units after the spacing pass (zero-size when none).
+func get_land_bounds() -> Rect2:
+	if not _land_bounds_valid:
+		return Rect2()
+	return Rect2(
+		_land_min_x, _land_min_z,
+		maxf(_land_max_x - _land_min_x, 0.0), maxf(_land_max_z - _land_min_z, 0.0)
+	)
+
+
+## Bounds of all living units after the spacing pass (zero-size when none).
+func get_all_bounds() -> Rect2:
+	if not _all_bounds_valid:
+		return Rect2()
+	return Rect2(
+		_all_min_x, _all_min_z,
+		maxf(_all_max_x - _all_min_x, 0.0), maxf(_all_max_z - _all_min_z, 0.0)
+	)
 
 
 func _resolve_spacing_domain(domain: StringName, list: Array[SkirmishUnitEntity]) -> void:
 	var count: int = list.size()
-	var positions: PackedVector2Array = _positions
+	_grid_domain = domain
+	var pos_x: PackedFloat32Array = _pos_x
+	var pos_z: PackedFloat32Array = _pos_z
 	var radii: PackedFloat32Array = _radii
-	var deltas: PackedVector2Array = _deltas
+	var delta_x: PackedFloat32Array = _delta_x
+	var delta_z: PackedFloat32Array = _delta_z
 	var ids: PackedInt32Array = _ids
-	var cell_keys: PackedInt64Array = _cell_keys
-	positions.resize(count)
+	var next_indices: PackedInt32Array = _next_indices
+	pos_x.resize(count)
+	pos_z.resize(count)
 	radii.resize(count)
-	deltas.resize(count)
+	delta_x.resize(count)
+	delta_z.resize(count)
 	ids.resize(count)
-	cell_keys.resize(count)
-	var grid: Dictionary = _grid
-	var touched: Array[int] = _grid_touched
-	touched.clear()
+	next_indices.resize(count)
+	_unit_cell_indices.resize(count)
 	var bounds: Rect2 = _world.get_bounds()
-	_clamp_active = bounds.size.x > 0.0 and bounds.size.y > 0.0
-	if _clamp_active:
+	if bounds.size.x <= 0.0 or bounds.size.y <= 0.0:
+		bounds = FALLBACK_BOUNDS
+		_clamp_active = false
+	else:
+		_clamp_active = true
 		var inset: float = clampf(
 			SkirmishWorld.MOVE_BOUNDS_INSET, 0.0, minf(bounds.size.x, bounds.size.y) * 0.45
 		)
@@ -98,96 +217,273 @@ func _resolve_spacing_domain(domain: StringName, list: Array[SkirmishUnitEntity]
 		_clamp_min_z = bounds.position.y + inset
 		_clamp_max_z = bounds.end.y - inset
 	var cell_size: float = (
-		UnitSpacingRules.LAND_GRID_CELL_SIZE if domain != &"naval"
+		UnitSpacingRules.tight_cell_size(UnitSpacingRules.LAND_DEFAULT_RADIUS)
+		if domain != &"naval"
 		else UnitSpacingRules.NAVAL_GRID_CELL_SIZE
 	)
+	var cols: int = int(ceil(bounds.size.x / cell_size)) + 1 + GRID_PADDING_CELLS * 2
+	var rows: int = int(ceil(bounds.size.y / cell_size)) + 1 + GRID_PADDING_CELLS * 2
+	_grid_cell_size = cell_size
+	_grid_cols = cols
+	_grid_rows = rows
+	_grid_origin_x = bounds.position.x - float(GRID_PADDING_CELLS) * cell_size
+	_grid_origin_z = bounds.position.y - float(GRID_PADDING_CELLS) * cell_size
+	var total_cells: int = cols * rows
+	var grid: PackedInt32Array = _cell_id_grid
+	if grid.size() != total_cells:
+		grid.resize(total_cells)
+		grid.fill(-1)
+	else:
+		for cell_index: int in _touched_cells:
+			grid[cell_index] = -1
+	_touched_cells.clear()
+	_cell_count = 0
+	_cell_id_grid = grid
+	_neighbour_offsets.resize(4)
+	_neighbour_offsets[0] = 1 - cols
+	_neighbour_offsets[1] = 1
+	_neighbour_offsets[2] = 1 + cols
+	_neighbour_offsets[3] = cols
 	var ids_ascending: bool = true
 	var previous_id: int = -2147483648
-	var radius_cache: Dictionary = _body_radius_cache
+	var head_limit: int = _cell_heads.size()
 	for index: int in range(count):
 		var unit: SkirmishUnitEntity = list[index]
 		var position: Vector3 = unit.global_position
-		var packed_position := Vector2(position.x, position.z)
-		positions[index] = packed_position
-		var unit_id: int = unit.entity_id
-		var cached_radius: Variant = radius_cache.get(unit_id)
-		if cached_radius == null:
-			var computed_radius: float = UnitSpacingRules.body_radius(
-				unit.definition, unit.has_meta(&"is_hero")
-			)
-			radius_cache[unit_id] = computed_radius
-			radii[index] = computed_radius
+		var px: float = position.x
+		var pz: float = position.z
+		pos_x[index] = px
+		pos_z[index] = pz
+		if domain != &"naval":
+			if not _land_bounds_valid:
+				_land_bounds_valid = true
+				_land_min_x = px
+				_land_max_x = px
+				_land_min_z = pz
+				_land_max_z = pz
+			else:
+				if px < _land_min_x: _land_min_x = px
+				elif px > _land_max_x: _land_max_x = px
+				if pz < _land_min_z: _land_min_z = pz
+				elif pz > _land_max_z: _land_max_z = pz
+		if not _all_bounds_valid:
+			_all_bounds_valid = true
+			_all_min_x = px
+			_all_max_x = px
+			_all_min_z = pz
+			_all_max_z = pz
 		else:
-			radii[index] = float(cached_radius)
-		deltas[index] = Vector2.ZERO
+			if px < _all_min_x: _all_min_x = px
+			elif px > _all_max_x: _all_max_x = px
+			if pz < _all_min_z: _all_min_z = pz
+			elif pz > _all_max_z: _all_max_z = pz
+		var unit_id: int = unit.entity_id
+		var radius: float = unit._spacing_body_radius
+		if radius < 0.0:
+			radius = unit.get_spacing_body_radius()
+		radii[index] = radius
+		delta_x[index] = 0.0
+		delta_z[index] = 0.0
 		ids[index] = unit_id
 		if unit_id < previous_id:
 			ids_ascending = false
 		previous_id = unit_id
-		var cell_x: int = floori(packed_position.x / cell_size)
-		var cell_z: int = floori(packed_position.y / cell_size)
-		var key: int = (
-			(cell_x + GRID_KEY_OFFSET) * GRID_KEY_STRIDE
-			+ (cell_z + GRID_KEY_OFFSET)
-		)
-		cell_keys[index] = key
-		var bucket_variant: Variant = grid.get(key)
-		var bucket: Array[int]
-		if bucket_variant is Array:
-			bucket = bucket_variant as Array[int]
+		var cell_x: int = int(floor((px - _grid_origin_x) / cell_size))
+		var cell_z: int = int(floor((pz - _grid_origin_z) / cell_size))
+		if cell_x < 2:
+			cell_x = 2
+		elif cell_x > cols - 3:
+			cell_x = cols - 3
+		if cell_z < 2:
+			cell_z = 2
+		elif cell_z > rows - 3:
+			cell_z = rows - 3
+		var cell_index: int = cell_x + cell_z * cols
+		_unit_cell_indices[index] = cell_index
+		var cell_id: int = grid[cell_index]
+		if cell_id < 0:
+			cell_id = _cell_count
+			_cell_count += 1
+			grid[cell_index] = cell_id
+			_touched_cells.append(cell_index)
+			if cell_id >= head_limit:
+				head_limit = cell_id + 64
+				_cell_heads.resize(head_limit)
+				_cell_tails.resize(head_limit)
+				_cell_indices_by_id.resize(head_limit)
+			_cell_heads[cell_id] = index
+			_cell_tails[cell_id] = index
+			_cell_indices_by_id[cell_id] = cell_index
 		else:
-			bucket = [] as Array[int]
-			grid[key] = bucket
-		if bucket.is_empty():
-			touched.append(key)
-		bucket.append(index)
+			next_indices[_cell_tails[cell_id]] = index
+			_cell_tails[cell_id] = index
+		next_indices[index] = -1
+	_cell_id_grid = grid
+	var cell_heads: PackedInt32Array = _cell_heads
+	var cell_indices: PackedInt32Array = _cell_indices_by_id
 	var gap: float = UnitSpacingRules.SEPARATION_GAP
-	for index: int in range(count):
-		var unit_id: int = ids[index]
-		var packed_position: Vector2 = positions[index]
-		var radius: float = radii[index]
-		var base_key: int = cell_keys[index]
-		var delta_accum: Vector2 = deltas[index]
-		for dz: int in range(-1, 2):
-			var row_key: int = base_key + dz
-			for dx: int in range(-1, 2):
-				var other_bucket_variant: Variant = grid.get(
-					row_key + dx * GRID_KEY_STRIDE
-				)
-				if not (other_bucket_variant is Array):
-					continue
-				var other_bucket: Array[int] = other_bucket_variant as Array[int]
-				for other_index: int in other_bucket:
-					var other_id: int = ids[other_index]
-					if other_id <= unit_id:
-						continue
-					var other_position: Vector2 = positions[other_index]
-					var delta_x: float = other_position.x - packed_position.x
-					var delta_z: float = other_position.y - packed_position.y
-					var distance_sq: float = delta_x * delta_x + delta_z * delta_z
-					var min_dist: float = radius + radii[other_index] + gap
-					if distance_sq >= min_dist * min_dist:
-						continue
-					var distance: float = sqrt(distance_sq)
-					var direction: Vector2
-					if distance <= 0.0001:
-						direction = UnitSpacingRules.fallback_direction(unit_id, other_id)
-						distance = 0.0
+	var cell_count: int = _cell_count
+	for cell_id: int in range(cell_count):
+		var head: int = cell_heads[cell_id]
+		var i_index: int = head
+		while i_index >= 0:
+			var i_id: int = ids[i_index]
+			var i_x: float = pos_x[i_index]
+			var i_z: float = pos_z[i_index]
+			var i_radius: float = radii[i_index]
+			var i_accum_x: float = delta_x[i_index]
+			var i_accum_z: float = delta_z[i_index]
+			var j_index: int = next_indices[i_index]
+			while j_index >= 0:
+				var j_id: int = ids[j_index]
+				var ddx: float = pos_x[j_index] - i_x
+				var ddz: float = pos_z[j_index] - i_z
+				var dsq: float = ddx * ddx + ddz * ddz
+				var min_dist: float = i_radius + radii[j_index] + gap
+				if dsq < min_dist * min_dist:
+					var dist: float = sqrt(dsq)
+					var dir_x: float
+					var dir_z: float
+					if dist <= 0.0001:
+						var fb: Vector2 = UnitSpacingRules.fallback_direction(i_id, j_id)
+						dir_x = fb.x
+						dir_z = fb.y
+						if i_id > j_id:
+							dir_x = -dir_x
+							dir_z = -dir_z
+						dist = 0.0
 					else:
-						direction = Vector2(delta_x / distance, delta_z / distance)
-					var overlap: float = min_dist - distance
-					var push: Vector2 = direction * (overlap * 0.5)
-					delta_accum = delta_accum - push
-					deltas[other_index] = deltas[other_index] + push
-		deltas[index] = delta_accum
+						dir_x = ddx / dist
+						dir_z = ddz / dist
+					var scale: float = (min_dist - dist) * 0.5
+					var push_x: float = dir_x * scale
+					var push_z: float = dir_z * scale
+					i_accum_x -= push_x
+					i_accum_z -= push_z
+					delta_x[j_index] = delta_x[j_index] + push_x
+					delta_z[j_index] = delta_z[j_index] + push_z
+				j_index = next_indices[j_index]
+			if i_accum_x != delta_x[i_index] or i_accum_z != delta_z[i_index]:
+				delta_x[i_index] = i_accum_x
+				delta_z[i_index] = i_accum_z
+			i_index = next_indices[i_index]
+		var base_index: int = cell_indices[cell_id]
+		for offset_index: int in range(4):
+			var neighbour_id: int = grid[base_index + _neighbour_offsets[offset_index]]
+			if neighbour_id < 0:
+				continue
+			var neighbour_head: int = cell_heads[neighbour_id]
+			var source_index: int = head
+			while source_index >= 0:
+				var s_id: int = ids[source_index]
+				var s_x: float = pos_x[source_index]
+				var s_z: float = pos_z[source_index]
+				var s_radius: float = radii[source_index]
+				var s_accum_x: float = delta_x[source_index]
+				var s_accum_z: float = delta_z[source_index]
+				var target_index: int = neighbour_head
+				while target_index >= 0:
+					var t_id: int = ids[target_index]
+					var ddx2: float = pos_x[target_index] - s_x
+					var ddz2: float = pos_z[target_index] - s_z
+					var dsq2: float = ddx2 * ddx2 + ddz2 * ddz2
+					var min_dist2: float = s_radius + radii[target_index] + gap
+					if dsq2 < min_dist2 * min_dist2:
+						var dist2: float = sqrt(dsq2)
+						var dir_x2: float
+						var dir_z2: float
+						if dist2 <= 0.0001:
+							var fb2: Vector2 = UnitSpacingRules.fallback_direction(s_id, t_id)
+							dir_x2 = fb2.x
+							dir_z2 = fb2.y
+							if s_id > t_id:
+								dir_x2 = -dir_x2
+								dir_z2 = -dir_z2
+							dist2 = 0.0
+						else:
+							dir_x2 = ddx2 / dist2
+							dir_z2 = ddz2 / dist2
+						var scale2: float = (min_dist2 - dist2) * 0.5
+						var push_x2: float = dir_x2 * scale2
+						var push_z2: float = dir_z2 * scale2
+						s_accum_x -= push_x2
+						s_accum_z -= push_z2
+						delta_x[target_index] = delta_x[target_index] + push_x2
+						delta_z[target_index] = delta_z[target_index] + push_z2
+					target_index = next_indices[target_index]
+				if s_accum_x != delta_x[source_index] or s_accum_z != delta_z[source_index]:
+					delta_x[source_index] = s_accum_x
+					delta_z[source_index] = s_accum_z
+				source_index = next_indices[source_index]
+	if domain != &"naval":
+		var large_threshold: float = UnitSpacingRules.LAND_DEFAULT_RADIUS + 0.0001
+		for large_index: int in range(count):
+			var large_radius: float = radii[large_index]
+			if large_radius <= large_threshold:
+				continue
+			var l_id: int = ids[large_index]
+			var l_x: float = pos_x[large_index]
+			var l_z: float = pos_z[large_index]
+			var l_accum_x: float = delta_x[large_index]
+			var l_accum_z: float = delta_z[large_index]
+			var center_index: int = _unit_cell_indices[large_index]
+			for dz: int in range(-2, 3):
+				var row_offset: int = dz * cols
+				for dx: int in range(-2, 3):
+					if dz > -2 and dz < 2 and dx > -2 and dx < 2:
+						continue
+					var cell_id2: int = grid[center_index + row_offset + dx]
+					if cell_id2 < 0:
+						continue
+					var other_index2: int = cell_heads[cell_id2]
+					while other_index2 >= 0:
+						var o_radius: float = radii[other_index2]
+						var skip_pair: bool = false
+						if other_index2 == large_index:
+							skip_pair = true
+						elif o_radius > large_threshold and other_index2 < large_index:
+							skip_pair = true
+						if not skip_pair:
+							var ddx: float = pos_x[other_index2] - l_x
+							var ddz: float = pos_z[other_index2] - l_z
+							var dsq: float = ddx * ddx + ddz * ddz
+							var min_dist: float = large_radius + o_radius + gap
+							if dsq < min_dist * min_dist:
+								var dist: float = sqrt(dsq)
+								var dir_x: float
+								var dir_z: float
+								if dist <= 0.0001:
+									var fb: Vector2 = UnitSpacingRules.fallback_direction(l_id, ids[other_index2])
+									dir_x = fb.x
+									dir_z = fb.y
+									if l_id > ids[other_index2]:
+										dir_x = -dir_x
+										dir_z = -dir_z
+									dist = 0.0
+								else:
+									dir_x = ddx / dist
+									dir_z = ddz / dist
+								var scale: float = (min_dist - dist) * 0.5
+								var push_x: float = dir_x * scale
+								var push_z: float = dir_z * scale
+								l_accum_x -= push_x
+								l_accum_z -= push_z
+								delta_x[other_index2] = delta_x[other_index2] + push_x
+								delta_z[other_index2] = delta_z[other_index2] + push_z
+						other_index2 = next_indices[other_index2]
+			if l_accum_x != delta_x[large_index] or l_accum_z != delta_z[large_index]:
+				delta_x[large_index] = l_accum_x
+				delta_z[large_index] = l_accum_z
 	var dirty_indices: Array[int] = _dirty_indices
 	dirty_indices.clear()
 	for index: int in range(count):
-		if deltas[index].length_squared() > 0.0000001:
+		if (
+			delta_x[index] * delta_x[index] + delta_z[index] * delta_z[index]
+			> 0.0000001
+		):
 			dirty_indices.append(index)
 	if not dirty_indices.is_empty():
 		if not ids_ascending:
-			# Defensive fallback: maintained lists are already entity-id ordered.
 			for sort_index: int in range(1, dirty_indices.size()):
 				var current_index: int = dirty_indices[sort_index]
 				var current_id: int = ids[current_index]
@@ -200,39 +496,123 @@ func _resolve_spacing_domain(domain: StringName, list: Array[SkirmishUnitEntity]
 			var unit: SkirmishUnitEntity = list[index]
 			if not is_instance_valid(unit) or not unit.is_alive():
 				continue
-			_apply_spacing_push(unit, deltas[index], domain)
-	for key: int in touched:
-		(grid[key] as Array[int]).clear()
-	touched.clear()
+			_apply_spacing_push(unit, delta_x[index], delta_z[index], domain)
 
 
-func _apply_spacing_push(unit: SkirmishUnitEntity, delta: Vector2, domain: StringName) -> void:
-	var base := Vector2(unit.global_position.x, unit.global_position.z)
-	var full_candidate: Vector2 = base + delta
-	for candidate_index: int in range(3):
-		var raw: Vector2 = Vector2.ZERO
-		if candidate_index == 0:
-			raw = full_candidate
-		elif candidate_index == 1:
-			raw = base + Vector2(delta.x, 0.0)
-		else:
-			raw = base + Vector2(0.0, delta.y)
-		var candidate: Vector2 = raw
-		if _clamp_active:
-			candidate = Vector2(
-				clampf(raw.x, _clamp_min_x, _clamp_max_x),
-				clampf(raw.y, _clamp_min_z, _clamp_max_z)
-			)
-		if candidate.distance_squared_to(base) <= 0.0000001:
+## Returns living land units whose current spacing-grid cell overlaps
+## [param rect]. Uses the resolved land spatial grid when valid and falls back
+## to scanning the retained land-unit list.
+func collect_land_units_in_rect(rect: Rect2) -> Array[SkirmishUnitEntity]:
+	var result: Array[SkirmishUnitEntity] = []
+	if (
+		_grid_domain == &"land" and _cell_count > 0
+		and _grid_cell_size > 0.0 and _grid_cols > 0 and _grid_rows > 0
+		and _land_units.size() == _pos_x.size()
+	):
+		var min_cx: int = int(floor((rect.position.x - _grid_origin_x) / _grid_cell_size))
+		var max_cx: int = int(floor((rect.end.x - _grid_origin_x) / _grid_cell_size))
+		var min_cz: int = int(floor((rect.position.y - _grid_origin_z) / _grid_cell_size))
+		var max_cz: int = int(floor((rect.end.y - _grid_origin_z) / _grid_cell_size))
+		if min_cx < 1:
+			min_cx = 1
+		if min_cz < 1:
+			min_cz = 1
+		if max_cx > _grid_cols - 2:
+			max_cx = _grid_cols - 2
+		if max_cz > _grid_rows - 2:
+			max_cz = _grid_rows - 2
+		var grid: PackedInt32Array = _cell_id_grid
+		var cell_heads: PackedInt32Array = _cell_heads
+		var next_indices: PackedInt32Array = _next_indices
+		var cols: int = _grid_cols
+		for cell_z: int in range(min_cz, max_cz + 1):
+			var row_base: int = cell_z * cols
+			for cell_x: int in range(min_cx, max_cx + 1):
+				var cell_id: int = grid[row_base + cell_x]
+				if cell_id < 0:
+					continue
+				var index: int = cell_heads[cell_id]
+				while index >= 0:
+					var px: float = _pos_x[index]
+					var pz: float = _pos_z[index]
+					if (
+						px >= rect.position.x and px <= rect.end.x
+						and pz >= rect.position.y and pz <= rect.end.y
+					):
+						result.append(_land_units[index])
+					index = next_indices[index]
+		return result
+	var fallback_units: Array[SkirmishUnitEntity] = _land_units
+	if fallback_units.is_empty() and _world != null:
+		fallback_units = _world._unit_entities
+	for unit: SkirmishUnitEntity in fallback_units:
+		if not is_instance_valid(unit) or not unit.is_alive() or unit.is_naval():
 			continue
-		if _world._navigation.is_position_blocked_for_unit(
-			candidate.x, candidate.y, SkirmishWorld.UNIT_BODY_RADIUS, domain
+		var position: Vector3 = unit.global_position
+		if (
+			position.x >= rect.position.x and position.x <= rect.end.x
+			and position.z >= rect.position.y and position.z <= rect.end.y
 		):
-			continue
-		unit.global_position = Vector3(candidate.x, unit.global_position.y, candidate.y)
-		# Spacing nudges dozens of packed soldiers every tick. Re-sampling
-		# terrain height only after 0.3 m of drift keeps grounding accurate
-		# while avoiding a per-push terrain formula evaluation.
-		if unit.ground_anchor_drift_sq(candidate.x, candidate.y) >= GROUND_SNAP_DRIFT_SQ:
-			_world.snap_unit_to_ground(unit)
+			result.append(unit)
+	return result
+
+
+## True when living ships existed in the last spacing pass.
+func has_naval_units() -> bool:
+	return not _naval_units.is_empty()
+
+
+func _apply_spacing_push(
+	unit: SkirmishUnitEntity, push_x: float, push_z: float, domain: StringName
+) -> void:
+	var base_pos: Vector3 = unit.global_position
+	var base_x: float = base_pos.x
+	var base_z: float = base_pos.z
+	var full_x: float = base_x + push_x
+	var full_z: float = base_z + push_z
+	if _clamp_active:
+		full_x = clampf(full_x, _clamp_min_x, _clamp_max_x)
+		full_z = clampf(full_z, _clamp_min_z, _clamp_max_z)
+	var candidate_x: float = full_x
+	var candidate_z: float = full_z
+	var found: bool = false
+	if not _world._navigation.is_position_blocked_for_unit(
+		candidate_x, candidate_z, SkirmishWorld.UNIT_BODY_RADIUS, domain
+	):
+		found = true
+	else:
+		var split_x: float = base_x + push_x
+		var split_z: float = base_z
+		if _clamp_active:
+			split_x = clampf(split_x, _clamp_min_x, _clamp_max_x)
+			split_z = clampf(split_z, _clamp_min_z, _clamp_max_z)
+		if split_x != base_x and not _world._navigation.is_position_blocked_for_unit(
+			split_x, split_z, SkirmishWorld.UNIT_BODY_RADIUS, domain
+		):
+			candidate_x = split_x
+			candidate_z = split_z
+			found = true
+		else:
+			var other_x: float = base_x
+			var other_z: float = base_z + push_z
+			if _clamp_active:
+				other_x = clampf(other_x, _clamp_min_x, _clamp_max_x)
+				other_z = clampf(other_z, _clamp_min_z, _clamp_max_z)
+			if other_z != base_z and not _world._navigation.is_position_blocked_for_unit(
+				other_x, other_z, SkirmishWorld.UNIT_BODY_RADIUS, domain
+			):
+				candidate_x = other_x
+				candidate_z = other_z
+				found = true
+	if not found:
 		return
+	var candidate_dx: float = candidate_x - base_x
+	var candidate_dz: float = candidate_z - base_z
+	if candidate_dx * candidate_dx + candidate_dz * candidate_dz <= 0.0000001:
+		return
+	unit.global_position = Vector3(candidate_x, base_pos.y, candidate_z)
+	if domain != &"naval":
+		_include_land_bounds(candidate_x, candidate_z)
+	_include_all_bounds(candidate_x, candidate_z)
+	if unit.ground_anchor_drift_sq(candidate_x, candidate_z) >= GROUND_SNAP_DRIFT_SQ:
+		_world.snap_unit_to_ground(unit)

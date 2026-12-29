@@ -1,7 +1,7 @@
 {
   "map_id": "mainland",
-  "display_name": "Mainland",
-  "description": "Open central plain with a lake and river, surrounded by forests",
+  "display_name": "Mainland Valley",
+  "description": "Open central plain with a lake, corner river and wide fords.",
   "archetype_id": "mainland",
   "seed": 42,
   "player_capacity": 2,
@@ -39,5 +39,6 @@
       "stone_clusters_home": 2,
       "stone_clusters_contested": 2
     }
-  }
+  },
+  "biome": "meadow"
 }

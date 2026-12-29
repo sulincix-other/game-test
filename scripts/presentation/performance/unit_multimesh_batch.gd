@@ -3,18 +3,16 @@ extends RefCounted
 ## Cross-unit MultiMesh instancing for batched primitive unit models.
 ##
 ## Presentation-only. Every unit keeps its real 3D pivot nodes (arms/legs/head/
-## tools discovered by [ProceduralAnimator]) and the exact merged geometry
-## (triangles, normals, UVs, palette materials). The per-unit merged
-## MeshInstance3D buckets render through one shared [MultiMeshInstance3D] per
-## (model key, pivot domain, material) with every live unit in an instance slot.
-## Per-frame instance transforms compose the model root global transform and
-## the animated pivot transforms, so limb poses, movement, death topple, spawn
-## pop and variation scale/yaw match the original node rendering.
-##
-## Per-unit albedo differences (team tint via [TeamColorApplier], variation tint
-## via [UnitVariation]) use exact MultiMesh instance colors: the vertex-color
-## enabled palette material is multiplied by target_albedo / base_albedo.
-## Shadows, fog, emission and transparency are untouched.
+## tools discovered by [ProceduralAnimator]) and the exact merged geometry.
+## Each animation domain renders through one shared [MultiMeshInstance3D] per
+## (model key, pivot domain, material category): non-team palette materials are
+## merged into one multi-surface mesh (each surface keeps its exact palette
+## material) and each team palette variant gets its own multi-surface mesh
+## tinted via exact MultiMesh instance colors. Per-frame transforms compose the
+## model root and the animated pivots, preserving limb poses, movement, death
+## topple, spawn pop and variation scale/yaw. Transforms/colors are stored in a
+## packed float buffer per group and uploaded with one
+## [method RenderingServer.multimesh_set_buffer] call per dirty group.
 
 const META_BINDING: StringName = &"unit_multimesh_binding"
 const BATCH_ROOT_NAME: String = "UnitMultiMeshBatchRoot"
@@ -27,17 +25,20 @@ const TEAM_VARIANTS: Dictionary = {
 	"placeholder_team_blue_dark": &"team_blue_dark",
 	"placeholder_team_blue_light": &"team_blue_light",
 }
+const STRIDE: int = 16
 
 static var enabled: bool = true
 static var _groups: Dictionary = {}
 static var _bindings: Array = []
 static var _processor: Node = null
-static var _batch_root: Node3D = null
+static var _batch_root: Node = null
 static var _material_cache: Dictionary = {}
+static var _combined_mesh_cache: Dictionary = {}
 static var _groups_created: int = 0
 static var _groups_reused: int = 0
 static var _units_registered: int = 0
 static var _units_removed: int = 0
+static var _tick_frame: int = 0
 
 
 class _Group:
@@ -47,28 +48,27 @@ class _Group:
 	var multimesh: MultiMesh = null
 	var rid: RID = RID()
 	var mmi: MultiMeshInstance3D = null
-	var material_override: Material = null
 	var base_material: Material = null
 	var base_albedo: Color = Color.WHITE
 	var team_variant: StringName = &""
-	var tintable: bool = false
 	var capacity: int = 0
 	var active_count: int = 0
 	var slot_entries: Array = []
 	var slot_colors: Array[Color] = []
-	var slot_transforms: Array[Transform3D] = []
+	var buffer: PackedFloat32Array = PackedFloat32Array()
+	var dirty: bool = false
 
 
 class _Entry:
 	extends RefCounted
 	var group: _Group = null
 	var slot: int = -1
+	var offset: int = 0
 
 
 class _DomainRef:
 	extends RefCounted
 	var domain_root: Node3D = null
-	var chain: Array[Node3D] = []
 	var entries: Array[_Entry] = []
 
 
@@ -78,10 +78,13 @@ class _Binding:
 	var domains: Array[_DomainRef] = []
 	var team_color: Color = Color.WHITE
 	var has_team_color: bool = false
-	var last_variation_bucket: int = -999
-	var last_variation_seed: int = -1
-	var last_team_html: String = "?"
+	var colors_dirty: bool = true
 	var team_bucket_count: int = 0
+	var color_entries: Array[_Entry] = []
+	var hidden_written: bool = false
+	var visual_root: Node3D = null
+	var idle_lod: bool = false
+	var lod_phase: int = 0
 
 
 class _Processor:
@@ -90,10 +93,6 @@ class _Processor:
 		UnitMultiMeshBatch._tick()
 
 
-## Registers a batched unit model. [param domain_batches] entries:
-## {"path": String, "root": Node3D, "batch_root": Node3D}. On success the
-## StaticBatch nodes are removed from the model tree (their geometry lives in
-## the shared MultiMeshes) while all animation pivot nodes stay untouched.
 static func register_unit(
 	model_root: Node3D, cache_key: String, domain_batches: Array
 ) -> Dictionary:
@@ -115,24 +114,55 @@ static func register_unit(
 			continue
 		var domain_ref: _DomainRef = _DomainRef.new()
 		domain_ref.domain_root = domain_root
-		domain_ref.chain = _ancestor_chain(domain_root, model_root)
+		var by_category: Dictionary = {}
 		for raw_child: Node in batch_root.get_children():
 			if not (raw_child is MeshInstance3D):
 				continue
 			var merged: MeshInstance3D = raw_child as MeshInstance3D
 			if merged.mesh == null:
 				continue
-			var bucket: Dictionary = _register_bucket(
-				binding, domain_ref, merged, cache_key, path
-			)
-			if bool(bucket.get("ok", false)):
-				buckets += 1
+			var base_material: Material = merged.material_override
+			if base_material == null and merged.mesh.get_surface_count() > 0:
+				base_material = merged.mesh.surface_get_material(0)
+			var variant: StringName = &""
+			var std: StandardMaterial3D = base_material as StandardMaterial3D
+			if std != null:
+				variant = TEAM_VARIANTS.get(String(std.resource_name), &"") as StringName
+			var category: String = "palette" if variant == &"" else "team_%s" % String(variant)
+			if not by_category.has(category):
+				by_category[category] = []
+			(by_category[category] as Array).append({"mesh": merged.mesh, "material": base_material})
+		for raw_category: Variant in by_category.keys():
+			var category: String = String(raw_category)
+			var items: Array = by_category[category] as Array
+			var group_key: String = "%s|%s|%s" % [cache_key, path, category]
+			var group: _Group = _groups.get(group_key) as _Group
+			if group == null:
+				var variant: StringName = &""
+				if category.begins_with("team_"):
+					variant = StringName(category.trim_prefix("team_"))
+				var combined: ArrayMesh = _get_combined_mesh(cache_key, path, category, items)
+				if combined == null:
+					continue
+				group = _create_group(group_key, combined, variant, items)
+				if group == null:
+					continue
+				_groups[group_key] = group
+				_groups_created += 1
+			else:
+				_groups_reused += 1
+			var entry: _Entry = _Entry.new()
+			entry.group = group
+			_group_add_entry(group, entry)
+			if group.team_variant != &"":
+				binding.team_bucket_count += 1
+				binding.color_entries.append(entry)
+			domain_ref.entries.append(entry)
+			buckets += 1
 		if not domain_ref.entries.is_empty():
 			binding.domains.append(domain_ref)
 	if buckets == 0:
 		return {"registered": false, "buckets": 0}
-	# Geometry is now instanced by the shared MultiMeshes; drop the per-unit
-	# merged proxy nodes and their empty StaticBatch containers.
 	for raw_domain2: Variant in domain_batches:
 		if not (raw_domain2 is Dictionary):
 			continue
@@ -143,62 +173,61 @@ static func register_unit(
 				parent.remove_child(batch_root2)
 			batch_root2.free()
 	model_root.set_meta(META_BINDING, binding)
+	binding.visual_root = model_root.get_parent() as Node3D
 	_bindings.append(binding)
 	_units_registered += 1
-	_sync_binding_colors(binding, true)
 	return {"registered": true, "buckets": buckets}
 
 
-static func _register_bucket(
-	binding: _Binding,
-	domain_ref: _DomainRef,
-	merged: MeshInstance3D,
-	cache_key: String,
-	domain_path: String
-) -> Dictionary:
-	var base_material: Material = merged.material_override
-	if base_material == null and merged.mesh.get_surface_count() > 0:
-		base_material = merged.mesh.surface_get_material(0)
-	var material_key: String = String(base_material.resource_name) if base_material != null else "default"
-	if material_key.is_empty():
-		material_key = "material_%d" % base_material.get_instance_id()
-	var group_key: String = "%s|%s|%s" % [cache_key, domain_path, material_key]
-	var group: _Group = _groups.get(group_key) as _Group
-	if group == null:
-		group = _create_group(group_key, merged.mesh, base_material)
-		if group == null:
-			return {"ok": false}
-		_groups[group_key] = group
-		_groups_created += 1
-	else:
-		_groups_reused += 1
-	var entry: _Entry = _Entry.new()
-	entry.group = group
-	_group_add_entry(group, entry)
-	if group.team_variant != &"":
-		binding.team_bucket_count += 1
-	domain_ref.entries.append(entry)
-	return {"ok": true}
+static func _get_combined_mesh(cache_key: String, path: String, category: String, items: Array) -> ArrayMesh:
+	var cache_id: String = "%s|%s|%s" % [cache_key, path, category]
+	var cached: ArrayMesh = _combined_mesh_cache.get(cache_id) as ArrayMesh
+	if cached != null and is_instance_valid(cached):
+		return cached
+	var combined: ArrayMesh = ArrayMesh.new()
+	var surface_index: int = 0
+	var is_team: bool = category.begins_with("team_")
+	for raw_item: Variant in items:
+		var item: Dictionary = raw_item as Dictionary
+		var mesh: Mesh = item.get("mesh") as Mesh
+		if mesh == null:
+			continue
+		var base_material: Material = item.get("material") as Material
+		var surface_material: Material = base_material
+		if is_team:
+			var std: StandardMaterial3D = base_material as StandardMaterial3D
+			if std != null:
+				surface_material = _multimesh_material(std)
+		for surface: int in range(mesh.get_surface_count()):
+			var arrays: Array = mesh.surface_get_arrays(surface)
+			if arrays.is_empty():
+				continue
+			combined.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+			if surface_material != null:
+				combined.surface_set_material(surface_index, surface_material)
+			surface_index += 1
+	if surface_index == 0:
+		return null
+	combined.resource_name = "UnitMulti_%s_%s" % [cache_key, category]
+	_combined_mesh_cache[cache_id] = combined
+	return combined
 
 
-static func _create_group(key: String, mesh: Mesh, base_material: Material) -> _Group:
+static func _create_group(key: String, mesh: ArrayMesh, team_variant: StringName, items: Array) -> _Group:
 	var root: Node3D = _ensure_batch_root()
 	if root == null:
 		return null
 	var group: _Group = _Group.new()
 	group.key = key
 	group.mesh = mesh
-	group.base_material = base_material
-	var std: StandardMaterial3D = base_material as StandardMaterial3D
-	if std != null:
-		group.base_albedo = std.albedo_color
-		group.material_override = _multimesh_material(std)
-		var variant: StringName = TEAM_VARIANTS.get(String(std.resource_name), &"") as StringName
-		group.team_variant = variant
-		group.tintable = variant == &"" and UnitVariation._is_tintable(std)
-	else:
-		group.material_override = base_material
-		group.base_albedo = Color.WHITE
+	group.team_variant = team_variant
+	if not items.is_empty():
+		var first: Dictionary = items[0] as Dictionary
+		var first_material: Material = first.get("material") as Material
+		group.base_material = first_material
+		var std: StandardMaterial3D = first_material as StandardMaterial3D
+		if std != null:
+			group.base_albedo = std.albedo_color
 	var mm: MultiMesh = MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
@@ -210,7 +239,6 @@ static func _create_group(key: String, mesh: Mesh, base_material: Material) -> _
 	var mmi: MultiMeshInstance3D = MultiMeshInstance3D.new()
 	mmi.name = "UnitMM"
 	mmi.multimesh = mm
-	mmi.material_override = group.material_override
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	mmi.visible = false
 	root.add_child(mmi)
@@ -262,32 +290,48 @@ static func _ensure_batch_root() -> Node3D:
 	return _batch_root
 
 
-static func _ancestor_chain(domain_root: Node3D, model_root: Node3D) -> Array[Node3D]:
-	var chain: Array[Node3D] = []
-	var current: Node = domain_root
-	var guard: int = 0
-	while current != null and current != model_root and guard < 32:
-		if current is Node3D:
-			chain.append(current as Node3D)
-		current = current.get_parent()
-		guard += 1
-	chain.reverse()
-	return chain
+static func _buffer_write_transform(group: _Group, offset: int, xf: Transform3D) -> void:
+	var buf: PackedFloat32Array = group.buffer
+	var b: Basis = xf.basis
+	var o: Vector3 = xf.origin
+	var bx: Vector3 = b.x
+	var by: Vector3 = b.y
+	var bz: Vector3 = b.z
+	buf[offset] = bx.x
+	buf[offset + 1] = by.x
+	buf[offset + 2] = bz.x
+	buf[offset + 3] = o.x
+	buf[offset + 4] = bx.y
+	buf[offset + 5] = by.y
+	buf[offset + 6] = bz.y
+	buf[offset + 7] = o.y
+	buf[offset + 8] = bx.z
+	buf[offset + 9] = by.z
+	buf[offset + 10] = bz.z
+	buf[offset + 11] = o.z
+
+
+static func _buffer_write_color(group: _Group, offset: int, color: Color) -> void:
+	var buf: PackedFloat32Array = group.buffer
+	buf[offset + 12] = color.r
+	buf[offset + 13] = color.g
+	buf[offset + 14] = color.b
+	buf[offset + 15] = color.a
 
 
 static func _group_resize(group: _Group, needed: int) -> void:
-	var new_capacity: int = maxi(CAPACITY_CHUNK, ((needed + CAPACITY_CHUNK - 1) / CAPACITY_CHUNK) * CAPACITY_CHUNK)
+	var grown: int = maxi(CAPACITY_CHUNK, group.capacity * 2)
+	var new_capacity: int = maxi(grown, needed)
+	if group.capacity == 0:
+		new_capacity = maxi(CAPACITY_CHUNK, ((needed + CAPACITY_CHUNK - 1) / CAPACITY_CHUNK) * CAPACITY_CHUNK)
 	group.capacity = new_capacity
-	group.multimesh.instance_count = new_capacity
-	group.multimesh.visible_instance_count = group.active_count
 	group.slot_entries.resize(new_capacity)
 	group.slot_colors.resize(new_capacity)
-	group.slot_transforms.resize(new_capacity)
-	for index: int in range(group.active_count):
-		group.multimesh.set_instance_color(index, group.slot_colors[index])
-		group.multimesh.set_instance_transform(index, group.slot_transforms[index])
-		if index >= group.slot_entries.size() or group.slot_entries[index] == null:
-			group.slot_entries[index] = null
+	group.buffer.resize(new_capacity * STRIDE)
+	group.multimesh.instance_count = new_capacity
+	group.multimesh.visible_instance_count = group.active_count
+	group.dirty = true
+	RenderingServer.multimesh_set_buffer(group.rid, group.buffer)
 
 
 static func _group_add_entry(group: _Group, entry: _Entry) -> void:
@@ -296,15 +340,12 @@ static func _group_add_entry(group: _Group, entry: _Entry) -> void:
 		_group_resize(group, slot + 1)
 	group.active_count += 1
 	entry.slot = slot
-	if slot >= group.slot_entries.size():
-		group.slot_entries.resize(group.capacity)
-		group.slot_colors.resize(group.capacity)
-		group.slot_transforms.resize(group.capacity)
+	entry.offset = slot * STRIDE
 	group.slot_entries[slot] = entry
 	group.slot_colors[slot] = Color.WHITE
-	group.slot_transforms[slot] = ZERO_TRANSFORM
-	RenderingServer.multimesh_instance_set_color(group.rid, slot, Color.WHITE)
-	RenderingServer.multimesh_instance_set_transform(group.rid, slot, ZERO_TRANSFORM)
+	_buffer_write_transform(group, entry.offset, ZERO_TRANSFORM)
+	_buffer_write_color(group, entry.offset, Color.WHITE)
+	group.dirty = true
 	group.multimesh.visible_instance_count = group.active_count
 	if group.mmi != null and is_instance_valid(group.mmi):
 		group.mmi.visible = true
@@ -320,11 +361,15 @@ static func _group_remove_entry(entry: _Entry) -> void:
 		var moved: _Entry = group.slot_entries[last_slot] as _Entry
 		if moved != null:
 			moved.slot = slot
+			moved.offset = slot * STRIDE
 		group.slot_entries[slot] = moved
 		group.slot_colors[slot] = group.slot_colors[last_slot]
-		group.slot_transforms[slot] = group.slot_transforms[last_slot]
-		group.multimesh.set_instance_color(slot, group.slot_colors[slot])
-		group.multimesh.set_instance_transform(slot, group.slot_transforms[slot])
+		var buf: PackedFloat32Array = group.buffer
+		var dst: int = slot * STRIDE
+		var src: int = last_slot * STRIDE
+		for index: int in range(STRIDE):
+			buf[dst + index] = buf[src + index]
+		group.dirty = true
 	group.slot_entries[last_slot] = null
 	group.active_count -= 1
 	if group.multimesh != null and is_instance_valid(group.multimesh):
@@ -335,15 +380,11 @@ static func _group_remove_entry(entry: _Entry) -> void:
 	entry.group = null
 
 
-static func _group_write_transform(group: _Group, slot: int, value: Transform3D) -> void:
-	group.slot_transforms[slot] = value
-	group.multimesh.set_instance_transform(slot, value)
-
-
-
 static func _tick() -> void:
 	if _bindings.is_empty():
 		return
+	_tick_frame += 1
+	var lod_slot: int = _tick_frame % 3
 	var binding_count: int = _bindings.size()
 	for index: int in range(binding_count - 1, -1, -1):
 		var binding: _Binding = _bindings[index]
@@ -355,41 +396,70 @@ static func _tick() -> void:
 		if not root.is_inside_tree():
 			_write_binding_hidden(binding)
 			continue
-		_sync_binding_colors(binding, false)
-		if not root.is_visible_in_tree():
+		if binding.colors_dirty:
+			_sync_binding_colors(binding)
+		var vroot: Node3D = binding.visual_root
+		if not root.visible or (vroot != null and is_instance_valid(vroot) and not vroot.visible):
 			_write_binding_hidden(binding)
 			continue
-		var base_xf: Transform3D = root.global_transform
+		if binding.idle_lod and not binding.hidden_written and binding.lod_phase != lod_slot:
+			continue
+		binding.hidden_written = false
 		for domain: _DomainRef in binding.domains:
-			var chain: Array[Node3D] = domain.chain
-			var chain_size: int = chain.size()
-			var inst: Transform3D = base_xf
-			if chain_size == 1:
-				inst = base_xf * chain[0].transform
-			elif chain_size > 1:
-				var local: Transform3D = Transform3D.IDENTITY
-				for node: Node3D in chain:
-					local = local * node.transform
-				inst = base_xf * local
+			# Node3D already composes entity/VisualRoot/model/pivot transforms
+			# in C++; its cached global matrix equals the manual chain product.
+			var inst: Transform3D = domain.domain_root.global_transform
+			var bx: Vector3 = inst.basis.x
+			var by: Vector3 = inst.basis.y
+			var bz: Vector3 = inst.basis.z
+			var origin: Vector3 = inst.origin
 			for entry: _Entry in domain.entries:
 				var group: _Group = entry.group
 				var slot: int = entry.slot
 				if group == null or slot < 0 or slot >= group.active_count:
 					continue
-				group.slot_transforms[slot] = inst
-				RenderingServer.multimesh_instance_set_transform(group.rid, slot, inst)
+				var buf: PackedFloat32Array = group.buffer
+				var offset: int = entry.offset
+				buf[offset] = bx.x
+				buf[offset + 1] = by.x
+				buf[offset + 2] = bz.x
+				buf[offset + 3] = origin.x
+				buf[offset + 4] = bx.y
+				buf[offset + 5] = by.y
+				buf[offset + 6] = bz.y
+				buf[offset + 7] = origin.y
+				buf[offset + 8] = bx.z
+				buf[offset + 9] = by.z
+				buf[offset + 10] = bz.z
+				buf[offset + 11] = origin.z
+				group.dirty = true
+	_flush_dirty_groups()
+
+
+static func _flush_dirty_groups() -> void:
+	for raw_group: Variant in _groups.values():
+		var group: _Group = raw_group as _Group
+		if group != null and group.dirty:
+			group.dirty = false
+			RenderingServer.multimesh_set_buffer(group.rid, group.buffer)
 
 
 static func _write_binding_hidden(binding: _Binding) -> void:
+	if binding.hidden_written:
+		return
 	for domain: _DomainRef in binding.domains:
 		for entry: _Entry in domain.entries:
 			var group: _Group = entry.group
 			var slot: int = entry.slot
 			if group == null or slot < 0 or slot >= group.active_count:
 				continue
-			if group.slot_transforms[slot] != ZERO_TRANSFORM:
-				group.slot_transforms[slot] = ZERO_TRANSFORM
-				RenderingServer.multimesh_instance_set_transform(group.rid, slot, ZERO_TRANSFORM)
+			var buf: PackedFloat32Array = group.buffer
+			var offset: int = entry.offset
+			for index: int in range(12):
+				buf[offset + index] = 0.0
+			group.dirty = true
+	binding.hidden_written = true
+	_flush_dirty_groups()
 
 
 static func _unregister_binding(binding: _Binding) -> void:
@@ -401,59 +471,34 @@ static func _unregister_binding(binding: _Binding) -> void:
 				_group_remove_entry(entry)
 		domain.entries.clear()
 	binding.domains.clear()
+	binding.color_entries.clear()
 	_units_removed += 1
 
 
-static func _sync_binding_colors(binding: _Binding, force: bool) -> void:
-	var desc: Dictionary = {}
-	var root: Node3D = binding.model_root
-	if root != null and is_instance_valid(root) and root.has_meta(UnitVariation.META_VARIATION):
-		var raw: Variant = root.get_meta(UnitVariation.META_VARIATION)
-		if raw is Dictionary:
-			desc = raw as Dictionary
-	var variation_bucket: int = int(desc.get("tint_bucket", -999))
-	var variation_seed: int = int(desc.get("seed", -1))
-	var team_html: String = binding.team_color.to_html(true) if binding.has_team_color else ""
-	if (
-		not force
-		and variation_bucket == binding.last_variation_bucket
-		and variation_seed == binding.last_variation_seed
-		and team_html == binding.last_team_html
-	):
-		return
-	binding.last_variation_bucket = variation_bucket
-	binding.last_variation_seed = variation_seed
-	binding.last_team_html = team_html
-	for raw_domain: Variant in binding.domains:
-		var domain: _DomainRef = raw_domain as _DomainRef
-		for raw_entry: Variant in domain.entries:
-			var entry: _Entry = raw_entry as _Entry
-			var group: _Group = entry.group as _Group
-			if group == null or entry.slot < 0 or entry.slot >= group.active_count:
-				continue
-			var factor: Color = _color_factor(group, binding, desc)
-			if group.slot_colors[entry.slot] == factor:
-				continue
-			group.slot_colors[entry.slot] = factor
-			RenderingServer.multimesh_instance_set_color(group.rid, entry.slot, factor)
+static func _sync_binding_colors(binding: _Binding) -> void:
+	binding.colors_dirty = false
+	for entry: _Entry in binding.color_entries:
+		var group: _Group = entry.group
+		if group == null or entry.slot < 0 or entry.slot >= group.active_count:
+			continue
+		var factor: Color = _team_color_factor(group, binding)
+		if group.slot_colors[entry.slot] == factor:
+			continue
+		group.slot_colors[entry.slot] = factor
+		_buffer_write_color(group, entry.offset, factor)
+		group.dirty = true
 
 
-static func _color_factor(group: _Group, binding: _Binding, desc: Dictionary) -> Color:
+static func _team_color_factor(group: _Group, binding: _Binding) -> Color:
+	if not binding.has_team_color:
+		return Color.WHITE
 	var base: Color = group.base_albedo
-	var target: Color = base
-	if group.team_variant != &"":
-		if binding.has_team_color:
-			var team_mat: StandardMaterial3D = TeamColorApplier.get_tinted_material(
-				binding.team_color, group.team_variant
-			)
-			if team_mat != null:
-				target = team_mat.albedo_color
-	elif group.tintable and not desc.is_empty():
-		var base_std: StandardMaterial3D = group.base_material as StandardMaterial3D
-		if base_std != null:
-			var tinted: StandardMaterial3D = UnitVariation._get_tinted_material(base_std, desc)
-			if tinted != null:
-				target = tinted.albedo_color
+	var team_mat: StandardMaterial3D = TeamColorApplier.get_tinted_material(
+		binding.team_color, group.team_variant
+	)
+	if team_mat == null:
+		return Color.WHITE
+	var target: Color = team_mat.albedo_color
 	return Color(
 		target.r / base.r if base.r > 0.00001 else 1.0,
 		target.g / base.g if base.g > 0.00001 else 1.0,
@@ -462,8 +507,6 @@ static func _color_factor(group: _Group, binding: _Binding, desc: Dictionary) ->
 	)
 
 
-## Applies [param team_color] to the MultiMesh unit model under [param visual_root]
-## (called by [TeamColorApplier]). Returns the number of team-tinted buckets.
 static func apply_team_color(visual_root: Node, team_color: Color) -> int:
 	if visual_root == null or not is_instance_valid(visual_root):
 		return 0
@@ -476,12 +519,11 @@ static func apply_team_color(visual_root: Node, team_color: Color) -> int:
 			continue
 		binding.team_color = team_color
 		binding.has_team_color = true
-		binding.last_team_html = "?"
+		binding.colors_dirty = true
 		total += binding.team_bucket_count
 	return total
 
 
-## Number of team-tinted MultiMesh buckets currently bound under [param visual_root].
 static func get_recolored_bucket_count(visual_root: Node) -> int:
 	if visual_root == null or not is_instance_valid(visual_root):
 		return 0
@@ -494,7 +536,22 @@ static func get_recolored_bucket_count(visual_root: Node) -> int:
 	return total
 
 
-## Active binding count (diagnostics / tests).
+## Marks a unit's MultiMesh binding as steady-idle so its per-frame transform
+## write is staggered to ~20 Hz (three interleaved phases). Moving, attacking,
+## hit, death and spawn-pop frames always pass false for full 60 Hz updates.
+static func set_binding_idle_lod(visual_root: Node, idle_lod: bool, phase_seed: int) -> void:
+	if visual_root == null or not is_instance_valid(visual_root):
+		return
+	var phase: int = posmod(phase_seed, 3)
+	for child: Node in visual_root.get_children():
+		if not child.has_meta(META_BINDING):
+			continue
+		var binding: _Binding = child.get_meta(META_BINDING) as _Binding
+		if binding != null:
+			binding.idle_lod = idle_lod
+			binding.lod_phase = phase
+
+
 static func get_binding_count() -> int:
 	return _bindings.size()
 
@@ -532,7 +589,6 @@ static func reset_stats() -> void:
 	_units_removed = 0
 
 
-## Removes every binding/group and frees MultiMesh nodes (tests / teardown only).
 static func clear_all() -> void:
 	for index: int in range(_bindings.size() - 1, -1, -1):
 		var binding: _Binding = _bindings[index] as _Binding
@@ -545,14 +601,13 @@ static func clear_all() -> void:
 			group.mmi.queue_free()
 	_groups.clear()
 	_material_cache.clear()
+	_combined_mesh_cache.clear()
 	if _batch_root != null and is_instance_valid(_batch_root):
 		_batch_root.queue_free()
 	_batch_root = null
 	reset_stats()
 
 
-## Sum of triangles stored in the shared MultiMesh buckets for [param model_root]
-## (per-unit geometry accounting for validation helpers after proxies are gone).
 static func count_binding_triangles(model_root: Node) -> int:
 	if model_root == null or not is_instance_valid(model_root):
 		return 0
@@ -572,6 +627,5 @@ static func count_binding_triangles(model_root: Node) -> int:
 	return total
 
 
-## Explicit tick entry point (diagnostics / tests; also called by the processor).
 static func tick_now() -> void:
 	_tick()

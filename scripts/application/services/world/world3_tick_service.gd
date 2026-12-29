@@ -358,29 +358,50 @@ func _tick_healing(delta: float) -> void:
 
 
 func _find_nearest_hostile_unit(
-	player_id: int, from: Vector3, max_range: float, units_by_owner: Dictionary = {}
+	player_id: int, from: Vector3, max_range: float, units_by_owner: Dictionary = {},
+	owner_bounds: Dictionary = {}
 ) -> SkirmishUnitEntity:
 	var best: SkirmishUnitEntity = null
 	var best_distance: float = max_range + 0.0001
 	var hostile_ids: Array[int] = _world.get_hostile_player_ids(player_id)
 	if units_by_owner.is_empty():
-		# Scan the maintained unit list in the same order as get_units() per
-		# hostile owner, rejecting units outside the best-distance bounding box
-		# before computing the exact planar distance.
+		# Nearby land candidates come from the spacing spatial hash; ships (if
+		# any) fall back to the maintained unit scan below.
+		var search_rect: Rect2 = Rect2(
+			from.x - max_range, from.z - max_range, max_range * 2.0, max_range * 2.0
+		)
+		for raw_candidate: SkirmishUnitEntity in _world._unit_spacing.collect_land_units_in_rect(search_rect):
+			if not is_instance_valid(raw_candidate) or not raw_candidate.is_alive():
+				continue
+			var candidate_owner: int = raw_candidate.owner_player_id
+			if candidate_owner <= 0 or not hostile_ids.has(candidate_owner):
+				continue
+			var unit_pos: Vector3 = raw_candidate.global_position
+			var dx: float = unit_pos.x - from.x
+			var dz: float = unit_pos.z - from.z
+			if absf(dx) > best_distance or absf(dz) > best_distance:
+				continue
+			var distance: float = sqrt(dx * dx + dz * dz)
+			if distance <= best_distance:
+				best_distance = distance
+				best = raw_candidate
+		if not _world._unit_spacing.has_naval_units():
+			return best
+		# Include ships near the tower using the original ordered unit scan.
 		for hostile_id: int in hostile_ids:
 			for raw_unit: SkirmishUnitEntity in _world._unit_entities:
-				if raw_unit.owner_player_id != hostile_id:
+				if not raw_unit.is_naval() or raw_unit.owner_player_id != hostile_id:
 					continue
 				if not is_instance_valid(raw_unit) or not raw_unit.is_alive():
 					continue
-				var unit_pos: Vector3 = raw_unit.global_position
-				var dx: float = unit_pos.x - from.x
-				var dz: float = unit_pos.z - from.z
-				if absf(dx) > best_distance or absf(dz) > best_distance:
+				var unit_pos2: Vector3 = raw_unit.global_position
+				var dx2: float = unit_pos2.x - from.x
+				var dz2: float = unit_pos2.z - from.z
+				if absf(dx2) > best_distance or absf(dz2) > best_distance:
 					continue
-				var distance: float = Vector2(dx, dz).length()
-				if distance <= best_distance:
-					best_distance = distance
+				var distance2: float = sqrt(dx2 * dx2 + dz2 * dz2)
+				if distance2 <= best_distance:
+					best_distance = distance2
 					best = raw_unit
 		return best
 	for hostile_id: int in hostile_ids:

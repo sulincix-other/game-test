@@ -1,6 +1,46 @@
 # Changelog — Wars of Zurna
 
-All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the Semantic Versioning policy in `docs/RELEASE.md` §2. Latest product release: **[1.2.2]** (build label `release`, tag `v1.2.2`; prior releases [1.2.1], [1.2.0], [1.1.0] and [1.0.0] historical). Entries summarize verified wave commits; exact per-file details are in `git log` and `docs/integration/*.md`. Release docs are synced at scorecard Rev 84 — scoring snapshot Rev 83, **95.8/100** (weighted 95.79). Historical pre-1.0.0 wave sections are kept below as an audit trail.
+All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the Semantic Versioning policy in `docs/RELEASE.md` §2. Latest product release: **[1.3.0]** (build label `release`, tag `v1.3.0`; prior releases [1.2.2], [1.2.1], [1.2.0], [1.1.0] and [1.0.0] historical). Entries summarize verified wave commits; exact per-file details are in `git log` and `docs/integration/*.md`. Release docs are synced at scorecard Rev 89 — snapshot **96.6/100** (weighted 96.56). Historical pre-1.0.0 wave sections are kept below as an audit trail.
+
+## [1.3.0] — 2026-12-29 (build label `release`; tag `v1.3.0`)
+
+Minor release packaging the large-battle performance/rendering/HUD/consistency wave. Full 3D unit models and limb/pose animations are preserved throughout (no 2D/billboard/static-impostor/animation-disabling shortcuts).
+
+### Added
+
+- Real X11 GUI 500-vs-500 benchmark `tools/bench_500v500_x11.gd` (2×500 mixed 3D units on the normal skirmish match, deterministic 1/30 s steps, frame/CPU/render/sim metrics + screenshot, optional probes); baseline 3.41 FPS/301.9 ms/4,171 draw calls/25 lights → 1.3.0 7.43 FPS/144.6 ms/702 draw calls/1 light on RX 7900 XT 1280×720.
+- `EnvironmentResourceBatcher` static resource-node MultiMesh batching, merged biome/cloud/mountain surfaces, grass/flower/pebble/undergrowth/clutter removal (`grass_total=rock_total=0`), fire OmniLight cap 6; headless map probe nodes 30,199→5,923, mesh instances 25,005→3,034, shadow casters 14,832→1,543.
+- Dynamic minimap refresh cadence: `interval = max(300 ms, 0.5 ms × unit_count)` (1000 units → 500 ms, 2000 → 1 s) with test `test_minimap_refresh_cadence.gd`.
+- Map data/selector consistency: removed 5 invalid legacy entries from `assets/maps/maps_library.json` (16→11 valid library entries = 10 archetypes + authored Test Valley), unified `data/maps/maps_library.json` + `assets/maps/*.json` + `map_test_valley.json`, real `MapDefinitionToJson`/`MapDefinitionFromJson` round-trip, `NationSelect` data-driven from `NationRegistry`, preview biome coverage for all 10 archetypes, new `test_map_menu_consistency.gd`.
+- `SkirmishSelectionIndicator` hidden by default; selected-only flicker-free operation.
+
+### Changed
+
+- Simulation: spatial-grid spacing/auto-attack/visibility/tower/livestock queries, reused buffers, early-outs, terrain-height/land-clear caches, cached unit stats, typed damage fast path, AI KD-tree nearest-point index + resource-grid prefilter. Headless 1000-unit `world.advance` 37.25→15.65 ms avg; 100v100 10.35→6.09 ms avg.
+- Unit rendering/animation/HUD: packed MultiMesh float buffers + merged palette domains (1008 units: 29,271→10,710 instances, 271→96 groups), idle full-3D breathing stagger (~20 Hz; active frames full-rate), health-bar/VFX/minimap/HUD throttling and batching; HUD subtree draws 2,566→271, command menu 199→135, live thumbnail SubViewport lights removed (lights 25→1); minimap static bake + blip MultiMeshes.
+- Selection/UI: removed `TeamBaseDisc` ground ring under units/heroes (only selected entities show selection ring; buildings keep team markers); map selector comment/count synced to 10 real archetypes.
+- Ditch/bridge worktree fixes included: ditch placement allowed unless footprint entirely water (`DitchRules.footprint_has_land`), terrain patches skip ditch/bridge footprints, water surface color/offset tuning, network natural-feature detection + ditch filled state.
+- Release metadata: `project.godot` `config/version="1.3.0"`, Windows preset `file_version`/`product_version="1.3.0.0"`, Android `version/code=6`/`version/name="1.3.0"`, menu stamp `RELEASE  ·  v1.3.0` / `Release 1.3`, new `docs/RELEASE_NOTES_1.3.0.md`, `BuildInfo` examples, README/RELEASE/RELEASE_ARTIFACTS/RELEASE_CHECKLIST/KNOWN_LIMITATIONS/CHANGELOG/scorecard Rev 89/handoff/LEAD_CHECKLIST/CODEBASE_MAP synced.
+
+### Fixed
+
+- Map selector/16-map mismatch root cause: 5 legacy fake maps in `assets/maps/maps_library.json` removed; stale names/descriptions/biomes synchronized with registry; orphan JSON removed; `MapDefinitionFromJson` mountain placement avoids water/spawns; JSON round-trip actually parses and validates.
+- Selection ring bug: `SkirmishSelectionIndicator.create` left ring nodes visible by default; now hidden until selected; unit/hero ground team rings removed.
+- Live HUD thumbnail SubViewports were rendering 24 lights during match; suspended/cleared with zero leftover lights.
+- Minimap periodic updates were fixed at 100 ms regardless of unit count; now unit-scaled with 300 ms minimum.
+
+### Known limitations (1.3.0 snapshot — authoritative list in `docs/KNOWN_LIMITATIONS.md`)
+
+- **500v500 GUI is 7.43 FPS, not 60 FPS**, on RX 7900 XT OpenGL Compatibility; main-thread CPU dominates and 1000v1000+/low-end optimization continues post-release. WebGL/Windows/Android external verification limits unchanged.
+- Ditch/bridge worker demolition, enemy health-bar combat-only filtering and AI captured-site hold/attack behavior remain future work.
+- Two grandfathered facades remain >1,000 lines (world 6,364 / HUD 1,177); all other owned scripts ≤1,000 lines.
+
+### Verification
+
+- Full `tests/run_tests.gd`: **52 suites / 541 tests / 541 passed / 0 failed / 11,078 assertions PASSED**.
+- Content validator: **PASSED** — 220 `.tres`, 0 errors / 0 warnings. Code hygiene (last): **4/4 PASS**. Editor class-cache/import: exit 0.
+- 500v500 X11 GUI bench: exit 0, `ok=true`, screenshot `/tmp/opencode/bench_500v500_release.png` inspected; 60 measured frames + 10 warmup.
+- `git diff --check` clean; `docs/CODEBASE_MAP.md` regenerated (`--check` clean). Hosted `release.yml` auto-tag/release `v1.3.0` triggered by the version-bump push; result recorded in `docs/integration/github_release_pages.md` after completion.
 
 ## [1.2.2] — 2026-12-29 (build label `release`; tag `v1.2.2`)
 

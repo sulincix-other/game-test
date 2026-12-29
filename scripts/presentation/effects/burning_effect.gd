@@ -12,6 +12,11 @@ const SMOKE_COLOR: Color = Color(0.17, 0.17, 0.19, 0.5)
 const LIGHT_COLOR: Color = Color(1.0, 0.56, 0.22)
 const MIN_INTENSITY: float = 0.5
 const MAX_INTENSITY: float = 2.0
+## Dynamic fire lights are expensive real-time lights; cap how many burning
+## buildings may illuminate the scene at once. Flames/smoke still render on
+## every burning building, only the extra OmniLight is budgeted.
+const MAX_ACTIVE_FIRE_LIGHTS: int = 6
+static var _light_holders: Array = []
 
 var _active: bool = false
 var _intensity: float = 1.0
@@ -41,6 +46,41 @@ func _process(delta: float) -> void:
 		advance(delta)
 
 
+func _exit_tree() -> void:
+	_release_light_slot()
+
+
+## Number of BurningEffects currently allowed to show their OmniLight.
+static func get_active_fire_light_count() -> int:
+	_prune_light_holders()
+	return _light_holders.size()
+
+
+static func _prune_light_holders() -> void:
+	for index: int in range(_light_holders.size() - 1, -1, -1):
+		var holder: Variant = _light_holders[index]
+		if holder == null or not is_instance_valid(holder as Object):
+			_light_holders.remove_at(index)
+			continue
+		var effect: BurningEffect = holder as BurningEffect
+		if not effect._active or effect._light == null or not is_instance_valid(effect._light):
+			_light_holders.remove_at(index)
+
+
+func _claim_light_slot() -> bool:
+	_prune_light_holders()
+	if _light_holders.has(self):
+		return true
+	if _light_holders.size() >= MAX_ACTIVE_FIRE_LIGHTS:
+		return false
+	_light_holders.append(self)
+	return true
+
+
+func _release_light_slot() -> void:
+	_light_holders.erase(self)
+
+
 ## Rebuilds the effect for a footprint [param width] and [param height].
 func configure(width: float = 1.4, height: float = 1.0, intensity: float = 1.0) -> void:
 	_clear_built_children()
@@ -64,6 +104,8 @@ func configure(width: float = 1.4, height: float = 1.0, intensity: float = 1.0) 
 func set_active(active: bool) -> void:
 	_active = active
 	visible = active
+	if not active:
+		_release_light_slot()
 	if _light != null:
 		_light.visible = active
 	_apply_visual_state()
@@ -128,6 +170,7 @@ func get_light() -> OmniLight3D:
 
 
 func _clear_built_children() -> void:
+	_release_light_slot()
 	for child: Node in get_children():
 		remove_child(child)
 		child.free()
@@ -257,12 +300,14 @@ func _apply_visual_state() -> void:
 			SMOKE_COLOR.r, SMOKE_COLOR.g, SMOKE_COLOR.b, maxf(alpha, 0.02)
 		)
 	if _light != null:
-		if _active:
+		if _active and _claim_light_slot():
 			var flicker: float = 0.82 + 0.12 * sin(_phase * 8.3 + 0.5) + 0.06 * sin(_phase * 17.1 + 1.7)
 			_light_energy = (1.0 + 0.6 * _intensity) * 1.4 * flicker
 			_light.light_energy = _light_energy
 			_light.visible = true
 		else:
+			if not _active:
+				_release_light_slot()
 			_light_energy = 0.0
 			_light.light_energy = 0.0
 			_light.visible = false

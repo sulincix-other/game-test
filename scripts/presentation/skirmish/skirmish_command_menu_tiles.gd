@@ -278,7 +278,7 @@ static func create_tile_button(tile: Dictionary, size: Vector2, wrapped: bool = 
 		cost_backing.offset_bottom = COST_STRIP_BOTTOM + 1.0
 		cost_backing.add_theme_stylebox_override("panel", _upgrade_cost_backing())
 		button.add_child(cost_backing)
-	var strip := HFlowContainer.new()
+	var strip := SkirmishCommandMenuCostStrip.new()
 	strip.name = "CostStrip"
 	strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	strip.alignment = FlowContainer.ALIGNMENT_CENTER
@@ -338,7 +338,10 @@ static func create_tile_button(tile: Dictionary, size: Vector2, wrapped: bool = 
 	lock.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	lock.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	lock.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	lock.texture = SkirmishHudIcons.get_icon(&"action.lock")
+	# Drawn batched by SkirmishCommandMenuCostOverlay (same texture/rect);
+	# keep the visible TextureRect as the state/geometry API node.
+	lock.texture = null
+	lock.set_meta(&"batched_icon_key", &"action.lock")
 	lock.anchor_left = 0.0
 	lock.anchor_top = 0.0
 	lock.anchor_right = 0.0
@@ -385,6 +388,11 @@ static func fill_cost_strip(strip: HFlowContainer, cost: Dictionary, font: Font,
 	var icon_px: float = float(style["icon"])
 	var font_px: int = int(style["font"])
 	strip.add_theme_constant_override("h_separation", int(style["sep"]))
+	if strip is SkirmishCommandMenuCostStrip:
+		(strip as SkirmishCommandMenuCostStrip).set_batched_entries(
+			entries, real_font, icon_px, font_px, int(style["sep"]), COST_TEXT_COLOR
+		)
+		return
 	for entry: Dictionary in entries:
 		var kind: StringName = StringName(str(entry.get("kind", &"")))
 		if kind == &"":

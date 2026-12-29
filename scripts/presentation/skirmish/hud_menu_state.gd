@@ -19,6 +19,32 @@ func refresh_command_menu() -> void:
 		_host._menu_batch_dirty = true
 		return
 	var context: StringName = _host._resolve_context()
+	if context == &"hidden":
+		# Hidden-context view is constant; skip the full state/world signature
+		# string build on every refresh while nothing is selected.
+		if _host._command_menu.visible:
+			_host._command_menu.visible = false
+		if _host._menu_has_applied and _host._menu_applied_signature == "hidden":
+			return
+		_host._menu_has_applied = true
+		_host._menu_applied_signature = "hidden"
+		_host._command_menu.set_view({
+			"visible": false,
+			"context": &"hidden",
+			"context_key": _host._context_key_for(&"hidden"),
+			"mode": "grid",
+			"header": {
+				"icon_key": &"", "kicker": "", "name": "", "hp_text": "",
+				"show_hp": false, "status": "", "show_focus": false,
+			},
+			"tabs": [],
+			"active_tab": &"",
+			"tiles": [],
+			"list_key": "",
+			"detail": {},
+			"status": {},
+		})
+		return
 	var signature: String = _host._menu_input_signature(context)
 	if _host._menu_has_applied and signature == _host._menu_applied_signature:
 		return

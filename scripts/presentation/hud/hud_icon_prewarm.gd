@@ -107,6 +107,14 @@ func _deferred_begin(serial: int) -> void:
 		await get_tree().process_frame
 		if serial != _start_serial or not is_inside_tree():
 			return
+	# Never spin up background icon-render SubViewports (and their 3D lights)
+	# while a live match HUD is active; resume once the player leaves the match
+	# (e.g. back to main menu). Match play uses already-shared sprites plus
+	# lazy on-demand tile captures only.
+	while is_inside_tree() and BuildingThumbnailCache.live_match_hud_active(get_tree()):
+		await get_tree().process_frame
+		if serial != _start_serial or not is_inside_tree():
+			return
 	_begin_prewarm()
 
 
@@ -131,5 +139,6 @@ func _begin_prewarm() -> void:
 	_cache.process_mode = Node.PROCESS_MODE_ALWAYS
 	_cache.batch_size = PREWARM_BATCH_SIZE
 	_cache.inter_batch_frame_gap = PREWARM_FRAME_GAP
+	_cache.suspend_when_live_match = true
 	add_child(_cache)
 	_cache.preload_many(_renderable_keys)

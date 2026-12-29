@@ -12,6 +12,9 @@ static func definition_to_dict(definition: MapDefinition) -> Dictionary:
 	map_dict["biome"] = str(definition.biome)
 	map_dict["player_capacity"] = definition.player_capacity
 	map_dict["archetype_id"] = str(definition.map_type_id)
+	map_dict["map_size_id"] = str(definition.map_size_id)
+	map_dict["spawn_position"] = [definition.spawn_position.x, definition.spawn_position.y, definition.spawn_position.z]
+	map_dict["opposing_spawn"] = [definition.opposing_spawn.x, definition.opposing_spawn.y, definition.opposing_spawn.z]
 	
 	map_dict["ground_size"] = [definition.ground_size.x, definition.ground_size.y]
 	map_dict["playable_bounds"] = [
@@ -135,6 +138,7 @@ static func _terrain_to_dict(definition: MapDefinition) -> Dictionary:
 			var ridge: Dictionary = {}
 			ridge["center"] = [center.x, center.y]
 			ridge["radius"] = definition.ridge_radius
+			ridge["height"] = definition.ridge_height
 			ridges_array.append(ridge)
 		terrain["ridges"] = ridges_array
 	

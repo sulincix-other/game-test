@@ -175,8 +175,8 @@ static func build(definition: MapDefinition, parent: Node3D) -> Node3D:
 	var root := Node3D.new()
 	root.name = "Dressing"
 	parent.add_child(root)
-	_build_flowers(definition, root)
-	_build_pebbles(definition, root)
+	# Flowers and pebble scatter are omitted: non-gameplay ground detail that
+	# cost hundreds of tiny instances without readability value.
 	_build_bushes(definition, root)
 	_build_edge_pines(definition, root)
 	_build_broadleaf(definition, root)
@@ -396,7 +396,7 @@ static func _build_pebbles(definition: MapDefinition, root: Node3D) -> void:
 
 static func _build_bushes(definition: MapDefinition, root: Node3D) -> void:
 	var total: int = _count_for(BUSH_COUNT, _area_scale(definition))
-	var mm_node: MultiMeshInstance3D = _new_multimesh(icosa_mesh(0.58, 41), mat(Color.WHITE, true, 1.0, true), total, "BushMultiMesh", true)
+	var mm_node: MultiMeshInstance3D = _new_multimesh(icosa_mesh(0.58, 41), mat(Color.WHITE, true, 1.0, true), total, "BushMultiMesh", false)
 	var mm: MultiMesh = mm_node.multimesh
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(definition.terrain_seed) * 512 + 3301

@@ -26,7 +26,7 @@ const SHORE_DEPTH_LIMIT: float = 0.35
 ## Surface offset above the ditch ground anchor shared with DitchModel. Sits
 ## above the terrain-conforming building ground patch (0.085 m lift) and the
 ## model's trench bed so the water plane never z-fights or hides underneath.
-const WATER_SURFACE_OFFSET: float = 0.16
+const WATER_SURFACE_OFFSET: float = 0.20
 ## Sample grid resolution across a ditch footprint for water-contact tests.
 const WATER_SAMPLE_STEPS: int = 5
 
@@ -154,6 +154,30 @@ static func compute_filled_flags(
 			for member_index: int in component:
 				result[int(entries[member_index].get("id", 0))] = true
 	return result
+
+
+## True when at least one footprint sample (center + 8 edge/corner points)
+## lies outside gameplay water. Ditches must not be placed entirely in water.
+static func footprint_has_land(
+	map_definition: MapDefinition, position: Vector3, footprint: Vector2, yaw: float = 0.0
+) -> bool:
+	if map_definition == null:
+		return true
+	var half: Vector2 = footprint * 0.5
+	var c: float = cos(yaw)
+	var s: float = sin(yaw)
+	var locals: Array[Vector2] = [
+		Vector2.ZERO,
+		Vector2(-half.x, -half.y), Vector2(0.0, -half.y), Vector2(half.x, -half.y),
+		Vector2(-half.x, 0.0), Vector2(half.x, 0.0),
+		Vector2(-half.x, half.y), Vector2(0.0, half.y), Vector2(half.x, half.y),
+	]
+	for local: Vector2 in locals:
+		var wx: float = position.x + local.x * c + local.y * s
+		var wz: float = position.z - local.x * s + local.y * c
+		if not TerrainShape.is_water(map_definition, wx, wz, 0.0):
+			return true
+	return false
 
 
 ## Surface Y of a ditch's water plane for the given ground anchor.
