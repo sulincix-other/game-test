@@ -56,6 +56,7 @@ func ready() -> void:
 	_host.call_deferred(&"_apply_bottom_band_layout")
 	_host._on_menu_dirty()
 	_host.refresh_resource_insights()
+	_host._resource_event_bridge.bind(_host._world, Callable(_host._resource_insights, "request_refresh"))
 	if _host._world != null:
 		preload_building_thumbnails()
 		_host._maybe_start_onboarding_hints()
@@ -64,6 +65,7 @@ func ready() -> void:
 func configure(world: Node3D) -> void:
 	_host._world = world
 	_host._resource_insights.set_world(world)
+	_host._resource_event_bridge.bind(world, Callable(_host._resource_insights, "request_refresh"))
 	if _host.is_node_ready():
 		_host._territory_panel.configure(_host._world, _host._local_player_id)
 		_host._apply_bottom_band_layout()

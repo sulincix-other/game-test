@@ -14,9 +14,14 @@ All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](
 
 - Post-release 1000v1000/low-end optimization wave (Rev 90; no version bump): 500v500 X11 GUI 144.6→102.2 ms avg (7.43→11.04 FPS); 1000v1000 (2008 units) 267.7→176.3 ms avg (3.85→5.80 FPS, 1,560→1,301 draw calls, 4.35M→2.25M primitives); headless 2000-unit `world.advance` 33.56→26.07 ms avg, 4000-unit 121→70.8 ms; contact shadow 21.7→3.0 ms, culling 20.2→6.4 ms, cursor/picking 18.3→1.5 ms, animation 27.2→19.8 ms, multimesh 11.1→8.1 ms, minimap refresh 17.1→10.5 ms at 2000 units. Full 3D models/limb poses preserved. 60 FPS target still open.
 
+### Rev 91 event-driven wave
+
+- Event-driven presentation/HUD updates (`PresentationSignalHub`, healthbar/minimap/pick/HUD resource bridges, idle/pause `set_process(false)` and one-shot fallbacks; fog refresh probe 101→10/51→11, hover TTL rescans 50→1); `AccessibilityModeWatcher` centralizes accessibility polling (processing nodes 2,576→30); render submission cuts (collapsed static resource surfaces 485→92, `AnimatedResourceBatcher` MultiMesh for fish/sheep/deer/boar preserving animator pivots, MultiMesh dirty groups, culling frustum cache; shadow casters 1,543→109; 1000v1000 draws 1,301→539); simulation/AI scaling (2000-unit headless 29.38→19.6–20.6 ms, 4000-unit 66.6→40.8 ms). Rendered X11: 1000v1000 176.3→162.6 ms (6.41 FPS), 500v500 108.5 ms (10.0 FPS). Full suite **55 suites / 569 tests / 11,372 assertions PASS**; validator 220 `.tres` 0/0; hygiene 4/4; screenshots inspected. 60 FPS still open.
+
 ### Verification
 
-- Full `tests/run_tests.gd`: **54 suites / 556 tests / 556 passed / 11,223 assertions PASS**; content validator 220 `.tres` 0 errors/0 warnings; hygiene 4/4; editor class-cache import exit 0; `git diff --check` clean; 500v500/1000v1000 X11 screenshots inspected. Hosted v1.3.0 release/CI/Pages/Windows smoke verified on `bab7e75`.
+- Rev 91: full `tests/run_tests.gd` **55 suites / 569 tests / 569 passed / 11,372 assertions PASS**; validator 220 `.tres` 0/0; hygiene 4/4; `test_presentation_event_driven.gd` 12 tests.
+- Full `tests/run_tests.gd` (Rev 90): **54 suites / 556 tests / 556 passed / 11,223 assertions PASS**; content validator 220 `.tres` 0 errors/0 warnings; hygiene 4/4; editor class-cache import exit 0; `git diff --check` clean; 500v500/1000v1000 X11 screenshots inspected. Hosted v1.3.0 release/CI/Pages/Windows smoke verified on `bab7e75`.
 
 ## [1.3.0] — 2026-12-29 (build label `release`; tag `v1.3.0`)
 

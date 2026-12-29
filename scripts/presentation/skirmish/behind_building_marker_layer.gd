@@ -15,6 +15,10 @@ extends CanvasLayer
 ## auto-process enabled `_process` throttles passes.
 
 const MARKER_MATH: Script = preload("res://scripts/presentation/skirmish/behind_building_marker_math.gd")
+const WORLD_SIGNALS: Array[StringName] = [
+	&"entity_spawned", &"entity_removed", &"visibility_updated",
+	&"building_completed", &"building_upgraded",
+]
 const LAYER_INDEX: int = 7
 const REFRESH_INTERVAL: float = 0.05
 const ENTITY_CACHE_INTERVAL: float = 0.1
@@ -87,6 +91,7 @@ var _occluder_elapsed: float = OCCLUDER_CACHE_INTERVAL
 var _occluder_dirty: bool = true
 var _redraw_elapsed: float = REDRAW_INTERVAL
 var _last_marks_signature: int = 0
+var _hub: PresentationSignalHub = PresentationSignalHub.new()
 
 
 func _init() -> void:
@@ -97,7 +102,7 @@ func _init() -> void:
 
 func _ready() -> void:
 	_ensure_canvas()
-	set_process(_auto_process)
+	_sync_process_state()
 	if _canvas != null:
 		_canvas.queue_redraw()
 
@@ -114,6 +119,7 @@ func _process(delta: float) -> void:
 
 
 func _exit_tree() -> void:
+	_hub.disconnect_all()
 	if _canvas != null and is_instance_valid(_canvas):
 		_canvas.queue_redraw()
 
@@ -130,40 +136,31 @@ func configure(
 	visual_provider: Callable = Callable()
 ) -> void:
 	_ensure_canvas()
-	_disconnect_world_signals()
+	_hub.disconnect_all()
 	_world = world if world != null and is_instance_valid(world) else null
 	_camera_provider = camera_provider
 	_visual_provider = visual_provider
 	_player_id = player_id
-	_connect_world_signals()
+	if _world != null:
+		_hub.connect_many(_world, WORLD_SIGNALS, Callable(self, "_on_world_entities_changed"))
 	clear_all()
-	set_process(_auto_process)
+	_sync_process_state()
 	if _canvas != null:
 		_canvas.queue_redraw()
 
 
-func _connect_world_signals() -> void:
-	if _world == null or not is_instance_valid(_world):
-		return
-	var callback: Callable = Callable(self, "_on_world_entities_changed")
-	if _world.has_signal(&"entity_spawned") and not _world.is_connected(&"entity_spawned", callback):
-		_world.connect(&"entity_spawned", callback)
-	if _world.has_signal(&"entity_removed") and not _world.is_connected(&"entity_removed", callback):
-		_world.connect(&"entity_removed", callback)
-
-
-func _disconnect_world_signals() -> void:
-	if _world == null or not is_instance_valid(_world):
-		return
-	var callback: Callable = Callable(self, "_on_world_entities_changed")
-	if _world.has_signal(&"entity_spawned") and _world.is_connected(&"entity_spawned", callback):
-		_world.disconnect(&"entity_spawned", callback)
-	if _world.has_signal(&"entity_removed") and _world.is_connected(&"entity_removed", callback):
-		_world.disconnect(&"entity_removed", callback)
-
-
-func _on_world_entities_changed(_unused: Variant) -> void:
+func _on_world_entities_changed(_arg1: Variant = null, _arg2: Variant = null, _arg3: Variant = null, _arg4: Variant = null) -> void:
 	_entity_cache_dirty = true
+	_occluder_dirty = true
+	_redraw_elapsed = REDRAW_INTERVAL
+
+
+func _sync_process_state() -> void:
+	set_process(_auto_process and _display_enabled)
+
+
+func get_event_connection_count() -> int:
+	return _hub.connection_count()
 
 
 func set_camera_provider(camera_provider: Callable) -> void:
@@ -180,7 +177,7 @@ func set_local_player_id(player_id: int) -> void:
 
 func set_auto_process(enabled: bool) -> void:
 	_auto_process = enabled
-	set_process(enabled)
+	_sync_process_state()
 
 
 func is_auto_process_enabled() -> bool:
@@ -199,6 +196,7 @@ func set_display_enabled(enabled: bool) -> void:
 	_update_canvas_visibility()
 	if _canvas != null:
 		_canvas.queue_redraw()
+	_sync_process_state()
 
 
 func is_display_enabled() -> bool:

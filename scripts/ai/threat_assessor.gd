@@ -41,6 +41,10 @@ var _raw_threat_level: float = 0.0
 var _hotspots: Array[Dictionary] = []
 var _evaluation_count: int = 0
 var _last_published_level: float = -1.0
+## Cached static unit/building definition combat values by definition object.
+var _value_cache: Dictionary = {}
+var _ring_dx: Array[PackedInt32Array] = []
+var _ring_dz: Array[PackedInt32Array] = []
 
 
 ## Configures the assessed player and tuning options. Supported option keys:
@@ -104,23 +108,172 @@ func reset() -> void:
 ## - `enemy_units`: Array of `{id, unit_id, position: Vector3, value?, definition?,
 ##   role?, tags?, is_worker?}`
 ## - optional `own_base_position: Vector3` used when no own entities exist.
+func _ensure_ring_offsets(max_ring: int) -> void:
+	while _ring_dx.size() <= max_ring:
+		var ring: int = _ring_dx.size()
+		var dxs: PackedInt32Array = PackedInt32Array()
+		var dzs: PackedInt32Array = PackedInt32Array()
+		if ring == 0:
+			dxs.append(0)
+			dzs.append(0)
+		else:
+			for d: int in range(-ring, ring + 1):
+				dxs.append(d)
+				dzs.append(-ring)
+			for d: int in range(-ring, ring + 1):
+				dxs.append(d)
+				dzs.append(ring)
+			for d: int in range(-ring + 1, ring):
+				dxs.append(-ring)
+				dzs.append(d)
+			for d: int in range(-ring + 1, ring):
+				dxs.append(ring)
+				dzs.append(d)
+		_ring_dx.append(dxs)
+		_ring_dz.append(dzs)
+
+
+func _query_nearest_sq(
+	qx: float, qz: float, own_positions: PackedVector3Array, own_grid: Dictionary,
+	inv_cell: float, cell_size: float, bounds: PackedInt32Array
+) -> float:
+	if own_positions.is_empty():
+		return INF
+	var cx0: int = floori(qx * inv_cell)
+	var cz0: int = floori(qz * inv_cell)
+	var max_ring: int = maxi(
+		maxi(absi(cx0 - bounds[0]), absi(cx0 - bounds[1])),
+		maxi(absi(cz0 - bounds[2]), absi(cz0 - bounds[3]))
+	)
+	var best_sq: float = INF
+	var ring: int = 0
+	while ring <= max_ring:
+		if best_sq < INF and ring >= 2:
+			var gap: float = float(ring - 1) * cell_size
+			if gap * gap > best_sq:
+				break
+		_ensure_ring_offsets(ring)
+		var dxs: PackedInt32Array = _ring_dx[ring]
+		var dzs: PackedInt32Array = _ring_dz[ring]
+		var offset_index: int = 0
+		var offset_count: int = dxs.size()
+		while offset_index < offset_count:
+			var cell_x: int = cx0 + dxs[offset_index]
+			var cell_z: int = cz0 + dzs[offset_index]
+			offset_index += 1
+			var key: int = (cell_x & 0xffff) | ((cell_z & 0xffff) << 16)
+			var bucket: Variant = own_grid.get(key)
+			if bucket is Array:
+				for idx: int in (bucket as Array):
+					var point: Vector3 = own_positions[idx]
+					var dx: float = qx - point.x
+					var dz: float = qz - point.z
+					var dsq: float = dx * dx + dz * dz
+					if dsq < best_sq:
+						best_sq = dsq
+		ring += 1
+	return best_sq
+
+
+func _query_nearest_index(
+	qx: float, qz: float, own_positions: PackedVector3Array, own_grid: Dictionary,
+	inv_cell: float, cell_size: float, bounds: PackedInt32Array
+) -> int:
+	if own_positions.is_empty():
+		return -1
+	var cx0: int = floori(qx * inv_cell)
+	var cz0: int = floori(qz * inv_cell)
+	var max_ring: int = maxi(
+		maxi(absi(cx0 - bounds[0]), absi(cx0 - bounds[1])),
+		maxi(absi(cz0 - bounds[2]), absi(cz0 - bounds[3]))
+	)
+	var best_sq: float = INF
+	var best_index: int = -1
+	var ring: int = 0
+	while ring <= max_ring:
+		if best_index >= 0 and ring >= 2:
+			var gap: float = float(ring - 1) * cell_size
+			if gap * gap > best_sq:
+				break
+		_ensure_ring_offsets(ring)
+		var dxs: PackedInt32Array = _ring_dx[ring]
+		var dzs: PackedInt32Array = _ring_dz[ring]
+		var offset_index: int = 0
+		var offset_count: int = dxs.size()
+		while offset_index < offset_count:
+			var cell_x: int = cx0 + dxs[offset_index]
+			var cell_z: int = cz0 + dzs[offset_index]
+			offset_index += 1
+			var key: int = (cell_x & 0xffff) | ((cell_z & 0xffff) << 16)
+			var bucket: Variant = own_grid.get(key)
+			if bucket is Array:
+				for idx: int in (bucket as Array):
+					var point: Vector3 = own_positions[idx]
+					var dx: float = qx - point.x
+					var dz: float = qz - point.z
+					var dsq: float = dx * dx + dz * dz
+					if dsq < best_sq or (dsq == best_sq and (best_index < 0 or idx < best_index)):
+						best_sq = dsq
+						best_index = idx
+		ring += 1
+	return best_index
+
+
 func evaluate(snapshot: Dictionary) -> Dictionary:
 	var own_entities: Array = snapshot.get("own_entities", []) as Array
 	var enemy_units: Array = snapshot.get("enemy_units", []) as Array
 	var base_position: Variant = snapshot.get("own_base_position", null)
 	var own_points: Array[Dictionary] = _collect_own_points(own_entities, base_position)
-	var candidates: Array[Dictionary] = _collect_enemy_candidates(enemy_units, own_points)
+	var own_count: int = own_points.size()
+	var own_positions: PackedVector3Array = PackedVector3Array()
+	own_positions.resize(own_count)
+	var own_grid: Dictionary = {}
+	var own_bounds: PackedInt32Array = PackedInt32Array()
+	own_bounds.resize(4)
+	own_bounds[0] = 2147483647
+	own_bounds[1] = -2147483647
+	own_bounds[2] = 2147483647
+	own_bounds[3] = -2147483647
+	var own_cell: float = _hotspot_radius * 1.5
+	if not is_finite(own_cell) or own_cell <= 0.0:
+		own_cell = DEFAULT_HOTSPOT_RADIUS * 1.5
+	var own_inv_cell: float = 1.0 / own_cell
+	for point_index: int in range(own_count):
+		var own_pos: Vector3 = own_points[point_index]["position"] as Vector3
+		own_positions[point_index] = own_pos
+		var cell_x: int = floori(own_pos.x * own_inv_cell)
+		var cell_z: int = floori(own_pos.z * own_inv_cell)
+		var key: int = (cell_x & 0xffff) | ((cell_z & 0xffff) << 16)
+		var bucket: Variant = own_grid.get(key)
+		if bucket is Array:
+			(bucket as Array).append(point_index)
+		else:
+			own_grid[key] = [point_index]
+		if cell_x < own_bounds[0]: own_bounds[0] = cell_x
+		if cell_x > own_bounds[1]: own_bounds[1] = cell_x
+		if cell_z < own_bounds[2]: own_bounds[2] = cell_z
+		if cell_z > own_bounds[3]: own_bounds[3] = cell_z
+	var candidates: Array[Dictionary] = _collect_enemy_candidates(
+		enemy_units, own_points, own_positions, own_grid, own_inv_cell, own_cell, own_bounds
+	)
 	var clusters: Array[Dictionary] = _cluster_enemies(candidates, own_points)
-	var hotspots: Array[Dictionary] = _finalize_hotspots(clusters, own_points)
+	var hotspots: Array[Dictionary] = _finalize_hotspots(
+		clusters, own_points, own_positions, own_grid, own_inv_cell, own_cell, own_bounds
+	)
 	_apply_global_threat(hotspots)
 	_evaluation_count += 1
 	_publish_if_needed()
+	var raw_total: float
+	if snapshot.has("enemy_value_total"):
+		raw_total = float(snapshot["enemy_value_total"])
+	else:
+		raw_total = _sum_raw_enemy_value(enemy_units)
 	return {
 		"threat_level": _threat_level,
 		"raw_threat_level": _raw_threat_level,
 		"hotspots": _hotspots.duplicate(true),
 		"enemy_value_near": _sum_enemy_value(candidates),
-		"enemy_value_total": _sum_raw_enemy_value(enemy_units),
+		"enemy_value_total": raw_total,
 		"hotspot_count": _hotspots.size(),
 	}
 
@@ -164,6 +317,19 @@ func get_threat_at(position: Vector3, radius: float = -1.0) -> float:
 			continue
 		combined = 1.0 - (1.0 - combined) * (1.0 - clampf(float(hotspot.get("threat", 0.0)), 0.0, 1.0))
 	return combined
+
+
+## Per-assessor cache for static definition combat values (definitions are
+## immutable during a match, so repeated per-unit estimates are avoided).
+func _cached_definition_value(definition: Variant) -> float:
+	if definition == null:
+		return estimate_definition_value(null)
+	var cached: Variant = _value_cache.get(definition)
+	if cached != null:
+		return float(cached)
+	var value: float = estimate_definition_value(definition)
+	_value_cache[definition] = value
+	return value
 
 
 ## Estimated combat value of a unit from explicit value, definition stats or
@@ -226,7 +392,106 @@ static func estimate_unit_value(entry: Dictionary) -> float:
 
 ## Duck-typed convenience adapter for SkirmishWorld: collects own units and
 ## buildings plus every enemy unit for [param enemy_player_ids] and evaluates.
+## Direct world evaluation for [SkirmishWorld]: own bounding-box pruning skips
+## hostile entries that cannot reach any own point before allocating per-enemy
+## snapshot dictionaries. Duck-typed worlds fall back to the snapshot adapter.
 func evaluate_world(world: Object, enemy_player_ids: Array[int] = []) -> Dictionary:
+	if world == null:
+		return evaluate({})
+	if not (world is SkirmishWorld):
+		return _evaluate_world_snapshot(world, enemy_player_ids)
+	var snapshot: Dictionary = {"own_entities": [], "enemy_units": []}
+	var own_entities: Array = snapshot["own_entities"] as Array
+	var base_position: Variant = null
+	var min_x: float = INF
+	var max_x: float = -INF
+	var min_z: float = INF
+	var max_z: float = -INF
+	var has_own: bool = false
+	for raw: Variant in _world_list(world, "get_units", _player_id):
+		if not (raw is SkirmishUnitEntity):
+			continue
+		var typed_own: SkirmishUnitEntity = raw as SkirmishUnitEntity
+		var own_pos: Vector3 = typed_own.global_position
+		var own_worker: bool = typed_own._is_worker_cached
+		var own_value: float = DEFAULT_OWN_UNIT_VALUE
+		if own_worker:
+			own_value = _cached_definition_value(typed_own.definition) * WORKER_VALUE_FACTOR
+		own_entities.append({
+			"id": typed_own.entity_id, "position": own_pos, "kind": &"unit",
+			"definition": typed_own.definition, "is_worker": own_worker, "value": own_value,
+		})
+		if own_pos.x < min_x: min_x = own_pos.x
+		if own_pos.x > max_x: max_x = own_pos.x
+		if own_pos.z < min_z: min_z = own_pos.z
+		if own_pos.z > max_z: max_z = own_pos.z
+		has_own = true
+	for raw_building: Variant in _world_list(world, "get_buildings", _player_id):
+		if not (raw_building is BuildingEntity):
+			continue
+		var typed_building: BuildingEntity = raw_building as BuildingEntity
+		var building_pos: Vector3 = typed_building.global_position
+		own_entities.append({
+			"id": typed_building.entity_id, "position": building_pos,
+			"kind": &"building", "value": DEFAULT_OWN_BUILDING_VALUE,
+		})
+		if (
+			typed_building.definition != null
+			and typed_building.definition.building_id == &"building.campfire"
+			and base_position == null
+		):
+			base_position = building_pos
+		if building_pos.x < min_x: min_x = building_pos.x
+		if building_pos.x > max_x: max_x = building_pos.x
+		if building_pos.z < min_z: min_z = building_pos.z
+		if building_pos.z > max_z: max_z = building_pos.z
+		has_own = true
+	if base_position != null:
+		snapshot["own_base_position"] = base_position
+	var threat_radius: float = _threat_radius
+	if not is_finite(threat_radius) or threat_radius < 0.0:
+		threat_radius = DEFAULT_THREAT_RADIUS
+	var reach_min_x: float = min_x - threat_radius
+	var reach_max_x: float = max_x + threat_radius
+	var reach_min_z: float = min_z - threat_radius
+	var reach_max_z: float = max_z + threat_radius
+	var enemies: Array = snapshot["enemy_units"] as Array
+	var raw_total: float = 0.0
+	for enemy_player_id: int in enemy_player_ids:
+		if enemy_player_id == _player_id:
+			continue
+		for raw: Variant in _world_list(world, "get_units", enemy_player_id):
+			if not (raw is SkirmishUnitEntity):
+				continue
+			var typed_enemy: SkirmishUnitEntity = raw as SkirmishUnitEntity
+			var enemy_def: UnitDefinition = typed_enemy.definition
+			var base_value: float = _cached_definition_value(enemy_def)
+			raw_total += base_value
+			if not has_own:
+				continue
+			var enemy_pos: Vector3 = typed_enemy.global_position
+			if (
+				enemy_pos.x < reach_min_x or enemy_pos.x > reach_max_x
+				or enemy_pos.z < reach_min_z or enemy_pos.z > reach_max_z
+			):
+				continue
+			var typed_entry: Dictionary = {
+				"id": typed_enemy.entity_id, "position": enemy_pos,
+				"unit_id": enemy_def.unit_id if enemy_def != null else &"",
+				"definition": enemy_def, "value": base_value,
+			}
+			var hostile_worker: bool = typed_enemy._is_worker_cached
+			if hostile_worker:
+				typed_entry["is_worker"] = true
+			if enemy_def != null:
+				typed_entry["role"] = enemy_def.role
+				typed_entry["tags"] = enemy_def.tags
+			enemies.append(typed_entry)
+	snapshot["enemy_value_total"] = raw_total
+	return evaluate(snapshot)
+
+
+func _evaluate_world_snapshot(world: Object, enemy_player_ids: Array[int] = []) -> Dictionary:
 	if world == null:
 		return evaluate({})
 	var snapshot: Dictionary = {"own_entities": [], "enemy_units": []}
@@ -235,9 +500,13 @@ func evaluate_world(world: Object, enemy_player_ids: Array[int] = []) -> Diction
 	for raw: Variant in _world_list(world, "get_units", _player_id):
 		if raw is SkirmishUnitEntity:
 			var typed_own: SkirmishUnitEntity = raw as SkirmishUnitEntity
+			var own_worker: bool = typed_own._is_worker_cached
+			var own_value: float = DEFAULT_OWN_UNIT_VALUE
+			if own_worker:
+				own_value = _cached_definition_value(typed_own.definition) * WORKER_VALUE_FACTOR
 			own_entities.append({
 				"id": typed_own.entity_id, "position": typed_own.global_position, "kind": &"unit",
-				"definition": typed_own.definition, "is_worker": typed_own._is_worker_cached,
+				"definition": typed_own.definition, "is_worker": own_worker, "value": own_value,
 			})
 		elif raw is Object:
 			var unit: Object = raw as Object
@@ -285,6 +554,7 @@ func evaluate_world(world: Object, enemy_player_ids: Array[int] = []) -> Diction
 					"id": typed_enemy.entity_id, "position": typed_enemy.global_position,
 					"unit_id": enemy_def.unit_id if enemy_def != null else &"",
 					"definition": enemy_def,
+					"value": _cached_definition_value(enemy_def),
 				}
 				if enemy_def != null:
 					typed_entry["role"] = enemy_def.role
@@ -339,7 +609,8 @@ func _collect_own_points(own_entities: Array, base_position: Variant) -> Array[D
 
 
 func _collect_enemy_candidates(
-	enemy_units: Array, own_points: Array[Dictionary]
+	enemy_units: Array, own_points: Array[Dictionary], own_positions: PackedVector3Array,
+	own_grid: Dictionary, inv_cell: float, cell_size: float, own_bounds: PackedInt32Array
 ) -> Array[Dictionary]:
 	var candidates: Array[Dictionary] = []
 	if own_points.is_empty():
@@ -348,12 +619,6 @@ func _collect_enemy_candidates(
 	if not is_finite(threat_radius) or threat_radius < 0.0:
 		threat_radius = DEFAULT_THREAT_RADIUS
 	var threat_sq: float = threat_radius * threat_radius
-	var own_positions: PackedVector3Array = PackedVector3Array()
-	own_positions.resize(own_points.size())
-	for point_index: int in range(own_points.size()):
-		own_positions[point_index] = own_points[point_index]["position"] as Vector3
-	var index := NearestPointIndexScript.new()
-	index.build(own_positions)
 	var sorted_ok: bool = true
 	var previous_id: int = -1
 	var previous_unit_id: StringName = &""
@@ -363,7 +628,9 @@ func _collect_enemy_candidates(
 			continue
 		var entry: Dictionary = raw as Dictionary
 		var position: Vector3 = _to_vector3(entry.get("position", Vector3.ZERO))
-		var nearest_sq: float = index.nearest_distance_sq(position.x, position.z)
+		var nearest_sq: float = _query_nearest_sq(
+			position.x, position.z, own_positions, own_grid, inv_cell, cell_size, own_bounds
+		)
 		if nearest_sq > threat_sq:
 			continue
 		var nearest_distance: float = sqrt(nearest_sq)
@@ -409,30 +676,66 @@ func _collect_enemy_candidates(
 
 
 func _cluster_enemies(
-	candidates: Array[Dictionary], own_points: Array[Dictionary]
+	candidates: Array[Dictionary], _own_points: Array[Dictionary]
 ) -> Array[Dictionary]:
 	var clusters: Array[Dictionary] = []
+	var cell_size: float = _hotspot_radius if _hotspot_radius > 0.0 else DEFAULT_HOTSPOT_RADIUS
+	var inv_cell: float = 1.0 / cell_size
+	# Cluster anchors bucketed in a hotspot-radius grid: only the 3x3
+	# neighbourhood can hold an anchor within hotspot_radius of a candidate.
+	# Tie order (later cluster index wins equal distances) matches the former
+	# ascending linear scan deterministically.
+	var buckets: Dictionary = {}
 	for candidate: Dictionary in candidates:
 		var position: Vector3 = candidate["position"] as Vector3
+		var cell_x: int = floori(position.x * inv_cell)
+		var cell_z: int = floori(position.z * inv_cell)
 		var best_index: int = -1
 		var best_distance: float = _hotspot_radius
-		for index: int in range(clusters.size()):
-			var anchor: Vector3 = clusters[index]["anchor"] as Vector3
-			var distance: float = _planar_distance(position, anchor)
-			if distance <= best_distance:
-				best_distance = distance
-				best_index = index
+		var dx_cell: int = -1
+		while dx_cell <= 1:
+			var cx: int = cell_x + dx_cell
+			dx_cell += 1
+			var dz_cell: int = -1
+			while dz_cell <= 1:
+				var cz: int = cell_z + dz_cell
+				dz_cell += 1
+				var key: int = (cx & 0xffff) | ((cz & 0xffff) << 16)
+				var bucket: Variant = buckets.get(key)
+				if not (bucket is Array):
+					continue
+				for cluster_index: int in (bucket as Array):
+					var anchor: Vector3 = clusters[cluster_index]["anchor"] as Vector3
+					var distance: float = _planar_distance(position, anchor)
+					if distance < best_distance or (
+						distance == best_distance and cluster_index > best_index
+					):
+						best_distance = distance
+						best_index = cluster_index
 		if best_index < 0:
+			best_index = clusters.size()
 			clusters.append({"anchor": position, "members": [candidate] as Array[Dictionary]})
+			var new_key: int = (cell_x & 0xffff) | ((cell_z & 0xffff) << 16)
+			var new_bucket: Variant = buckets.get(new_key)
+			if new_bucket is Array:
+				(new_bucket as Array).append(best_index)
+			else:
+				buckets[new_key] = [best_index]
 		else:
 			(clusters[best_index]["members"] as Array[Dictionary]).append(candidate)
 	return clusters
 
 
 func _finalize_hotspots(
-	clusters: Array[Dictionary], own_points: Array[Dictionary]
+	clusters: Array[Dictionary], own_points: Array[Dictionary],
+	own_positions: PackedVector3Array, own_grid: Dictionary,
+	inv_cell: float, cell_size: float, own_bounds: PackedInt32Array
 ) -> Array[Dictionary]:
 	var hotspots: Array[Dictionary] = []
+	var own_near_radius: float = _hotspot_radius * 1.5
+	var own_count: int = own_points.size()
+	var near_indices: Array[int] = []
+	_ensure_ring_offsets(1)
 	for cluster: Dictionary in clusters:
 		var members: Array[Dictionary] = cluster["members"] as Array[Dictionary]
 		if members.is_empty():
@@ -458,15 +761,43 @@ func _finalize_hotspots(
 		enemy_ids.sort()
 		var nearest_distance: float = INF
 		var target_entity_id: int = 0
+		var nearest_index: int = _query_nearest_index(
+			centroid.x, centroid.z, own_positions, own_grid, inv_cell, cell_size, own_bounds
+		)
+		if nearest_index >= 0:
+			var nearest_pos: Vector3 = own_positions[nearest_index]
+			nearest_distance = _planar_distance(centroid, nearest_pos)
+			target_entity_id = int(own_points[nearest_index]["id"])
+		# Sum own values within 1.5 * hotspot radius via the coarse own grid,
+		# visiting candidate indices in ascending original order so float
+		# summation matches the former full ordered scan exactly.
+		near_indices.clear()
+		if own_count > 0:
+			var cx0: int = floori(centroid.x * inv_cell)
+			var cz0: int = floori(centroid.z * inv_cell)
+			var ring: int = 0
+			while ring <= 1:
+				var dxs: PackedInt32Array = _ring_dx[ring]
+				var dzs: PackedInt32Array = _ring_dz[ring]
+				var offset_index: int = 0
+				var offset_count: int = dxs.size()
+				while offset_index < offset_count:
+					var cell_x: int = cx0 + dxs[offset_index]
+					var cell_z: int = cz0 + dzs[offset_index]
+					offset_index += 1
+					var key: int = (cell_x & 0xffff) | ((cell_z & 0xffff) << 16)
+					var bucket: Variant = own_grid.get(key)
+					if bucket is Array:
+						for idx: int in (bucket as Array):
+							near_indices.append(idx)
+				ring += 1
+		if near_indices.size() > 1:
+			near_indices.sort()
 		var own_near_value: float = 0.0
-		for point: Dictionary in own_points:
-			var own_position: Vector3 = point["position"] as Vector3
-			var distance: float = _planar_distance(centroid, own_position)
-			if distance < nearest_distance:
-				nearest_distance = distance
-				target_entity_id = int(point["id"])
-			if distance <= _hotspot_radius * 1.5:
-				own_near_value += float(point["value"])
+		for idx: int in near_indices:
+			var own_position: Vector3 = own_positions[idx]
+			if _planar_distance(centroid, own_position) <= own_near_radius:
+				own_near_value += float(own_points[idx]["value"])
 		var proximity: float = clampf(1.0 - nearest_distance / _threat_radius, 0.0, 1.0)
 		var ratio: float = enemy_value / maxf(own_near_value + _reference_army_value, 0.001)
 		var threat: float = clampf(ratio * (PROXIMITY_FLOOR + (1.0 - PROXIMITY_FLOOR) * proximity), 0.0, 1.0)

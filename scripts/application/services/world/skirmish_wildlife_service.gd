@@ -36,12 +36,11 @@ func reset_match() -> void:
 	_carried_carriers.clear()
 
 
-## True when the next livestock tick needs the full living-unit list (carried
-## sheep sync or the 0.5 s ownership cadence); otherwise callers may pass [].
-func requires_unit_list(delta: float) -> bool:
-	if not _carried_carriers.is_empty():
-		return true
-	return _livestock_tick_accum + maxf(delta, 0.0) + 0.000001 >= LivestockRules.OWNERSHIP_TICK_INTERVAL
+## True when the next livestock tick needs the full living-unit list (only
+## while carried sheep must mirror a carrier every tick); ownership cadence
+## queries the spacing grid around each sheep instead of scanning all units.
+func requires_unit_list(_delta: float) -> bool:
+	return not _carried_carriers.is_empty()
 
 
 ## Orders owned live sheep to walk to [param target]. Server-authoritative:
@@ -359,28 +358,36 @@ func _tick_livestock(delta: float, nodes: Array, units: Array) -> void:
 		return
 	_livestock_tick_accum = 0.0
 	var player_ids: Array[int] = _livestock_player_ids()
-	# Bucket owned alive building/unit positions into a coarse 16 m grid once
-	# per ownership tick, then query only cells whose rectangle can beat the
-	# current nearest distance (exact same planar distances as a full scan).
+	if player_ids.is_empty():
+		return
+	# Fast path: query the current spacing grid around each sheep (claim
+	# radius + movement margin) instead of bucketing every unit on the map.
+	# Naval / channeling units are not in the land spacing grid; fall back to
+	# the full owned-position grid when either exists.
+	var use_spacing_query: bool = (
+		not _world._unit_spacing.has_naval_units()
+		and not _world._has_channeling_channels
+	)
 	var owned_grids: Dictionary = {}
-	for player_id: int in player_ids:
-		owned_grids[player_id] = {}
-	for owned_building: BuildingEntity in _world._building_entities:
-		if owned_building == null or not is_instance_valid(owned_building):
-			continue
-		if owned_building.is_alive() and owned_grids.has(owned_building.owner_player_id):
-			_grid_owned_position(
-				owned_grids[owned_building.owner_player_id] as Dictionary,
-				owned_building.global_position
-			)
-	for owned_unit: SkirmishUnitEntity in _world._unit_entities:
-		if owned_unit == null or not is_instance_valid(owned_unit):
-			continue
-		if owned_unit.is_alive() and owned_grids.has(owned_unit.owner_player_id):
-			_grid_owned_position(
-				owned_grids[owned_unit.owner_player_id] as Dictionary,
-				owned_unit.global_position
-			)
+	if not use_spacing_query:
+		for player_id: int in player_ids:
+			owned_grids[player_id] = {}
+		for owned_building: BuildingEntity in _world._building_entities:
+			if owned_building == null or not is_instance_valid(owned_building):
+				continue
+			if owned_building.is_alive() and owned_grids.has(owned_building.owner_player_id):
+				_grid_owned_position(
+					owned_grids[owned_building.owner_player_id] as Dictionary,
+					owned_building.global_position
+				)
+		for owned_unit: SkirmishUnitEntity in _world._unit_entities:
+			if owned_unit == null or not is_instance_valid(owned_unit):
+				continue
+			if owned_unit.is_alive() and owned_grids.has(owned_unit.owner_player_id):
+				_grid_owned_position(
+					owned_grids[owned_unit.owner_player_id] as Dictionary,
+					owned_unit.global_position
+				)
 	for raw_node: Variant in nodes:
 		if not (raw_node is ResourceNodeEntity):
 			continue
@@ -403,16 +410,69 @@ func _tick_livestock(delta: float, nodes: Array, units: Array) -> void:
 		if sheep.has_livestock_move_target():
 			# Player-driven sheep keep their owner until the drive order ends.
 			continue
-		if player_ids.is_empty():
-			continue
 		var distances: Dictionary = {}
 		var sheep_pos: Vector3 = sheep.global_position
-		for player_id: int in player_ids:
-			var nearest: float = _nearest_grid_distance(
-				owned_grids[player_id] as Dictionary, sheep_pos
+		if use_spacing_query:
+			var claim_reach: float = LivestockRules.CLAIM_RADIUS
+			var query_reach: float = claim_reach + 0.6
+			var nearest_by_player: Dictionary = {}
+			var candidates: Array[SkirmishUnitEntity] = (
+				_world._unit_spacing.collect_land_units_in_rect(
+					Rect2(
+						sheep_pos.x - query_reach, sheep_pos.z - query_reach,
+						query_reach * 2.0, query_reach * 2.0
+					)
+				)
 			)
-			if is_finite(nearest):
-				distances[player_id] = nearest
+			for raw_candidate: Variant in candidates:
+				if not (raw_candidate is SkirmishUnitEntity):
+					continue
+				var candidate_unit: SkirmishUnitEntity = raw_candidate as SkirmishUnitEntity
+				if not is_instance_valid(candidate_unit):
+					continue
+				var candidate_state: UnitState = candidate_unit._state
+				if candidate_state == null or not candidate_state._is_alive:
+					continue
+				var candidate_owner: int = candidate_unit.owner_player_id
+				if not player_ids.has(candidate_owner):
+					continue
+				var candidate_pos: Vector3 = candidate_unit.global_position
+				var cdx: float = candidate_pos.x - sheep_pos.x
+				var cdz: float = candidate_pos.z - sheep_pos.z
+				var candidate_distance: float = sqrt(cdx * cdx + cdz * cdz)
+				if candidate_distance > claim_reach:
+					continue
+				var previous: Variant = nearest_by_player.get(candidate_owner)
+				if previous == null or candidate_distance < float(previous):
+					nearest_by_player[candidate_owner] = candidate_distance
+			for owned_building: BuildingEntity in _world._building_entities:
+				if owned_building == null or not is_instance_valid(owned_building):
+					continue
+				if not owned_building.is_alive() or not owned_building.is_constructed():
+					continue
+				var building_owner: int = owned_building.owner_player_id
+				if not player_ids.has(building_owner):
+					continue
+				var building_pos: Vector3 = owned_building.global_position
+				var bdx: float = building_pos.x - sheep_pos.x
+				var bdz: float = building_pos.z - sheep_pos.z
+				var building_distance: float = sqrt(bdx * bdx + bdz * bdz)
+				if building_distance > claim_reach:
+					continue
+				var previous_b: Variant = nearest_by_player.get(building_owner)
+				if previous_b == null or building_distance < float(previous_b):
+					nearest_by_player[building_owner] = building_distance
+			for player_id: int in player_ids:
+				var nearest_value: Variant = nearest_by_player.get(player_id)
+				if nearest_value != null:
+					distances[player_id] = float(nearest_value)
+		else:
+			for player_id: int in player_ids:
+				var nearest: float = _nearest_grid_distance(
+					owned_grids[player_id] as Dictionary, sheep_pos
+				)
+				if is_finite(nearest):
+					distances[player_id] = nearest
 		var chosen: int = LivestockRules.choose_owner(sheep.get_owner_player_id(), distances)
 		if chosen != sheep.get_owner_player_id():
 			_apply_livestock_owner(sheep, chosen)

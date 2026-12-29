@@ -114,6 +114,7 @@ func clear() -> void:
 	_local_hero = null
 	_signature = ""
 	visible = false
+	set_process(false)
 
 
 ## Enables or disables frame-driven bob/spin/proximity fill. Manual

@@ -83,12 +83,16 @@ var _total_felled: int = 0
 
 
 func _ready() -> void:
-	set_process(_auto_process)
 	_ensure_containers()
+	_sync_process_state()
 
 
 func _process(delta: float) -> void:
 	advance(delta)
+
+
+func _sync_process_state() -> void:
+	set_process(_auto_process and not _ghosts.is_empty())
 
 
 func _exit_tree() -> void:
@@ -99,7 +103,7 @@ func _exit_tree() -> void:
 ## Enables or disables frame-driven [method advance]. Manual calls still work.
 func set_auto_process(enabled: bool) -> void:
 	_auto_process = enabled
-	set_process(enabled)
+	_sync_process_state()
 
 
 func is_auto_processing() -> bool:
@@ -193,6 +197,7 @@ func clear_effects() -> void:
 	_stumps.clear()
 	_stump_ids.clear()
 	_total_felled = 0
+	_sync_process_state()
 
 
 ## Advances every active ghost, wood-chip burst, dust puff and fade-out by
@@ -203,6 +208,7 @@ func advance(delta: float) -> void:
 		return
 	_reconcile_world()
 	_tick_ghosts(step)
+	_sync_process_state()
 
 
 func _reconcile_world() -> void:
@@ -265,6 +271,7 @@ func _on_tree_felled(node_id: int, world_position: Vector3, variant: StringName)
 		if visible is bool and not bool(visible):
 			return
 	_spawn_ghost(node_id, world_position, variant)
+	_sync_process_state()
 	tree_felled_played.emit(node_id, variant)
 
 

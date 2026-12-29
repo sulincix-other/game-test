@@ -42,6 +42,7 @@ const MINIMAP_OCEAN_LAYER: GDScript = preload("res://scripts/presentation/skirmi
 const MINIMAP_BLIP_BATCH: GDScript = preload("res://scripts/presentation/skirmish/minimap_blip_batch.gd")
 const MINIMAP_VIEW_POLYGON: GDScript = preload("res://scripts/presentation/skirmish/minimap_view_polygon.gd")
 const MINIMAP_STATIC_BAKE: GDScript = preload("res://scripts/presentation/skirmish/minimap_static_bake.gd")
+const MINIMAP_EVENT_BRIDGE: GDScript = preload("res://scripts/presentation/skirmish/minimap_event_bridge.gd")
 const THREAT_PULSE_SPEED: float = 5.2
 const THREAT_REFRESH_INTERVAL: float = 0.2
 const PING_DEFAULT_DURATION: float = MinimapPingLayer.PING_DEFAULT_DURATION
@@ -84,10 +85,26 @@ var _blip_fog_enabled: bool = true
 var _blip_has_entity_vis: bool = false
 var _blip_has_explored: bool = false
 var _blip_has_position_vis: bool = false
+var _blips_dirty: bool = true
+var _event_bridge: MINIMAP_EVENT_BRIDGE = MINIMAP_EVENT_BRIDGE.new()
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	custom_minimum_size = PANEL_SIZE
+	_event_bridge.bind(self, _world, _selection)
 	refresh()
+
+func _exit_tree() -> void:
+	_event_bridge.dispose()
+
+func _on_world_event() -> void:
+	_blips_dirty = true
+	_event_bridge.wake()
+
+func is_idle_waiting() -> bool:
+	return _event_bridge.is_idle_waiting()
+
+func get_event_connection_count() -> int:
+	return _event_bridge.connection_count()
 
 func _process(delta: float) -> void:
 	if not _auto_process:
@@ -108,11 +125,13 @@ func configure(
 	_input_controller = input_controller
 	_has_refreshed = false
 	_baked_map_definition = null
+	_blips_dirty = true
+	_event_bridge.bind(self, _world, _selection)
 	if _static_bake != null:
 		_static_bake.invalidate()
 	if is_inside_tree():
 		refresh()
-
+	_event_bridge.sync(self)
 
 func set_map_name(map_name: String) -> void:
 	var trimmed: String = map_name.strip_edges()
@@ -122,7 +141,6 @@ func set_map_name(map_name: String) -> void:
 	if is_inside_tree():
 		queue_redraw()
 
-
 func get_map_title() -> String:
 	return _map_title
 
@@ -131,12 +149,10 @@ func get_map_title() -> String:
 ## advances until re-enabled.
 func set_auto_process(enabled: bool) -> void:
 	_auto_process = enabled
-	set_process(enabled)
-
+	_event_bridge.sync(self)
 
 func is_auto_processing() -> bool:
 	return _auto_process
-
 
 func set_threat_provider(provider: MinimapThreatProvider) -> void:
 	_threat_provider = provider
@@ -144,10 +160,8 @@ func set_threat_provider(provider: MinimapThreatProvider) -> void:
 	if is_inside_tree():
 		queue_redraw()
 
-
 func get_threat_provider() -> MinimapThreatProvider:
 	return _threat_provider
-
 
 func set_map_definition(definition: MapDefinition) -> void:
 	_map_definition = definition
@@ -157,16 +171,13 @@ func set_map_definition(definition: MapDefinition) -> void:
 	if is_inside_tree():
 		queue_redraw()
 
-
 func get_map_definition() -> MapDefinition:
 	_resolve_map_definition()
 	return _map_definition
 
-
 func has_water_rendering() -> bool:
 	_resolve_map_definition()
 	return _map_definition != null and _map_definition.has_water()
-
 
 func get_water_feature_counts() -> Dictionary:
 	_resolve_map_definition()
@@ -180,15 +191,12 @@ func get_water_feature_counts() -> Dictionary:
 	counts["fords"] = _map_definition.ford_points.size()
 	return counts
 
-
 func has_ocean_rendering() -> bool:
 	_resolve_map_definition()
 	return _map_definition != null and _map_definition.has_ocean()
 
-
 func get_ocean_island_count() -> int:
 	return get_ocean_island_shapes().size()
-
 
 func get_ocean_island_shapes(definition: MapDefinition = null) -> Array[Dictionary]:
 	if definition == null:
@@ -196,10 +204,8 @@ func get_ocean_island_shapes(definition: MapDefinition = null) -> Array[Dictiona
 		definition = _map_definition
 	return MINIMAP_OCEAN_LAYER.build_shapes(definition, _water_bounds(), get_map_rect())
 
-
 func has_terrain_feature_rendering() -> bool:
 	return not get_terrain_feature_shapes().is_empty()
-
 
 func get_terrain_feature_counts() -> Dictionary:
 	var counts: Dictionary = {"mountains": 0, "hills": 0, "snow_caps": 0}
@@ -213,33 +219,27 @@ func get_terrain_feature_counts() -> Dictionary:
 			counts["hills"] = int(counts["hills"]) + 1
 	return counts
 
-
 func get_terrain_feature_shapes(definition: MapDefinition = null) -> Array[Dictionary]:
 	if definition == null:
 		_resolve_map_definition()
 		definition = _map_definition
 	return MinimapTerrainLayer.build_shapes(definition, _water_bounds(), get_map_rect())
 
-
 func get_pulse_time() -> float:
 	return _pulse_time
-
 
 func get_threat_markers() -> Array[Dictionary]:
 	var copy: Array[Dictionary] = []
 	copy.assign(_last_threat_markers)
 	return copy
 
-
 func get_threat_marker_count() -> int:
 	return _last_threat_markers.size()
-
 
 func get_objective_markers() -> Array[Dictionary]:
 	var copy: Array[Dictionary] = []
 	copy.assign(_last_objective_markers)
 	return copy
-
 
 func get_objective_marker_count() -> int:
 	return _last_objective_markers.size()
@@ -322,17 +322,20 @@ func advance(delta: float) -> void:
 	advance_pings(step)
 	_refresh_accumulator += step
 	_threat_accumulator += step
-	if _refresh_accumulator >= refresh_interval_for_unit_count(_world_unit_count):
+	if _blips_dirty or _refresh_accumulator >= refresh_interval_for_unit_count(_world_unit_count):
 		_refresh_accumulator = 0.0
+		_blips_dirty = false
 		_refresh_state(false)
 	if _threat_accumulator >= THREAT_REFRESH_INTERVAL and (_contested_objective_active or _threat_provider != null):
 		_threat_accumulator = 0.0
 		var threat_changed: bool = _refresh_threat_markers()
 		if threat_changed or not _last_threat_markers.is_empty() or _contested_objective_active:
 			queue_redraw()
+	_event_bridge.sync(self)
 
 ## Rebuilds blips, counts, camera footprint and queues a redraw when changed.
 func refresh() -> void:
+	_blips_dirty = false
 	_refresh_state(true)
 
 func _refresh_state(include_threats: bool) -> void:

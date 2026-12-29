@@ -4,18 +4,18 @@ extends Node3D
 ##
 ## Complements [FogOfWarController] (terrain shroud) with world-object rules:
 ## - Hostile buildings keep a frozen last-seen snapshot ([FogBuildingGhost]):
-##   live building visible while its cell is VISIBLE, ghost shown while explored
-##   and out of sight, ghost persists if the building was destroyed unseen until
-##   the cell is re-scouted. Own/allied buildings are never touched.
+##  live building visible while its cell is VISIBLE, ghost shown while explored
+##  and out of sight, ghost persists if the building was destroyed unseen until
+##  the cell is re-scouted. Own/allied buildings are never touched.
 ## - Static map scenery (forests, dressing, rocks, water props, banners and
-##   decoration MultiMesh instances) is hidden only while its anchor cell is
-##   UNEXPLORED. Explored cells keep scenery visible under the translucent
-##   explored veil and currently VISIBLE cells are fully lit (AoE2-like).
+##  decoration MultiMesh instances) is hidden only while its anchor cell is
+##  UNEXPLORED. Explored cells keep scenery visible under the translucent
+##  explored veil and currently VISIBLE cells are fully lit (AoE2-like).
 ## - Entity rule ([method is_entity_hidden_by_fog]): own/allied and currently
-##   visible entities are shown; hostile units/live buildings are hidden unless
-##   VISIBLE; neutral static resource nodes stay visible once EXPLORED (hidden
-##   only while UNEXPLORED); neutral live animals and other units are hidden
-##   unless VISIBLE.
+##  visible entities are shown; hostile units/live buildings are hidden unless
+##  VISIBLE; neutral static resource nodes stay visible once EXPLORED (hidden
+##  only while UNEXPLORED); neutral live animals and other units are hidden
+##  unless VISIBLE.
 ##
 ## Never writes gameplay state, adds no collision and consumes no input. When
 ## fog is disabled by the world everything is restored. Stepping is deterministic
@@ -25,6 +25,8 @@ extends Node3D
 const DEFAULT_REFRESH_INTERVAL: float = 0.2
 const MIN_REFRESH_INTERVAL: float = 0.01
 const MAX_REFRESH_INTERVAL: float = 10.0
+## visibility_updated/entity signals drive refreshes; this is the safety-net poll.
+const SIGNAL_FALLBACK_INTERVAL: float = 1.0
 const GHOSTS_ROOT_NAME: StringName = &"FogGhosts"
 const HIDDEN_MULTIMESH_SCALE: Vector3 = Vector3(0.0001, 0.0001, 0.0001)
 
@@ -107,25 +109,24 @@ var _building_scan_needed: bool = true
 var _update_count: int = 0
 var _auto_process: bool = true
 var _refresh_interval: float = DEFAULT_REFRESH_INTERVAL
+var _custom_interval: bool = false
+var _signal_driven: bool = false
 var _elapsed: float = 0.0
 var _world_connections: Array = []
 var _map_signal_connected: bool = false
-
 
 func _ready() -> void:
 	_ensure_ghosts_root()
 	set_process(_auto_process)
 
-
 func _process(delta: float) -> void:
 	if not _auto_process:
 		return
 	_elapsed += maxf(delta, 0.0)
-	if _elapsed < _refresh_interval:
+	if _elapsed < _effective_refresh_interval():
 		return
 	_elapsed = 0.0
 	update_now()
-
 
 func _exit_tree() -> void:
 	_restore_all_scenery()
@@ -145,41 +146,43 @@ func configure(world: Node3D, map: Node3D, player_id: int = 1) -> void:
 	_grid = null
 	_ensure_ghosts_root()
 	_connect_signals()
+	_signal_driven = _world != null and is_instance_valid(_world) and _world.has_signal(&"visibility_updated")
 	_rebuild_scenery_cache()
 	update_now()
-
 
 func set_auto_process(enabled: bool) -> void:
 	_auto_process = enabled
 	set_process(enabled)
 
-
 func is_auto_processing() -> bool:
 	return _auto_process
 
-
 func set_refresh_interval(seconds: float) -> void:
+	_custom_interval = true
 	if not is_finite(seconds):
 		_refresh_interval = DEFAULT_REFRESH_INTERVAL
 		return
 	_refresh_interval = clampf(seconds, MIN_REFRESH_INTERVAL, MAX_REFRESH_INTERVAL)
 
+func _effective_refresh_interval() -> float:
+	if _signal_driven and not _custom_interval:
+		return SIGNAL_FALLBACK_INTERVAL
+	return _refresh_interval
+
+func is_signal_driven() -> bool:
+	return _signal_driven
 
 func get_refresh_interval() -> float:
 	return _refresh_interval
 
-
 func get_player_id() -> int:
 	return _player_id
-
 
 func get_update_count() -> int:
 	return _update_count
 
-
 func get_ghost_count() -> int:
 	return _ghosts.size()
-
 
 func get_ghost(entity_id: int) -> FogBuildingGhost:
 	var ghost: Variant = _ghosts.get(entity_id, null)
@@ -187,14 +190,11 @@ func get_ghost(entity_id: int) -> FogBuildingGhost:
 		return ghost as FogBuildingGhost
 	return null
 
-
 func has_ghost(entity_id: int) -> bool:
 	return get_ghost(entity_id) != null
 
-
 func has_snapshot(entity_id: int) -> bool:
 	return _seen.has(entity_id)
-
 
 func is_snapshot_destroyed_unseen(entity_id: int) -> bool:
 	var snapshot: BuildingSnapshot = _seen.get(entity_id, null) as BuildingSnapshot
@@ -268,10 +268,10 @@ func is_active() -> bool:
 ## - Own/allied entities are never hidden.
 ## - Currently VISIBLE entities are never hidden.
 ## - Hostile units and live buildings are hidden outside current vision (ghosts
-##   replace hostile buildings in explored cells).
+##  replace hostile buildings in explored cells).
 ## - Neutral static resource nodes (trees, stone, gold, berries, fish, wood
-##   stacks, carcasses) stay visible in EXPLORED cells; hidden only while
-##   UNEXPLORED.
+##  stacks, carcasses) stay visible in EXPLORED cells; hidden only while
+##  UNEXPLORED.
 ## - Neutral live animals and all other units are hidden unless currently VISIBLE.
 func is_entity_hidden_by_fog(entity: Variant) -> bool:
 	if not is_active():

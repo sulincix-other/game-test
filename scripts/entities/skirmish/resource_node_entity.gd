@@ -209,6 +209,7 @@ func _ensure_home_ready() -> void:
 
 func _ready() -> void:
 	_ensure_home_ready()
+	set_process(false)
 	ResourceNodeVisualSync.ensure_visuals(self)
 
 
@@ -980,12 +981,10 @@ func _damage_unit(unit: Variant, amount: float) -> bool:
 		return false
 	state.apply_damage(amount)
 	return true
-
-
 func _process(_delta: float) -> void:
-	ResourceNodeVisualSync.tick(self)
-
-
+	pass
+func refresh_accessibility_visuals(_mode: int = 0) -> void:
+	ResourceNodeVisualSync.refresh_accessibility(self)
 ## Swaps the model subtree when the harvest/growth stage changes (alive ->
 ## carcass, berry ripe -> regrowing -> ripe, sapling -> tree). Cosmetic only.
 func _refresh_visual() -> void:

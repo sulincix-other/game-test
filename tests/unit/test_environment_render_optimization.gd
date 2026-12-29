@@ -112,6 +112,9 @@ func test_resource_batcher_collapses_static_models_and_preserves_entities() -> v
 			break
 	assert_not_null(mmi, "MultiMeshInstance3D created")
 	assert_eq(mmi.multimesh.visible_instance_count, 1, "one visible batch slot")
+	assert_eq(mmi.multimesh.mesh.get_surface_count(), 1, "tree materials collapse into one vertex-colored surface")
+	var color_arrays: Variant = mmi.multimesh.mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR]
+	assert_true(color_arrays is PackedColorArray, "baked palette albedo stored as vertex colors")
 	# Visibility toggle (fog / frustum culling) hides the batched slot state.
 	visual_root.visible = false
 	await get_scene_tree().process_frame
@@ -131,6 +134,31 @@ func test_resource_batcher_collapses_static_models_and_preserves_entities() -> v
 	var active_groups: int = int((batcher.get_diagnostics() as Dictionary).get("active_groups", 0))
 	assert_eq(active_groups, 0, "empty batch group inactive")
 
+
+func test_animated_resource_batch_preserves_pivots_and_accessibility_watcher() -> void:
+	var world := FakeWorld.new()
+	add_root_node(world)
+	var sheep := ResourceNodeEntity.new()
+	sheep.setup(7, &"sheep", 10)
+	sheep.position = Vector3(4.0, 0.0, 2.0)
+	world.spawn_resource(sheep)
+	await get_scene_tree().process_frame
+	var visual_root: Node3D = sheep.call("get_visual_root") as Node3D
+	assert_not_null(visual_root, "sheep visual root exists")
+	# Animation pivots survive full-geometry batching for SheepAnimator.
+	for pivot_name: String in ["Ewe", "EweBody", "NeckPivot", "TailPivot", "LegFL", "LegFR", "LegBL", "LegBR"]:
+		assert_not_null(visual_root.find_child(pivot_name, true, false), "sheep pivot %s preserved" % pivot_name)
+	assert_eq(visual_root.find_children("*", "MeshInstance3D", true, false).size(), 0, "sheep mesh parts batched out of the node tree")
+	var animator := SheepAnimator.new()
+	assert_true(animator.bind(visual_root, 7), "SheepAnimator still binds to batched model")
+	animator.advance(0.1, &"graze", false, 0.0)
+	animator.unbind()
+	# Per-entity accessibility polling is disabled; a shared watcher owns updates.
+	assert_false(sheep.is_processing(), "resource node no longer polls accessibility per frame")
+	assert_true(
+		AccessibilityModeWatcher.is_watching(Callable(sheep, "refresh_accessibility_visuals")),
+		"resource node registered with shared accessibility watcher"
+	)
 
 func test_burning_effect_caps_active_dynamic_lights() -> void:
 	var parent := Node3D.new()

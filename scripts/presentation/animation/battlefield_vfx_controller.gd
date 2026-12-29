@@ -83,7 +83,11 @@ func _init() -> void:
 
 
 func _ready() -> void:
-	set_process(_auto_process)
+	_sync_process_state()
+
+
+func _sync_process_state() -> void:
+	set_process(_auto_process and _world != null)
 
 
 func _process(delta: float) -> void:
@@ -98,7 +102,7 @@ func _exit_tree() -> void:
 ## Enables or disables frame-driven [method advance]. Manual calls still work.
 func set_auto_process(enabled: bool) -> void:
 	_auto_process = enabled
-	set_process(enabled)
+	_sync_process_state()
 
 
 func is_auto_processing() -> bool:
@@ -142,6 +146,7 @@ func configure(world: Node3D) -> void:
 	_connect_world_signal(&"entity_removed", _on_entity_removed)
 	_reconcile_elapsed = 0.0
 	_refresh_from_world()
+	_sync_process_state()
 
 
 ## Disconnects world signals, drops tracking and clears active effects and
@@ -160,6 +165,7 @@ func detach() -> void:
 	_reconcile_seen.clear()
 	_reconcile_removed.clear()
 	_spawner.reset_serial()
+	_sync_process_state()
 
 
 func get_world() -> Node3D:

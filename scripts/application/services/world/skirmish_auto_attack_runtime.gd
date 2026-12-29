@@ -27,7 +27,7 @@ var _living_units_buffer: Array[SkirmishUnitEntity] = []
 ## Reused spatial hash of living units per owner for idle acquisition. A 4 m
 ## cell keeps candidate scans local while owner bounding-cell pruning skips
 ## distant armies in O(1).
-const SPATIAL_CELL_SIZE: float = 4.0
+const SPATIAL_CELL_SIZE: float = 2.0
 ## Idle auto-attack acquisition runs on alternating simulation ticks (running
 ## target validation still runs every tick); bounds the acquisition delay to
 ## one tick while halving idle scan/spatial-query cost in large battles.
@@ -38,7 +38,8 @@ var _spatial_buckets: Dictionary = {}
 var _spatial_touched_keys: Array[int] = []
 var _owner_cell_rects: Dictionary = {}
 var _grid_units: Array[SkirmishUnitEntity] = []
-var _grid_positions: PackedVector3Array = PackedVector3Array()
+var _grid_x: PackedFloat32Array = PackedFloat32Array()
+var _grid_z: PackedFloat32Array = PackedFloat32Array()
 var _grid_ids: PackedInt32Array = PackedInt32Array()
 var _grid_cache: Dictionary = {}
 ## Flat per-owner cell grid (dense PackedInt32Array buckets, no Dictionary
@@ -56,6 +57,8 @@ var _flat_cols: int = 0
 var _flat_rows: int = 0
 var _flat_stride: int = 0
 var _flat_owner_slots: int = 0
+## Per-owner world-space cell-aligned bounds (4 floats per owner slot).
+var _owner_world: PackedFloat32Array = PackedFloat32Array()
 
 
 func configure(world: SkirmishWorld) -> void:
@@ -73,9 +76,11 @@ func reset() -> void:
 	_spatial_touched_keys.clear()
 	_owner_cell_rects.clear()
 	_grid_units.clear()
-	_grid_positions.clear()
+	_grid_x.clear()
+	_grid_z.clear()
 	_grid_ids.clear()
 	_grid_cache.clear()
+	_owner_world = PackedFloat32Array()
 
 
 func get_target_id(unit_entity_id: int) -> int:
@@ -94,6 +99,7 @@ func clear_auto_attack(unit_entity_id: int) -> void:
 ## Validates running auto-attacks (drop + return when the target died, became
 ## hidden or left the leash), then lets idle combat units acquire the nearest
 ## visible hostile unit inside their own vision range.
+
 func tick(units: Array[SkirmishUnitEntity]) -> void:
 	var fog_enabled: bool = _world.is_fog_enabled()
 	var conversion_service: ConversionService = _world._conversion_service
@@ -123,7 +129,8 @@ func tick(units: Array[SkirmishUnitEntity]) -> void:
 	var flat_max_cx: PackedInt32Array = _flat_owner_max_cx
 	var flat_min_cz: PackedInt32Array = _flat_owner_min_cz
 	var flat_max_cz: PackedInt32Array = _flat_owner_max_cz
-	var grid_positions: PackedVector3Array = _grid_positions
+	var grid_x: PackedFloat32Array = _grid_x
+	var grid_z: PackedFloat32Array = _grid_z
 	var grid_ids: PackedInt32Array = _grid_ids
 	var unit_count: int = units.size()
 	if acquire_idle:
@@ -158,8 +165,9 @@ func tick(units: Array[SkirmishUnitEntity]) -> void:
 		flat_min_cz.fill(2147483647)
 		flat_max_cz.fill(-1)
 		flat_max_cx.fill(-1)
-		if grid_positions.size() != unit_count:
-			grid_positions.resize(unit_count)
+		if grid_x.size() != unit_count:
+			grid_x.resize(unit_count)
+			grid_z.resize(unit_count)
 			grid_ids.resize(unit_count)
 			flat_next.resize(unit_count)
 		_flat_origin_x = flat_origin_x
@@ -172,31 +180,41 @@ func tick(units: Array[SkirmishUnitEntity]) -> void:
 	var inv_cell: float = 1.0 / SPATIAL_CELL_SIZE
 	# Validate running auto-attacks once above, then collect idle candidates and
 	# insert living units into the flat per-owner cell grid on acquisition ticks.
+	# Owner cell bounds are kept in locals while units stay grouped by owner.
+	var cols_clamp: int = flat_cols - 2
+	var rows_clamp: int = flat_rows - 2
+	var cur_owner: int = -1
+	var cur_min_cx: int = 0
+	var cur_max_cx: int = 0
+	var cur_min_cz: int = 0
+	var cur_max_cz: int = 0
 	for unit_index: int in range(unit_count):
 		var unit: SkirmishUnitEntity = units[unit_index]
 		if not is_instance_valid(unit):
 			continue
-		if unit._state == null or not unit._state._is_alive:
+		var unit_state: UnitState = unit._state
+		if unit_state == null or not unit_state._is_alive:
 			continue
 		var snap_owner: int = unit.owner_player_id
 		var snap_id: int = unit.entity_id
 		var snap_pos: Vector3 = unit.global_position
 		if (
 			acquire_idle and snap_owner > 0 and snap_owner < flat_owner_slots
-			and snap_id > 0 and snap_pos.is_finite()
+			and snap_id > 0 and is_finite(snap_pos.x) and is_finite(snap_pos.z)
 		):
-			grid_positions[unit_index] = snap_pos
+			grid_x[unit_index] = snap_pos.x
+			grid_z[unit_index] = snap_pos.z
 			grid_ids[unit_index] = snap_id
 			var cell_x: int = int(floor((snap_pos.x - flat_origin_x) * inv_cell))
 			var cell_z: int = int(floor((snap_pos.z - flat_origin_z) * inv_cell))
 			if cell_x < 1:
 				cell_x = 1
-			elif cell_x > flat_cols - 2:
-				cell_x = flat_cols - 2
+			elif cell_x > cols_clamp:
+				cell_x = cols_clamp
 			if cell_z < 1:
 				cell_z = 1
-			elif cell_z > flat_rows - 2:
-				cell_z = flat_rows - 2
+			elif cell_z > rows_clamp:
+				cell_z = rows_clamp
 			var flat_index: int = snap_owner * flat_stride + cell_x + cell_z * flat_cols
 			var tail: int = flat_tails[flat_index]
 			if tail < 0:
@@ -205,14 +223,26 @@ func tick(units: Array[SkirmishUnitEntity]) -> void:
 				flat_next[tail] = unit_index
 			flat_tails[flat_index] = unit_index
 			flat_next[unit_index] = -1
-			if cell_x < flat_min_cx[snap_owner]:
-				flat_min_cx[snap_owner] = cell_x
-			if cell_x > flat_max_cx[snap_owner]:
-				flat_max_cx[snap_owner] = cell_x
-			if cell_z < flat_min_cz[snap_owner]:
-				flat_min_cz[snap_owner] = cell_z
-			if cell_z > flat_max_cz[snap_owner]:
-				flat_max_cz[snap_owner] = cell_z
+			if snap_owner != cur_owner:
+				if cur_owner >= 0:
+					flat_min_cx[cur_owner] = cur_min_cx
+					flat_max_cx[cur_owner] = cur_max_cx
+					flat_min_cz[cur_owner] = cur_min_cz
+					flat_max_cz[cur_owner] = cur_max_cz
+				cur_owner = snap_owner
+				cur_min_cx = cell_x
+				cur_max_cx = cell_x
+				cur_min_cz = cell_z
+				cur_max_cz = cell_z
+			else:
+				if cell_x < cur_min_cx:
+					cur_min_cx = cell_x
+				elif cell_x > cur_max_cx:
+					cur_max_cx = cell_x
+				if cell_z < cur_min_cz:
+					cur_min_cz = cell_z
+				elif cell_z > cur_max_cz:
+					cur_max_cz = cell_z
 		if unit._task != SkirmishUnitEntity.TASK_IDLE:
 			continue
 		if unit._is_worker_cached:
@@ -226,7 +256,32 @@ func tick(units: Array[SkirmishUnitEntity]) -> void:
 		if vision_check <= 0.0:
 			continue
 		idle_units.append(unit)
-	_grid_positions = grid_positions
+	if cur_owner >= 0:
+		flat_min_cx[cur_owner] = cur_min_cx
+		flat_max_cx[cur_owner] = cur_max_cx
+		flat_min_cz[cur_owner] = cur_min_cz
+		flat_max_cz[cur_owner] = cur_max_cz
+	if acquire_idle:
+		if flat_min_cx.size() != flat_owner_slots:
+			flat_min_cx.resize(flat_owner_slots)
+		var owner_world: PackedFloat32Array = _owner_world
+		if owner_world.size() != flat_owner_slots * 4:
+			owner_world.resize(flat_owner_slots * 4)
+		for owner_scan: int in range(flat_owner_slots):
+			var base4: int = owner_scan * 4
+			if flat_max_cx[owner_scan] < 0:
+				owner_world[base4] = 0.0
+				owner_world[base4 + 1] = -1.0
+				owner_world[base4 + 2] = 0.0
+				owner_world[base4 + 3] = -1.0
+				continue
+			owner_world[base4] = flat_origin_x + float(flat_min_cx[owner_scan]) * SPATIAL_CELL_SIZE
+			owner_world[base4 + 1] = flat_origin_x + float(flat_max_cx[owner_scan] + 1) * SPATIAL_CELL_SIZE
+			owner_world[base4 + 2] = flat_origin_z + float(flat_min_cz[owner_scan]) * SPATIAL_CELL_SIZE
+			owner_world[base4 + 3] = flat_origin_z + float(flat_max_cz[owner_scan] + 1) * SPATIAL_CELL_SIZE
+		_owner_world = owner_world
+	_grid_x = grid_x
+	_grid_z = grid_z
 	_grid_ids = grid_ids
 	_flat_heads = flat_heads
 	_flat_tails = flat_tails
@@ -246,108 +301,201 @@ func tick(units: Array[SkirmishUnitEntity]) -> void:
 	var rows: int = _flat_rows
 	var stride: int = _flat_stride
 	var owner_slots: int = _flat_owner_slots
+	var owner_world: PackedFloat32Array = _owner_world
 	inv_cell = 1.0 / SPATIAL_CELL_SIZE
+	var cell_size: float = SPATIAL_CELL_SIZE
+	var prev_owner: int = -1
+	var prev_hostiles: Array[int] = []
+	var prev_cache: Dictionary = {}
+	var prev_cache_valid: bool = false
 	for unit: SkirmishUnitEntity in idle_units:
 		var vision: float = unit._vision_range_cached
 		if not is_finite(vision) or vision <= 0.0:
 			continue
 		var owner_id: int = unit.owner_player_id
-		var hostile_ids: Array[int] = _hostile_ids_for(owner_id, hostile_cache)
+		if owner_id != prev_owner:
+			prev_owner = owner_id
+			prev_hostiles = _hostile_ids_for(owner_id, hostile_cache)
+			prev_cache_valid = false
+		var hostile_ids: Array[int] = prev_hostiles
 		if hostile_ids.is_empty():
 			continue
 		var unit_pos: Vector3 = unit.global_position
 		var max_distance: float = vision + AutoAttackRules.DISTANCE_EPSILON
 		var max_distance_sq: float = max_distance * max_distance + 0.000001
-		var min_cx: int = int(floor((unit_pos.x - max_distance - origin_x) * inv_cell))
-		var max_cx: int = int(floor((unit_pos.x + max_distance - origin_x) * inv_cell))
-		var min_cz: int = int(floor((unit_pos.z - max_distance - origin_z) * inv_cell))
-		var max_cz: int = int(floor((unit_pos.z + max_distance - origin_z) * inv_cell))
-		if min_cx < 0:
-			min_cx = 0
-		if min_cz < 0:
-			min_cz = 0
-		if max_cx >= cols:
-			max_cx = cols - 1
-		if max_cz >= rows:
-			max_cz = rows - 1
-		var owner_cache: Dictionary = _owner_visibility_cache(owner_id) if fog_enabled else {}
+		var owner_cache: Dictionary = prev_cache
+		if fog_enabled:
+			if not prev_cache_valid:
+				prev_cache = _owner_visibility_cache(owner_id)
+				prev_cache_valid = true
+			owner_cache = prev_cache
 		var best_index: int = -1
 		var best_id: int = 0
 		var best_distance: float = INF
 		var best_replace_sq: float = 0.0
 		var best_tie_sq: float = max_distance_sq
+		var min_cx: int = 0
+		var max_cx: int = 0
+		var min_cz: int = 0
+		var max_cz: int = 0
+		var unit_cx: int = 1
+		var unit_cz: int = 1
+		var can_ring_exit: bool = true
+		var cells_ready: bool = false
 		for hostile_owner: int in hostile_ids:
 			if hostile_owner <= 0 or hostile_owner >= owner_slots:
 				continue
-			var owner_max_cx: int = flat_max_cx[hostile_owner]
-			if owner_max_cx < 0:
+			var base4: int = hostile_owner * 4
+			var owner_wx1: float = owner_world[base4 + 1]
+			if owner_wx1 < owner_world[base4]:
 				continue
+			var box_dx: float = 0.0
+			var unit_x: float = unit_pos.x
+			var unit_z: float = unit_pos.z
+			if unit_x < owner_world[base4]:
+				box_dx = owner_world[base4] - unit_x
+			elif unit_x > owner_wx1:
+				box_dx = unit_x - owner_wx1
+			if box_dx > max_distance:
+				continue
+			var owner_wz1: float = owner_world[base4 + 3]
+			var box_dz: float = 0.0
+			if unit_z < owner_world[base4 + 2]:
+				box_dz = owner_world[base4 + 2] - unit_z
+			elif unit_z > owner_wz1:
+				box_dz = unit_z - owner_wz1
+			if box_dx * box_dx + box_dz * box_dz > max_distance_sq:
+				continue
+			if not cells_ready:
+				cells_ready = true
+				min_cx = int(floor((unit_x - max_distance - origin_x) * inv_cell))
+				max_cx = int(floor((unit_x + max_distance - origin_x) * inv_cell))
+				min_cz = int(floor((unit_z - max_distance - origin_z) * inv_cell))
+				max_cz = int(floor((unit_z + max_distance - origin_z) * inv_cell))
+				if min_cx < 0:
+					min_cx = 0
+				if min_cz < 0:
+					min_cz = 0
+				if max_cx >= cols:
+					max_cx = cols - 1
+				if max_cz >= rows:
+					max_cz = rows - 1
+				var raw_cx: int = int(floor((unit_x - origin_x) * inv_cell))
+				var raw_cz: int = int(floor((unit_z - origin_z) * inv_cell))
+				unit_cx = raw_cx
+				unit_cz = raw_cz
+				if unit_cx < 1:
+					unit_cx = 1
+				elif unit_cx > cols - 2:
+					unit_cx = cols - 2
+				if unit_cz < 1:
+					unit_cz = 1
+				elif unit_cz > rows - 2:
+					unit_cz = rows - 2
+				can_ring_exit = unit_cx == raw_cx and unit_cz == raw_cz
 			var owner_min_cx: int = flat_min_cx[hostile_owner]
+			var owner_max_cx: int = flat_max_cx[hostile_owner]
 			var owner_min_cz: int = flat_min_cz[hostile_owner]
 			var owner_max_cz: int = flat_max_cz[hostile_owner]
-			if (
-				max_cx < owner_min_cx or min_cx > owner_max_cx
-				or max_cz < owner_min_cz or min_cz > owner_max_cz
-			):
-				continue
 			var start_cx: int = maxi(min_cx, owner_min_cx)
 			var end_cx: int = mini(max_cx, owner_max_cx)
 			var start_cz: int = maxi(min_cz, owner_min_cz)
 			var end_cz: int = mini(max_cz, owner_max_cz)
+			if start_cx > end_cx or start_cz > end_cz:
+				continue
 			var owner_offset: int = hostile_owner * stride
-			for cz: int in range(start_cz, end_cz + 1):
-				var row_base: int = owner_offset + cz * cols
-				var cell_min_z: float = origin_z + float(cz) * SPATIAL_CELL_SIZE
-				var cell_max_z: float = cell_min_z + SPATIAL_CELL_SIZE
-				var dz_rect: float = 0.0
-				if unit_pos.z < cell_min_z:
-					dz_rect = cell_min_z - unit_pos.z
-				elif unit_pos.z > cell_max_z:
-					dz_rect = unit_pos.z - cell_max_z
-				var dz_rect_sq: float = dz_rect * dz_rect
-				for cx: int in range(start_cx, end_cx + 1):
-					if best_index >= 0:
-						var cell_min_x: float = origin_x + float(cx) * SPATIAL_CELL_SIZE
-						var cell_max_x: float = cell_min_x + SPATIAL_CELL_SIZE
-						var dx_rect: float = 0.0
-						if unit_pos.x < cell_min_x:
-							dx_rect = cell_min_x - unit_pos.x
-						elif unit_pos.x > cell_max_x:
-							dx_rect = unit_pos.x - cell_max_x
-						if dx_rect * dx_rect + dz_rect_sq > best_tie_sq:
-							continue
-					var candidate_index: int = grid_heads[row_base + cx]
-					while candidate_index >= 0:
-						var other_pos: Vector3 = grid_positions[candidate_index]
-						var dx: float = unit_pos.x - other_pos.x
-						var dz: float = unit_pos.z - other_pos.z
-						var distance_sq: float = dx * dx + dz * dz
-						if distance_sq <= max_distance_sq:
-							var other_id: int = grid_ids[candidate_index]
-							if best_index < 0 or distance_sq <= best_tie_sq:
-								var distance: float = sqrt(distance_sq)
-								if distance <= max_distance:
-									var accept: bool = best_index < 0
-									if not accept:
-										if distance_sq < best_replace_sq:
-											accept = true
-										elif (
-											absf(distance - best_distance) <= AutoAttackRules.DISTANCE_EPSILON
-											and other_id < best_id
-										):
-											accept = true
-									if accept:
-										if not fog_enabled or _visibility_cached(
-											owner_id, other_id, other_pos.x, other_pos.z, owner_cache
-										):
-											best_index = candidate_index
-											best_id = other_id
-											best_distance = distance
-											var replace_bound: float = best_distance - AutoAttackRules.DISTANCE_EPSILON
-											best_replace_sq = replace_bound * replace_bound if replace_bound > 0.0 else 0.0
-											var tie_bound: float = best_distance + AutoAttackRules.DISTANCE_EPSILON
-											best_tie_sq = tie_bound * tie_bound
-						candidate_index = grid_next[candidate_index]
+			var max_ring: int = maxi(
+				maxi(absi(unit_cx - start_cx), absi(unit_cx - end_cx)),
+				maxi(absi(unit_cz - start_cz), absi(unit_cz - end_cz))
+			)
+			var ring: int = 0
+			while ring <= max_ring:
+				if can_ring_exit and best_index >= 0 and ring >= 2:
+					var ring_gap: float = float(ring - 1) * cell_size
+					if ring_gap * ring_gap > best_tie_sq:
+						break
+				var row_z0: int = unit_cz - ring
+				if row_z0 < start_cz:
+					row_z0 = start_cz
+				var row_z1: int = unit_cz + ring
+				if row_z1 > end_cz:
+					row_z1 = end_cz
+				var cz: int = row_z0
+				while cz <= row_z1:
+					var edge_row: bool = cz == unit_cz - ring or cz == unit_cz + ring
+					var cx: int = unit_cx - ring
+					if not edge_row and cx < start_cx:
+						cx = unit_cx + ring
+					var cx_limit: int = unit_cx + ring
+					if cx_limit > end_cx:
+						cx_limit = end_cx
+					var remaining_right: bool = (
+						not edge_row and cx == unit_cx - ring and unit_cx + ring != unit_cx - ring
+					)
+					while cx <= cx_limit:
+						var skip_cell: bool = false
+						if best_index >= 0:
+							var cell_min_x: float = origin_x + float(cx) * cell_size
+							var cell_max_x: float = cell_min_x + cell_size
+							var dx_rect: float = 0.0
+							if unit_pos.x < cell_min_x:
+								dx_rect = cell_min_x - unit_pos.x
+							elif unit_pos.x > cell_max_x:
+								dx_rect = unit_pos.x - cell_max_x
+							var cell_min_z: float = origin_z + float(cz) * cell_size
+							var cell_max_z: float = cell_min_z + cell_size
+							var dz_rect: float = 0.0
+							if unit_pos.z < cell_min_z:
+								dz_rect = cell_min_z - unit_pos.z
+							elif unit_pos.z > cell_max_z:
+								dz_rect = unit_pos.z - cell_max_z
+							if dx_rect * dx_rect + dz_rect * dz_rect > best_tie_sq:
+								skip_cell = true
+						if not skip_cell:
+							var candidate_index: int = grid_heads[owner_offset + cz * cols + cx]
+							while candidate_index >= 0:
+								var other_x: float = grid_x[candidate_index]
+								var other_z: float = grid_z[candidate_index]
+								var dx: float = unit_pos.x - other_x
+								var dz: float = unit_pos.z - other_z
+								var distance_sq: float = dx * dx + dz * dz
+								if distance_sq <= max_distance_sq:
+									if best_index < 0 or distance_sq <= best_tie_sq:
+										var distance: float = sqrt(distance_sq)
+										if distance <= max_distance:
+											var other_id: int = grid_ids[candidate_index]
+											var accept: bool = best_index < 0
+											if not accept:
+												if distance_sq < best_replace_sq:
+													accept = true
+												elif (
+													absf(distance - best_distance) <= AutoAttackRules.DISTANCE_EPSILON
+													and other_id < best_id
+												):
+													accept = true
+											if accept:
+												if not fog_enabled or _visibility_cached(
+													owner_id, other_id, other_x, other_z, owner_cache
+												):
+													best_index = candidate_index
+													best_id = other_id
+													best_distance = distance
+													var replace_bound: float = best_distance - AutoAttackRules.DISTANCE_EPSILON
+													best_replace_sq = replace_bound * replace_bound if replace_bound > 0.0 else 0.0
+													var tie_bound: float = best_distance + AutoAttackRules.DISTANCE_EPSILON
+													best_tie_sq = tie_bound * tie_bound
+								candidate_index = grid_next[candidate_index]
+						if edge_row:
+							cx += 1
+						elif remaining_right:
+							cx = unit_cx + ring
+							remaining_right = false
+							if cx > cx_limit:
+								break
+						else:
+							break
+					cz += 1
+				ring += 1
 		if best_index < 0:
 			continue
 		var acquired_unit: SkirmishUnitEntity = units[best_index]
@@ -360,6 +508,7 @@ func tick(units: Array[SkirmishUnitEntity]) -> void:
 		record.vision_range = vision
 		_state[unit.entity_id] = record
 		unit.order_attack(acquired_id)
+
 
 ## Non-acquisition tick: validate only running auto-attack records.
 func _validate_running_only(
@@ -423,7 +572,7 @@ func _build_spatial_grid() -> void:
 	var cell_size: float = SPATIAL_CELL_SIZE
 	var count: int = _grid_ids.size()
 	for index: int in range(count):
-		var position: Vector3 = _grid_positions[index]
+		var position: Vector3 = Vector3(_grid_x[index], 0.0, _grid_z[index])
 		var owner_id: int = _grid_units[index].owner_player_id
 		var cell_x: int = floori(position.x / cell_size)
 		var cell_z: int = floori(position.z / cell_size)

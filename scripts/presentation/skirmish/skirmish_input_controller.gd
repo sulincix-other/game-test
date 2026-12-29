@@ -35,10 +35,10 @@ var _selection_box: Control = null
 var _last_click_entity: Variant = null
 var _last_click_time_ms: int = -100000
 var _hover_pick_cache: SkirmishHoverPickCache = SkirmishHoverPickCache.new()
+var _pick_event_bridge: SkirmishPickEventBridge = SkirmishPickEventBridge.new()
 var _hotkeys: SkirmishSelectionHotkeys = SkirmishSelectionHotkeys.new()
 var _command_input: SkirmishCommandInput = SkirmishCommandInput.new()
 var _hold_rotate: PlacementHoldRotate = PlacementHoldRotate.new()
-
 
 func configure(
 	world: Node3D,
@@ -56,12 +56,11 @@ func configure(
 	_selection = selection
 	_build_placer = build_placer
 	_local_player_id = local_player_id
-	_hover_pick_cache.clear()
+	_pick_event_bridge.bind(_hover_pick_cache, _world)
 	if _selection != null and _selection.has_method("set_visibility_context"):
 		_selection.call("set_visibility_context", _world, _local_player_id)
 	if _selection != null:
 		_selection.selection_changed.connect(func() -> void: _hotkeys.sync_selection(_selected_entity_ids()))
-
 
 func set_commands_enabled(enabled: bool) -> void:
 	_commands_enabled = enabled
@@ -71,7 +70,6 @@ func set_commands_enabled(enabled: bool) -> void:
 		_command_input.cancel()
 		if _build_placer != null and _build_placer.is_wall_drag_tracking():
 			_build_placer.cancel_wall_drag()
-
 
 func are_commands_enabled() -> bool: return _commands_enabled
 
@@ -85,18 +83,24 @@ func cancel_pointer_press() -> void:
 	if _build_placer != null and _build_placer.is_wall_drag_tracking():
 		_build_placer.cancel_wall_drag()
 
-
 func get_local_owner_id() -> int: return _local_player_id
-
 
 func _ready() -> void:
 	_ensure_selection_box()
+
+func _exit_tree() -> void:
+	_pick_event_bridge.dispose()
+
+func is_hover_pick_event_driven() -> bool:
+	return _hover_pick_cache.is_event_driven()
+
+func get_pick_event_connection_count() -> int:
+	return _pick_event_bridge.connection_count()
 
 
 ## Optional explicit rig binding; otherwise the camera's parent rig is used.
 func set_camera_rig(camera_rig: Node) -> void:
 	_camera_rig = camera_rig
-
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not _commands_enabled:
@@ -278,7 +282,6 @@ func handle_select_release(screen_position: Vector2, additive: bool = false) -> 
 	else:
 		_selection.select_many(boxed, false)
 
-
 func is_box_selecting() -> bool: return _box_pressed and _box_dragging
 
 
@@ -356,7 +359,6 @@ func handle_double_click(entity: Variant) -> void:
 	_selection.select_many(same_type, false)
 	focus_selection()
 
-
 func _handle_click_select(screen_position: Vector2, additive: bool, allow_double_click: bool) -> void:
 	var entity: Variant = pick_entity(screen_position, true)
 	if entity == null:
@@ -408,10 +410,8 @@ func handle_cancel() -> void:
 func is_command_mode() -> bool:
 	return _command_input.is_active()
 
-
 func get_command_mode() -> StringName:
 	return _command_input.get_mode()
-
 
 func get_command_mode_hint() -> String:
 	return _command_input.get_hint_text()

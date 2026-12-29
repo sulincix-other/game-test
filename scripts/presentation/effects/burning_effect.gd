@@ -38,12 +38,16 @@ var _light: OmniLight3D = null
 
 
 func _ready() -> void:
-	set_process(_auto_process)
+	_update_process_state()
 
 
 func _process(delta: float) -> void:
-	if _auto_process:
+	if _auto_process and _active and visible:
 		advance(delta)
+
+
+func _update_process_state() -> void:
+	set_process(_auto_process and _active and visible)
 
 
 func _exit_tree() -> void:
@@ -99,6 +103,7 @@ func configure(width: float = 1.4, height: float = 1.0, intensity: float = 1.0) 
 	_build_smoke()
 	_build_light()
 	_apply_visual_state()
+	_update_process_state()
 
 
 func set_active(active: bool) -> void:
@@ -109,6 +114,7 @@ func set_active(active: bool) -> void:
 	if _light != null:
 		_light.visible = active
 	_apply_visual_state()
+	_update_process_state()
 
 
 func is_active() -> bool:
@@ -129,7 +135,7 @@ func get_intensity() -> float:
 ## Enables/disables automatic _process ticking (tests disable it).
 func set_auto_process(enabled: bool) -> void:
 	_auto_process = enabled
-	set_process(enabled)
+	_update_process_state()
 
 
 func is_auto_process() -> bool:

@@ -18,6 +18,9 @@ const VIEWER_PLAYER_ID: int = 1
 const SMOKE_POOL_SIZE: int = 20
 const DUST_POOL_SIZE: int = 20
 const RECONCILE_INTERVAL: float = 0.35
+const BINDING_CHECK_INTERVAL: float = 0.5
+const WORKER_CACHE_FALLBACK_INTERVAL: float = 0.5
+const WORKER_CACHE_SIGNAL_INTERVAL: float = 2.0
 const DUST_SCAN_INTERVAL: float = 0.2
 const DUST_VISIBLE_TIME: float = 1.25
 const MAX_BURSTS_PER_TICK: int = 2
@@ -61,14 +64,25 @@ var _dust_scan_elapsed: float = DUST_SCAN_INTERVAL
 var _force_cpu_fallback: bool = false
 var _auto_process: bool = true
 var _bursts_emitted: int = 0
+var _binding_elapsed: float = BINDING_CHECK_INTERVAL
+var _workers_cache: Array[Node3D] = []
+var _workers_dirty: bool = true
+var _workers_cache_elapsed: float = 0.0
+var _worker_cache_rebuilds: int = 0
+var _has_world_events: bool = false
+var _dust_active_count: int = 0
 
 
 func _ready() -> void:
-	set_process(_auto_process)
+	_sync_process_state()
 
 
 func _process(delta: float) -> void:
 	advance(delta)
+
+
+func _sync_process_state() -> void:
+	set_process(_auto_process and _match != null)
 
 
 func _exit_tree() -> void:
@@ -80,13 +94,17 @@ func _exit_tree() -> void:
 func setup(match_node: Node) -> void:
 	_match = match_node
 	_reconcile_elapsed = RECONCILE_INTERVAL
+	_binding_elapsed = BINDING_CHECK_INTERVAL
+	_workers_dirty = true
+	_workers_cache_elapsed = 0.0
+	_sync_process_state()
 
 
 ## Enables/disables automatic `_process` ticking. Manual [method advance] still
 ## works (tests/tools).
 func set_auto_process(enabled: bool) -> void:
 	_auto_process = enabled
-	set_process(enabled)
+	_sync_process_state()
 
 
 ## Forces the CPUParticles3D fallback (or restores GPUParticles3D) and rebuilds
@@ -116,8 +134,13 @@ func detach() -> void:
 			AmbientFxFactory.stop_emitter(slot.node)
 			slot.busy_until = -1.0
 	_dust_next = 0
+	_dust_active_count = 0
 	_worker_elapsed.clear()
 	_worker_state.clear()
+	_workers_cache.clear()
+	_workers_dirty = true
+	_workers_cache_elapsed = 0.0
+	_has_world_events = false
 	for entry: Variant in _world_connections:
 		if entry is Array and (entry as Array).size() == 2:
 			var sig: Signal = (entry as Array)[0] as Signal
@@ -140,7 +163,10 @@ func advance(delta: float) -> void:
 		if paused_value is bool and bool(paused_value):
 			return
 		_clock += step
-		_check_world_binding()
+		_binding_elapsed += step
+		if _world == null or _binding_elapsed >= BINDING_CHECK_INTERVAL:
+			_binding_elapsed = 0.0
+			_check_world_binding()
 	else:
 		_clock += step
 	if _world == null or not is_instance_valid(_world):
@@ -299,8 +325,11 @@ func _bind_world(world: Node3D) -> void:
 	_connect_world_signal(&"building_upgraded", _on_building_signal)
 	_connect_world_signal(&"entity_removed", _on_entity_removed)
 	_connect_world_signal(&"entity_spawned", _on_entity_spawned)
+	_has_world_events = not _world_connections.is_empty()
 	_reconcile_elapsed = RECONCILE_INTERVAL
 	_dust_scan_elapsed = DUST_SCAN_INTERVAL
+	_workers_dirty = true
+	_workers_cache_elapsed = 0.0
 
 
 func _connect_world_signal(signal_name: StringName, callback: Callable) -> void:
@@ -313,11 +342,13 @@ func _connect_world_signal(signal_name: StringName, callback: Callable) -> void:
 
 
 func _on_building_signal(_arg: Variant = null, _arg2: Variant = null) -> void:
-	_reconcile_elapsed = RECONCILE_INTERVAL
+	_reconcile_elapsed = 999.0
+	_workers_dirty = true
 
 
 func _on_entity_spawned(_entity: Variant = null) -> void:
-	_reconcile_elapsed = RECONCILE_INTERVAL
+	_reconcile_elapsed = 999.0
+	_workers_dirty = true
 
 
 func _on_entity_removed(entity_id: int) -> void:
@@ -327,6 +358,7 @@ func _on_entity_removed(entity_id: int) -> void:
 			_release_smoke_key(key)
 	_worker_elapsed.erase(entity_id)
 	_worker_state.erase(entity_id)
+	_workers_dirty = true
 
 
 func _ensure_pools() -> void:
@@ -412,16 +444,13 @@ func _release_smoke_key(key: String) -> void:
 	slot.anchor_index = -1
 
 
-func _update_worker_dust(delta: float) -> void:
-	if _world == null or not is_instance_valid(_world):
+func _refresh_worker_cache() -> void:
+	_workers_cache.clear()
+	if _world == null or not is_instance_valid(_world) or not _world.has_method("get_selectables"):
 		return
-	if not _world.has_method("get_selectables"):
-		return
-	_ensure_pools()
 	var selectables_value: Variant = _world.call("get_selectables")
 	if not (selectables_value is Array):
 		return
-	var workers: Array[Node3D] = []
 	for candidate: Variant in selectables_value as Array:
 		var entity: Node3D = candidate as Node3D
 		if entity == null or not is_instance_valid(entity):
@@ -430,11 +459,43 @@ func _update_worker_dust(delta: float) -> void:
 			continue
 		if entity.has_method("is_alive") and not bool(entity.call("is_alive")):
 			continue
-		workers.append(entity)
-	workers.sort_custom(_sort_by_entity_id)
+		_workers_cache.append(entity)
+	_workers_cache.sort_custom(_sort_by_entity_id)
+	_worker_cache_rebuilds += 1
+
+
+## True when the worker cache is refreshed by world spawn/remove events with a
+## slower safety-net scan (2 s) instead of rescanning selectables each dust tick.
+func is_worker_cache_event_driven() -> bool:
+	return _has_world_events
+
+
+func get_worker_cache_size() -> int:
+	return _workers_cache.size()
+
+
+func get_worker_cache_rebuild_count() -> int:
+	return _worker_cache_rebuilds
+
+
+func _update_worker_dust(delta: float) -> void:
+	if _world == null or not is_instance_valid(_world):
+		return
+	if not _world.has_method("get_selectables"):
+		return
+	_ensure_pools()
+	_workers_cache_elapsed += delta
+	var cache_interval: float = WORKER_CACHE_SIGNAL_INTERVAL if _has_world_events else WORKER_CACHE_FALLBACK_INTERVAL
+	if _workers_dirty or _workers_cache_elapsed >= cache_interval:
+		_workers_dirty = false
+		_workers_cache_elapsed = 0.0
+		_refresh_worker_cache()
 	var seen: Dictionary = {}
 	var emitted_this_tick: int = 0
-	for worker: Node3D in workers:
+	for worker: Node3D in _workers_cache:
+		if worker == null or not is_instance_valid(worker):
+			_workers_dirty = true
+			continue
 		var entity_id: int = _read_entity_id(worker)
 		if entity_id == 0:
 			continue
@@ -478,6 +539,8 @@ func _spawn_dust_burst(worker: Node3D, entity_id: int, kind: int, state: int) ->
 		slot_index = _dust_next % pool_size
 	_dust_next = (slot_index + 1) % pool_size
 	var slot: DustSlot = _dust_slots[slot_index]
+	if slot.busy_until <= _clock:
+		_dust_active_count += 1
 	_bursts_emitted += 1
 	var angle: float = TAU * _hash_unit(entity_id * 17 + state + _bursts_emitted)
 	var radius: float = DUST_MIN_RADIUS + (DUST_MAX_RADIUS - DUST_MIN_RADIUS) * _hash_unit(entity_id * 23 + _bursts_emitted)
@@ -489,10 +552,13 @@ func _spawn_dust_burst(worker: Node3D, entity_id: int, kind: int, state: int) ->
 
 
 func _update_dust_slots() -> void:
+	if _dust_active_count <= 0:
+		return
 	for slot: DustSlot in _dust_slots:
 		if slot != null and slot.busy_until >= 0.0 and _clock >= slot.busy_until:
 			AmbientFxFactory.stop_emitter(slot.node)
 			slot.busy_until = -1.0
+			_dust_active_count = maxi(_dust_active_count - 1, 0)
 
 
 func _is_smoking_building(entity: Node3D) -> bool:

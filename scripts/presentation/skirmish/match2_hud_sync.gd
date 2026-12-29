@@ -15,6 +15,10 @@ var _last_order_queue_empty: bool = false
 var _last_hint_build: String = "__init__"
 var _last_hint_context: String = "__init__"
 var _last_build_menu_available: bool = false
+var _last_rally_hidden: bool = false
+var _last_aura_empty: bool = false
+var _last_territory_refresh_ms: int = -100000
+const TERRITORY_HUD_INTERVAL_MS: int = 250
 
 
 func setup(match_node: Node3D) -> void:
@@ -26,6 +30,9 @@ func setup(match_node: Node3D) -> void:
 	_last_hint_build = "__init__"
 	_last_hint_context = "__init__"
 	_last_build_menu_available = false
+	_last_rally_hidden = false
+	_last_aura_empty = false
+	_last_territory_refresh_ms = -100000
 
 
 func sync_initial_state() -> void:
@@ -83,15 +90,21 @@ func refresh_hud(force_train_panel: bool) -> void:
 	update_build_hint()
 	sync_progression(false)
 	_match._sync_combat_log()
-	refresh_rally_marker()
+	_refresh_rally_cached(force_train_panel)
 	if _match._carry_indicators != null:
 		_match._carry_indicators.refresh()
 	hud.end_menu_batch()
-	hud.refresh_territory_hud()
+	var now_ms: int = Time.get_ticks_msec()
+	if force_train_panel or now_ms - _last_territory_refresh_ms >= TERRITORY_HUD_INTERVAL_MS:
+		_last_territory_refresh_ms = now_ms
+		hud.refresh_territory_hud()
 	if force_train_panel:
 		_match._refresh_minimap()
 	_match._refresh_relic_visuals()
-	_match._sync_income_aura_layer()
+	var selection_empty: bool = _last_selection_empty
+	if force_train_panel or not (selection_empty and _last_aura_empty):
+		_last_aura_empty = selection_empty
+		_match._sync_income_aura_layer()
 	_match._refresh_guided_tutorial(force_train_panel)
 
 
@@ -113,6 +126,17 @@ func read_world_state() -> void:
 			"cap": int(pop.get("cap", pop.get(&"cap", 0))),
 		}
 
+
+
+func _refresh_rally_cached(force: bool) -> void:
+	var hidden_now: bool = (
+		not force and not bool(_match._match_over) and _match._selection != null
+		and _match._selection.get_count() == 0
+	)
+	if hidden_now and _last_rally_hidden:
+		return
+	_last_rally_hidden = hidden_now
+	refresh_rally_marker()
 
 func refresh_selection_card(force: bool = false) -> void:
 	if _match._selection != null and _match._selection.has_method("prune_invalid"):

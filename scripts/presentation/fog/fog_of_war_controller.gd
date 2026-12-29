@@ -30,6 +30,9 @@ const MAX_OVERLAY_ROWS: int = 256
 const DEFAULT_REFRESH_INTERVAL: float = 0.1
 const MIN_REFRESH_INTERVAL: float = 0.01
 const MAX_REFRESH_INTERVAL: float = 10.0
+## When the world exposes visibility_updated the overlay is event-driven and
+## only keeps a slow safety-net poll for fog-mode toggles.
+const SIGNAL_FALLBACK_INTERVAL: float = 1.0
 const OVERLAY_NODE_NAME: StringName = &"FogOverlay"
 ## Unexplored: fully opaque pure black. Explored: dark translucent veil.
 const UNEXPLORED_COLOR: Color = Color(0.0, 0.0, 0.0, 1.0)
@@ -48,6 +51,8 @@ var _refresh_count: int = 0
 var _texture_rebuild_count: int = 0
 var _auto_process: bool = true
 var _refresh_interval: float = DEFAULT_REFRESH_INTERVAL
+var _custom_interval: bool = false
+var _signal_driven: bool = false
 var _elapsed: float = 0.0
 var _overlay_bounds: Rect2 = Rect2()
 var _playable_bounds: Rect2 = Rect2()
@@ -67,7 +72,7 @@ func _process(delta: float) -> void:
 	if not _auto_process:
 		return
 	_elapsed += maxf(delta, 0.0)
-	if _elapsed < _refresh_interval:
+	if _elapsed < _effective_refresh_interval():
 		return
 	_elapsed = 0.0
 	update_now()
@@ -92,6 +97,7 @@ func configure(world: Node3D, map: Node3D, player_id: int = 1) -> void:
 	_image = null
 	_build_overlay()
 	_connect_signals()
+	_signal_driven = _world != null and is_instance_valid(_world) and _world.has_signal(&"visibility_updated")
 	update_now()
 
 
@@ -105,10 +111,21 @@ func is_auto_processing() -> bool:
 
 
 func set_refresh_interval(seconds: float) -> void:
+	_custom_interval = true
 	if not is_finite(seconds):
 		_refresh_interval = DEFAULT_REFRESH_INTERVAL
 		return
 	_refresh_interval = clampf(seconds, MIN_REFRESH_INTERVAL, MAX_REFRESH_INTERVAL)
+
+
+func _effective_refresh_interval() -> float:
+	if _signal_driven and not _custom_interval:
+		return SIGNAL_FALLBACK_INTERVAL
+	return _refresh_interval
+
+
+func is_signal_driven() -> bool:
+	return _signal_driven
 
 
 func get_refresh_interval() -> float:

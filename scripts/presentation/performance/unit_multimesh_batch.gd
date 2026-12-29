@@ -39,6 +39,7 @@ static var _groups_reused: int = 0
 static var _units_registered: int = 0
 static var _units_removed: int = 0
 static var _tick_frame: int = 0
+static var _dirty_groups: Array = []
 
 
 class _Group:
@@ -96,7 +97,7 @@ class _Processor:
 
 
 static func register_unit(
-	model_root: Node3D, cache_key: String, domain_batches: Array
+	model_root: Node3D, cache_key: String, domain_batches: Array, cast_shadow: bool = true
 ) -> Dictionary:
 	if not enabled or model_root == null or not is_instance_valid(model_root):
 		return {"registered": false, "buckets": 0}
@@ -146,7 +147,7 @@ static func register_unit(
 				var combined: ArrayMesh = _get_combined_mesh(cache_key, path, category, items)
 				if combined == null:
 					continue
-				group = _create_group(group_key, combined, variant, items)
+				group = _create_group(group_key, combined, variant, items, cast_shadow)
 				if group == null:
 					continue
 				_groups[group_key] = group
@@ -215,7 +216,9 @@ static func _get_combined_mesh(cache_key: String, path: String, category: String
 	return combined
 
 
-static func _create_group(key: String, mesh: ArrayMesh, team_variant: StringName, items: Array) -> _Group:
+static func _create_group(
+	key: String, mesh: ArrayMesh, team_variant: StringName, items: Array, cast_shadow: bool = true
+) -> _Group:
 	var root: Node3D = _ensure_batch_root()
 	if root == null:
 		return null
@@ -241,7 +244,10 @@ static func _create_group(key: String, mesh: ArrayMesh, team_variant: StringName
 	var mmi: MultiMeshInstance3D = MultiMeshInstance3D.new()
 	mmi.name = "UnitMM"
 	mmi.multimesh = mm
-	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	mmi.cast_shadow = (
+		GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_shadow
+		else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	)
 	mmi.visible = false
 	root.add_child(mmi)
 	group.mmi = mmi
@@ -332,7 +338,7 @@ static func _group_resize(group: _Group, needed: int) -> void:
 	group.buffer.resize(new_capacity * STRIDE)
 	group.multimesh.instance_count = new_capacity
 	group.multimesh.visible_instance_count = group.active_count
-	group.dirty = true
+	_mark_dirty(group)
 	RenderingServer.multimesh_set_buffer(group.rid, group.buffer)
 
 
@@ -347,7 +353,7 @@ static func _group_add_entry(group: _Group, entry: _Entry) -> void:
 	group.slot_colors[slot] = Color.WHITE
 	_buffer_write_transform(group, entry.offset, ZERO_TRANSFORM)
 	_buffer_write_color(group, entry.offset, Color.WHITE)
-	group.dirty = true
+	_mark_dirty(group)
 	group.multimesh.visible_instance_count = group.active_count
 	if group.mmi != null and is_instance_valid(group.mmi):
 		group.mmi.visible = true
@@ -371,7 +377,7 @@ static func _group_remove_entry(entry: _Entry) -> void:
 		var src: int = last_slot * STRIDE
 		for index: int in range(STRIDE):
 			buf[dst + index] = buf[src + index]
-		group.dirty = true
+		_mark_dirty(group)
 	group.slot_entries[last_slot] = null
 	group.active_count -= 1
 	if group.multimesh != null and is_instance_valid(group.multimesh):
@@ -438,16 +444,28 @@ static func _tick() -> void:
 				buf[offset + 9] = by.z
 				buf[offset + 10] = bz.z
 				buf[offset + 11] = origin.z
-				group.dirty = true
+				if not group.dirty:
+					group.dirty = true
+					_dirty_groups.append(group)
 	_flush_dirty_groups()
 
 
+static func _mark_dirty(group: _Group) -> void:
+	if group == null or group.dirty:
+		return
+	group.dirty = true
+	_dirty_groups.append(group)
+
+
 static func _flush_dirty_groups() -> void:
-	for raw_group: Variant in _groups.values():
+	if _dirty_groups.is_empty():
+		return
+	for raw_group: Variant in _dirty_groups:
 		var group: _Group = raw_group as _Group
 		if group != null and group.dirty:
 			group.dirty = false
 			RenderingServer.multimesh_set_buffer(group.rid, group.buffer)
+	_dirty_groups.clear()
 
 
 static func _write_binding_hidden(binding: _Binding) -> void:
@@ -464,7 +482,7 @@ static func _write_binding_hidden(binding: _Binding) -> void:
 			var offset: int = entry.offset
 			for index: int in range(12):
 				buf[offset + index] = 0.0
-			group.dirty = true
+			_mark_dirty(group)
 	binding.hidden_written = true
 	_flush_dirty_groups()
 
@@ -493,7 +511,7 @@ static func _sync_binding_colors(binding: _Binding) -> void:
 			continue
 		group.slot_colors[entry.slot] = factor
 		_buffer_write_color(group, entry.offset, factor)
-		group.dirty = true
+		_mark_dirty(group)
 
 
 static func _team_color_factor(group: _Group, binding: _Binding) -> Color:
@@ -607,6 +625,7 @@ static func clear_all() -> void:
 		if group != null and group.mmi != null and is_instance_valid(group.mmi):
 			group.mmi.queue_free()
 	_groups.clear()
+	_dirty_groups.clear()
 	_material_cache.clear()
 	_combined_mesh_cache.clear()
 	if _batch_root != null and is_instance_valid(_batch_root):

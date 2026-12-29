@@ -20,12 +20,22 @@ const META_BATCHED: StringName = &"static_batch_applied"
 const META_SOURCE_MESH_COUNT: StringName = &"static_batch_source_meshes"
 const PRESERVED_VISIBILITY_GROUPS: Array[String] = ["FieldCrops", "FieldStubble"]
 const MODEL_EXCLUDE_META: StringName = &"model_exclude"
+const MERGE_CLASS_MATTE: String = "class_matte"
+const MERGE_CLASS_METAL: String = "class_metal"
+const MATTE_METALLIC_THRESHOLD: float = 0.15
+const MATTE_METALLIC: float = 0.0
+const MATTE_ROUGHNESS: float = 0.9
+const METAL_METALLIC: float = 0.5
+const METAL_ROUGHNESS: float = 0.45
+const MATTE_SPECULAR: float = 0.3
+const METAL_SPECULAR: float = 0.36
 
 ## Global switch for A/B benchmarking/tests (default on in all game modes).
 static var enabled: bool = true
 ## domain cache key -> Dictionary[String material_key, ArrayMesh]
 static var _mesh_cache: Dictionary = {}
 static var _unnamed_material_keys: Dictionary = {}
+static var _class_materials: Dictionary = {}
 static var _cache_hits: int = 0
 static var _cache_builds: int = 0
 
@@ -52,7 +62,7 @@ class _Domain:
 ## Merges static meshes under [param model_root] (in place) and returns stats:
 ## {"before": int, "after": int, "merged": int, "domains": int, "batched_root": Node3D}.
 ## Safe to call once per model; repeated calls return the current counts.
-static func merge_model(model_root: Node3D, cache_key: String = "", white_vertex_colors: bool = false) -> Dictionary:
+static func merge_model(model_root: Node3D, cache_key: String = "", white_vertex_colors: bool = false, collapse_team: bool = false) -> Dictionary:
 	if not enabled or model_root == null or not is_instance_valid(model_root):
 		return _stats(0, 0, 0, 0, null)
 	if bool(model_root.get_meta(META_BATCHED, false)):
@@ -69,7 +79,7 @@ static func merge_model(model_root: Node3D, cache_key: String = "", white_vertex
 	var merged_total: int = 0
 	var batched_root: Node3D = null
 	for domain: _Domain in domains:
-		var added: Node3D = _batch_domain(domain, cache_key, white_vertex_colors)
+		var added: Node3D = _batch_domain(domain, cache_key, white_vertex_colors, collapse_team)
 		if domain.root == model_root:
 			batched_root = added
 		if added != null:
@@ -136,6 +146,7 @@ static func cache_stats() -> Dictionary:
 static func clear_cache() -> void:
 	_mesh_cache.clear()
 	_unnamed_material_keys.clear()
+	_class_materials.clear()
 	_cache_hits = 0
 	_cache_builds = 0
 
@@ -226,50 +237,73 @@ static func _is_protected_node(node: Node3D) -> bool:
 	return BuildingAmbientKit.is_ambient_node(node)
 
 
-static func _batch_domain(domain: _Domain, cache_key: String, white_vertex_colors: bool = false) -> Node3D:
+static func _batch_domain(domain: _Domain, cache_key: String, white_vertex_colors: bool = false, collapse_team: bool = false) -> Node3D:
 	if domain.root == null or not is_instance_valid(domain.root):
 		return null
 	_collect_entries(domain.root, domain.root, Transform3D.IDENTITY, domain, 0)
 	if domain.entries.is_empty():
 		return null
+	var plan: Dictionary = {}
 	var exact_materials: Dictionary = {}
-	var canonical_entries: Dictionary = {}
 	for entry: _Entry in domain.entries:
-		var material_key: String = entry.material_key
-		if not exact_materials.has(material_key):
-			exact_materials[material_key] = entry.material
-		var canonical_key: String = canonical_material_key(material_key)
-		if not canonical_entries.has(canonical_key):
-			canonical_entries[canonical_key] = []
-		(canonical_entries[canonical_key] as Array).append(entry)
+		var merge_class: String = _merge_class_for_material(entry.material, collapse_team)
+		if merge_class != "":
+			if not plan.has(merge_class):
+				plan[merge_class] = {"entries": [], "collapsed": true}
+			(plan[merge_class]["entries"] as Array).append(entry)
+		else:
+			if not exact_materials.has(entry.material_key):
+				exact_materials[entry.material_key] = entry.material
+			var canonical_key: String = canonical_material_key(entry.material_key)
+			if not plan.has(canonical_key):
+				plan[canonical_key] = {"entries": [], "collapsed": false}
+			(plan[canonical_key]["entries"] as Array).append(entry)
 
-	var signature_hash: int = _domain_signature(domain, canonical_entries.size())
-	var mode_suffix: String = "|vcw" if white_vertex_colors else "|std"
+	var signature_hash: int = _domain_signature(domain, plan.size())
+	var mode_suffix: String = ("|vcw" if white_vertex_colors else "|std") + ("|ct" if collapse_team else "")
 	var full_cache_key: String = "%s|%d%s" % [cache_key, signature_hash, mode_suffix]
 	var cached: Dictionary = _mesh_cache.get(full_cache_key, {}) as Dictionary
 	var meshes: Dictionary = {}
-	if not cached.is_empty() and cached.size() == canonical_entries.size():
-		var matches: bool = true
-		for canonical_key: String in canonical_entries.keys():
-			if not cached.has(canonical_key):
-				matches = false
+	var cache_ok: bool = not cached.is_empty() and cached.size() == plan.size()
+	if cache_ok:
+		for bucket_key: String in plan.keys():
+			if not cached.has(bucket_key):
+				cache_ok = false
 				break
-		if matches:
-			for canonical_key: String in canonical_entries.keys():
-				meshes[canonical_key] = cached[canonical_key]
-			_cache_hits += 1
-	if meshes.is_empty():
-		for canonical_key: String in canonical_entries.keys():
-			var entries: Array = canonical_entries[canonical_key] as Array
-			var built: ArrayMesh = _build_bucket_mesh(entries, canonical_key, white_vertex_colors)
+	if cache_ok:
+		for bucket_key: String in plan.keys():
+			meshes[bucket_key] = cached[bucket_key]
+		_cache_hits += 1
+	else:
+		meshes.clear()
+		for bucket_key: String in plan.keys():
+			var info: Dictionary = plan[bucket_key] as Dictionary
+			var entries: Array = info["entries"] as Array
+			var built: ArrayMesh = null
+			if bool(info["collapsed"]):
+				built = _build_merged_colored_surface(entries)
+			else:
+				built = _build_bucket_mesh(entries, bucket_key, white_vertex_colors)
 			if built != null:
-				meshes[canonical_key] = built
+				meshes[bucket_key] = built
 		_mesh_cache[full_cache_key] = meshes
 		_cache_builds += 1
 
 	var batch_root := Node3D.new()
 	batch_root.name = BATCH_ROOT_NAME
 	domain.root.add_child(batch_root)
+	for bucket_key: String in plan.keys():
+		if not bool((plan[bucket_key] as Dictionary)["collapsed"]):
+			continue
+		var collapsed_mesh: ArrayMesh = meshes.get(bucket_key) as ArrayMesh
+		if collapsed_mesh == null:
+			continue
+		var collapsed_node := MeshInstance3D.new()
+		collapsed_node.name = "Merged_%s" % _safe_material_name(bucket_key)
+		collapsed_node.mesh = collapsed_mesh
+		collapsed_node.material_override = _class_material(bucket_key)
+		collapsed_node.transform = Transform3D.IDENTITY
+		batch_root.add_child(collapsed_node)
 	for material_key: String in exact_materials.keys():
 		var canonical_key: String = canonical_material_key(material_key)
 		var mesh: ArrayMesh = meshes.get(canonical_key) as ArrayMesh
@@ -297,6 +331,224 @@ static func _batch_domain(domain: _Domain, cache_key: String, white_vertex_color
 			parent.remove_child(node)
 		node.free()
 	return batch_root
+
+
+## Builds one merged ArrayMesh for [param root] with vertex-colored material
+## collapsing (one matte surface, one metal surface, exact surfaces for
+## emissive/team/textured materials). Source nodes are left untouched.
+static func build_collapsed_mesh(root: Node3D, mesh_name: String, collapse_team: bool = false) -> ArrayMesh:
+	if root == null or not is_instance_valid(root):
+		return null
+	var entries: Array[_Entry] = []
+	_collect_all_entries(root, root, Transform3D.IDENTITY, entries, 0)
+	if entries.is_empty():
+		return null
+	var plan: Dictionary = {}
+	var exact_material: Dictionary = {}
+	for entry: _Entry in entries:
+		var merge_class: String = _merge_class_for_material(entry.material, collapse_team)
+		if merge_class != "":
+			if not plan.has(merge_class):
+				plan[merge_class] = []
+			(plan[merge_class] as Array).append(entry)
+		else:
+			var canonical_key: String = canonical_material_key(entry.material_key)
+			if not plan.has(canonical_key):
+				plan[canonical_key] = []
+				exact_material[canonical_key] = entry.material
+			(plan[canonical_key] as Array).append(entry)
+	var merged := ArrayMesh.new()
+	for bucket_key: String in plan.keys():
+		var bucket_entries: Array = plan[bucket_key] as Array
+		var part: ArrayMesh = null
+		var surface_material: Material = null
+		if bucket_key == MERGE_CLASS_MATTE or bucket_key == MERGE_CLASS_METAL:
+			part = _build_merged_colored_surface(bucket_entries)
+			surface_material = _class_material(bucket_key)
+		else:
+			part = _build_bucket_mesh(bucket_entries, bucket_key, false)
+			surface_material = exact_material.get(bucket_key) as Material
+		if part == null or part.get_surface_count() == 0:
+			continue
+		var arrays: Array = part.surface_get_arrays(0)
+		if arrays.is_empty():
+			continue
+		var surface_index: int = merged.get_surface_count()
+		merged.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		if surface_material != null:
+			merged.surface_set_material(surface_index, surface_material)
+	if merged.get_surface_count() == 0:
+		return null
+	merged.resource_name = mesh_name
+	return merged
+
+
+static func _collect_all_entries(
+	node: Node, root: Node3D, parent_xf: Transform3D, out: Array[_Entry], depth: int
+) -> void:
+	if depth > 32:
+		return
+	for child: Node in node.get_children():
+		if not (child is Node3D):
+			continue
+		var child_3d: Node3D = child as Node3D
+		if child_3d.has_meta(MODEL_EXCLUDE_META):
+			continue
+		var child_xf: Transform3D = parent_xf * child_3d.transform
+		if child_3d is MeshInstance3D:
+			var mi: MeshInstance3D = child_3d as MeshInstance3D
+			if not mi.visible or mi.mesh == null or mi.mesh.get_surface_count() == 0:
+				continue
+			var mesh: Mesh = mi.mesh
+			var path: String = _relative_path(root, mi)
+			if mi.material_override != null:
+				var override_entry := _Entry.new()
+				override_entry.node = mi
+				override_entry.transform = child_xf
+				override_entry.path = path
+				override_entry.material = mi.material_override
+				override_entry.material_key = _material_key(mi.material_override)
+				override_entry.surface_index = -1
+				out.append(override_entry)
+			else:
+				for surface_index: int in range(mesh.get_surface_count()):
+					var entry := _Entry.new()
+					entry.node = mi
+					entry.transform = child_xf
+					entry.path = path
+					entry.material = mesh.surface_get_material(surface_index)
+					entry.material_key = _material_key(entry.material)
+					entry.surface_index = surface_index
+					out.append(entry)
+			continue
+		_collect_all_entries(child_3d, root, child_xf, out, depth + 1)
+
+
+static func _merge_class_for_material(material: Material, collapse_team: bool = false) -> String:
+	if material == null:
+		return MERGE_CLASS_MATTE
+	if not (material is StandardMaterial3D):
+		return ""
+	var std: StandardMaterial3D = material as StandardMaterial3D
+	var res_name: String = String(std.resource_name)
+	if not collapse_team and (res_name.begins_with("team_tint_") or res_name.begins_with("placeholder_team_")):
+		return ""
+	if std.emission_enabled or std.albedo_texture != null:
+		return ""
+	if std.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
+		return ""
+	if std.cull_mode != BaseMaterial3D.CULL_BACK:
+		return ""
+	if std.shading_mode != BaseMaterial3D.SHADING_MODE_PER_PIXEL:
+		return ""
+	if std.metallic > MATTE_METALLIC_THRESHOLD:
+		return MERGE_CLASS_METAL
+	return MERGE_CLASS_MATTE
+
+
+## Shared vertex-colored material for a collapsed merge class. Geometry stores
+## the source material albedo (linear) in ARRAY_COLOR.
+static func _class_material(kind: String) -> StandardMaterial3D:
+	var cached: StandardMaterial3D = _class_materials.get(kind) as StandardMaterial3D
+	if cached != null and is_instance_valid(cached):
+		return cached
+	var material := StandardMaterial3D.new()
+	material.resource_name = "static_%s" % kind
+	material.albedo_color = Color.WHITE
+	material.vertex_color_use_as_albedo = true
+	material.vertex_color_is_srgb = false
+	if kind == MERGE_CLASS_METAL:
+		material.metallic = METAL_METALLIC
+		material.roughness = METAL_ROUGHNESS
+		material.metallic_specular = METAL_SPECULAR
+	else:
+		material.metallic = MATTE_METALLIC
+		material.roughness = MATTE_ROUGHNESS
+		material.metallic_specular = MATTE_SPECULAR
+	_class_materials[kind] = material
+	return material
+
+
+## Merges entries of one material class into one vertex-colored triangle
+## surface; geometry, normals and transforms are preserved verbatim.
+static func _build_merged_colored_surface(entries: Array) -> ArrayMesh:
+	if entries.is_empty():
+		return null
+	var vertices := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var colors := PackedColorArray()
+	var indices := PackedInt32Array()
+	for raw_entry: Variant in entries:
+		var entry: _Entry = raw_entry as _Entry
+		if entry == null or entry.node == null or not is_instance_valid(entry.node):
+			continue
+		var mesh: Mesh = entry.node.mesh
+		if mesh == null:
+			continue
+		var std: StandardMaterial3D = entry.material as StandardMaterial3D
+		var base_color: Color = Color.WHITE
+		var use_existing: bool = false
+		if std != null:
+			base_color = std.albedo_color
+			use_existing = std.vertex_color_use_as_albedo
+		if entry.material == null:
+			base_color = Color.WHITE
+		var xf: Transform3D = entry.transform
+		var basis: Basis = xf.basis
+		var normal_basis: Basis = basis.inverse().transposed()
+		var surface_start: int = 0
+		var surface_end: int = mesh.get_surface_count()
+		if entry.surface_index >= 0:
+			surface_start = entry.surface_index
+			surface_end = entry.surface_index + 1
+		for surface_index: int in range(surface_start, mini(surface_end, mesh.get_surface_count())):
+			var arrays: Array = mesh.surface_get_arrays(surface_index)
+			if arrays.is_empty():
+				continue
+			var src_vertices: Variant = arrays[Mesh.ARRAY_VERTEX]
+			if not (src_vertices is PackedVector3Array):
+				continue
+			var verts: PackedVector3Array = src_vertices as PackedVector3Array
+			if verts.is_empty():
+				continue
+			var src_normals: Variant = arrays[Mesh.ARRAY_NORMAL]
+			var nrms: PackedVector3Array = PackedVector3Array()
+			if src_normals is PackedVector3Array:
+				nrms = src_normals as PackedVector3Array
+			var src_colors: Variant = arrays[Mesh.ARRAY_COLOR]
+			var cols: PackedColorArray = PackedColorArray()
+			if use_existing and src_colors is PackedColorArray:
+				cols = src_colors as PackedColorArray
+			var base_offset: int = vertices.size()
+			var count: int = verts.size()
+			for vertex_index: int in range(count):
+				vertices.append(xf * verts[vertex_index])
+				var n: Vector3 = nrms[vertex_index] if vertex_index < nrms.size() else Vector3.UP
+				normals.append((normal_basis * n).normalized())
+				var c: Color = base_color
+				if use_existing and vertex_index < cols.size():
+					var ec: Color = cols[vertex_index]
+					c = Color(base_color.r * ec.r, base_color.g * ec.g, base_color.b * ec.b, base_color.a * ec.a)
+				colors.append(c)
+			var src_indices: Variant = arrays[Mesh.ARRAY_INDEX]
+			if src_indices is PackedInt32Array and not (src_indices as PackedInt32Array).is_empty():
+				var idxs: PackedInt32Array = src_indices as PackedInt32Array
+				for index_value: int in idxs:
+					indices.append(base_offset + index_value)
+			else:
+				for vertex_index: int in range(count):
+					indices.append(base_offset + vertex_index)
+	if vertices.is_empty():
+		return null
+	var out: ArrayMesh = ArrayMesh.new()
+	var out_arrays: Array = []
+	out_arrays.resize(Mesh.ARRAY_MAX)
+	out_arrays[Mesh.ARRAY_VERTEX] = vertices
+	out_arrays[Mesh.ARRAY_NORMAL] = normals
+	out_arrays[Mesh.ARRAY_COLOR] = colors
+	out_arrays[Mesh.ARRAY_INDEX] = indices
+	out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, out_arrays)
+	return out
 
 
 static func _collect_entries(

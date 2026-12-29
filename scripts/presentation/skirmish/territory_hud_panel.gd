@@ -11,6 +11,12 @@ signal expanded_changed(expanded: bool)
 signal layout_changed()
 
 const REFRESH_INTERVAL: float = 0.25
+const EVENT_REFRESH_INTERVAL: float = 1.0
+const WORLD_SIGNALS: Array[StringName] = [
+	&"capture_site_owner_changed", &"capture_site_contested_changed",
+	&"match_score_changed", &"match_ended", &"player_eliminated",
+	&"entity_spawned", &"entity_removed",
+]
 const PANEL_WIDTH: float = 304.0
 const COLOR_KICKER := Color(0.882, 0.753, 0.49, 0.95)
 const COLOR_TEXT := Color(0.898, 0.88, 0.82, 0.96)
@@ -39,6 +45,9 @@ var _active: bool = false
 var _score_row_signature: String = ""
 var _applied_view_signature: String = ""
 var _has_applied_view: bool = false
+var _refresh_count: int = 0
+var _hub: PresentationSignalHub = PresentationSignalHub.new()
+var _timer: Timer = null
 
 
 func _ready() -> void:
@@ -46,8 +55,78 @@ func _ready() -> void:
 	theme_type_variation = &"HudPanel"
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_build()
+	_ensure_timer()
+	visibility_changed.connect(_on_visibility_changed)
+	_bind_world_events()
 	if _world != null:
 		refresh()
+	_sync_timer()
+
+
+func _exit_tree() -> void:
+	_hub.disconnect_all()
+	if _timer != null and is_instance_valid(_timer) and not _timer.is_stopped():
+		_timer.stop()
+
+
+func _bind_world_events() -> void:
+	_hub.disconnect_all()
+	if _world != null and is_instance_valid(_world):
+		_hub.connect_many(_world, WORLD_SIGNALS, Callable(self, "_on_world_event"))
+
+
+func _ensure_timer() -> void:
+	if _timer != null and is_instance_valid(_timer):
+		return
+	_timer = Timer.new()
+	_timer.name = "TerritoryRefreshTimer"
+	_timer.one_shot = true
+	_timer.timeout.connect(_on_refresh_timer_timeout)
+	add_child(_timer)
+
+
+func _on_visibility_changed() -> void:
+	if is_node_ready() and is_visible_in_tree() and _active and _auto_process:
+		refresh()
+	_sync_timer()
+
+
+func _sync_timer() -> void:
+	set_process(false)
+	var can_run: bool = _auto_process and _built and _active and is_visible_in_tree()
+	if not can_run:
+		if _timer != null and is_instance_valid(_timer) and not _timer.is_stopped():
+			_timer.stop()
+		return
+	if _timer == null or not is_instance_valid(_timer):
+		_ensure_timer()
+	if _timer.is_stopped():
+		_timer.start(EVENT_REFRESH_INTERVAL if _hub.has_wired_signals() else REFRESH_INTERVAL)
+
+
+func _on_refresh_timer_timeout() -> void:
+	if not _auto_process or not _built or not _active or not is_visible_in_tree():
+		_sync_timer()
+		return
+	refresh()
+
+
+func _on_world_event(_arg1: Variant = null, _arg2: Variant = null, _arg3: Variant = null, _arg4: Variant = null) -> void:
+	if not _auto_process:
+		return
+	refresh()
+
+
+func get_refresh_count() -> int:
+	return _refresh_count
+
+
+func is_timer_waiting() -> bool:
+	return _timer != null and is_instance_valid(_timer) and not _timer.is_stopped()
+
+
+func get_event_connection_count() -> int:
+	return _hub.connection_count()
 
 
 ## Binds the world + local player. Safe before or after _ready().
@@ -55,7 +134,9 @@ func configure(world: Node3D, local_player_id: int = 1) -> void:
 	_world = world
 	_local_player_id = local_player_id
 	if is_node_ready():
+		_bind_world_events()
 		refresh()
+		_sync_timer()
 
 
 func set_local_player_id(player_id: int) -> void:
@@ -70,7 +151,7 @@ func get_local_player_id() -> int:
 
 func set_auto_process(enabled: bool) -> void:
 	_auto_process = enabled
-	set_process(enabled)
+	_sync_timer()
 
 
 func is_auto_processing() -> bool:
@@ -109,7 +190,7 @@ func _process(delta: float) -> void:
 	if not _auto_process or not _built or not _active or not is_visible_in_tree():
 		return
 	_accumulator += maxf(delta, 0.0)
-	if _accumulator < REFRESH_INTERVAL:
+	if _accumulator < (EVENT_REFRESH_INTERVAL if _hub.has_wired_signals() else REFRESH_INTERVAL):
 		return
 	_accumulator = 0.0
 	refresh()
@@ -223,9 +304,11 @@ func refresh() -> void:
 	if not is_node_ready():
 		return
 	_build()
+	_refresh_count += 1
 	var snapshot: Dictionary = TerritoryHudModel.collect_snapshot(_world, _local_player_id)
 	_view = TerritoryHudModel.build_view(snapshot)
 	_apply_view(_view)
+	_sync_timer()
 
 
 func get_view() -> Dictionary:
@@ -319,6 +402,7 @@ func _apply_view(view: Dictionary) -> void:
 	if not _active:
 		if visible:
 			visible = false
+		_sync_timer()
 		layout_changed.emit()
 		return
 	var clock_text: String = str(view.get("clock_primary_text", "Elapsed 00:00"))
@@ -340,6 +424,7 @@ func _apply_view(view: Dictionary) -> void:
 	_apply_expanded_state()
 	if is_inside_tree() and _expanded:
 		reset_size()
+	_sync_timer()
 	layout_changed.emit()
 
 

@@ -25,6 +25,7 @@ var _far: float = -1.0
 var _projection: int = -1
 var _keep_aspect: int = -1
 var _world_id: int = 0
+var _event_driven: bool = false
 
 
 ## Returns the nearest selectable entity under [param screen_position], reusing
@@ -47,7 +48,7 @@ func pick(
 	var world_id: int = world_3d.get_instance_id() if world_3d != null else 0
 	var now: int = Time.get_ticks_msec()
 	if (
-		_has_result and now - _msec <= HOVER_CACHE_TTL_MSEC
+		_has_result and (_event_driven or now - _msec <= HOVER_CACHE_TTL_MSEC)
 		and _screen == screen_position and _camera_id == camera_id
 		and _camera_xform == camera_xform and _viewpoint_size == viewport_size
 		and _fov == camera.fov and _near == camera.near and _far == camera.far
@@ -81,6 +82,21 @@ func pick(
 	_keep_aspect = int(camera.keep_aspect)
 	_world_id = world_id
 	return picked
+
+
+## Enables event-driven invalidation (world signals call [method clear]); when
+## true the cached pick has no TTL and stays valid until camera/cursor/event
+## changes. Returns the previous mode.
+func set_event_driven(enabled: bool) -> bool:
+	var previous: bool = _event_driven
+	_event_driven = enabled
+	if previous != enabled:
+		clear()
+	return previous
+
+
+func is_event_driven() -> bool:
+	return _event_driven
 
 
 ## Drops the cached hover result (scene teardown, controller re-configure).

@@ -300,6 +300,7 @@ var _result_cue_label: Label = null
 var _active_tab: StringName = &""
 var _menu_context_key: String = ""
 var _resource_insights: HUD_RESOURCE_INSIGHTS_SCRIPT = HUD_RESOURCE_INSIGHTS_SCRIPT.new()
+var _resource_event_bridge: HudResourceEventBridge = HudResourceEventBridge.new()
 var _local_player_id: int = 1
 var _hero_skill_refresh_signature: String = ""
 var _input_controller: Object = null
@@ -488,6 +489,7 @@ func _exit_tree() -> void:
 	_overlays()._release_help_pause()
 	_overlays()._release_inspect_pause()
 	_onboarding_hints.kill_tween()
+	_resource_event_bridge.dispose()
 
 # --- Layout ------------------------------------------------------------------
 func get_viewport_size() -> Vector2:
@@ -1010,6 +1012,8 @@ func reset_resource_rates() -> void:
 	_resource_view().reset_resource_rates()
 func refresh_resource_insights() -> void:
 	_resource_view().refresh_resource_insights()
+func get_resource_event_connection_count() -> int:
+	return _resource_event_bridge.connection_count()
 func _resource_row_control(kind: StringName) -> Control: return _resource_insights.row_control(kind)
 func _can_show_resource_tooltips() -> bool: return _resource_view()._can_show_resource_tooltips()
 func _clear_resource_hover() -> void: _resource_insights.clear_hover()

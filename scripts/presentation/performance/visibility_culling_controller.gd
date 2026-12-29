@@ -105,6 +105,8 @@ var _culled_ids: Dictionary = {}        # int entity_id -> true
 var _visible_count: int = 0
 var _culled_count: int = 0
 var _frustum_planes: Array[Plane] = []
+var _last_camera_xf: Transform3D = Transform3D()
+var _camera_xf_valid: bool = false
 var _planes_valid: bool = false
 var _last_update_msec: float = 0.0
 var _update_count: int = 0
@@ -166,6 +168,8 @@ func configure(camera: Camera3D, world: Node3D = null, map: Node3D = null) -> vo
 	_elapsed = 0.0
 	_last_reconcile_usec = -1000000
 	_frustum_planes.clear()
+	_last_camera_xf = Transform3D()
+	_camera_xf_valid = false
 	_planes_valid = false
 	if camera != null and is_instance_valid(camera):
 		_camera = camera
@@ -360,8 +364,8 @@ func update_now() -> void:
 			_last_reconcile_usec = now_usec
 			_reconcile_entities()
 		if _has_valid_camera():
-			_refresh_frustum()
-		if _planes_valid and _frustum_planes.size() > 0:
+			_refresh_frustum_if_needed()
+		if _planes_valid and not _frustum_planes.is_empty():
 			_apply_entity_visibility()
 			_apply_volume_visibility()
 		else:
@@ -385,10 +389,25 @@ func _has_valid_camera() -> bool:
 
 func _refresh_frustum() -> void:
 	_frustum_planes.clear()
+	_last_camera_xf = _camera.global_transform
+	_camera_xf_valid = true
 	var raw: Array[Plane] = _camera.get_frustum()
 	for plane: Plane in raw:
 		_frustum_planes.append(Plane(plane.normal, plane.d + CULL_MARGIN))
 	_planes_valid = not _frustum_planes.is_empty()
+
+
+func _refresh_frustum_if_needed() -> void:
+	if not _planes_valid or not _camera_xf_valid or _camera.global_transform != _last_camera_xf:
+		_refresh_frustum()
+
+
+func _sphere_outside_planes(cx: float, cy: float, cz: float, radius: float) -> bool:
+	var center := Vector3(cx, cy, cz)
+	for plane: Plane in _frustum_planes:
+		if plane.distance_to(center) > radius:
+			return true
+	return false
 
 
 ## True when the sphere is not fully outside any (margin-expanded) frustum
@@ -397,11 +416,7 @@ func _refresh_frustum() -> void:
 func _is_sphere_visible(center: Vector3, radius: float) -> bool:
 	if _frustum_planes.is_empty():
 		return true
-	var r: float = maxf(radius, 0.0)
-	for plane: Plane in _frustum_planes:
-		if plane.distance_to(center) > r:
-			return false
-	return true
+	return not _sphere_outside_planes(center.x, center.y, center.z, maxf(radius, 0.0))
 
 
 ## World-space visibility query for presentation hooks (animations, VFX).
@@ -422,7 +437,7 @@ func is_position_visible(world_position: Vector3, radius: float = 1.5) -> bool:
 		return true
 	if not _within_hero_view_distance(world_position, r):
 		return false
-	if not _planes_valid:
+	if not _planes_valid or not _camera_xf_valid or _camera.global_transform != _last_camera_xf:
 		_refresh_frustum()
 	if _frustum_planes.is_empty():
 		return true
@@ -609,6 +624,10 @@ func _drop_entity(entity_id: int) -> void:
 
 
 func _apply_entity_visibility() -> void:
+	var plane_count: int = _frustum_planes.size()
+	if plane_count == 6 and _view_mode == VIEW_MODE_RTS and not _visibility_provider.is_valid() and not _entity_filter.is_valid():
+		_apply_entity_visibility_fast()
+		return
 	var index: int = _entity_records.size() - 1
 	while index >= 0:
 		var record: EntityRecord = _entity_records[index]
@@ -618,11 +637,53 @@ func _apply_entity_visibility() -> void:
 			continue
 		_update_entity_visibility(record)
 	_refresh_counts()
+func _apply_entity_visibility_fast() -> void:
+	var p0: Plane = _frustum_planes[0]; var p1: Plane = _frustum_planes[1]
+	var p2: Plane = _frustum_planes[2]; var p3: Plane = _frustum_planes[3]
+	var p4: Plane = _frustum_planes[4]; var p5: Plane = _frustum_planes[5]
+	var n0: Vector3 = p0.normal; var n1: Vector3 = p1.normal; var n2: Vector3 = p2.normal
+	var n3: Vector3 = p3.normal; var n4: Vector3 = p4.normal; var n5: Vector3 = p5.normal
+	var d0: float = p0.d; var d1: float = p1.d; var d2: float = p2.d
+	var d3: float = p3.d; var d4: float = p4.d; var d5: float = p5.d
+	var offset: Vector3 = ENTITY_CENTER_OFFSET
+	var refresh_pass: bool = (_update_count & 3) == 0
+	var index: int = _entity_records.size() - 1
+	while index >= 0:
+		var record: EntityRecord = _entity_records[index]
+		index -= 1
+		var entity: Node3D = record.entity
+		if entity == null or not is_instance_valid(entity):
+			_drop_entity(record.entity_id)
+			continue
+		if refresh_pass or record.culled or record.visual_root == null:
+			_refresh_entity_nodes(record)
+		var c: Vector3 = entity.global_position + offset
+		var cx: float = c.x
+		var cy: float = c.y
+		var cz: float = c.z
+		var r: float = record.radius
+		var visible_now: bool = not (
+			n0.x * cx + n0.y * cy + n0.z * cz - d0 > r
+			or n1.x * cx + n1.y * cy + n1.z * cz - d1 > r
+			or n2.x * cx + n2.y * cy + n2.z * cz - d2 > r
+			or n3.x * cx + n3.y * cy + n3.z * cz - d3 > r
+			or n4.x * cx + n4.y * cy + n4.z * cz - d4 > r
+			or n5.x * cx + n5.y * cy + n5.z * cz - d5 > r
+		)
+		if not visible_now:
+			if not record.culled:
+				_enter_culled(record)
+			else:
+				_enforce_culled(record)
+		elif record.culled:
+			_restore_entity_record(record)
+	_refresh_counts()
 
 
 func _update_entity_visibility(record: EntityRecord) -> void:
 	var entity: Node3D = record.entity
-	_refresh_entity_nodes(record)
+	if record.culled or (_update_count & 3) == 0 or record.visual_root == null:
+		_refresh_entity_nodes(record)
 	var center: Vector3 = entity.global_position + ENTITY_CENTER_OFFSET
 	var radius: float = record.radius
 	var visible_now: bool = true
@@ -632,12 +693,8 @@ func _update_entity_visibility(record: EntityRecord) -> void:
 		var provided: Variant = _visibility_provider.call(center, radius)
 		if provided is bool:
 			visible_now = bool(provided)
-	if visible_now:
-		var planes: Array[Plane] = _frustum_planes
-		for plane: Plane in planes:
-			if plane.distance_to(center) > radius:
-				visible_now = false
-				break
+	if visible_now and _sphere_outside_planes(center.x, center.y, center.z, radius):
+		visible_now = false
 	if visible_now and _entity_filter.is_valid():
 		var filtered: Variant = _entity_filter.call(entity)
 		if filtered is bool and not bool(filtered):

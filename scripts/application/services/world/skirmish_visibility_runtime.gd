@@ -7,6 +7,11 @@ extends RefCounted
 ## dirty (spawn/death, construction, ownership conversion, effect/upgrade
 ## refresh). A forced refresh path is exposed for deterministic tests.
 
+## Vision sources moving less than this squared distance (0.5 m) since the last
+## rasterised pass do not trigger a new full-grid fog rasterisation on their
+## own; drift accumulates until the next cadence refresh crosses the bound.
+const VISIBILITY_SOURCE_MOVE_THRESHOLD_SQ: float = 0.25
+
 class ViewerSourceCache:
 	extends RefCounted
 	var ids: PackedInt32Array = PackedInt32Array()
@@ -29,8 +34,6 @@ var _building_positions: PackedVector3Array = PackedVector3Array()
 var _building_radii: PackedFloat64Array = PackedFloat64Array()
 ## Reused fog rasterisation row-coverage scratch buffers.
 var _coverage: PackedInt64Array = PackedInt64Array()
-var _row_touched: PackedByteArray = PackedByteArray()
-var _touched_rows: PackedInt32Array = PackedInt32Array()
 
 
 
@@ -113,6 +116,59 @@ func update_visibility(viewer_filter: Array[int] = []) -> bool:
 		return false
 	var pending_list: Array[ViewerSourceCache] = []
 	pending_list.resize(viewer_count)
+	if viewer_count == 1:
+		# Fast single-viewer path: one owner mask, no owner->viewers map.
+		var viewer_id: int = viewer_ids[0]
+		var pending: ViewerSourceCache = _pending_caches.get(viewer_id) as ViewerSourceCache
+		if pending == null:
+			pending = ViewerSourceCache.new()
+			_pending_caches[viewer_id] = pending
+		pending.ids.clear()
+		pending.positions.clear()
+		pending.radii.clear()
+		pending_list[0] = pending
+		var owner_mask: int = 1 << viewer_id
+		for ally_id: int in _world.get_allied_player_ids(viewer_id):
+			if ally_id > 0 and ally_id != viewer_id:
+				owner_mask |= 1 << ally_id
+		for unit: SkirmishUnitEntity in _world._unit_entities:
+			if not is_instance_valid(unit):
+				continue
+			var unit_state: UnitState = unit._state
+			if unit_state == null or not unit_state._is_alive:
+				continue
+			var unit_owner: int = unit.owner_player_id
+			if unit_owner <= 0 or ((owner_mask >> unit_owner) & 1) == 0:
+				continue
+			var unit_radius: float = unit._vision_range_cached
+			if not is_finite(unit_radius) or unit_radius <= 0.0:
+				continue
+			pending.ids.append(unit.entity_id)
+			pending.positions.append(unit.global_position)
+			pending.radii.append(unit_radius)
+		for building: BuildingEntity in _world._building_entities:
+			if not is_instance_valid(building) or not building.is_alive():
+				continue
+			if not building.is_constructed():
+				continue
+			var building_owner: int = building.owner_player_id
+			if building_owner <= 0 or ((owner_mask >> building_owner) & 1) == 0:
+				continue
+			var building_radius: float = building.get_vision_range()
+			if not is_finite(building_radius) or building_radius <= 0.0:
+				continue
+			pending.ids.append(building.entity_id)
+			pending.positions.append(building.global_position)
+			pending.radii.append(building_radius)
+	else:
+		_collect_sources_general(viewer_ids, pending_list)
+	return _commit_viewer_sources(viewer_ids, pending_list)
+
+
+func _collect_sources_general(
+	viewer_ids: Array[int], pending_list: Array[ViewerSourceCache]
+) -> void:
+	var viewer_count: int = viewer_ids.size()
 	var owner_viewers: Dictionary = {}
 	for viewer_index: int in range(viewer_count):
 		var viewer_id: int = viewer_ids[viewer_index]
@@ -180,6 +236,12 @@ func update_visibility(viewer_filter: Array[int] = []) -> bool:
 			pending.ids.append(building_id)
 			pending.positions.append(building_pos)
 			pending.radii.append(building_radius)
+
+
+func _commit_viewer_sources(
+	viewer_ids: Array[int], pending_list: Array[ViewerSourceCache]
+) -> bool:
+	var viewer_count: int = viewer_ids.size()
 	var any_changed: bool = false
 	var changed_viewers: Dictionary = {}
 	for viewer_index: int in range(viewer_count):
@@ -205,21 +267,36 @@ func update_visibility(viewer_filter: Array[int] = []) -> bool:
 			source_cache.radii.clear()
 			continue
 		var same: bool = source_cache.ids.size() == total_sources
+		var plenty_unchanged: bool = same
+		var max_drift_sq: float = 0.0
 		if same:
+			var pending_ids: PackedInt32Array = pending.ids
+			var cached_ids: PackedInt32Array = source_cache.ids
+			var pending_positions: PackedVector3Array = pending.positions
+			var cached_positions: PackedVector3Array = source_cache.positions
+			var pending_radii: PackedFloat64Array = pending.radii
+			var cached_radii: PackedFloat64Array = source_cache.radii
 			for index: int in range(total_sources):
-				if source_cache.ids[index] != pending.ids[index]:
+				if cached_ids[index] != pending_ids[index] or cached_radii[index] != pending_radii[index]:
 					same = false
+					plenty_unchanged = false
 					break
-				var old_pos: Vector3 = source_cache.positions[index]
-				var new_pos: Vector3 = pending.positions[index]
-				if (
-					old_pos.x != new_pos.x or old_pos.z != new_pos.z
-					or source_cache.radii[index] != pending.radii[index]
-				):
-					same = false
-					break
+				var old_pos: Vector3 = cached_positions[index]
+				var new_pos: Vector3 = pending_positions[index]
+				var ddx: float = old_pos.x - new_pos.x
+				if ddx == 0.0 and old_pos.z == new_pos.z:
+					continue
+				var ddz: float = old_pos.z - new_pos.z
+				var drift_sq: float = ddx * ddx + ddz * ddz
+				if drift_sq > max_drift_sq:
+					max_drift_sq = drift_sq
+					if drift_sq > VISIBILITY_SOURCE_MOVE_THRESHOLD_SQ:
+						same = false
+						plenty_unchanged = false
 		if same:
 			continue
+		# (Drift below the threshold keeps `same` true above: the previous grid
+		# is retained and drift accumulates toward later cadence refreshes.)
 		if not _reveal_sources_union(grid, pending):
 			grid.begin_visibility_pass()
 			if grid.commit_visibility_pass():
@@ -262,15 +339,12 @@ func _reveal_sources_union(grid: FogGrid, cache: ViewerSourceCache) -> bool:
 	if coverage.size() != total_words:
 		coverage.resize(total_words)
 	coverage.fill(0)
-	var row_touched: PackedByteArray = _row_touched
-	if row_touched.size() != rows:
-		row_touched.resize(rows)
-	row_touched.fill(0)
-	_touched_rows.clear()
 	var positions: PackedVector3Array = cache.positions
 	var radii: PackedFloat64Array = cache.radii
 	var count: int = cache.ids.size()
 	var any_source: bool = false
+	var max_col: int = cols - 1
+	var max_row: int = rows - 1
 	var circle_index: int = 0
 	while circle_index < count:
 		var center: Vector3 = positions[circle_index]
@@ -282,19 +356,40 @@ func _reveal_sources_union(grid: FogGrid, cache: ViewerSourceCache) -> bool:
 		var radius_sq: float = radius * radius
 		var center_x: float = center.x
 		var center_z: float = center.z
-		var min_cx: int = clampi(int(floor((center_x - radius - bx) / cell)), 0, cols - 1)
-		var max_cx: int = clampi(int(floor((center_x + radius - bx) / cell)), 0, cols - 1)
-		var min_cz: int = clampi(int(floor((center_z - radius - bz) / cell)), 0, rows - 1)
-		var max_cz: int = clampi(int(floor((center_z + radius - bz) / cell)), 0, rows - 1)
-		for cz: int in range(min_cz, max_cz + 1):
-			var z0: float = bz + float(cz) * cell
+		var min_cx: int = int(floor((center_x - radius - bx) * inv_cell))
+		if min_cx < 0:
+			min_cx = 0
+		elif min_cx > max_col:
+			min_cx = max_col
+		var max_cx: int = int(floor((center_x + radius - bx) * inv_cell))
+		if max_cx < 0:
+			max_cx = 0
+		elif max_cx > max_col:
+			max_cx = max_col
+		var min_cz: int = int(floor((center_z - radius - bz) * inv_cell))
+		if min_cz < 0:
+			min_cz = 0
+		elif min_cz > max_row:
+			min_cz = max_row
+		var max_cz: int = int(floor((center_z + radius - bz) * inv_cell))
+		if max_cz < 0:
+			max_cz = 0
+		elif max_cz > max_row:
+			max_cz = max_row
+		var z0: float = bz + float(min_cz) * cell
+		var cz: int = min_cz
+		while cz <= max_cz:
+			var z1: float = z0 + cell
 			var nearest_z: float = center_z
 			if nearest_z < z0:
 				nearest_z = z0
-			elif nearest_z > z0 + cell:
-				nearest_z = z0 + cell
+			elif nearest_z > z1:
+				nearest_z = z1
 			var dz: float = center_z - nearest_z
 			var dz_sq: float = dz * dz
+			var row_index: int = cz
+			z0 = z1
+			cz += 1
 			if dz_sq > radius_sq:
 				continue
 			var horiz: float = sqrt(radius_sq - dz_sq)
@@ -310,21 +405,19 @@ func _reveal_sources_union(grid: FogGrid, cache: ViewerSourceCache) -> bool:
 				right = min_cx
 			if left > right:
 				continue
-			if row_touched[cz] == 0:
-				row_touched[cz] = 1
-				_touched_rows.append(cz)
-			var row_base_word: int = cz * words
+			var row_base_word: int = row_index * words
 			var left_word: int = left >> 6
 			var right_word: int = right >> 6
 			if left_word == right_word:
 				var run_length: int = right - left + 1
-				var bits: int = (1 << run_length) - 1
-				coverage[row_base_word + left_word] |= bits << (left & 63)
+				coverage[row_base_word + left_word] |= ((1 << run_length) - 1) << (left & 63)
 			else:
 				var column: int = left
 				while column <= right:
 					var word_index: int = column >> 6
-					var run_end: int = mini(right, ((word_index + 1) << 6) - 1)
+					var run_end: int = ((word_index + 1) << 6) - 1
+					if run_end > right:
+						run_end = right
 					var run_length2: int = run_end - column + 1
 					var bits2: int = -1 if run_length2 >= 64 else (1 << run_length2) - 1
 					coverage[row_base_word + word_index] |= bits2 << (column & 63)
@@ -338,15 +431,26 @@ func _reveal_sources_union(grid: FogGrid, cache: ViewerSourceCache) -> bool:
 	mask.fill(0)
 	var pass_cells: PackedInt32Array = grid._pass_cells
 	pass_cells.clear()
-	for row_index: int in range(_touched_rows.size()):
-		var cz2: int = _touched_rows[row_index]
-		var row_base: int = cz2 * cols
+	var cz2: int = 0
+	while cz2 < rows:
 		var row_base_word2: int = cz2 * words
-		for column2: int in range(cols):
-			if ((coverage[row_base_word2 + (column2 >> 6)] >> (column2 & 63)) & 1) != 0:
-				var cell_index: int = row_base + column2
-				mask[cell_index] = 1
-				pass_cells.append(cell_index)
+		var word_index2: int = 0
+		while word_index2 < words:
+			var word: int = coverage[row_base_word2 + word_index2]
+			if word != 0:
+				var col_start: int = word_index2 << 6
+				var row_base: int = cz2 * cols + col_start
+				var col_limit: int = cols - col_start
+				var bit: int = 0
+				while word != 0 and bit < col_limit:
+					if (word & 1) != 0:
+						var cell_index: int = row_base + bit
+						mask[cell_index] = 1
+						pass_cells.append(cell_index)
+					word = word >> 1
+					bit += 1
+			word_index2 += 1
+		cz2 += 1
 	grid._visible_mask = mask
 	grid._pass_cells = pass_cells
 	return true

@@ -1,11 +1,20 @@
-# AGENTS.md Devir Teslim — Sonraki Ajan İçin Görev Listesi (Rev 90, post-1.3.0 optimization)
+# AGENTS.md Devir Teslim — Sonraki Ajan İçin Görev Listesi (Rev 91, event-driven optimization)
 
-**Son commit:** 1.3.0 release commit `bab7e75` (hosted release/CI/Pages/Windows smoke verified) + follow-up optimization wave (Rev 90, no version bump).
-**Skorcard:** Rev 90 — snapshot **96.6 / 100**, weighted **96.56** (40 kategori; 40-row table `docs/PROJECT_SCORECARD.md` "Score at Rev 90").
+**Son commit:** 1.3.0 release `bab7e75` (hosted doğrulandı) + Rev 90/91 post-release optimization wave'leri (no version bump).
+**Skorcard:** Rev 91 — snapshot **96.6 / 100**, weighted **96.56** (40 kategori; 40-row table `docs/PROJECT_SCORECARD.md` "Score at Rev 91").
 **Çalışma ağacı:** Rev 90 optimization commit + untracked `*.uid` editor sidecar'lar (stage etme). Release notları `docs/RELEASE_NOTES_1.3.0.md`; performans raporu `docs/performance/post_1_3_0_optimization.md`.
 **Ortam:** Godot `/home/a/test/Godot_v4.8-stable_linux.x86_64`; `gh` CLI yok; git remote `origin master` (SSH). Kullanıcı Türkçe konuşur, commit + push ve tam 40 satırlık skorcard tablosu bekler; release sonrası optimizasyona devam ister.
 
 > Önce `AGENTS.md` §0.2 hızlı çalışma protokolünü oku. Testlerde yalnızca hedefli suite/`TEST_FILTER` çalıştır; en sonda validator + hijyen çalıştır. Görsel performans işlerinde **strict kural:** 3D modeller ve uzuv/poz animasyonları korunacak — 2D/billboard/static-impostor veya animasyon kapatma yasak.
+
+## Rev 91 — event-driven presentation + render submission + 4000-unit simulation (tamamlandı)
+
+- **Event-driven:** `PresentationSignalHub` + healthbar/minimap/pick/hud event bridge'leri; dünya/seçim sinyalleriyle anında güncelleme, bar/minimap/fog/contact shadow/ambient/burning/relic/audio/HUD insights için idle/pause `set_process(false)` ve one-shot timer fallback. Fog 10 s probe overlay 101→10 / presenter 51→11; hover cache TTL taraması 50→1. `SkirmishHud._process` alerts için hâlâ per-frame.
+- **Render submission:** `AccessibilityModeWatcher` 2.576 per-entity `_process` → processing nodes **30**; `StaticModelBatcher` collapsed vertex-color surfaces (resource 485→92); `AnimatedResourceBatcher` fish/sheep/deer/boar/carcass MultiMesh pivot-preserving; MultiMesh dirty-group uploads; culling frustum cache; shadow casters **1,543→109**; 1000v1000 draw calls **1,301→539**, nodes 30,393, mesh instances 2,822.
+- **Rendered X11:** 1000v1000 **162.6 ms / 6.41 FPS** (p50 153.4, p95 226.0; render CPU 2.13; world_advance 36.7 avg/29.0 p50); 500v500 **108.5 ms / 10.00 FPS** (draws 475.9, process_ms 136.4, render CPU 1.69); screenshots `/tmp/opencode/bench_500v500_opt3.png`, `/tmp/opencode/bench_1000v1000_opt3.png` inspected.
+- **Simulation/AI:** 2000-unit headless **29.38→19.59–20.63 ms avg** (p95 28.17), 4000-unit **66.60→40.82 ms** (p95 64.25); spacing alternating cadence >=256, 2 m auto-attack ring scan, direct attack/visibility fast paths, event-driven resource revision lists, livestock spacing queries, AI coarse-grid threat clustering; periodic AI spikes ~64–94 ms remain.
+- **Validation:** full suite **55 suites / 569 tests / 11,372 assertions PASS**; validator 220 `.tres` 0/0; hygiene 4/4; editor class-cache import exit 0; `git diff --check` clean. `test_presentation_event_driven.gd` 12 tests; env optimization test 6.
+- **Kalan:** 60 FPS hâlâ yok; animation ~20–22 ms, multimesh ~8–10 ms, world_advance ~20 ms, AI periyodik spike 64–94 ms, health spike, 4000-unit 40.8 ms >33.3 ms, canvas/submission, worst-hardware software renderer doğrulaması, bekleyen ditch worker/enemy healthbar/AI site hold.
 
 ## Rev 90 — post-1.3.0 1000v1000/low-end optimization (tamamlandı)
 

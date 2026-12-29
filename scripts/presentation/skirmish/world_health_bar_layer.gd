@@ -22,6 +22,7 @@ extends CanvasLayer
 ## docs/integration/world_health_bars.md.
 const HEALTH_BAR_PAINTER: GDScript = preload("res://scripts/presentation/skirmish/health_bar_painter.gd")
 const HEALTH_BAR_CANDIDATES: GDScript = preload("res://scripts/presentation/skirmish/health_bar_candidates.gd")
+const HEALTH_BAR_SCHEDULING: GDScript = preload("res://scripts/presentation/skirmish/health_bar_scheduling.gd")
 const LAYER_INDEX: int = 8
 const NEVER_TIME: float = -1000000.0
 const ALPHA_EPSILON: float = 0.004
@@ -161,6 +162,7 @@ var _observe_elapsed: float = OBSERVE_INTERVAL
 var _bar_pool: Array[BarDraw] = []
 var _world_has_visibility_query: bool = false
 var _world_has_hostile_query: bool = false
+var _scheduler: HEALTH_BAR_SCHEDULING = HEALTH_BAR_SCHEDULING.new()
 func _init() -> void:
 	name = "WorldHealthBarLayer"
 	layer = LAYER_INDEX
@@ -168,7 +170,7 @@ func _init() -> void:
 
 func _ready() -> void:
 	_ensure_canvas()
-	set_process(_auto_process)
+	_scheduler.update(self)
 	_canvas.queue_redraw()
 
 func _process(delta: float) -> void:
@@ -177,6 +179,7 @@ func _process(delta: float) -> void:
 	advance(delta)
 
 func _exit_tree() -> void:
+	_scheduler.dispose()
 	if _canvas != null and is_instance_valid(_canvas):
 		_canvas.queue_redraw()
 
@@ -191,12 +194,11 @@ func configure(
 	selection: Variant = null
 ) -> void:
 	_ensure_canvas()
-	_disconnect_world_signals()
 	_world = world if world != null and is_instance_valid(world) else null
 	_world_has_visibility_query = _world != null and _world.has_method("is_entity_visible_to")
 	_world_has_hostile_query = _world != null and _world.has_method("is_hostile")
 	_world_visible_entity_callable = Callable(_world, &"is_entity_visible_to") if _world_has_visibility_query else Callable()
-	_connect_world_signals()
+	_scheduler.bind(self, _world, selection)
 	_camera_provider = camera_provider
 	_player_id = player_id
 	_selection = selection
@@ -224,52 +226,52 @@ func configure(
 	_candidate_elapsed = CANDIDATE_REFRESH_INTERVAL
 	_observe_elapsed = OBSERVE_INTERVAL
 	_bar_pool.clear()
-	set_process(_auto_process)
+	_scheduler.update(self)
 	_canvas.queue_redraw()
 
-func _connect_world_signals() -> void:
-	if _world == null or not is_instance_valid(_world): return
-	var callback: Callable = Callable(self, "_on_world_entities_changed")
-	if _world.has_signal(&"entity_spawned") and not _world.is_connected(&"entity_spawned", callback):
-		_world.connect(&"entity_spawned", callback)
-	if _world.has_signal(&"entity_removed") and not _world.is_connected(&"entity_removed", callback):
-		_world.connect(&"entity_removed", callback)
-
-func _disconnect_world_signals() -> void:
-	if _world == null or not is_instance_valid(_world): return
-	var callback: Callable = Callable(self, "_on_world_entities_changed")
-	if _world.has_signal(&"entity_spawned") and _world.is_connected(&"entity_spawned", callback):
-		_world.disconnect(&"entity_spawned", callback)
-	if _world.has_signal(&"entity_removed") and _world.is_connected(&"entity_removed", callback):
-		_world.disconnect(&"entity_removed", callback)
-
-func _on_world_entities_changed(_unused: Variant) -> void:
+## Signal hook: any world/selection change dirties observations and wakes the
+## layer so the next frame reflects it without waiting for the poll cadence.
+func _on_world_event() -> void:
 	_candidate_elapsed = 999.0
+	_observe_elapsed = OBSERVE_INTERVAL
+	_scheduler.wake()
 
 ## Swaps the active-camera provider (e.g. after hero-mode camera changes).
 func set_camera_provider(camera_provider: Callable) -> void:
 	_camera_provider = camera_provider
+	_scheduler.wake()
 
 ## Swaps the selection model used for the "selected shows a bar" rule.
 func set_selection(selection: Variant) -> void:
 	_selection = selection
+	_scheduler.bind_selection(selection)
+	_on_world_event()
 
 func set_local_player_id(player_id: int) -> void:
 	_player_id = player_id
+	_on_world_event()
 
 ## True while hero mode owns the camera: the local hero's own bar is hidden
 ## because [HeroModeOverlay] shows its health in the overlay card.
 func set_hero_mode_active(active: bool) -> void:
 	_hero_mode_active = active
+	_on_world_event()
 
 ## Enables/disables per-frame ticking. While disabled the layer freezes its
 ## current bars (tests step it manually through [method advance]).
 func set_auto_process(enabled: bool) -> void:
 	_auto_process = enabled
-	set_process(enabled)
+	_scheduler.update(self)
 
-func is_auto_process_enabled() -> bool:
-	return _auto_process
+func is_auto_process_enabled() -> bool: return _auto_process
+
+## True while the layer is idle-waiting on its low-rate observation timer.
+func is_idle_waiting() -> bool:
+	return _scheduler.is_idle_waiting()
+
+## Number of world/selection event connections currently owned.
+func get_event_connection_count() -> int:
+	return _scheduler.connection_count()
 
 ## Shows or hides the bar canvas without discarding tracking state (used by
 ## the pause menu so frozen bars never sit under the pause overlay).
@@ -281,9 +283,9 @@ func set_display_enabled(enabled: bool) -> void:
 	_update_canvas_visibility()
 	if _canvas != null:
 		_canvas.queue_redraw()
+	_scheduler.update(self)
 
-func is_display_enabled() -> bool:
-	return _display_enabled
+func is_display_enabled() -> bool: return _display_enabled
 
 ## Drops every tracked entity and bar (match end, world rebuild, restart).
 func clear_all() -> void:
@@ -309,6 +311,7 @@ func clear_all() -> void:
 	_bar_pool.clear()
 	_had_drawn_bars = false
 	_clock = 0.0
+	_scheduler.update(self)
 	if _canvas != null:
 		_canvas.queue_redraw()
 
@@ -394,10 +397,14 @@ func advance(delta: float) -> void:
 	var phase_interval: float = OBSERVE_INTERVAL / float(MASS_OBSERVE_PHASES) if mass_observe else OBSERVE_INTERVAL
 	if _observe_elapsed >= phase_interval and candidate_count > 0:
 		if mass_observe:
-			_observe_elapsed = minf(_observe_elapsed - phase_interval, phase_interval)
+			var due: int = int(floor(_observe_elapsed / phase_interval))
+			var run: int = clampi(due, 1, MASS_OBSERVE_PHASES)
+			_observe_elapsed = minf(maxf(_observe_elapsed - float(run) * phase_interval, 0.0), phase_interval)
+			for _phase: int in range(run):
+				_observe_step()
 		else:
 			_observe_elapsed = fmod(_observe_elapsed, OBSERVE_INTERVAL)
-		_observe_step()
+			_observe_step()
 	elif candidate_count == 0:
 		_observe_elapsed = 0.0
 	# Fade alpha: only needed entries and active fade-outs change this tick.
@@ -422,6 +429,7 @@ func advance(delta: float) -> void:
 	if bars_changed or has_bars != _had_drawn_bars:
 		_canvas.queue_redraw()
 	_had_drawn_bars = has_bars
+	_scheduler.update(self)
 
 func _observe_step() -> void:
 	var phased: bool = _candidate_cache.size() > 64
@@ -484,7 +492,6 @@ func _observe_step() -> void:
 			if stale != null and not stale.needed and stale.alpha <= 0.0:
 				_drop_entry(stale.entity_id)
 			drop_index -= 1
-
 
 ## Signal hook: a tracked construction site finished -> start completion linger.
 func _on_building_construction_completed(entity_id: int) -> void:
@@ -619,7 +626,6 @@ func _collect_observations(
 		if entry.needed:
 			observations.append(obs)
 
-
 func _finalize_new_entry(entry: Entry, obs: HealthBarRules.Observation, kind: StringName) -> void:
 	entry.last_ratio = obs.health_ratio
 	entry.last_health = obs.health
@@ -639,7 +645,6 @@ func _finalize_new_entry(entry: Entry, obs: HealthBarRules.Observation, kind: St
 	entry.needed = HealthBarRules.is_bar_needed(obs)
 	_refresh_entry_anchor(entry, obs, entry.entity)
 
-
 func _refresh_entry_anchor(entry: Entry, obs: HealthBarRules.Observation, entity: Node3D) -> void:
 	if obs.kind == HealthBarRules.KIND_BUILDING:
 		var footprint: Vector2 = entry.footprint if entry.footprint.x > 0.0 and entry.footprint.y > 0.0 else FALLBACK_FOOTPRINT
@@ -649,7 +654,6 @@ func _refresh_entry_anchor(entry: Entry, obs: HealthBarRules.Observation, entity
 			obs.selection_radius, obs.is_naval, obs.is_hero,
 			obs.model_key, obs.unit_role, obs.hero_mounted
 		)
-
 
 func _update_entry_timers(entry: Entry, obs: HealthBarRules.Observation, kind: StringName) -> void:
 	if obs.health_ratio < entry.last_ratio - HealthBarRules.HEALTH_DROP_EPSILON:
@@ -669,7 +673,6 @@ func _update_entry_timers(entry: Entry, obs: HealthBarRules.Observation, kind: S
 	entry.last_constructed = obs.constructed
 	if kind == HealthBarRules.KIND_BUILDING:
 		_watch_construction(entry.entity, entry.entity_id)
-
 
 ## Equivalent to HealthBarRules.rank_observations(observations, MAX_VISIBLE_BARS)
 ## (all entries in [param observations] already passed is_bar_needed), but
@@ -691,7 +694,6 @@ func _rank_observations(
 	var kept: Array[HealthBarRules.Observation] = []
 	kept.assign(observations)
 	return kept
-
 
 func _elapsed_since(event_time: float) -> float:
 	if event_time <= NEVER_TIME * 0.5:
@@ -789,14 +791,12 @@ func _observe_into(
 				cooldown = float(raw_cd)
 		obs.attack_cooldown_active = cooldown > HealthBarRules.ATTACK_COOLDOWN_EPSILON
 
-
 func _entry_alive(entry: Entry, entity: Node3D) -> bool:
 	if entry != null and entry.alive_callable.is_valid():
 		return bool(entry.alive_callable.call())
 	if entity.has_method("is_alive"):
 		return bool(entity.call("is_alive"))
 	return true
-
 
 func _entry_visible(entry: Entry, entity: Node3D, mass_battle: bool = false) -> bool:
 	if _world == null or not is_instance_valid(_world):
@@ -816,7 +816,6 @@ func _entry_visible(entry: Entry, entity: Node3D, mass_battle: bool = false) -> 
 		entry.next_visibility_check = _clock + VISIBILITY_REFRESH_INTERVAL
 		entry.visibility_cached = bool(_world_visible_entity_callable.call(_player_id, entity))
 	return entry.visibility_cached
-
 
 func _entry_selected(entry: Entry, entity: Node3D) -> bool:
 	if entry != null and entry.selected_callable.is_valid():

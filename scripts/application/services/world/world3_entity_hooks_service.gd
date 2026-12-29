@@ -66,49 +66,66 @@ func _boar_prefilter_candidates(
 	return subset
 
 
-func _tick_resource_nodes(delta: float) -> void:
-	var animal_nodes: Array[ResourceNodeEntity] = _world._tick_animal_node_buffer
-	var sheep_nodes: Array[ResourceNodeEntity] = _world._tick_sheep_node_buffer
-	animal_nodes.clear()
-	sheep_nodes.clear()
-	var dynamic_nodes: Array[ResourceNodeEntity] = _dynamic_node_buffer
-	dynamic_nodes.clear()
-	var any_node: bool = false
-	var has_calm_boar: bool = false
-	var has_enraged_boar: bool = false
-	var has_distressed_sheep: bool = false
+var _cached_resource_revision: int = -1
+var _cached_animal_nodes: Array[ResourceNodeEntity] = []
+var _cached_sheep_nodes: Array[ResourceNodeEntity] = []
+var _cached_deer_nodes: Array[ResourceNodeEntity] = []
+var _cached_boar_nodes: Array[ResourceNodeEntity] = []
+var _cached_sapling_nodes: Array[ResourceNodeEntity] = []
+var _cached_berry_nodes: Array[ResourceNodeEntity] = []
+
+
+## Rebuilds the dynamic resource-node category lists. Called lazily only when
+## [_resource_node_revision] changed (spawn/remove/kind change), replacing the
+## per-tick scan over every static tree/rock/gold node.
+func _rebuild_dynamic_resource_cache() -> void:
+	_cached_animal_nodes.clear()
+	_cached_sheep_nodes.clear()
+	_cached_deer_nodes.clear()
+	_cached_boar_nodes.clear()
+	_cached_sapling_nodes.clear()
+	_cached_berry_nodes.clear()
 	for resource_entity: ResourceNodeEntity in _world._resource_node_entities:
-		any_node = true
+		if resource_entity == null:
+			continue
 		var kind: StringName = resource_entity.resource_kind
 		if kind == &"sheep":
-			animal_nodes.append(resource_entity)
-			sheep_nodes.append(resource_entity)
-			dynamic_nodes.append(resource_entity)
-			if resource_entity.is_sheep_distressed():
-				has_distressed_sheep = true
+			_cached_animal_nodes.append(resource_entity)
+			_cached_sheep_nodes.append(resource_entity)
 		elif kind == &"deer":
-			animal_nodes.append(resource_entity)
-			dynamic_nodes.append(resource_entity)
+			_cached_animal_nodes.append(resource_entity)
+			_cached_deer_nodes.append(resource_entity)
 		elif kind == &"boar":
-			animal_nodes.append(resource_entity)
-			dynamic_nodes.append(resource_entity)
-			if resource_entity.is_boar_enraged():
-				has_enraged_boar = true
-			else:
-				has_calm_boar = true
-		elif kind == &"berry":
-			dynamic_nodes.append(resource_entity)
+			_cached_animal_nodes.append(resource_entity)
+			_cached_boar_nodes.append(resource_entity)
 		elif kind == &"sapling":
-			dynamic_nodes.append(resource_entity)
-		elif kind == &"tree":
-			if resource_entity.get_stage() == ResourceNodeEntity.STAGE_FELLED:
-				dynamic_nodes.append(resource_entity)
-	if not any_node:
+			_cached_sapling_nodes.append(resource_entity)
+		elif kind == &"berry":
+			_cached_berry_nodes.append(resource_entity)
+	_cached_resource_revision = _world._resource_node_revision
+
+
+func _tick_resource_nodes(delta: float) -> void:
+	if _world._resource_node_entities.is_empty():
 		return
+	if _cached_resource_revision != _world._resource_node_revision:
+		_rebuild_dynamic_resource_cache()
+	var has_distressed_sheep: bool = false
+	for sheep_probe: ResourceNodeEntity in _cached_sheep_nodes:
+		if sheep_probe.is_sheep_distressed():
+			has_distressed_sheep = true
+			break
+	var has_calm_boar: bool = false
+	var has_enraged_boar: bool = false
+	for boar_probe: ResourceNodeEntity in _cached_boar_nodes:
+		if boar_probe.is_boar_enraged():
+			has_enraged_boar = true
+		else:
+			has_calm_boar = true
 	var units: Array[SkirmishUnitEntity] = _empty_unit_list
 	var need_units: bool = (
 		has_distressed_sheep or has_enraged_boar
-		or (not sheep_nodes.is_empty() and _world._wildlife.requires_unit_list(delta))
+		or (not _cached_sheep_nodes.is_empty() and _world._wildlife.requires_unit_list(delta))
 	)
 	if need_units:
 		var units_buffer: Array[SkirmishUnitEntity] = _world._tick_resource_unit_buffer
@@ -125,54 +142,69 @@ func _tick_resource_nodes(delta: float) -> void:
 	var unit_bounds: Rect2 = (
 		_world._unit_spacing.get_all_bounds() if has_unit_bounds else Rect2()
 	)
-	_world._startle_deer_herds(animal_nodes, units, unit_bounds, has_unit_bounds)
+	_world._startle_deer_herds(_cached_animal_nodes, units, unit_bounds, has_unit_bounds)
 	var boar_reach: float = AnimalBehaviorBridge.boar_prefilter_reach(delta) if has_calm_boar else 0.0
-	for node: ResourceNodeEntity in dynamic_nodes:
+	for node: ResourceNodeEntity in _cached_sapling_nodes:
+		if is_instance_valid(node) and node.advance_sapling_growth(delta):
+			_mature_sapling_node(node)
+	for node: ResourceNodeEntity in _cached_sheep_nodes:
 		if not is_instance_valid(node):
 			continue
-		var kind: StringName = node.resource_kind
-		if kind == &"sapling":
-			if node.advance_sapling_growth(delta):
-				_mature_sapling_node(node)
-		elif kind == &"sheep":
-			node.advance_behavior(
-				delta, units if has_distressed_sheep else _empty_unit_list,
-				map_context, false
-			)
-			handle_game_killed(node, false, 0)
-		elif kind == &"deer":
-			node.advance_behavior(delta, _empty_unit_list, map_context, true)
-			handle_game_killed(node, false, 0)
-		elif kind == &"boar":
-			var boar_units: Array = _empty_unit_list
-			if node.is_boar_enraged():
-				boar_units = units
-			elif has_calm_boar:
-				var boar_pos: Vector3 = node.global_position
-				var boar_candidates: Array[SkirmishUnitEntity] = (
-					_world._unit_spacing.collect_land_units_in_rect(
-						Rect2(
-							boar_pos.x - boar_reach, boar_pos.z - boar_reach,
-							boar_reach * 2.0, boar_reach * 2.0
-						)
+		node.advance_behavior(
+			delta, units if has_distressed_sheep else _empty_unit_list,
+			map_context, false
+		)
+		handle_game_killed(node, false, 0)
+	for node: ResourceNodeEntity in _cached_deer_nodes:
+		if not is_instance_valid(node):
+			continue
+		node.advance_behavior(delta, _empty_unit_list, map_context, true)
+		handle_game_killed(node, false, 0)
+	for node: ResourceNodeEntity in _cached_boar_nodes:
+		if not is_instance_valid(node):
+			continue
+		var boar_units: Array = _empty_unit_list
+		if node.is_boar_enraged():
+			boar_units = units
+		elif has_calm_boar:
+			var boar_pos: Vector3 = node.global_position
+			var boar_candidates: Array[SkirmishUnitEntity] = (
+				_world._unit_spacing.collect_land_units_in_rect(
+					Rect2(
+						boar_pos.x - boar_reach, boar_pos.z - boar_reach,
+						boar_reach * 2.0, boar_reach * 2.0
 					)
 				)
-				if boar_candidates.size() > 1:
-					boar_candidates.sort_custom(func(a: SkirmishUnitEntity, b: SkirmishUnitEntity) -> bool:
-						return a.entity_id < b.entity_id
-					)
-				boar_units = boar_candidates
-			node.advance_behavior(delta, boar_units, map_context, false)
-			handle_game_killed(node, false, 0)
-		elif kind == &"berry":
-			if node.get_stage() == ResourceNodeEntity.STAGE_REGROWING:
-				node.advance_behavior(delta, _empty_unit_list, map_context)
-			if node.consume_regrow_event():
-				_on_berry_bush_regrown(node)
-		elif kind == &"tree":
-			if node.get_stage() == ResourceNodeEntity.STAGE_FELLED:
-				handle_tree_felled(node)
-	_world._tick_livestock(delta, sheep_nodes, units)
+			)
+			if boar_candidates.size() > 1:
+				_sort_units_by_entity_id(boar_candidates)
+			boar_units = boar_candidates
+		node.advance_behavior(delta, boar_units, map_context, false)
+		handle_game_killed(node, false, 0)
+	for node: ResourceNodeEntity in _cached_berry_nodes:
+		if not is_instance_valid(node):
+			continue
+		if node.get_stage() == ResourceNodeEntity.STAGE_REGROWING:
+			node.advance_behavior(delta, _empty_unit_list, map_context)
+		if node.consume_regrow_event():
+			_on_berry_bush_regrown(node)
+	_world._tick_livestock(delta, _cached_sheep_nodes, units)
+
+
+## In-place insertion sort by entity id (avoids per-tick SortCustom lambda
+## allocations for the handful of nearby calm-boar candidates).
+func _sort_units_by_entity_id(items: Array[SkirmishUnitEntity]) -> void:
+	var index: int = 1
+	var count: int = items.size()
+	while index < count:
+		var current: SkirmishUnitEntity = items[index]
+		var current_id: int = current.entity_id
+		var cursor: int = index - 1
+		while cursor >= 0 and items[cursor].entity_id > current_id:
+			items[cursor + 1] = items[cursor]
+			cursor -= 1
+		items[cursor + 1] = current
+		index += 1
 
 
 func _is_resource_position_dry(x: float, z: float) -> bool:
@@ -184,6 +216,7 @@ func _mature_sapling_node(node: ResourceNodeEntity) -> void:
 		return
 	if not node.mature_sapling():
 		return
+	_world.mark_resource_nodes_dirty()
 	var owner_id: int = node.get_owner_player_id()
 	var planter_id: int = int(_world._sapling_planters.get(node.entity_id, 0))
 	_world._sapling_planters.erase(node.entity_id)

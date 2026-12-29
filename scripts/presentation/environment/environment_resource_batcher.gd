@@ -53,6 +53,7 @@ var _mesh_cache: Dictionary = {}
 var _material_cache: Dictionary = {}
 var _source_meshes_removed: int = 0
 var _skipped_entities: int = 0
+var _reconcile_pending: bool = true
 
 
 ## Reconciles batches against [param world] (or the bound world). Connects
@@ -64,6 +65,9 @@ func sync(world: Node = null) -> void:
 		target = _world
 	if target != _world:
 		_bind_world(target)
+	if not _reconcile_pending:
+		return
+	_reconcile_pending = false
 	_refresh_bindings()
 
 
@@ -84,6 +88,7 @@ func clear() -> void:
 	_material_cache.clear()
 	_source_meshes_removed = 0
 	_skipped_entities = 0
+	_reconcile_pending = true
 
 
 ## Read-only diagnostics for probes / reports.
@@ -150,6 +155,7 @@ func _bind_world(world: Node3D) -> void:
 		_release_binding(int(raw))
 	_bindings.clear()
 	_world = world
+	_reconcile_pending = true
 	if _world == null or not is_instance_valid(_world):
 		return
 	_connect_world_signal(&"entity_spawned", _on_entity_spawned)
@@ -182,6 +188,8 @@ func _on_entity_spawned(entity: Variant) -> void:
 	var node: Node3D = entity as Node3D
 	if _is_static_resource(node):
 		_try_bind_entity(node)
+		if not _bindings.has(_entity_id(node)):
+			_reconcile_pending = true
 
 
 func _on_entity_removed(entity_id: Variant) -> void:
@@ -198,6 +206,8 @@ func _on_visual_rebuilt(node: Variant) -> void:
 		_release_binding(entity_id)
 	if _is_static_resource(target):
 		_try_bind_entity(target)
+		if not _bindings.has(entity_id):
+			_reconcile_pending = true
 
 
 func _on_visibility_changed(entity_id: int) -> void:
@@ -529,38 +539,10 @@ func _mesh_for_model(model_key: String, model: Node3D) -> ArrayMesh:
 
 
 func _build_merged_mesh(model_root: Node3D) -> ArrayMesh:
-	var buckets: Dictionary = {}
-	_collect_mesh_buckets(model_root, Transform3D.IDENTITY, buckets)
-	if buckets.is_empty():
-		return null
-	var merged := ArrayMesh.new()
-	for key: String in buckets.keys():
-		if key == "__materials":
-			continue
-		var bucket: SurfaceTool = buckets[key] as SurfaceTool
-		if bucket == null:
-			continue
-		var part: ArrayMesh = bucket.commit()
-		if part == null or part.get_surface_count() == 0:
-			continue
-		var arrays: Array = part.surface_get_arrays(0)
-		if arrays.is_empty():
-			continue
-		var vertices: Variant = arrays[Mesh.ARRAY_VERTEX]
-		var vertex_count: int = (vertices as PackedVector3Array).size() if vertices is PackedVector3Array else 0
-		var existing_colors: Variant = arrays[Mesh.ARRAY_COLOR]
-		if vertex_count > 0 and (
-			not (existing_colors is PackedColorArray)
-			or (existing_colors as PackedColorArray).size() != vertex_count
-		):
-			var whites := PackedColorArray()
-			whites.resize(vertex_count)
-			whites.fill(Color.WHITE)
-			arrays[Mesh.ARRAY_COLOR] = whites
-		var surface_index: int = merged.get_surface_count()
-		merged.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-		merged.surface_set_material(surface_index, _prepared_material(_bucket_material(buckets, key)))
-	return merged if merged.get_surface_count() > 0 else null
+	# One vertex-colored surface per shading class (matte/metal) plus exact
+	# surfaces for emissive/team materials: cuts per-model surfaces from ~12-15
+	# to 1-3 while keeping the exact palette albedo and geometry.
+	return StaticModelBatcher.build_collapsed_mesh(model_root, "EnvResBatch", true)
 
 
 func _bucket_material(buckets: Dictionary, key: String) -> Material:

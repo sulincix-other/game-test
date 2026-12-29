@@ -108,24 +108,18 @@ func setup(
 
 func _ready() -> void:
 	_ensure_visuals()
-
-
-## Watches the colorblind palette setting so team tints, ground emblems and
-## selection ring patterns refresh live without restarting the match.
+	set_process(false)
 func _process(_delta: float) -> void:
-	var mode: int = AccessibilityPalette.get_active_mode()
-	if mode != _last_cue_mode:
-		refresh_accessibility_visuals()
-
-
+	pass
 func _is_friendly_owner() -> bool:
 	return owner_player_id == TeamColors.PLAYER_ID
 
 
 ## Re-applies team palette colors, the non-color team shape emblem and the
 ## selection ring cue (double friendly / dashed enemy) for the active mode.
-func refresh_accessibility_visuals() -> void:
+func refresh_accessibility_visuals(_mode: int = 0) -> void:
 	_last_cue_mode = AccessibilityPalette.get_active_mode()
+	AccessibilityModeWatcher.watch(Callable(self, "refresh_accessibility_visuals"))
 	if _visual_root != null:
 		var team_color: Color = TeamColors.get_team_color(owner_player_id)
 		TeamColorApplier.apply_to_model(

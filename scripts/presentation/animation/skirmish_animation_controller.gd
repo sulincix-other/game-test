@@ -74,6 +74,7 @@ var _wild_tracker: WildAnimalTracker = null
 var _fish_tracker: FishShoalTracker = null
 var _world_connections: Array = []   # [Signal, Callable]
 var _auto_process: bool = true
+var _signal_reconcile: bool = false
 var _visibility_provider: Callable = Callable()
 var _ambient_animator: BuildingAmbientAnimator = null
 var _reconcile_elapsed: float = RECONCILE_INTERVAL
@@ -87,12 +88,13 @@ var _world_get_entity_callable: Callable = Callable()
 var _target_entity_cache: Dictionary = {}
 var _target_radius_cache: Dictionary = {}
 func _ready() -> void:
-	set_process(_auto_process)
+	_sync_process_state()
 
+func _sync_process_state() -> void:
+	set_process(_auto_process and _world != null)
 
 func _process(delta: float) -> void:
 	advance(delta)
-
 
 func _exit_tree() -> void:
 	detach_all()
@@ -101,8 +103,7 @@ func _exit_tree() -> void:
 ## Enables or disables frame-driven playback. Manual [method advance] still works.
 func set_auto_process(enabled: bool) -> void:
 	_auto_process = enabled
-	set_process(enabled)
-
+	_sync_process_state()
 
 func is_auto_processing() -> bool:
 	return _auto_process
@@ -122,7 +123,6 @@ func set_visibility_provider(provider: Callable) -> void:
 	if _sheep_tracker != null:
 		_sheep_tracker.set_visibility_provider(provider)
 
-
 func clear_visibility_provider() -> void:
 	_visibility_provider = Callable()
 	if _wild_tracker != null:
@@ -132,10 +132,8 @@ func clear_visibility_provider() -> void:
 	if _sheep_tracker != null:
 		_sheep_tracker.clear_visibility_provider()
 
-
 func has_visibility_provider() -> bool:
 	return _visibility_provider.is_valid()
-
 
 func _is_entity_visible(entity: Node3D, kind: StringName) -> bool:
 	var center: Vector3 = entity.global_position + Vector3(0.0, 1.4, 0.0)
@@ -144,7 +142,6 @@ func _is_entity_visible(entity: Node3D, kind: StringName) -> bool:
 	if value is bool:
 		return bool(value)
 	return true
-
 
 func _record_visible(record: TrackedEntity) -> bool:
 	if not _visibility_provider.is_valid():
@@ -191,7 +188,9 @@ func configure(world: Node3D) -> void:
 	_connect_world_signal(&"entity_removed", _on_entity_removed)
 	_connect_world_signal(&"unit_trained", _on_entity_spawned)
 	_connect_world_signal(&"harvest_strike", _on_harvest_strike)
+	_signal_reconcile = world.has_signal(&"entity_spawned") and world.has_signal(&"entity_removed")
 	refresh_from_world()
+	_sync_process_state()
 
 
 ## Detaches every animator (restoring base VisualRoot/limb transforms),
@@ -222,9 +221,10 @@ func detach_all() -> void:
 				sig.disconnect(callback)
 	_world_connections.clear()
 	_world = null
+	_signal_reconcile = false
 	_reconcile_elapsed = RECONCILE_INTERVAL
 	_candidate_scratch.clear()
-
+	_sync_process_state()
 
 func _connect_world_signal(signal_name: StringName, callback: Callable) -> void:
 	if _world == null or not is_instance_valid(_world) or not _world.has_signal(signal_name):
@@ -234,11 +234,11 @@ func _connect_world_signal(signal_name: StringName, callback: Callable) -> void:
 		sig.connect(callback)
 		_world_connections.append([sig, callback])
 
-
 func _on_entity_spawned(entity: Variant) -> void:
 	if entity is Node3D and is_instance_valid(entity as Node3D):
 		_ensure_tracked(entity as Node3D)
-
+	_animal_refresh_elapsed = ANIMAL_REFRESH_INTERVAL
+	_reconcile_elapsed = 999.0
 
 func _on_entity_removed(entity_id: int) -> void:
 	_get_sheep_tracker().retire(entity_id)
@@ -579,7 +579,7 @@ func advance(delta: float) -> void:
 	_reconcile_elapsed += step
 	# Mass battles reconcile less often: entity_spawned/removed signals already
 	# drive attachments, the periodic pass is only a safety net.
-	var reconcile_interval: float = 0.75 if _tracked.size() > 256 else RECONCILE_INTERVAL
+	var reconcile_interval: float = 1.0 if _signal_reconcile else RECONCILE_INTERVAL
 	if _reconcile_elapsed >= reconcile_interval:
 		_reconcile_elapsed = 0.0
 		refresh_from_world()

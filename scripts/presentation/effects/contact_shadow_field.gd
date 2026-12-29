@@ -30,6 +30,11 @@ const ALPHA_BROADLEAF: float = 0.6
 const REFRESH_INTERVAL: float = 0.3
 const STATIC_REFRESH_INTERVAL: float = 0.5
 const DEFAULT_SHADOW_COLOR: Color = Color(0.04, 0.06, 0.12)
+const WORLD_SIGNALS: Array[StringName] = [
+	&"entity_spawned", &"entity_removed", &"unit_trained",
+	&"building_completed", &"building_upgraded", &"building_construction_canceled",
+	&"tree_felled", &"sapling_planted", &"sapling_matured",
+]
 
 var _world: Node3D = null
 var _map: Node3D = null
@@ -56,11 +61,33 @@ var _building_signature: int = -1
 var _tree_signature: int = -1
 var _refresh_elapsed: float = 0.0
 var _static_elapsed: float = 0.0
+var _static_dirty: bool = true
+var _auto_process: bool = true
+var _hub: PresentationSignalHub = PresentationSignalHub.new()
+var _timer: Timer = null
+var _tick_count: int = 0
+
+
+func _enter_tree() -> void:
+	_schedule_next_tick()
+
+
+func _ready() -> void:
+	_schedule_next_tick()
+
+
+func _exit_tree() -> void:
+	_hub.disconnect_all()
+	if _timer != null and is_instance_valid(_timer):
+		_timer.stop()
 
 
 func configure(world: Node3D, map: Node3D) -> void:
+	_hub.disconnect_all()
 	_world = world if world != null and is_instance_valid(world) else null
 	_map = map if map != null and is_instance_valid(map) else null
+	if _world != null:
+		_hub.connect_many(_world, WORLD_SIGNALS, Callable(self, "_on_world_entities_changed"))
 	_definition = _map.get("definition") as MapDefinition if _map != null else null
 	_active_players = _read_active_players()
 	_get_units_callables.clear()
@@ -85,8 +112,11 @@ func configure(world: Node3D, map: Node3D) -> void:
 	_unit_radius_cache.clear()
 	_unit_root_cache.clear()
 	_mmi.multimesh.visible_instance_count = 0
+	_static_dirty = true
 	_scan_map_trees()
 	_refresh_all()
+	_ensure_timer()
+	_schedule_next_tick()
 
 
 func get_shadow_instance_count() -> int:
@@ -164,17 +194,26 @@ func _ensure_capacity(needed: int) -> void:
 
 
 func _process(delta: float) -> void:
+	if not _auto_process:
+		return
+	_tick(delta)
+	_schedule_next_tick()
+
+
+func _tick(delta: float) -> void:
 	if _world == null or not is_instance_valid(_world) or _mmi == null:
 		return
-	_refresh_elapsed += delta
-	_static_elapsed += delta
+	_refresh_elapsed += maxf(delta, 0.0)
+	_static_elapsed += maxf(delta, 0.0)
 	var units_due: bool = _refresh_elapsed >= REFRESH_INTERVAL
-	var static_due: bool = _static_elapsed >= STATIC_REFRESH_INTERVAL
+	var static_due: bool = _static_dirty or _static_elapsed >= STATIC_REFRESH_INTERVAL
 	if not units_due and not static_due:
 		return
+	_tick_count += 1
 	var static_start: int = -1
 	if static_due:
 		_static_elapsed = 0.0
+		_static_dirty = false
 		static_start = _rebuild_static_if_needed()
 	if units_due:
 		_refresh_elapsed = 0.0
@@ -188,9 +227,75 @@ func _process(delta: float) -> void:
 	_flush()
 
 
+func _ensure_timer() -> void:
+	if _timer != null and is_instance_valid(_timer):
+		return
+	_timer = Timer.new()
+	_timer.name = "ContactShadowTick"
+	_timer.one_shot = true
+	_timer.timeout.connect(_on_tick_timeout)
+	add_child(_timer)
+
+
+func _on_tick_timeout() -> void:
+	if not _auto_process or _world == null or not is_instance_valid(_world):
+		return
+	var wait: float = _timer.wait_time if _timer != null and is_instance_valid(_timer) else REFRESH_INTERVAL
+	_tick(wait)
+	_schedule_next_tick()
+
+
+func _schedule_next_tick() -> void:
+	if _world == null or not is_instance_valid(_world) or _mmi == null:
+		if _timer != null and is_instance_valid(_timer):
+			_timer.stop()
+		set_process(false)
+		return
+	if not _auto_process or not is_inside_tree():
+		if _timer != null and is_instance_valid(_timer):
+			_timer.stop()
+		set_process(false)
+		return
+	set_process(false)
+	_ensure_timer()
+	var unit_wait: float = maxf(REFRESH_INTERVAL - _refresh_elapsed, 0.016)
+	var static_wait: float = 0.016 if _static_dirty else maxf(STATIC_REFRESH_INTERVAL - _static_elapsed, 0.016)
+	_timer.wait_time = maxf(minf(unit_wait, static_wait), 0.016)
+	_timer.start(_timer.wait_time)
+
+
+func _on_world_entities_changed(_arg1: Variant = null, _arg2: Variant = null, _arg3: Variant = null, _arg4: Variant = null) -> void:
+	_static_dirty = true
+	_refresh_elapsed = REFRESH_INTERVAL
+	if _timer != null and is_instance_valid(_timer) and not _timer.is_stopped():
+		_timer.stop()
+	if _auto_process:
+		set_process(true)
+
+
+func set_auto_process(enabled: bool) -> void:
+	_auto_process = enabled
+	_schedule_next_tick()
+
+
+func is_idle_waiting() -> bool:
+	return _timer != null and is_instance_valid(_timer) and not _timer.is_stopped()
+
+
+func get_event_connection_count() -> int:
+	return _hub.connection_count()
+
+
+func get_tick_count() -> int:
+	return _tick_count
+
+
 func _refresh_all() -> void:
 	if _world == null or not is_instance_valid(_world):
 		return
+	_static_dirty = false
+	_static_elapsed = 0.0
+	_refresh_elapsed = 0.0
 	_rebuild_static_if_needed()
 	_refresh_units()
 	_sync_static_write(0)

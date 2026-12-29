@@ -156,6 +156,32 @@ func classify_land_point(
 	return 1
 
 
+## Performs the lazy grid/definition/version setup that
+## [method classify_land_point] normally runs before its cell lookup. Hot
+## callers (spacing push validation) call this once per tick, then read
+## [member _cells] directly for guaranteed-clear cells and fall back to the
+## authoritative [method classify_land_point] / exact path for every other
+## cell. Returns false when no grid is available.
+func ensure_ready(
+	navigation: SkirmishWorldNavigation, definition: MapDefinition
+) -> bool:
+	if _cols <= 0 or _rows <= 0:
+		if not _configure_grid(navigation):
+			return false
+	if _cached_definition != definition:
+		_cache_definition(definition)
+	var version: int = navigation._route_blocker_version
+	if _version != version:
+		var total_cells: int = _cols * _rows
+		if _cells.size() != total_cells:
+			_cells.resize(total_cells)
+			_water_masks.resize(total_cells)
+		_cells.fill(0)
+		_water_masks.fill(0)
+		_version = version
+	return true
+
+
 ## True when the entire fine cell containing [param x], [param z] is guaranteed
 ## passable for a default-radius land unit (no water/mountain core, natural
 ## obstacle, solid OBB, ditch or bridge footprint). Caches both clear and

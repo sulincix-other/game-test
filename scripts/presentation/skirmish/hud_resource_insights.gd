@@ -88,6 +88,11 @@ func advance(delta: float, interval: float) -> bool:
 	return true
 
 
+## Event-driven wake: forces the next [method advance] call to refresh.
+func request_refresh() -> void:
+	_insights_accumulator = 1.0e9
+
+
 func refresh(tooltips_allowed: bool) -> void:
 	if not _is_ready():
 		return

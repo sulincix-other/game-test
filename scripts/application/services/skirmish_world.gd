@@ -509,6 +509,9 @@ var _world3_command: World3CommandServiceRuntime = null
 ## Passive-income breakdown cache per player, versioned for safe invalidation.
 var _passive_income_cache: Dictionary = {}
 var _passive_income_version: int = 0
+## Bumped whenever a resource node registers/unregisters or changes dynamic
+## category (e.g. sapling matures) so wildlife tick buffers rebuild lazily.
+var _resource_node_revision: int = 0
 var _field_depletion_notified: Dictionary = {}
 var _food_income_accumulators: Dictionary = {}
 var _unit_gold_income_accumulators: Dictionary = {}
@@ -1690,6 +1693,7 @@ func _register_entity(entity: Node3D, entity_id: int) -> void:
 		_visibility.mark_dirty()
 	elif entity is ResourceNodeEntity:
 		_resource_node_entities.append(entity as ResourceNodeEntity)
+		_resource_node_revision += 1
 	add_child(entity)
 	entity_spawned.emit(entity)
 
@@ -1710,6 +1714,13 @@ func _unregister_entity(entity_id: int, entity: Node3D) -> void:
 		_visibility.mark_dirty()
 	elif entity is ResourceNodeEntity:
 		_resource_node_entities.erase(entity as ResourceNodeEntity)
+		_resource_node_revision += 1
+
+
+## Marks the cached dynamic resource-node sets stale (call after mutating node
+## kinds/stages outside register/unregister, e.g. sapling maturity).
+func mark_resource_nodes_dirty() -> void:
+	_resource_node_revision += 1
 
 
 func _invalidate_passive_income() -> void:
@@ -4689,48 +4700,53 @@ func _tick_attack_task(unit: SkirmishUnitEntity, delta: float) -> void:
 	if _morale_enabled_active and not _combat_resolver.can_unit_act(unit.entity_id):
 		unit.order_stop()
 		return
+	var unit_id: int = unit.entity_id
+	var unit_owner_id: int = unit.owner_player_id
 	var target_id: int = unit._task_target_id
 	var target: Node3D = _entities.get(target_id) as Node3D
 	var target_is_unit: bool = target is SkirmishUnitEntity
 	var target_valid: bool = false
 	if target_is_unit:
 		var target_unit: SkirmishUnitEntity = target as SkirmishUnitEntity
-		var target_owner: int = target_unit.owner_player_id
-		target_valid = (
-			is_instance_valid(target_unit) and target_unit.is_alive()
-			and target_owner > 0 and target_owner != unit.owner_player_id
-			and is_hostile(unit.owner_player_id, target_owner)
-		)
+		if is_instance_valid(target_unit):
+			var target_owner: int = target_unit.owner_player_id
+			var target_state: UnitState = target_unit._state
+			target_valid = (
+				target_state != null and target_state._is_alive
+				and target_owner > 0 and target_owner != unit_owner_id
+				and is_hostile(unit_owner_id, target_owner)
+			)
 	else:
-		target_valid = _is_enemy_attack_target(target, unit.owner_player_id)
+		target_valid = _is_enemy_attack_target(target, unit_owner_id)
 	if not target_valid:
-		_blocked_attack_time.erase(unit.entity_id)
-		_attack_route_targets.erase(unit.entity_id)
+		_blocked_attack_time.erase(unit_id)
+		_attack_route_targets.erase(unit_id)
 		unit.order_stop()
 		return
-	if unit.definition == null or unit.get_attack_damage() <= 0.0:
-		_blocked_attack_time.erase(unit.entity_id)
-		_attack_route_targets.erase(unit.entity_id)
+	var attack_damage: float = unit._base_attack_damage + unit._hero_level_attack_damage_bonus
+	if unit.definition == null or not is_finite(attack_damage) or attack_damage <= 0.0:
+		_blocked_attack_time.erase(unit_id)
+		_attack_route_targets.erase(unit_id)
 		unit.order_stop()
 		return
 	if target is BuildingEntity and _attack_blocked_by_siege_requirement(unit.definition, target):
 		# Target upgraded into a stone+ wall/gate (or the order was forced):
 		# non-siege attackers drop the order instead of chipping it forever.
-		_blocked_attack_time.erase(unit.entity_id)
-		_attack_route_targets.erase(unit.entity_id)
+		_blocked_attack_time.erase(unit_id)
+		_attack_route_targets.erase(unit_id)
 		unit.order_stop()
-		_emit_feedback(unit.owner_player_id, SIEGE_REQUIRED_MESSAGE, true)
+		_emit_feedback(unit_owner_id, SIEGE_REQUIRED_MESSAGE, true)
 		return
 	var multipliers: Vector4 = _formation_multipliers_for(unit)
 	var task_delta: float = delta
-	if not unit.is_worker():
+	if not unit._is_worker_cached:
 		if is_finite(delta) and delta > 0.0:
 			task_delta = delta * multipliers.x
 			if not is_finite(task_delta):
 				task_delta = 0.0
 		else:
 			task_delta = 0.0
-	var base_range: float = unit.get_attack_range()
+	var base_range: float = unit._base_attack_range
 	var scaled_range: float = 0.0
 	if is_finite(base_range) and base_range > 0.0:
 		scaled_range = base_range * multipliers.y
@@ -4741,16 +4757,26 @@ func _tick_attack_task(unit: SkirmishUnitEntity, delta: float) -> void:
 	)
 	var target_pos: Vector3 = target.global_position
 	var before_pos: Vector3 = unit.global_position
-	var planar: float = _planar_distance_xz(before_pos, target_pos)
+	var diff_x: float = before_pos.x - target_pos.x
+	var diff_z: float = before_pos.z - target_pos.z
+	var planar: float = sqrt(diff_x * diff_x + diff_z * diff_z)
 	var arrived: bool = false
 	var in_reach: bool = planar <= reach
 	if in_reach:
-		if _attack_route_targets.has(unit.entity_id) or unit.has_move_via():
+		if _attack_route_targets.has(unit_id) or unit.has_move_via():
 			_clear_attack_route(unit)
-		arrived = unit.advance_towards(target_pos, reach, task_delta)
+		# advance_towards() would immediately stop at stop_distance == reach;
+		# apply its stop-state side effects directly to skip redundant work.
+		if planar <= reach or task_delta <= 0.0 or unit.definition == null:
+			unit._step_blocked = false
+			unit._is_moving = false
+			unit._movement_blocked = false
+			arrived = true
+		else:
+			arrived = unit.advance_towards(target_pos, reach, task_delta)
 	elif not _wall_attack_blockers.is_empty() and _enemy_wall_blocks_attack_line(unit, target):
 		# Keep the classic "blocked attacker turns on the enemy wall" rule.
-		if _attack_route_targets.has(unit.entity_id) or unit.has_move_via():
+		if _attack_route_targets.has(unit_id) or unit.has_move_via():
 			_clear_attack_route(unit)
 		arrived = unit.advance_towards(target_pos, reach, task_delta)
 	else:
@@ -4767,24 +4793,24 @@ func _tick_attack_task(unit: SkirmishUnitEntity, delta: float) -> void:
 	if not in_reach:
 		_snap_unit_if_moved(unit, before_pos.x, before_pos.z, arrived)
 	# Units blocked by walls for long enough turn on the nearest enemy wall.
-	if unit.was_step_blocked():
+	if unit._step_blocked:
 		# Wall-switch timer uses unscaled simulated seconds, not formation speed.
-		var blocked_time: float = float(_blocked_attack_time.get(unit.entity_id, 0.0)) + delta
-		_blocked_attack_time[unit.entity_id] = blocked_time
+		var blocked_time: float = float(_blocked_attack_time.get(unit_id, 0.0)) + delta
+		_blocked_attack_time[unit_id] = blocked_time
 		if blocked_time > BLOCKED_ATTACK_SWITCH_SECONDS:
 			var wall: BuildingEntity = _find_blocking_enemy_wall(unit, BLOCKED_ATTACK_WALL_SEARCH_RADIUS)
 			if wall != null and wall.entity_id != target.entity_id:
-				_blocked_attack_time[unit.entity_id] = 0.0
+				_blocked_attack_time[unit_id] = 0.0
 				_clear_attack_route(unit)
 				unit.order_attack(wall.entity_id)
 				return
-	elif not _blocked_attack_time.is_empty() and _blocked_attack_time.has(unit.entity_id):
-		_blocked_attack_time.erase(unit.entity_id)
+	elif not _blocked_attack_time.is_empty() and _blocked_attack_time.has(unit_id):
+		_blocked_attack_time.erase(unit_id)
 	if not arrived:
 		return
-	if unit.is_attack_ready():
-		unit.start_attack_cooldown()
-		_apply_damage_to_entity(target, unit.get_attack_damage(), unit)
+	if unit._attack_cooldown <= 0.0:
+		unit._attack_cooldown = unit.definition.attack_interval
+		_apply_damage_to_entity(target, attack_damage, unit)
 
 
 func _clear_attack_route(unit: SkirmishUnitEntity) -> void:

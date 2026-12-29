@@ -17,6 +17,10 @@ var _session_live: bool = false
 var _building_ids: Dictionary = {}
 
 
+func _init() -> void:
+	set_process(false)
+
+
 func setup(match_node: NetworkSkirmishMatch) -> void:
 	_match = match_node
 	if _match == null:
@@ -43,6 +47,7 @@ func setup(match_node: NetworkSkirmishMatch) -> void:
 		input.feedback.connect(_on_input_feedback)
 	if _match.get_local_slot() > 0:
 		_apply_local_slot(_match.get_local_slot())
+	set_process(true)
 
 
 func _process(_delta: float) -> void:
@@ -56,6 +61,7 @@ func _process(_delta: float) -> void:
 		if _match.is_result_visible() and not _service.is_result_handled():
 			_terminated_result = true
 			_service.resolve_result(false)
+			set_process(false)
 
 
 func _exit_tree() -> void:
@@ -95,11 +101,13 @@ func _on_session_ready() -> void:
 	_service.reset_for_new_match()
 	_update_pause_state(true)
 	_session_live = true
+	set_process(true)
 
 
 func _on_left_match() -> void:
 	if _service != null and is_instance_valid(_service):
 		_service.stop_all()
+	set_process(false)
 
 
 func _update_pause_state(force: bool) -> void:

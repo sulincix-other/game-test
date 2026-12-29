@@ -26,6 +26,7 @@ static func ensure_visuals(node: ResourceNodeEntity) -> void:
 	)
 	node.add_child(node._selection_indicator)
 	sync_carried(node)
+	AccessibilityModeWatcher.watch(Callable(node, "refresh_accessibility_visuals"))
 
 
 ## Watches the colorblind palette setting so owned-sheep tints, ground emblems
@@ -124,6 +125,8 @@ static func rebuild_model(node: ResourceNodeEntity) -> void:
 		model = SheepModelBuilder.build_carcass()
 	if model != null:
 		node._visual_root.add_child(model)
+		if not EnvironmentResourceBatcher.STATIC_KINDS.has(node.resource_kind):
+			AnimatedResourceBatcher.batch_model(model, node.resource_kind)
 	else:
 		node._visual_root.add_child(ResourceNodeFallbackModel.build(node.resource_kind, node._stage))
 	_apply_resource_variation(node)
