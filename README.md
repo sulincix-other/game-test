@@ -2,7 +2,7 @@
 
 **Hybrid RTS + Hero Action** — build a forward settlement from nothing, raise an army, level your hero and break the enemy Town Center. Play locally against AI or in 2–8 seat online skirmish rooms. Built with **Godot 4.8** (typed GDScript), low-poly medieval fantasy, 100% self-authored procedural models, audio and UI.
 
-![Wars of Zurna hero-camera HUD](docs/images/readme/hero_camera_hud.webp)
+![Wars of Zurna — Aurelith hero commanding an army with relic pickup in the world](docs/images/readme/hero_camera_hud.webp)
 
 ## What you can play
 
@@ -13,25 +13,29 @@
 - **Touch controls** — one-finger select/box-select, long-press or two-finger tap for the context command, pinch zoom and two-finger camera pan (local and networked matches).
 - **Plant saplings** — Workers spend **25 food (meat)** on the Plant tab to plant walk-through saplings; after **3:00** each grows into a harvestable tree (server-authoritative; networked).
 
-## Screenshots
+## Screenshots & UI tour
 
 <table>
 <tr>
-<td width="50%"><img src="docs/images/readme/main_menu.webp" alt="Wars of Zurna main menu"></td>
-<td width="50%"><img src="docs/images/readme/battle_economy.webp" alt="Economy, fields and tooltips in a skirmish match"></td>
+<td width="50%"><strong>Main menu (v1.2.2)</strong><br><img src="docs/images/readme/main_menu.webp" alt="Wars of Zurna main menu — Skirmish vs AI and Multiplayer modes"></td>
+<td width="50%"><strong>Economy and terrain</strong><br><img src="docs/images/readme/battle_economy.webp" alt="Economy, fields and tooltips in a skirmish match"></td>
 </tr>
 <tr>
-<td width="50%"><img src="docs/images/readme/command_army.webp" alt="Army orders, formations and order queue"></td>
-<td width="50%"><img src="docs/images/readme/hero_relics.webp" alt="Hero relic pickups in the world"></td>
+<td width="50%"><strong>Army orders and formations</strong><br><img src="docs/images/readme/command_army.webp" alt="Army orders, formations and order queue — attack-move, patrol, stance"></td>
+<td width="50%"><strong>Hero relics and progression</strong><br><img src="docs/images/readme/hero_relics.webp" alt="Relic pickup notification — Aegis Shard +10% armor; hero skills and stat panel"></td>
 </tr>
 <tr>
-<td width="50%"><img src="docs/images/readme/map_select.webp" alt="Map archetype selection"></td>
-<td width="50%"><img src="docs/images/readme/multiplayer_lobby.webp" alt="Multiplayer lobby with host controls"></td>
+<td width="50%"><strong>Map selection</strong><br><img src="docs/images/readme/map_select.webp" alt="Map archetype selection — 10 types with 5 sizes each, preview"></td>
+<td width="50%"><strong>Multiplayer lobby</strong><br><img src="docs/images/readme/multiplayer_lobby.webp" alt="8-slot room lobby with roster, team assignment, map/age/rules sync, host controls"></td>
 </tr>
 <tr>
-<td colspan="2"><img src="docs/images/readme/inspect_hero.webp" alt="Hero inspect and progression page"></td>
+<td colspan="2"><strong>Hero inspection & progression</strong><br><img src="docs/images/readme/inspect_hero.webp" alt="Hero sheet — identity, progression curve, XP sources, relics, combat stats, abilities unlock progression"></td>
 </tr>
 </table>
+
+**Screenshots snapshot:**  
+Current gallery (v1.2.2) covers main menu, skirmish economy, army commands, hero relics, multiplayer lobby, map selection and hero progression. Screenshots use **Aurelith Compact** (Dawnmarshal hero), **Mainland Valley** map and **Outpost Age**.  
+**Missing from gallery (candidates for next refresh):** WebGL/Web mode, mobile touch UI, Settings menu (graphics quality / control rebinding), deathmatch/hero mode selection, gameplay tutorial hints, end-of-match results screen.
 
 ## Quick start
 
