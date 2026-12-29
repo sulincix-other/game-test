@@ -1,12 +1,18 @@
 class_name MapDefinitionFromJson
 extends RefCounted
 
-static func load_maps_library() -> Dictionary:
-	var path = "res://data/maps/maps_library.json"
+static func load_maps_library(from_assets: bool = true) -> Dictionary:
+	var path = "res://assets/maps/maps_library.json" if from_assets else "res://data/maps/maps_library.json"
 	var file = FileAccess.open(path, FileAccess.READ)
+	
+	if file == null and from_assets:
+		path = "res://data/maps/maps_library.json"
+		file = FileAccess.open(path, FileAccess.READ)
+	
 	if file == null:
-		push_error("Failed to load maps library: %s" % path)
+		push_error("Failed to load maps library from %s" % path)
 		return {}
+	
 	var json = JSON.new()
 	var error = json.parse(file.get_as_text())
 	if error != OK:
@@ -32,6 +38,16 @@ static func get_map_by_id(map_id: String) -> Dictionary:
 	for map_data: Dictionary in maps:
 		if map_data.get("map_id", "") == map_id:
 			return map_data
+	
+	var individual_path = "res://assets/maps/%s.json" % map_id.to_lower().replace(".", "_")
+	var file = FileAccess.open(individual_path, FileAccess.READ)
+	if file != null:
+		var json = JSON.new()
+		if json.parse(file.get_as_text()) == OK:
+			var data = json.data as Dictionary
+			if data.has("map_id"):
+				return data
+	
 	return {}
 
 

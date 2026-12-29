@@ -148,20 +148,25 @@ static func _terrain_to_dict(definition: MapDefinition) -> Dictionary:
 	return terrain
 
 
-static func save_to_json_file(definition: MapDefinition, file_path: String) -> bool:
+static func save_to_json_file(definition: MapDefinition, file_path: String = "") -> bool:
 	var map_dict = definition_to_dict(definition)
 	
+	var output_path = file_path
+	if output_path.is_empty():
+		var map_id_safe = str(definition.map_id).to_lower().replace(".", "_")
+		output_path = "res://assets/maps/%s.json" % map_id_safe
+	
 	var json_string = JSON.stringify(map_dict, "\t")
-	var file = FileAccess.open(file_path, FileAccess.WRITE)
+	var file = FileAccess.open(output_path, FileAccess.WRITE)
 	if file == null:
-		push_error("Failed to open file for writing: %s" % file_path)
+		push_error("Failed to open file for writing: %s" % output_path)
 		return false
 	
 	file.store_string(json_string)
 	return true
 
 
-static func append_to_library(definition: MapDefinition, library_path: String = "res://data/maps/maps_library.json") -> bool:
+static func append_to_library(definition: MapDefinition, library_path: String = "res://assets/maps/maps_library.json") -> bool:
 	var file = FileAccess.open(library_path, FileAccess.READ)
 	if file == null:
 		push_error("Failed to open library: %s" % library_path)

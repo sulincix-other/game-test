@@ -108,3 +108,18 @@ func test_round_trip_definition() -> void:
 	assert_eq(roundtrip.player_capacity, original.player_capacity, "Player capacity should match")
 	assert_almost_eq(roundtrip.water_radius, original.water_radius, 0.1, "Water radius should match")
 	assert_eq(roundtrip.forest_centers.size(), original.forest_centers.size(), "Forest count should match")
+
+
+func test_load_test_valley_from_assets() -> void:
+	var definition = FROM_JSON.create_map_definition("map.test_valley")
+	assert_not_null(definition, "Test Valley should load")
+	assert_eq(definition.map_id, &"map.test_valley", "Map ID should match")
+	assert_eq(definition.display_name, "Test Valley", "Display name should match")
+	assert_true(definition.has_water(), "Should have water")
+	assert_true(definition.has_river(), "Should have river")
+	assert_true(definition.forest_centers.size() > 0, "Should have forests")
+
+
+func test_assets_maps_library_has_test_valley() -> void:
+	var ids = FROM_JSON.get_all_map_ids()
+	assert_true(ids.has("map.test_valley"), "Library should include test_valley")
