@@ -1,0 +1,188 @@
+extends RefCounted
+## Per-tick world query cache and shared entity/defense queries extracted from
+## [SkirmishAiController]. Operates only on controller state/world read queries;
+## all decisions remain deterministic and server-authoritative.
+
+var _ai: SkirmishAiController = null
+
+
+func _init(ai: SkirmishAiController) -> void:
+	_ai = ai
+
+
+## Drops the per-tick snapshot cache (called at tick start, on reset and after
+## any request that can add/remove own units or buildings).
+func _invalidate_world_cache() -> void:
+	_ai._world_cache_valid = false
+	_ai._cached_own_units.clear()
+	_ai._cached_own_buildings.clear()
+	_ai._cached_resource_nodes.clear()
+	_ai._cached_hostile_ids.clear()
+	_ai._cached_hostile_units.clear()
+	_ai._cached_hostile_buildings.clear()
+	_ai._cached_own_workers.clear()
+	_ai._cached_own_town_center = null
+
+
+func _ensure_world_cache() -> void:
+	if _ai._world_cache_valid or _ai._world == null:
+		return
+	_ai._world_cache_valid = true
+	_ai._cached_own_units = _ai._world.get_units(_ai._player_id)
+	_ai._cached_own_buildings = _ai._world.get_buildings(_ai._player_id)
+	_ai._cached_resource_nodes = _ai._world.get_resource_nodes()
+	var hostiles: Array[int] = _ai._world.get_hostile_player_ids(_ai._player_id)
+	hostiles.sort()
+	_ai._cached_hostile_ids = hostiles
+	for hostile_id: int in _ai._cached_hostile_ids:
+		_ai._cached_hostile_units[hostile_id] = _ai._world.get_units(hostile_id)
+		_ai._cached_hostile_buildings[hostile_id] = _ai._world.get_buildings(hostile_id)
+	_rebuild_derived_caches()
+
+
+## Derives the worker roster and Town Center reference once per tick instead of
+## rescanning the cached unit/building snapshots on every planner query.
+func _rebuild_derived_caches() -> void:
+	_ai._cached_own_workers.clear()
+	for unit: SkirmishUnitEntity in _ai._cached_own_units:
+		if unit != null and unit.is_alive() and unit.is_worker() and not unit.is_naval():
+			_ai._cached_own_workers.append(unit)
+	_ai._cached_own_town_center = null
+	for building: BuildingEntity in _ai._cached_own_buildings:
+		if (
+			building != null and building.definition != null
+			and building.definition.building_id == &"building.town_center"
+		):
+			_ai._cached_own_town_center = building
+			break
+
+
+## Per-tick cached own alive units (do not mutate the returned array).
+func _own_units() -> Array[SkirmishUnitEntity]:
+	_ensure_world_cache()
+	return _ai._cached_own_units
+
+
+## Per-tick cached own alive buildings (do not mutate the returned array).
+func _own_buildings() -> Array[BuildingEntity]:
+	_ensure_world_cache()
+	return _ai._cached_own_buildings
+
+
+## Per-tick cached alive resource nodes (do not mutate the returned array).
+func _resource_nodes() -> Array[ResourceNodeEntity]:
+	_ensure_world_cache()
+	return _ai._cached_resource_nodes
+
+
+## Per-tick cached alive units of a hostile player (do not mutate).
+func _hostile_units(hostile_id: int) -> Array[SkirmishUnitEntity]:
+	_ensure_world_cache()
+	var cached: Variant = _ai._cached_hostile_units.get(hostile_id)
+	if cached is Array:
+		return cached as Array[SkirmishUnitEntity]
+	var empty: Array[SkirmishUnitEntity] = []
+	return empty
+
+
+## Per-tick cached alive buildings of a hostile player (do not mutate).
+func _hostile_buildings(hostile_id: int) -> Array[BuildingEntity]:
+	_ensure_world_cache()
+	var cached: Variant = _ai._cached_hostile_buildings.get(hostile_id)
+	if cached is Array:
+		return cached as Array[BuildingEntity]
+	var empty: Array[BuildingEntity] = []
+	return empty
+
+
+## Sorted active hostile ids for this AI (empty when none remain), cached for
+## the current AI tick.
+func _hostile_player_ids() -> Array[int]:
+	if _ai._world == null:
+		return []
+	_ensure_world_cache()
+	return _ai._cached_hostile_ids
+
+
+## Per-tick cached own living non-naval Workers (do not mutate).
+func _own_workers() -> Array[SkirmishUnitEntity]:
+	_ensure_world_cache()
+	return _ai._cached_own_workers
+
+
+## First own Town Center from the per-tick building snapshot (null when none).
+func _get_own_town_center() -> BuildingEntity:
+	_ensure_world_cache()
+	return _ai._cached_own_town_center
+
+
+func _get_own_town_center_position() -> Vector3:
+	var camp: BuildingEntity = _get_own_town_center()
+	if camp != null:
+		return camp.global_position
+	return _ai._home_position if is_finite(_ai._home_position.x) else Vector3.ZERO
+
+
+func _town_center_footprint_radius() -> float:
+	var definition: BuildingDefinition = _ai._world.get_building_definition(&"building.town_center")
+	return definition.get_footprint_radius() if definition != null else 2.4
+
+
+func _count_own_buildings(building_id: StringName) -> int:
+	# Any tower tier satisfies the single planned Watchtower (never rebuild it
+	# after it upgrades); _try_build_extra_watchtower caps the total at two.
+	if building_id == &"building.watchtower":
+		return _ai._count_towers()
+	var family: Array[StringName] = SkirmishContentRegistry.get_building_family_ids(building_id)
+	if family.is_empty():
+		family.append(building_id)
+	var count: int = 0
+	for building: BuildingEntity in _own_buildings():
+		if building.definition == null:
+			continue
+		var current_id: StringName = building.definition.building_id
+		if family.has(current_id):
+			count += 1
+		elif building_id == &"building.dock" and current_id == &"building.shipyard":
+			count += 1
+		elif building_id == &"building.farm" and current_id == &"building.mill":
+			count += 1
+	return count
+
+
+func _is_enemy_observed(unit: SkirmishUnitEntity) -> bool:
+	if unit == null or not unit.is_alive():
+		return false
+	if _ai._world == null:
+		return false
+	if _ai._world.is_fog_enabled() and _ai._world.has_method("is_entity_visible_to"):
+		return bool(_ai._world.is_entity_visible_to(_ai._player_id, unit))
+	return true
+
+
+## Visible hostile land military units collected once per scan so callers with
+## many query points (e.g. per-building threat checks) do not re-walk hostiles.
+func _visible_hostile_military_units() -> Array[SkirmishUnitEntity]:
+	var result: Array[SkirmishUnitEntity] = []
+	if _ai._world == null:
+		return result
+	for hostile_id: int in _hostile_player_ids():
+		for unit: SkirmishUnitEntity in _hostile_units(hostile_id):
+			if unit == null or not unit.is_alive() or unit.is_worker() or unit.is_naval():
+				continue
+			if _is_enemy_observed(unit):
+				result.append(unit)
+	return result
+
+
+## Counts [param hostile_units] within [param radius] of [param position].
+func _count_enemy_military_near_in(
+	hostile_units: Array[SkirmishUnitEntity], position: Vector3, radius: float
+) -> int:
+	if not position.is_finite():
+		return 0
+	var count: int = 0
+	for unit: SkirmishUnitEntity in hostile_units:
+		if _ai._planar_distance(unit.global_position, position) <= radius:
+			count += 1
+	return count

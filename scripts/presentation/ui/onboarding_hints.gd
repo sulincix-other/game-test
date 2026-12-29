@@ -95,20 +95,24 @@ static func is_reduce_motion_enabled() -> bool:
 
 # --- Hint sequence ------------------------------------------------------------
 
-static func get_hint_count() -> int:
-	return HINT_COUNT
+static func get_hint_count(is_multiplayer: bool = false) -> int:
+	return get_hints(is_multiplayer).size()
 
 
-static func get_hint(index: int) -> String:
-	var hints: Array[String] = get_hints()
+static func get_hint(index: int, is_multiplayer: bool = false) -> String:
+	var hints: Array[String] = get_hints(is_multiplayer)
 	if index < 0 or index >= hints.size():
 		return ""
 	return hints[index]
 
 
-## The four first-match tips. Key names are read from InputMap so rebound keys
-## flow into the tips automatically.
-static func get_hints() -> Array[String]:
+## First-match tips. Local Skirmish returns the original four hints; passing
+## [param is_multiplayer] true returns online-safe tips covering the dedicated
+## server, team chat, non-pausing pause menu, Surrender and rematches. Key names
+## are read from InputMap so rebound keys flow into the tips automatically.
+static func get_hints(is_multiplayer: bool = false) -> Array[String]:
+	if is_multiplayer:
+		return _get_multiplayer_hints()
 	var help_key: String = HelpContentBuilder.get_action_keys_text(&"toggle_help", "F1")
 	var log_key: String = HelpContentBuilder.get_action_keys_text(&"toggle_combat_log", "L")
 	var carry_key: String = HelpContentBuilder.get_action_keys_text(&"carry_sheep", "Ctrl")
@@ -119,6 +123,22 @@ static func get_hints() -> Array[String]:
 		"Press %s for hero mode; %s cast hero skills; heroes recall at the Town Center." % [hero_key, skill_span],
 		"Plain right-click slaughters sheep; hold %s to carry it. Trees, rocks and mountains block movement." % carry_key,
 		"Press %s for the combat log and %s for the Help Codex." % [log_key, help_key],
+	]
+	return hints
+
+
+static func _get_multiplayer_hints() -> Array[String]:
+	var help_key: String = HelpContentBuilder.get_action_keys_text(&"toggle_help", "F1")
+	var log_key: String = HelpContentBuilder.get_action_keys_text(&"toggle_combat_log", "L")
+	var carry_key: String = HelpContentBuilder.get_action_keys_text(&"carry_sheep", "Ctrl")
+	var hero_key: String = HelpContentBuilder.get_action_keys_text(&"toggle_hero_mode", "T")
+	var skill_span: String = _hero_skill_span()
+	var hints: Array[String] = [
+		"Online matches run on the dedicated server. Right-click to move and gather; your Town Center trains Workers; build a Campfire as a forward rest post.",
+		"Press %s for hero mode; %s cast hero skills; heroes recall at the Town Center. Team chat such as /t coordinates allies." % [hero_key, skill_span],
+		"Plain right-click slaughters sheep; hold %s to carry it. Trees, rocks and mountains block movement." % carry_key,
+		"The pause menu does not pause the online simulation. It offers Surrender when available, hides Restart Skirmish, and Main Menu leaves the room.",
+		"Press %s for the combat log and %s for the Help Codex. After the match, use the result panel to ready for a rematch or return to the menu." % [log_key, help_key],
 	]
 	return hints
 

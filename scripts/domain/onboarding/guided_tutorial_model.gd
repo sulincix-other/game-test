@@ -10,8 +10,10 @@ extends RefCounted
 ## resources or alters gameplay rules.
 ##
 ## Steps are filtered from [constant STEP_CATALOG] by the sanitized match
-## options (`heroes_enabled`, `territory_enabled`). Step copy is English and
-## contains no ellipsis abbreviations.
+## options (`heroes_enabled`, `territory_enabled`). An optional
+## `is_multiplayer` option swaps in online-safe copy without changing step ids,
+## predicates or counts. Step copy is English and contains no ellipsis
+## abbreviations.
 
 const STEP_SELECT_WORKER: StringName = &"select_worker"
 const STEP_GATHER_WOOD: StringName = &"gather_wood"
@@ -31,6 +33,7 @@ const FEUDAL_AGE_RANK: int = 2
 const VETERAN_BARRACKS_TIER: int = 2
 const OPTION_HEROES: String = "heroes_enabled"
 const OPTION_TERRITORY: String = "territory_enabled"
+const OPTION_MULTIPLAYER: String = "is_multiplayer"
 
 ## Snapshot keys read by predicates/progress (all optional and sanitized):
 ## selected_worker_count:int, wood_gathered:int, wood_carried:int,
@@ -193,6 +196,27 @@ const STEP_CATALOG: Array[Dictionary] = [
 	},
 ]
 
+## Online-only copy overrides. The guided tutorial panel itself is local
+## Skirmish only, but the model stays truthful if a caller requests online copy:
+## orders are server-confirmed and victory/rematches use the shared result flow.
+const MULTIPLAYER_STEP_OVERRIDES: Dictionary = {
+	&"gather_wood": {
+		"hint": "Wood pays for Houses, Barracks and repairs. More Workers gather faster. Online, gather orders are confirmed by the dedicated server.",
+	},
+	&"train_military": {
+		"instruction": "Select a completed Barracks and request any unit, such as a Militia; the dedicated server confirms the queue.",
+	},
+	&"capture_site": {
+		"hint": "Owned sites add score and income, but do not win the match. Watch for enemy contests. Online, only the dedicated server decides site ownership.",
+	},
+	&"win_match": {
+		"hint": "Victory comes only from combat. Keep your Town Center safe. Online, the dedicated server confirms the match result.",
+	},
+	&"destroy_town_center": {
+		"hint": "Right-click an enemy to attack. The match ends when a Town Center falls. Online, the result panel shows the server-confirmed winner and offers a rematch when available.",
+	},
+}
+
 var _options: Dictionary = {}
 var _steps: Array[Dictionary] = []
 var _completed: Dictionary = {}
@@ -210,18 +234,59 @@ func _init(options: Dictionary = {}) -> void:
 # --- Static option helpers ----------------------------------------------------
 
 ## Normalizes the two boolean match options the tutorial adapts to. Unknown or
-## malformed values fall back to true (Hero and Territory steps included).
+## malformed values fall back to true (Hero and Territory steps included). An
+## optional boolean [constant OPTION_MULTIPLAYER] is kept only when supplied so
+## the legacy local option dictionary keeps its exact shape.
 static func sanitize_options(options: Dictionary) -> Dictionary:
 	var clean: Dictionary = {OPTION_HEROES: true, OPTION_TERRITORY: true}
 	for key: String in [OPTION_HEROES, OPTION_TERRITORY]:
-		var raw: Variant = null
-		if options.has(key):
-			raw = options[key]
-		elif options.has(StringName(key)):
-			raw = options[StringName(key)]
+		var raw: Variant = _raw_option(options, key)
 		if raw is bool:
 			clean[key] = bool(raw)
+	if _has_option_key(options, OPTION_MULTIPLAYER):
+		var online: Variant = _raw_option(options, OPTION_MULTIPLAYER)
+		if online is bool:
+			clean[OPTION_MULTIPLAYER] = bool(online)
 	return clean
+
+
+## True when [param options] explicitly request online copy.
+static func is_multiplayer_options(options: Dictionary) -> bool:
+	var raw: Variant = _raw_option(options, OPTION_MULTIPLAYER)
+	return raw is bool and bool(raw)
+
+
+## Total entries in [constant STEP_CATALOG], before option filtering.
+static func get_catalog_step_count() -> int:
+	return STEP_CATALOG.size()
+
+
+## Number of steps enabled by [param options] without constructing a model.
+static func get_enabled_step_count(options: Dictionary = {}) -> int:
+	return _build_steps(sanitize_options(options)).size()
+
+
+## Alias of [method get_enabled_step_count] for count-resync callers.
+static func get_step_count_for_options(options: Dictionary = {}) -> int:
+	return get_enabled_step_count(options)
+
+
+## Smallest filtered step count across the Heroes/Territory option combinations.
+static func get_min_enabled_step_count() -> int:
+	var counts: Array[int] = _all_option_step_counts()
+	var lowest: int = counts[0] if not counts.is_empty() else 0
+	for count: int in counts:
+		lowest = mini(lowest, count)
+	return lowest
+
+
+## Largest filtered step count across the Heroes/Territory option combinations.
+static func get_max_enabled_step_count() -> int:
+	var counts: Array[int] = _all_option_step_counts()
+	var highest: int = 0
+	for count: int in counts:
+		highest = maxi(highest, count)
+	return highest
 
 
 ## Ordered step ids for [param options] without constructing a model.
@@ -234,6 +299,7 @@ static func get_step_ids(options: Dictionary = {}) -> Array[StringName]:
 
 static func _build_steps(options: Dictionary) -> Array[Dictionary]:
 	var steps: Array[Dictionary] = []
+	var online: bool = bool(options.get(OPTION_MULTIPLAYER, false))
 	for raw_step: Dictionary in STEP_CATALOG:
 		if not _step_matches_options(raw_step, options):
 			continue
@@ -246,8 +312,36 @@ static func _build_steps(options: Dictionary) -> Array[Dictionary]:
 		elif step.get("predicate", &"") == &"barracks_tier":
 			step["target"] = 1
 			step["predicate_arg"] = VETERAN_BARRACKS_TIER
+		if online:
+			var override: Variant = MULTIPLAYER_STEP_OVERRIDES.get(step.get("id", &""))
+			if override is Dictionary:
+				for key: Variant in (override as Dictionary).keys():
+					step[key] = (override as Dictionary)[key]
 		steps.append(step)
 	return steps
+
+
+static func _all_option_step_counts() -> Array[int]:
+	var counts: Array[int] = []
+	for heroes_enabled: bool in [true, false]:
+		for territory_enabled: bool in [true, false]:
+			counts.append(get_enabled_step_count({
+				OPTION_HEROES: heroes_enabled,
+				OPTION_TERRITORY: territory_enabled,
+			}))
+	return counts
+
+
+static func _has_option_key(options: Dictionary, key: String) -> bool:
+	return options.has(key) or options.has(StringName(key))
+
+
+static func _raw_option(options: Dictionary, key: String) -> Variant:
+	if options.has(key):
+		return options[key]
+	if options.has(StringName(key)):
+		return options[StringName(key)]
+	return null
 
 
 static func _step_matches_options(step: Dictionary, options: Dictionary) -> bool:
@@ -264,6 +358,11 @@ static func _step_matches_options(step: Dictionary, options: Dictionary) -> bool
 
 func get_options() -> Dictionary:
 	return _options.duplicate(true)
+
+
+## True when this model was constructed with `is_multiplayer = true`.
+func is_multiplayer() -> bool:
+	return bool(_options.get(OPTION_MULTIPLAYER, false))
 
 
 func get_steps() -> Array[Dictionary]:

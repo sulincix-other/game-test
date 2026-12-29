@@ -18,11 +18,17 @@ var _tween: Tween = null
 var _host: CanvasLayer = null
 var _hud_visible: bool = true
 var _input_blocked: bool = false
+var _is_multiplayer: bool = false
 
 ## Shows the card when this profile has not completed the sequence yet, the
 ## HUD is bound to a world and the environment is not headless.
-func maybe_show(host: CanvasLayer, root: Control, enabled: bool, world_bound: bool) -> bool:
+func maybe_show(
+	host: CanvasLayer, root: Control, enabled: bool, world_bound: bool,
+	is_multiplayer: bool = false
+) -> bool:
+	_is_multiplayer = is_multiplayer
 	if _active:
+		_refresh_view()
 		return true
 	if _finished or not enabled:
 		return false
@@ -37,11 +43,26 @@ func maybe_show(host: CanvasLayer, root: Control, enabled: bool, world_bound: bo
 	_begin(root)
 	return _active
 
+## Updates whether the active sequence uses online or local hint copy.
+func set_multiplayer(is_multiplayer: bool) -> void:
+	if _is_multiplayer == is_multiplayer:
+		return
+	_is_multiplayer = is_multiplayer
+	if not _active:
+		return
+	var count: int = OnboardingHints.get_hint_count(_is_multiplayer)
+	if _index >= count:
+		_index = maxi(count - 1, 0)
+	_refresh_view()
+
+func is_multiplayer() -> bool:
+	return _is_multiplayer
+
 ## Advances to the next hint; advancing past the last completes the sequence.
 func advance() -> bool:
 	if not _active:
 		return false
-	var count: int = OnboardingHints.get_hint_count()
+	var count: int = OnboardingHints.get_hint_count(_is_multiplayer)
 	if _index + 1 >= count:
 		_finish()
 		return true
@@ -69,7 +90,7 @@ func get_index() -> int:
 func get_hint_text() -> String:
 	if not _active:
 		return ""
-	return OnboardingHints.get_hint(_index)
+	return OnboardingHints.get_hint(_index, _is_multiplayer)
 
 func get_pill() -> Control:
 	return _pill
@@ -192,7 +213,7 @@ func _ensure_pill(root: Control) -> void:
 func _refresh_view() -> void:
 	if _pill == null:
 		return
-	var hints: Array[String] = OnboardingHints.get_hints()
+	var hints: Array[String] = OnboardingHints.get_hints(_is_multiplayer)
 	var count: int = hints.size()
 	if not _active or _index < 0 or _index >= count:
 		_apply_visibility()

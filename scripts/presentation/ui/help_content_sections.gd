@@ -53,9 +53,11 @@ static func _section_start() -> Dictionary:
 		HelpContentBuilder._action_row("Right-click to move and gather", [&"command"],
 			"Right-click ground to move; right-click a resource, enemy or foundation to gather, attack or help build."),
 		HelpContentBuilder._action_row("Hero mode and skills", [&"toggle_hero_mode", &"hero_skill_mount", &"hero_skill_mend", &"hero_skill_retinue", &"hero_skill_nation"],
-			"Toggle third-person hero mode and cast the four hero skills."),
-		HelpContentBuilder._action_row("Help Codex", [&"toggle_help"], "Open this codex at any time in a match. Esc closes it."),
-		HelpContentBuilder._action_row("Pause menu", [&"cancel_action"], "Cancel placement or open the pause menu to resume, restart or change settings."),
+			"Toggle third-person hero mode and cast the %d hero skills." % HelpContentBuilder.get_hero_skill_slot_count()),
+		HelpContentBuilder._action_row("Help Codex", [&"toggle_help"],
+			"Open this codex at any time in a match. Esc closes it; local Skirmish pauses while it is open and online matches keep running on the server."),
+		HelpContentBuilder._action_row("Pause menu", [&"cancel_action"],
+			"Cancel placement or open the pause menu to resume, restart a local skirmish or change settings; online matches keep running and hide Restart."),
 		HelpContentBuilder._action_row("Combat log", [&"toggle_combat_log"], "Open the combat log inside the command menu."),
 	]
 	(section["cards"] as Array[Dictionary]).append(
@@ -64,15 +66,22 @@ static func _section_start() -> Dictionary:
 	(section["cards"] as Array[Dictionary]).append(
 		HelpContentBuilder._card("Quick keys", quick_keys, "Key chips are read live from the current input bindings.")
 	)
+	var tutorial_min: int = GuidedTutorialModel.get_min_enabled_step_count()
+	var tutorial_max: int = GuidedTutorialModel.get_max_enabled_step_count()
+	var step_text: String = "up to %d steps" % tutorial_max
+	if tutorial_min < tutorial_max:
+		step_text = "up to %d steps (%d to %d depending on Heroes and Territory rules)" % [tutorial_max, tutorial_min, tutorial_max]
 	var tips: Array[Dictionary] = [
 		HelpContentBuilder._row("Game modes", [], "Local Skirmish or online Multiplayer",
-			"Skirmish vs AI opens nation select for a local match against the AI. Multiplayer opens the online room browser to host or join dedicated skirmish rooms and lobby."),
+			"Skirmish vs AI opens nation select for a local match against the AI. Multiplayer opens the online room browser to host or join dedicated skirmish rooms and lobby; the dedicated server owns the match."),
 		HelpContentBuilder._row("First-match tips", [], "Shown once",
-			"A short tip card appears at the start of your first skirmish. Press Enter or click it to advance, or Esc to dismiss it. It does not repeat once completed."),
+			"A short tip card appears at the start of your first match, local or online. Press Enter or click it to advance, or Esc to dismiss it. It does not repeat once completed."),
 		HelpContentBuilder._row("Guided tutorial", [], "Step card on the right",
-			"Your first local Skirmish opens a Guided Tutorial card below the top-right bar. It tracks up to ten steps from selecting a Worker to winning the match, adapting when Heroes or Territory are disabled. Press Hide to collapse it to a chip, Skip to stop tracking and keep a small Tutorial chip that reopens it, or complete every step and the card closes itself. The tutorial is local Skirmish only and never changes resources or rules."),
+			"Your first local Skirmish opens a Guided Tutorial card below the top-right bar. It tracks %s from selecting a Worker to winning the match, adapting when Heroes or Territory are disabled. Press Hide to collapse it to a chip, Skip to stop tracking and keep a small Tutorial chip that reopens it, or complete every step and the card closes itself. The tutorial is local Skirmish only and never changes resources or rules. Online matches do not show the Guided Tutorial card." % step_text),
+		HelpContentBuilder._row("Multiplayer online", [], "Dedicated server",
+			"Online rooms run on a dedicated server that owns movement, combat, resources and victory. The pause menu does not pause the simulation; it offers Surrender when available and hides Restart Skirmish. Main Menu leaves the room. Use chat, including /t team chat, to coordinate, and ready for a rematch from the result panel after the match."),
 		HelpContentBuilder._action_row("Help during a match", [&"toggle_help"],
-			"Press %s to open this Help Codex at any time. The battle pauses while it is open and Esc closes it." % HelpContentBuilder.get_action_keys_text(&"toggle_help", "F1")),
+			"Press %s to open this Help Codex at any time. In local Skirmish the battle pauses while it is open; online matches keep running on the dedicated server. Esc closes it." % HelpContentBuilder.get_action_keys_text(&"toggle_help", "F1")),
 		HelpContentBuilder._row("Reading the HUD", [], "Top strip and bottom band",
 			"The top strip shows the objective. The bottom band holds the minimap, your resources, the idle-worker button and the command menu for the current selection. Contextual health bars appear in the world only when needed."),
 		HelpContentBuilder._row("Inspecting tiles and cards", [], "Right-click",
@@ -126,6 +135,13 @@ static func _section_economy() -> Dictionary:
 			"Select Workers and right-click a tree, wood stack, stone node, gold node, berry bush, animal or carcass. Workers deliver to a completed Town Center or Resource Camp."),
 		HelpContentBuilder._row("Trees & wood stacks", [], "1×1 tiles, block movement",
 			"Each tree occupies one 1×1 tile (%s m) and cannot be walked through. Compact wood stacks sit on their own 1×1 tile cells and block too. Felled trees leave a log pile that keeps blocking until harvested." % tile_text),
+		HelpContentBuilder._row("Planting saplings", [], "Plant tab · %s" % HelpContentBuilder.format_cost(TreePlantingRules.get_cost()),
+			"Select a Worker, open the Plant tab and click valid open ground; the nearest selected Worker walks there and spends %s on arrival. The sapling is neutral and walk-through, grows for %s (%d s), then becomes a harvestable tree any player can chop. Stop or retask the Worker to cancel free; the per-player cap is %d active saplings." % [
+				HelpContentBuilder.format_cost(TreePlantingRules.get_cost()),
+				TreePlantingRules.format_duration(TreePlantingRules.GROW_SECONDS),
+				int(TreePlantingRules.GROW_SECONDS),
+				TreePlantingRules.MAX_SAPLINGS_PER_PLAYER,
+			]),
 		HelpContentBuilder._row("Sheep: slaughter", [], "Plain right-click",
 			"Plain right-click on a live sheep orders Workers to slaughter it; the carcass then yields food."),
 		HelpContentBuilder._row("Sheep: carry", HelpContentBuilder.get_action_keys(&"carry_sheep"), "Hold %s + right-click" % carry_keys,
@@ -224,7 +240,7 @@ static func _passive_income_condition_rows() -> Array[Dictionary]:
 	rows.append(HelpContentBuilder._row("Shipyard", [], "Fishing fleet",
 		"Pays 0.3 food per second only while you have at least 1 own living Fishing Boat; otherwise 0 food/s."))
 	rows.append(HelpContentBuilder._row("Captured sites", [], "Owned and uncontested",
-		"Crossroads (15 gold), River Ford (15 food) and Old Watch (20 wood) pay every 10 s only while owned by your team, your team is alive and the site is not contested. A contested site pauses its payout."))
+		"%s only while owned by your team, your team is alive and the site is not contested. A contested site pauses its payout." % HelpContentBuilder.get_capture_site_income_summary()))
 	rows.append(HelpContentBuilder._row("Sunstone / Mana Crystal", [], "Living hero equipped",
 		"Sunstone (+10% gold income) and Mana Crystal (+1 mana per second) work only while a living hero carries the relic; relics drop on hero death and stop paying until recovered and equipped again."))
 	rows.append(HelpContentBuilder._row("Field", [], "Wood to replant",
@@ -239,17 +255,24 @@ static func _section_ages() -> Dictionary:
 	var ages: Array[Dictionary] = HelpContentBuilder.get_ages()
 
 	var age_rows: Array[Dictionary] = []
+	var age_short_names: Array[String] = []
+	var age_display_names: Array[String] = []
 	for age: Dictionary in ages:
+		var display_name: String = String(age.get("display_name", ""))
+		age_display_names.append(display_name)
+		age_short_names.append(display_name.replace(" Age", ""))
 		var detail: String = String(age.get("description", ""))
 		var requirements: Array = age.get("required_building_names", []) as Array
 		if not requirements.is_empty():
 			detail += " Requires: %s." % ", ".join(PackedStringArray(requirements))
 		age_rows.append(HelpContentBuilder._row(
-			"%d · %s" % [int(age.get("order", 0)), String(age.get("display_name", ""))],
+			"%d · %s" % [int(age.get("order", 0)), display_name],
 			[], String(age.get("value", "")), detail
 		))
-	cards.append(HelpContentBuilder._card("The four ages", age_rows,
-		"Advance in order: Outpost, Feudal, Castle and Imperial. Costs and times come from data/ages."))
+	var age_count: int = ages.size()
+	var age_noun: String = "age" if age_count == 1 else "ages"
+	cards.append(HelpContentBuilder._card("The %d %s" % [age_count, age_noun], age_rows,
+		"Advance in order: %s. Costs and times come from data/ages." % HelpContentBuilder._join_words(age_short_names, "and")))
 
 	var advance_rows: Array[Dictionary] = [
 		HelpContentBuilder._row("Where to advance", [], "Town Center",
@@ -259,7 +282,7 @@ static func _section_ages() -> Dictionary:
 		HelpContentBuilder._row("Perks", [], "Population and bonuses",
 			"Each age grants its listed population bonus and combat, gathering or fortification multipliers, and unlocks new units, buildings and technologies."),
 		HelpContentBuilder._row("Starting Age", [], "Chosen in Game Setup",
-			"Game Setup lets you start a match in Outpost, Feudal, Castle or Imperial Age."),
+			"Game Setup lets you start a match in %s." % HelpContentBuilder._join_words(age_display_names, "or")),
 	]
 	cards.append(HelpContentBuilder._card("Advancing at the Town Center", advance_rows))
 
@@ -347,8 +370,12 @@ static func _section_heroes() -> Dictionary:
 			String(entry.get("display_name", "")), entry.get("keys", []) as Array,
 			String(entry.get("summary", "")), String(entry.get("detail", ""))
 		))
-	cards.append(HelpContentBuilder._card("Hero skills: keys 1 to 4", skill_rows,
-		"Skill 1 is Warhorse (mount/dismount, animated horse, +45% mounted speed from data/abilities); skills 2 to 4 are Mend Allies, Call Retinue and your nation skill. Names, descriptions, cooldowns and magnitudes are loaded from data/abilities."))
+	var skill_slot_count: int = HelpContentBuilder.get_hero_skill_slot_count()
+	var skills_note: String = "Skill 1 is Warhorse (mount/dismount, animated horse, +45% mounted speed from data/abilities)"
+	if skill_slot_count > 1:
+		skills_note += "; skills 2 to %d are Mend Allies, Call Retinue and your nation skill" % skill_slot_count
+	skills_note += ". Names, descriptions, cooldowns and magnitudes are loaded from data/abilities."
+	cards.append(HelpContentBuilder._card("Hero skills: keys 1 to %d" % skill_slot_count, skill_rows, skills_note))
 
 	cards.append(HelpContentBuilder._card("Nation heroes", HelpContentBuilder.get_hero_roster(),
 		"Nation heroes and their nation skills come from data/nations, data/heroes and data/abilities."))
@@ -361,13 +388,33 @@ static func _section_heroes() -> Dictionary:
 			if not recall_cost.is_empty():
 				recall_cost_text = HelpContentBuilder.format_cost(recall_cost)
 			break
+	var max_hero_level: int = 0
+	var min_relic_slots: int = -1
+	var max_relic_slots: int = 0
+	for hero_id: StringName in NationHeroCatalog.get_hero_ids():
+		var hero_def: HeroDefinition = NationHeroCatalog.get_hero_definition(hero_id)
+		if hero_def == null:
+			continue
+		max_hero_level = maxi(max_hero_level, hero_def.max_level)
+		if min_relic_slots < 0 or hero_def.relic_slots < min_relic_slots:
+			min_relic_slots = hero_def.relic_slots
+		max_relic_slots = maxi(max_relic_slots, hero_def.relic_slots)
+	var level_text: String = ""
+	if max_hero_level > 0:
+		level_text = " up to level %d" % max_hero_level
+	var slots_text: String = "relic slots per hero"
+	if max_relic_slots > 0:
+		if min_relic_slots == max_relic_slots:
+			slots_text = "%d relic slots per hero" % max_relic_slots
+		else:
+			slots_text = "%d to %d relic slots depending on the hero" % [min_relic_slots, max_relic_slots]
 	var progression_rows: Array[Dictionary] = [
 		HelpContentBuilder._row("Paid recall at the Town Center", [], recall_cost_text,
 			"A fallen hero stays down until you pay to recall them at your completed Town Center. Select the Town Center and open the Hero tab, or confirm the recall prompt. The cost is charged once; if no free spot exists beside the Town Center it is refunded."),
 		HelpContentBuilder._row("Hero health, speed and attack", [], "Listed per nation hero",
 			"Each hero has its own health, movement speed, attack damage, melee or ranged profile and nation skill. Nation bonuses apply on top."),
-		HelpContentBuilder._row("Levels, relics and XP", [], "Codex data only",
-			"Hero data defines a maximum level of 10, three relic slots and a starting relic per hero (for example Sunstone or Aegis Shard). Experience gain and relic pickups are not yet active in skirmish matches."),
+		HelpContentBuilder._row("Levels, relics and XP", [], "Live in skirmish",
+			"Heroes earn XP from unit and building kills, captured sites and objective bonuses. Level-ups grant stat bonuses and unlock class abilities%s. Each hero starts with a starting relic and has %s; map and temple relic pickups are live in skirmish and equip when a living hero channels them. Owned relics drop at the hero's fall position on death and can be recovered by any living hero." % [level_text, slots_text]),
 	]
 	cards.append(HelpContentBuilder._card("Recall, levels & relics", progression_rows))
 
@@ -378,7 +425,9 @@ static func _section_heroes() -> Dictionary:
 			String(entry.get("detail", ""))
 		))
 	cards.append(HelpContentBuilder._card("Ability catalogue", shared_rows,
-		"Shared ability definitions from data/abilities beyond the seven hero skills. Some are building or unit auras such as Campfire Warmth, Healing Aura and Command Aura."))
+		"Shared ability definitions from data/abilities beyond the %d hero skills. This card lists %d shared abilities; some are building or unit auras such as Campfire Warmth, Healing Aura and Command Aura." % [
+			HelpContentBuilder.get_hero_skill_count(), HelpContentBuilder.get_shared_ability_count(),
+		]))
 	return section
 
 
@@ -443,13 +492,13 @@ static func _section_victory() -> Dictionary:
 
 	var flow_rows: Array[Dictionary] = [
 		HelpContentBuilder._action_row("Pause and resume", [&"cancel_action"],
-			"Esc cancels placement or closes the open panel; otherwise it opens the pause menu and pauses the battle. Resume returns to the match."),
+			"Esc cancels placement or closes the open panel; otherwise it opens the pause menu. In local Skirmish the battle pauses; online matches keep running on the dedicated server while the menu is open. Resume returns to the match."),
 		HelpContentBuilder._action_row("Help during a match", [&"toggle_help"],
-			"Press %s to open this Help Codex in a match; the battle pauses while it is open. Esc closes the codex. Rebind the Help key in Settings, Controls." % HelpContentBuilder.get_action_keys_text(&"toggle_help", "F1")),
+			"Press %s to open this Help Codex in a match. In local Skirmish the battle pauses while it is open; online matches keep running on the dedicated server. Esc closes the codex. Rebind the Help key in Settings, Controls." % HelpContentBuilder.get_action_keys_text(&"toggle_help", "F1")),
 		HelpContentBuilder._action_row("Pause menu", [&"cancel_action"],
-			"The pause menu holds Resume, Settings, Controls, Help, Restart Skirmish and Main Menu."),
+			"In local Skirmish the pause menu holds Resume, Settings, Controls, Help, Restart Skirmish and Main Menu. Online it hides Restart Skirmish, offers Surrender when available and Main Menu leaves the room; the server simulation keeps running."),
 		HelpContentBuilder._action_row("Restart skirmish", [&"restart_match"],
-			"After the match ends, press Enter or use Restart Skirmish in the pause menu to start a fresh match."),
+			"Local Skirmish: after the match ends, press Enter or use Restart Skirmish in the pause menu to start a fresh match. Online: use Ready for Rematch on the result panel when the room offers a rematch; Restart Skirmish is hidden."),
 	]
 	cards.append(HelpContentBuilder._card("Match flow & pause", flow_rows))
 

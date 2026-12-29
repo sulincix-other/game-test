@@ -14,7 +14,6 @@ const LEGACY_LARGE_SCRIPTS: Array[String] = [
 	"res://scripts/application/services/skirmish_world.gd",
 	"res://scripts/presentation/skirmish/skirmish_hud.gd",
 	"res://scripts/presentation/skirmish/skirmish_match.gd",
-	"res://scripts/ai/skirmish_ai_controller.gd",
 ]
 
 

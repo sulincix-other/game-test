@@ -6,11 +6,13 @@ extends RefCounted
 ## Kept separate from the service to stay inside the per-script line budget.
 
 const WORLD_SIGNAL_HOOKS: Array[StringName] = [
-	&"age_advanced", &"research_completed", &"building_completed", &"entity_spawned",
-	&"match_ended", &"capture_site_owner_changed", &"feedback", &"hero_died",
-	&"player_eliminated", &"unit_trained", &"research_started", &"age_advance_started",
-	&"gate_state_changed", &"hero_skill_used", &"hero_mount_changed", &"hero_spawned",
-	&"entity_removed", &"under_attack_alert",
+	&"age_advanced", &"research_completed", &"building_completed", &"building_upgraded",
+	&"entity_spawned", &"match_ended", &"capture_site_owner_changed", &"feedback",
+	&"hero_died", &"player_eliminated", &"unit_trained", &"worker_specialized",
+	&"unit_converted", &"hero_relic_picked_up", &"hero_relic_dropped",
+	&"research_started", &"age_advance_started", &"gate_state_changed",
+	&"hero_skill_used", &"hero_mount_changed", &"hero_spawned", &"entity_removed",
+	&"under_attack_alert",
 ]
 const WATER_ARCHETYPE_LEVEL: float = 1.0
 const WATER_FEATURE_LEVEL: float = 0.8
@@ -374,3 +376,53 @@ func _on_world_hero_spawned(player_id: int, hero: Variant) -> void:
 		return
 	var position: Variant = _service._entity_position(hero as Object) if hero != null else hero_position(_local_id())
 	_service.play_cue(AudioCueService.CUE_HERO_RECALL, position)
+
+
+func _on_world_building_upgraded(
+	building: Variant, _previous_id: StringName, _new_id: StringName
+) -> void:
+	if not _active() or building == null or not (building is Object):
+		return
+	var object_building: Object = building as Object
+	if not is_instance_valid(object_building):
+		return
+	track_building(object_building)
+	if _service._owner_of(object_building) == _local_id():
+		_service.play_cue(AudioCueService.CUE_BUILDING_COMPLETED, _service._entity_position(object_building))
+
+
+func _on_world_worker_specialized(worker: Variant, _specialization_id: StringName) -> void:
+	if not _active() or worker == null or not (worker is Object):
+		return
+	var object_worker: Object = worker as Object
+	if not is_instance_valid(object_worker):
+		return
+	if _service._owner_of(object_worker) == _local_id():
+		_service.play_cue(AudioCueService.CUE_UNIT_TRAINED, _service._entity_position(object_worker))
+
+
+func _on_world_unit_converted(
+	unit: Variant, _from_player_id: int, to_player_id: int, _duration_seconds: float
+) -> void:
+	if not _active() or to_player_id != _local_id():
+		return
+	if unit == null or not (unit is Object):
+		return
+	var object_unit: Object = unit as Object
+	if not is_instance_valid(object_unit):
+		return
+	_service.play_cue(AudioCueService.CUE_UNIT_TRAINED, _service._entity_position(object_unit))
+
+
+func _on_world_hero_relic_picked_up(player_id: int, _relic_id: StringName, position: Vector3) -> void:
+	if not _active() or player_id != _local_id():
+		return
+	var resolved: Variant = position if position.is_finite() else hero_position(_local_id())
+	_service.play_cue(AudioCueService.CUE_RELIC_ACQUIRED, resolved)
+
+
+func _on_world_hero_relic_dropped(player_id: int, _relic_id: StringName, position: Vector3) -> void:
+	if not _active() or player_id != _local_id():
+		return
+	var resolved: Variant = position if position.is_finite() else hero_position(_local_id())
+	_service.play_cue(AudioCueService.CUE_RELIC_ACQUIRED, resolved)

@@ -71,11 +71,13 @@ const LOCAL_PLAYER_ID: int = 1
 const COMBAT_TOPICS: Array[StringName] = AudioCueCatalog.COMBAT_TOPICS
 ## World signals connected defensively when a world-like object is bound.
 const WORLD_SIGNAL_HOOKS: Array[StringName] = [
-	&"age_advanced", &"research_completed", &"building_completed", &"entity_spawned",
-	&"match_ended", &"capture_site_owner_changed", &"feedback", &"hero_died",
-	&"player_eliminated", &"unit_trained", &"research_started", &"age_advance_started",
-	&"gate_state_changed", &"hero_skill_used", &"hero_mount_changed", &"hero_spawned",
-	&"entity_removed",
+	&"age_advanced", &"research_completed", &"building_completed", &"building_upgraded",
+	&"entity_spawned", &"match_ended", &"capture_site_owner_changed", &"feedback",
+	&"hero_died", &"player_eliminated", &"unit_trained", &"worker_specialized",
+	&"unit_converted", &"hero_relic_picked_up", &"hero_relic_dropped",
+	&"research_started", &"age_advance_started", &"gate_state_changed",
+	&"hero_skill_used", &"hero_mount_changed", &"hero_spawned", &"entity_removed",
+	&"under_attack_alert",
 ]
 const STATE_POLL_INTERVAL: float = 0.5
 const UNDER_ATTACK_COOLDOWN: float = 5.0
@@ -974,6 +976,10 @@ func _building_id_of(entity: Object) -> StringName:
 
 
 static func _int_arg(value: Variant, fallback: int) -> int:
-	if value is int or value is float:
-		return int(value)
+	if value is int:
+		return value as int
+	if value is float:
+		var numeric: float = value as float
+		if is_finite(numeric):
+			return int(numeric)
 	return fallback

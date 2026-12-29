@@ -1,0 +1,299 @@
+extends Node
+## Shared constants and mutable state for [SkirmishAiController].
+## Kept in a base script so the controller facade retains every field and
+## constant while staying under the maintainability size budget.
+
+const INITIAL_DELAY_SECONDS: float = 2.0
+const DECISION_INTERVAL_SECONDS: float = 1.0
+const ATTACK_INTERVAL_SECONDS: float = 4.0
+## Upper bound on decision steps replayed in one advance() call after a hitch.
+const MAX_CATCHUP_DECISIONS: int = 2
+## Deterministic phase slots so multiple AIs do not decide/attack/convert on
+## the same simulation tick. The default AI slot (player 2) stays at phase 0.
+const STAGGER_SLOTS: int = 8
+const STAGGER_BASE_PLAYER_ID: int = 2
+const MAX_WORKERS: int = 6
+const TARGET_WORKERS: int = 4
+const MIN_ATTACK_ARMY: int = 5
+const MIN_ARMY_BEFORE_SAVING: int = 2
+## Field army the AI keeps training even while banking resources for the next
+## age/structure so it can threaten an idle opponent instead of hoarding.
+const ARMY_GOAL_DURING_SAVE: int = 6
+const MAX_QUEUE_PER_BUILDING: int = 2
+const PLACEMENT_RADII: Array[float] = [1.5, 4.0, 6.5, 9.5, 13.0, 17.0, 21.0, 26.0]
+const PLACEMENT_ANGLE_STEPS: int = 24
+## Extra clear metres the AI leaves between its building footprints. World
+## placement allows a 0.4 m gap; two tiles of breathing room keeps the AI base
+## readable and leaves walkable aisles between structures.
+const AI_BUILDING_SPACING_GAP: float = 2.2
+const DRILL_INTERVAL_SECONDS: float = 12.0
+const DRILL_RETRY_SECONDS: float = 1.0
+## Keep the opening Builder farming/constructing for a while before the first
+## drill consumes it; still well before the 250 s drill coverage window.
+const DRILL_OPENING_DELAY_SECONDS: float = 140.0
+## Core economy structures that must not be starved by optional Workers/army.
+const CORE_ECONOMY_GATE_IDS: Array[StringName] = [
+	&"building.resource_camp", &"building.barracks", &"building.blacksmith",
+	&"building.workshop", &"building.farm", &"building.field",
+]
+const MIN_WORKERS_FOR_DRILL: int = 3
+const MIN_WORKERS_TO_KEEP: int = 2
+const MIN_WORKERS_FOR_SPECIALIZATION: int = 2
+const SPECIALIZATION_MINER: StringName = &"worker.miner"
+const SPECIALIZATION_FARMER: StringName = &"worker.farmer"
+const SPECIALIZATION_BUILDER: StringName = &"worker.builder"
+const MAX_PRIESTS: int = 2
+const CONVERSION_INTERVAL_SECONDS: float = 1.0
+const PRIEST_UNIT_ID: StringName = &"unit.priest"
+const MAX_TOWERS: int = 2
+const WATCHTOWER_MIN_WOOD: int = 120
+const WATCHTOWER_MIN_STONE: int = 80
+## Technology/age decisions start after the opening economy is established so
+## early scouting/specialization behaviour stays deterministic.
+const RESEARCH_START_SECONDS: float = 14.0
+const AGE_START_SECONDS: float = 14.0
+## Small reserves the AI keeps when spending on research or an age advance.
+const AGE_RESERVE_WOOD: int = 5
+const AGE_RESERVE_GOLD: int = 5
+## Food cushion kept above the next age's food cost (food-priced age advances).
+const AGE_RESERVE_FOOD: int = 0
+const RESEARCH_RESERVE_WOOD: int = 0
+const RESEARCH_RESERVE_GOLD: int = 0
+const RESEARCH_RESERVE_FOOD: int = 0
+## Deterministic research priority; unavailable/locked techs are skipped.
+const RESEARCH_PRIORITY: Array[StringName] = [
+	&"tech.agriculture", &"tech.bronze_weapons", &"tech.toolmaking", &"tech.iron_weapons",
+	&"tech.fletching", &"tech.bodkin_arrow", &"tech.masonry", &"tech.husbandry",
+	&"tech.conscription", &"tech.scale_armor", &"tech.chain_mail", &"tech.hunting_tactics",
+	&"tech.veteran_arms", &"tech.volley_tactics", &"tech.arms_mastery", &"tech.castle_engineering",
+	&"tech.engineering_corps", &"tech.reinforced_transports", &"tech.armored_transports",
+	&"tech.imperial_guard", &"tech.imperial_logistics", &"tech.imperial_administration",
+]
+const TOWER_TIER_IDS: Array[StringName] = [
+	&"building.watchtower", &"building.guard_tower", &"building.ballista_tower",
+	&"building.grand_bastion",
+]
+
+
+## Desired building counts in priority order (first affordable is started).
+const BUILD_PLAN_DATA: Array[Dictionary] = [
+	{"id": &"building.resource_camp", "count": 1},
+	{"id": &"building.barracks", "count": 1},
+	{"id": &"building.blacksmith", "count": 1},
+	# Feudal passive-food core comes right after the age-required core and before
+	# optional market/naval/military expansion so Farms/Fields are not starved.
+	{"id": &"building.farm", "count": 1},
+	{"id": &"building.field", "count": 1},
+	{"id": &"building.market", "count": 1},
+	{"id": &"building.archery_range", "count": 1},
+	{"id": &"building.stable", "count": 1},
+	# Workshop is required for Imperial and is also built on demand by the
+	# age-required path once Castle is reached; keep it out of the early wood
+	# race so Feudal Workers/army/Farm are not starved.
+	{"id": &"building.workshop", "count": 1},
+	{"id": &"building.dock", "count": 1},
+	{"id": &"building.siege_foundry", "count": 1},
+	{"id": &"building.command_post", "count": 1},
+	{"id": &"building.university", "count": 1},
+	{"id": &"building.tavern", "count": 1},
+	{"id": &"building.healing_shrine", "count": 1},
+	# Roster wave 2 additions come after the core economy/military plan so they
+	# never starve it. Construction starts at most one site per decision cycle,
+	# which bounds new building types started per cycle well below two.
+	{"id": &"building.hunting_lodge", "count": 1},
+	{"id": &"building.grand_armory", "count": 1},
+	{"id": &"building.monastery", "count": 1},
+	# Late optional forward rest fire (prerequisite Town Center): cheap healing
+	# and vision post only started after the core economy/military plan.
+	{"id": &"building.campfire", "count": 1},
+]
+
+const RESOURCE_KIND_ORDER: Array[StringName] = [&"wood", &"stone", &"gold", &"food"]
+const FOOD_GATHER_THRESHOLD: int = 150
+## Stone stock at which Miners may switch to off-role wood/food gathering.
+const STONE_STOCK_GOAL: int = 150
+const MAX_SHIPS: int = 4
+## Deterministic economy upgrade preference (target age and cost validated by world).
+const ECONOMY_UPGRADE_SOURCES: Array[StringName] = [
+	&"building.farm", &"building.market", &"building.dock", &"building.reinforced_wall",
+]
+const MAX_NEW_BUILDING_TYPES_PER_CYCLE: int = 2
+## Base ids of the tiered production buildings (Tier I -> Veteran -> Elite).
+## The AI upgrades each constructed instance in place via the public
+## request_upgrade_building intent when the next tier is age-unlocked,
+## affordable, unlocks a currently trainable unit, and its queue is empty.
+const PRODUCTION_TIER_BASE_IDS: Array[StringName] = [
+	&"building.barracks", &"building.archery_range", &"building.stable",
+]
+## Roster wave 2 structures (bounded per decision cycle in construction).
+const NEW_BUILDING_IDS: Array[StringName] = [
+	&"building.farm", &"building.field", &"building.hunting_lodge", &"building.grand_armory",
+	&"building.monastery",
+]
+## Passive-food Farms the AI starts as soon as they unlock (Feudal), before
+## banking for food-priced age advances. AoE2-style farm economy: one farm in
+## Feudal, a second once the Castle Age is reached.
+const EARLY_FARMS_BY_AGE_ORDER: int = 2
+const FARM_BUILDING_ID: StringName = &"building.farm"
+## Worker-tended Field: one per AI base, tended by up to two idle workers.
+const FIELD_BUILDING_ID: StringName = &"building.field"
+const MAX_FIELD_TENDING_WORKERS: int = 2
+## Passive-income conditions: Farms/Mills need own Fields in an 8 m aura and
+## trade hubs need a living Trader or Merchant Cog trade network.
+const TRADE_HUB_BUILDING_IDS: Array[StringName] = [
+	&"building.market", &"building.bazaar", &"building.caravanserai",
+]
+const TRADER_SPECIALIZATION_ID: StringName = &"worker.trader"
+const FARM_FIELD_AURA_MARGIN: float = 1.2
+const AI_FIELDS_PER_FARM_GOAL: int = 4
+## Population building "House" (+10 cap): added only near the pop cap, bounded.
+const HOUSE_BUILDING_ID: StringName = &"building.house"
+const MAX_AI_HOUSES: int = 4
+const HOUSE_POPULATION_BUFFER: int = 4
+## Nation-unique building slots in after the first core plan entries
+## (Barracks, Resource Camp, Market, Dock) once its unlock age is reached and
+## it is affordable, before optional late-plan and wave-2 structures.
+const NATION_UNIQUE_PLAN_ANCHOR: StringName = &"building.blacksmith"
+const DOCK_SHORE_RING_OFFSETS: Array[float] = [1.3, 1.8, 2.3, 2.8]
+const DOCK_SHORE_ANGLE_STEPS: int = 16
+const WARSHIP_IDS: Array[StringName] = [
+	&"unit.war_galley", &"unit.scout_skiff", &"unit.ram_ship", &"unit.fire_ship",
+	&"unit.ballista_galley", &"unit.turtle_ship", &"unit.flagship", &"unit.bombard_galleon",
+]
+## Armed trade ships the AI keeps afloat (trained only when the dock/shipyard lists them).
+const MERCHANT_COG_ID: StringName = &"unit.merchant_cog"
+const MAX_MERCHANT_COGS: int = 2
+## Town Center assault gate: fighters pressure hostile armies first. They only
+## switch to the enemy Town Center once a real assault force exists or the match
+## has run long enough to force a conclusion (prevents 5-minute razes that leave
+## both sides stuck in Feudal without a settlement heart to age from).
+const TOWN_CENTER_ASSAULT_MIN_FIGHTERS: int = 8
+const TOWN_CENTER_ASSAULT_SECONDS: float = 360.0
+## Minimum match time before a permanently beaten AI (no Town Center, no
+## Workers and at most one fighter) may concede to an Imperial opponent.
+const CONCESSION_MIN_SECONDS: float = 480.0
+## Land fighters farther than this from a building target first receive a
+## routed move order (land-route planner), then attack once close; direct
+## attack steering can stall at lakes/rivers between them and the structure.
+const ATTACK_APPROACH_DISTANCE: float = 8.0
+## Hero opening behavior (profile/stance independent). The nation hero holds a
+## defensive post beside the Town Center (or first military/camp building) and
+## only engages real incursions inside the home perimeter. It joins an attack
+## wave only once ALL release conditions hold:
+##   - match elapsed >= HERO_RELEASE_MIN_SECONDS
+##   - own age order >= HERO_RELEASE_MIN_AGE_ORDER (2 = Feudal)
+##   - at least HERO_RELEASE_MIN_ESCORTS living non-hero land fighters
+##   - no hostile incursion inside the home perimeter
+## Once released the hero travels with the army and is recalled to defend the
+## base whenever the wave shrinks below escort strength or home is threatened.
+const HERO_RELEASE_MIN_SECONDS: float = 180.0
+const HERO_RELEASE_MIN_AGE_ORDER: int = 2
+const HERO_RELEASE_MIN_ESCORTS: int = 3
+const HERO_DEFENSE_POST_OFFSET: Vector3 = Vector3(-4.4, 0.0, -3.2)
+const HERO_DEFENSE_HOLD_RADIUS: float = 2.0
+const HERO_DEFENSE_THREAT_RADIUS: float = 12.0
+const HERO_DEFENSE_LEASH_RADIUS: float = 18.0
+const HERO_ESCORT_LEASH_RADIUS: float = 8.0
+const HERO_ESCORT_JOIN_RADIUS: float = 10.0
+const HERO_AHEAD_MARGIN: float = 3.0
+const HERO_DEFENSE_POST_BUILDING_IDS: Array[StringName] = [
+	&"building.barracks", &"building.archery_range", &"building.stable",
+	&"building.workshop", &"building.siege_foundry", &"building.command_post",
+]
+## Tactical integration tuning (pure policy thresholds; profile supplies the
+## strategic weights/timings/retreat thresholds).
+const RETREAT_REGROUP_SECONDS: float = 6.0
+const SITE_CONTEST_MIN_AGE_ORDER: int = 2
+const SITE_CONTEST_MAX_SQUAD: int = 3
+const SITE_CONTEST_SAFETY_FACTOR: float = 0.9
+const REPAIR_RETRY_SECONDS: float = 2.0
+const REPAIR_SAFE_THREAT_FACTOR: float = 0.75
+const CANCEL_RETRY_SECONDS: float = 2.0
+const ENEMY_MILITARY_NEAR_RADIUS: float = 6.5
+const TRANSPORT_SHIP_ID: StringName = &"unit.transport_ship"
+const TRANSPORT_CAPACITY_FALLBACK: int = 5
+const CROSSING_LANDING_INSET: float = 1.4
+const CROSSING_LANDING_ANGLE_STEPS: int = 24
+const CROSSING_ARRIVE_DISTANCE: float = 1.8
+const CROSSING_LOAD_WAIT_SECONDS: float = 10.0
+const CROSSING_STUCK_SECONDS: float = 7.0
+const CROSSING_STUCK_RESET_SECONDS: float = 18.0
+const CROSSING_MAX_CANDIDATE_TRIES: int = 6
+
+var _world: SkirmishWorld = null
+var _player_id: int = 2
+var _enabled: bool = true
+var _elapsed: float = 0.0
+var _decision_timer: float = 0.0
+var _attack_timer: float = ATTACK_INTERVAL_SECONDS
+var _attack_last_target_id: int = 0
+var _attack_last_target_health: float = -1.0
+var _attack_last_centroid: Vector3 = Vector3.INF
+var _drill_timer: float = DRILL_INTERVAL_SECONDS
+var _drill_rotation: int = 0
+var _train_rotation: int = 0
+## Per-building deterministic training rotation keyed by entity id:
+## {"definition_id": StringName, "index": int}. Resets to the newest tier's
+## first added unit whenever the building's tier definition changes.
+var _building_train_rotations: Dictionary = {}
+var _specialize_alternation: int = 0
+var _ship_rotation: int = 0
+var _dock_rush_active: bool = false
+var _conversion_timer: float = CONVERSION_INTERVAL_SECONDS
+var _home_position: Vector3 = Vector3.INF
+var _threat_assessor: ThreatAssessor = null
+## Set when a Town Center assault barely scratches the target's health; the AI
+## stops feeding squads into a fortified settlement and banks for the next age.
+var _tc_too_tough: bool = false
+## True after the first attack wave commits; surviving/reinforcing fighters
+## keep streaming to the same hostile target instead of idling below the wave
+## size threshold.
+var _assault_engaged: bool = false
+
+# --- Profile-driven tactical brain (StrategicPlanner/ThreatAssessor/Counters) --
+var _profile: AiProfileDefinition = null
+var _planner: StrategicPlanner = null
+var _last_plan: Dictionary = {}
+var _last_threat_evaluation: Dictionary = {}
+var _army_peak_value: float = 0.0
+var _retreating: bool = false
+var _retreat_cooldown: float = 0.0
+var _last_morale_summary: Dictionary = {}
+var _observed_enemy_entries: Array = []
+var _site_target_site_id: StringName = &""
+var _site_target_position: Vector3 = Vector3.INF
+var _repair_timer: float = 0.0
+var _cancel_prod_timer: float = 0.0
+var _last_defend_point: Vector3 = Vector3.INF
+## Island/sea crossing state machine (Dock -> transport -> embark -> land).
+var _naval_crossing_needed: bool = false
+var _crossing_phase: StringName = &""
+var _crossing_ship_id: int = 0
+var _crossing_phase_time: float = 0.0
+var _crossing_stuck_time: float = 0.0
+var _crossing_last_ship_position: Vector3 = Vector3.INF
+var _crossing_home_water: Vector3 = Vector3.INF
+var _crossing_home_land: Vector3 = Vector3.INF
+var _crossing_target_water: Vector3 = Vector3.INF
+var _crossing_target_land: Vector3 = Vector3.INF
+var _crossing_candidate_index: int = 0
+var _crossing_target_island: int = -1
+var _crossing_candidates: Array[Dictionary] = []
+
+# --- Per-tick world query cache (invalidated on tick start and mutations) ---
+var _world_cache_valid: bool = false
+var _cached_own_units: Array[SkirmishUnitEntity] = []
+var _cached_own_buildings: Array[BuildingEntity] = []
+var _cached_resource_nodes: Array[ResourceNodeEntity] = []
+var _cached_hostile_ids: Array[int] = []
+var _cached_hostile_units: Dictionary = {}
+var _cached_hostile_buildings: Dictionary = {}
+## Per-tick derived caches built from the snapshot above (invalidated with it).
+var _cached_own_workers: Array[SkirmishUnitEntity] = []
+var _cached_own_town_center: BuildingEntity = null
+## True while _last_threat_evaluation matches the current world tick.
+var _threat_evaluation_fresh: bool = false
+## Placement search results (building_id -> Vector3) so one decision does not
+## repeat the same ring scan for plan checks + build; aura/water-dependent
+## entries are revalidated against live world context on read.
+var _placement_cache: Dictionary = {}

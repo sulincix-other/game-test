@@ -10,8 +10,11 @@ extends RefCounted
 ## [NetworkMatchMirror] data. Read-only: every player action still goes through
 ## [NetworkMatchInput] command intents.
 
+const RESULT_RULES = preload("res://scripts/presentation/match/network_match_result_rules.gd")
 const HUD_MAX_COMBAT_LOG_ENTRIES: int = 8
-const STAT_KEYS: Array[String] = ["units_trained", "buildings_built", "buildings_lost", "heroes_recalled"]
+const STAT_KEYS: Array[String] = [
+	"units_trained", "units_lost", "buildings_built", "buildings_lost", "heroes_recalled",
+]
 
 var _hud: SkirmishHud = null
 var _world: NetworkHudWorld = null
@@ -27,7 +30,7 @@ var _train_panel_signature: String = "0"
 var _selected_building_for_train: NetworkHudEntity = null
 var _worker_panel_signature: String = "0"
 var _stats: Dictionary = {}
-var _tracked_building_owners: Dictionary = {}
+var _tracked_local_entities: Dictionary = {}
 var _counter_hint_cache_key: String = ""
 var _counter_hint_cache_text: String = ""
 
@@ -54,7 +57,7 @@ func reset_session(local_slot: int) -> void:
 	_selected_building_for_train = null
 	_worker_panel_signature = "0"
 	_stats = {}
-	_tracked_building_owners.clear()
+	_tracked_local_entities.clear()
 	_counter_hint_cache_key = ""
 	_counter_hint_cache_text = ""
 	if _hud == null:
@@ -106,6 +109,7 @@ func refresh_all(force_train_panel: bool = false) -> void:
 	_update_build_hint()
 	_sync_progression()
 	_sync_combat_log()
+	_sync_tracked_local_entities()
 	_hud.refresh_territory_hud()
 	_hud.refresh_resource_insights()
 
@@ -871,7 +875,7 @@ func _sync_combat_log() -> void:
 	_hud.update_combat_log(_combat_entries)
 
 
-## Tracks simple presentation stats from reliable events for the result panel.
+## Tracks presentation stats from reliable events for the result panel.
 func note_event(event: Dictionary) -> void:
 	var event_type: StringName = event.get("type", &"") as StringName
 	var owner_id: int = int(event.get("owner", 0))
@@ -879,21 +883,72 @@ func note_event(event: Dictionary) -> void:
 		&"unit_trained":
 			if owner_id == _local_slot:
 				_stats["units_trained"] = int(_stats.get("units_trained", 0)) + 1
+				_track_local_entity(int(event.get("entity_id", 0)), &"unit")
 		&"building_completed":
 			if owner_id == _local_slot:
 				_stats["buildings_built"] = int(_stats.get("buildings_built", 0)) + 1
+				_track_local_entity(int(event.get("entity_id", 0)), &"building")
 		&"building_placed":
 			if owner_id == _local_slot:
-				var entity_id: int = int(event.get("entity_id", 0))
-				if entity_id > 0:
-					_tracked_building_owners[entity_id] = owner_id
+				_track_local_entity(int(event.get("entity_id", 0)), &"building")
+		&"hero_spawned":
+			if owner_id == _local_slot:
+				# The simulation connects after start_match, so the initial hero
+				# spawn is never signalled; every received event is a paid recall.
+				_stats["heroes_recalled"] = int(_stats.get("heroes_recalled", 0)) + 1
+				_track_local_entity(int(event.get("entity_id", 0)), &"unit")
+		&"unit_converted":
+			var converted_id: int = int(event.get("entity_id", 0))
+			if int(event.get("to_owner", 0)) == _local_slot:
+				_track_local_entity(converted_id, &"unit")
+			elif int(event.get("from_owner", 0)) == _local_slot:
+				_tracked_local_entities.erase(converted_id)
 		&"entity_removed":
-			var removed_id: int = int(event.get("entity_id", 0))
-			if _tracked_building_owners.has(removed_id):
-				var removed_owner: int = int(_tracked_building_owners[removed_id])
-				_tracked_building_owners.erase(removed_id)
-				if removed_owner == _local_slot:
-					_stats["buildings_lost"] = int(_stats.get("buildings_lost", 0)) + 1
+			var kind: StringName = _consume_removed_local_kind(int(event.get("entity_id", 0)))
+			if kind == &"unit":
+				_stats["units_lost"] = int(_stats.get("units_lost", 0)) + 1
+			elif kind == &"building":
+				_stats["buildings_lost"] = int(_stats.get("buildings_lost", 0)) + 1
+
+
+func _sync_tracked_local_entities() -> void:
+	if _world == null:
+		return
+	for raw_id: Variant in _tracked_local_entities.keys():
+		var tracked_id: int = int(raw_id)
+		var existing: NetworkHudEntity = _world.get_entity_by_id(tracked_id)
+		if existing != null and is_instance_valid(existing) and existing.owner_player_id != _local_slot:
+			_tracked_local_entities.erase(tracked_id)
+	for raw: Variant in _world.get_units(_local_slot):
+		var unit: NetworkHudEntity = raw as NetworkHudEntity
+		if unit != null and is_instance_valid(unit):
+			_track_local_entity(unit.entity_id, &"unit")
+	for raw: Variant in _world.get_buildings(_local_slot):
+		var building: NetworkHudEntity = raw as NetworkHudEntity
+		if building != null and is_instance_valid(building):
+			_track_local_entity(building.entity_id, &"building")
+
+
+func _track_local_entity(entity_id: int, kind: StringName) -> void:
+	if entity_id <= 0 or (kind != &"unit" and kind != &"building"):
+		return
+	_tracked_local_entities[entity_id] = kind
+
+
+func _consume_removed_local_kind(entity_id: int) -> StringName:
+	if entity_id <= 0:
+		return &""
+	var tracked_kind: StringName = _tracked_local_entities.get(entity_id, &"") as StringName
+	_tracked_local_entities.erase(entity_id)
+	if _world != null:
+		var wrapper: NetworkHudEntity = _world.get_entity_by_id(entity_id)
+		if wrapper != null and is_instance_valid(wrapper):
+			if wrapper.owner_player_id != _local_slot or wrapper.is_resource_node:
+				return &""
+			var wrapper_kind: StringName = wrapper.get_entity_kind()
+			if wrapper_kind == &"unit" or wrapper_kind == &"building":
+				return wrapper_kind
+	return tracked_kind if (tracked_kind == &"unit" or tracked_kind == &"building") else &""
 
 
 ## Builds the rich result snapshot consumed by [MatchResultModel] through
@@ -901,43 +956,6 @@ func note_event(event: Dictionary) -> void:
 func build_result_snapshot(
 	winner_player_id: int, winner_team_id: int, reason: StringName, elapsed_seconds: float = -1.0
 ) -> Dictionary:
-	var local_team: int = _world.get_player_team(_local_slot)
-	var teams: Array[int] = []
-	var team_scores: Dictionary = {}
-	for player_id: int in _world.get_active_player_ids():
-		var team_id: int = _world.get_player_team(player_id)
-		if team_id <= 0:
-			continue
-		if not teams.has(team_id):
-			teams.append(team_id)
-		if _world.is_territory_enabled():
-			team_scores[team_id] = _world.get_team_score(team_id)
-	teams.sort()
-	var sites: Array[Dictionary] = []
-	for raw_site: Dictionary in _world.get_capture_sites():
-		sites.append(TerritoryHudModel.snapshot_site(raw_site))
-	var elapsed: float = elapsed_seconds if elapsed_seconds >= 0.0 else _world.get_match_elapsed_seconds()
-	var hero_name: String = ""
-	var hero_definition: HeroDefinition = _world.get_player_hero_definition(_local_slot)
-	if hero_definition != null:
-		hero_name = hero_definition.display_name.strip_edges()
-	var winner_name: String = ""
-	if winner_player_id > 0 and winner_player_id != _local_slot:
-		winner_name = _world.get_live_player_name(winner_player_id)
-	var seed_value: int = 0
-	var map_name: String = "Skirmish Map"
-	var definition: MapDefinition = _world.get_map_definition()
-	if definition != null:
-		map_name = definition.display_name.strip_edges() if not definition.display_name.strip_edges().is_empty() else map_name
-		seed_value = int(definition.terrain_seed)
-	var tracked: Dictionary = _stats.duplicate(true)
-	tracked["resources_gathered"] = null
-	return {
-		"winner_player_id": winner_player_id, "winner_team_id": winner_team_id,
-		"reason": reason, "elapsed_seconds": elapsed, "sudden_death": false,
-		"local_player_id": _local_slot, "local_team": local_team,
-		"teams": teams, "team_scores": team_scores, "sites": sites,
-		"winner_name": winner_name, "map_name": map_name, "seed": seed_value,
-		"nation": NetworkMatchViewModel.nation_display_name(_world.get_player_nation_id(_local_slot)),
-		"hero": hero_name, "tracked_stats": tracked,
-	}
+	return RESULT_RULES.build_result_snapshot(
+		_world, _local_slot, _stats, winner_player_id, winner_team_id, reason, elapsed_seconds
+	)

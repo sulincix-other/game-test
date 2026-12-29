@@ -1,0 +1,413 @@
+extends RefCounted
+## Strategic snapshot, threat evaluation, economy-step orchestration and
+## age/research gating extracted from [SkirmishAiController]. Operates only on
+## controller state/world queries and intent-only world requests; all decisions
+## remain deterministic and server-authoritative.
+
+var _ai: SkirmishAiController = null
+
+
+func _init(ai: SkirmishAiController) -> void:
+	_ai = ai
+
+
+func _ensure_threat_assessor() -> ThreatAssessor:
+	if _ai._threat_assessor == null:
+		_ai._threat_assessor = ThreatAssessor.new()
+		_ai._threat_assessor.configure(_ai._player_id, {
+			"smoothing": 1.0,
+			"publish_enabled": false,
+			"threat_radius": _ai.HERO_DEFENSE_LEASH_RADIUS + _ai.HERO_DEFENSE_THREAT_RADIUS,
+			"hotspot_radius": _ai.HERO_DEFENSE_THREAT_RADIUS,
+		})
+	return _ai._threat_assessor
+
+
+## Evaluates home threat via the shared ThreatAssessor and caches hotspots.
+func _evaluate_home_threat() -> Dictionary:
+	if _ai._world == null:
+		return {}
+	var assessor: ThreatAssessor = _ensure_threat_assessor()
+	_ai._last_threat_evaluation = assessor.evaluate_world(_ai._world, _ai._hostile_player_ids())
+	_ai._threat_evaluation_fresh = true
+	return _ai._last_threat_evaluation
+
+
+## Builds the deterministic StrategicPlanner state snapshot from public world
+## queries. Enemy entries fed to counter-production are restricted to observed
+## (fog-visible) hostile units; own army includes resolved morale/health.
+func _build_planner_state() -> Dictionary:
+	# get_player_resources returns a fresh snapshot dictionary we may extend.
+	var resources: Dictionary = _ai._world.get_player_resources(_ai._player_id)
+	if _ai._world.has_method("get_player_extended_resources"):
+		var extended: Dictionary = _ai._world.get_player_extended_resources(_ai._player_id)
+		for raw_kind: Variant in extended.keys():
+			resources[raw_kind] = extended[raw_kind]
+	var morale_enabled: bool = _ai._world.is_combat_morale_enabled()
+	var resolver: SkirmishCombatResolver = _ai._world.get_combat_resolver()
+	var own_army: Array = []
+	var own_value: float = 0.0
+	var own_worker_count: int = 0
+	for unit: SkirmishUnitEntity in _ai._own_units():
+		if unit == null or not unit.is_alive():
+			continue
+		if unit.is_worker():
+			if not unit.is_naval():
+				own_worker_count += 1
+			continue
+		if unit.is_naval():
+			continue
+		var definition: UnitDefinition = unit.definition
+		var unit_id: StringName = definition.unit_id if definition != null else &""
+		var morale_value: float = 100.0
+		var morale_state: StringName = MoraleRules.STATE_STEADY
+		if morale_enabled and resolver != null:
+			morale_value = resolver.get_morale(unit.entity_id)
+			morale_state = resolver.get_morale_state(unit.entity_id)
+		var entry: Dictionary = {
+			"unit_id": unit_id,
+			"role": definition.role if definition != null else &"",
+			"value": ThreatAssessor.estimate_unit_value({"definition": definition}),
+			"health_ratio": unit.get_health() / maxf(unit.get_max_health(), 1.0),
+			"morale": morale_value, "state": morale_state,
+			"position": unit.global_position,
+			"is_siege": definition != null and definition.role == &"siege",
+		}
+		own_army.append(entry)
+		own_value += float(entry["value"])
+	_ai._army_peak_value = maxf(_ai._army_peak_value, own_value)
+	_ai._last_morale_summary = AiTacticsRules.summarize_army(own_army, morale_enabled)
+	var enemy_units: Array = []
+	var enemy_army: Array = []
+	var enemy_buildings: Array = []
+	var hostiles: Array[int] = _ai._hostile_player_ids()
+	var fog_visibility: bool = (
+		_ai._world.is_fog_enabled() and _ai._world.has_method("is_entity_visible_to")
+	)
+	for hostile_id: int in hostiles:
+		for unit: SkirmishUnitEntity in _ai._hostile_units(hostile_id):
+			if unit == null or not unit.is_alive() or unit.is_worker() or unit.is_naval():
+				continue
+			if fog_visibility and not bool(_ai._world.is_entity_visible_to(_ai._player_id, unit)):
+				continue
+			var definition: UnitDefinition = unit.definition
+			var value: float = ThreatAssessor.estimate_unit_value({"definition": definition})
+			var entry: Dictionary = {
+				"unit_id": definition.unit_id if definition != null else &"",
+				"definition": definition,
+				"position": unit.global_position,
+				"value": value,
+			}
+			enemy_units.append(entry)
+			enemy_army.append({
+				"unit_id": entry["unit_id"], "value": value, "position": unit.global_position,
+			})
+		for building: BuildingEntity in _ai._hostile_buildings(hostile_id):
+			if building == null or not building.is_alive() or building.definition == null:
+				continue
+			if fog_visibility and not bool(_ai._world.is_entity_visible_to(_ai._player_id, building)):
+				continue
+			enemy_buildings.append({
+				"building_id": building.definition.building_id,
+				"position": building.global_position,
+				"is_fortification": _is_fortification_definition(building.definition),
+			})
+	# Read-only snapshot shared with CounterProduction; the planner never mutates it.
+	_ai._observed_enemy_entries = enemy_units
+	var available_units: Array = []
+	for building: BuildingEntity in _ai._own_buildings():
+		if not building.is_constructed() or building.definition == null or building.is_upgrading():
+			continue
+		for unit_id: StringName in building.definition.trains:
+			if available_units.has(unit_id) or unit_id == _ai.PRIEST_UNIT_ID:
+				continue
+			if _ai._world.is_unit_unlocked(_ai._player_id, unit_id):
+				available_units.append(unit_id)
+	var next_age: AgeDefinition = _ai._world.get_next_age_definition(_ai._player_id)
+	var required_buildings: Array = []
+	if next_age != null:
+		for required_id: StringName in next_age.required_buildings:
+			required_buildings.append(required_id)
+	var usable_resources: Dictionary = {}
+	for kind: StringName in AiProfileDefinition.RESOURCE_KINDS:
+		usable_resources[kind] = float(resources.get(kind, resources.get(String(kind), 0)))
+	return {
+		"time": _ai._elapsed,
+		"age_order": _own_age_order(),
+		"resources": usable_resources,
+		"can_advance_age": bool(_ai._world.can_advance_age(_ai._player_id).get("ok", false)),
+		"advancing_age": _ai._world.is_advancing_age(_ai._player_id),
+		"own_army": own_army,
+		"enemy_units": enemy_units,
+		"enemy_army": enemy_army,
+		"enemy_buildings": enemy_buildings,
+		"available_units": available_units,
+		"available_buildings": _ai._world.get_buildable_building_ids_for_player(_ai._player_id),
+		"age_required_buildings": required_buildings,
+		"has_water": _ai._world.has_water(),
+		"threat": {
+			"threat_level": float(_ai._last_threat_evaluation.get("threat_level", 0.0)),
+			"threats": _ai._last_threat_evaluation.get("hotspots", []) as Array,
+		},
+		"own_base_position": _ai._get_own_town_center_position(),
+		"worker_count": own_worker_count,
+		"army_start_value": _ai._army_peak_value,
+		"enemy_fortifications": 0,
+	}
+
+
+func _is_fortification_definition(definition: BuildingDefinition) -> bool:
+	if definition == null:
+		return false
+	for token: String in ["tower", "wall", "bastion", "fort", "keep", "gate"]:
+		if String(definition.building_id).contains(token):
+			return true
+	return false
+
+
+## Re-evaluates home threat, builds the state snapshot and refreshes the
+## deterministic planner decision packet (called once per AI decision).
+func _refresh_strategic_plan() -> void:
+	if _ai._world == null or _ai._planner == null or _ai._profile == null:
+		return
+	_evaluate_home_threat()
+	_ai._last_plan = _ai._planner.plan_tick(_build_planner_state())
+
+
+func _run_economy_step() -> void:
+	_refresh_strategic_plan()
+	_ai._update_naval_crossing_target()
+	_ai._run_naval_crossing_step()
+	_ai._assign_idle_workers()
+	_ai._assign_idle_boats()
+	_ai._assign_builders_to_unfinished()
+	_ai._try_rebuild_town_center()
+	_ai._try_concede_if_hopeless()
+	_ai._try_repair_damaged_building()
+	_ai._try_cancel_unsafe_assets()
+	# Without a Town Center (and before a rebuild site exists) pause every optional
+	# spend so resources accumulate for the rebuild instead of leaking into
+	# ships/units/research.
+	if _ai._get_own_town_center() == null:
+		return
+	_ai._try_age_progression()
+	_ai._assign_worker_specializations()
+	if _ai._try_start_dock_if_feudal():
+		return
+	# Extra Workers are queued before construction spends the wood pile so the
+	# economy reaches its 5-6 Worker target before optional buildings.
+	_ai._try_train_workers_early()
+	# Ocean/island maps with the enemy HQ on another island: hold optional
+	# spending until a transport ship is queued/alive at the constructed Dock.
+	if _ai._naval_crossing_needed and _ai._ensure_crossing_transport():
+		return
+	# Construction stays active while banking for an age advance: age costs are
+	# food/gold while core structures are wood/stone, so blocking building here
+	# deadlocked the military/age chain. Optional plan entries still preserve
+	# the next age's cost reserve through _can_spend_preserving_age.
+	_ai._try_start_construction()
+	_ai._try_build_early_farms()
+	_ai._try_build_aura_field()
+	if _ai._needs_first_ship():
+		_ai._try_train_ships()
+		return
+	if _ai._is_saving_for_merchant_cog():
+		_ai._try_train_ships()
+		return
+	var saving_required: bool = _is_saving_for_required_building()
+	# _try_research preserves the next age's cost reserve internally; a too-tough
+	# target also switches to economy/tech mode while a required structure is
+	# pending. Otherwise required structures keep priority on the wood bank.
+	if not saving_required or _ai._tc_too_tough:
+		_ai._try_research()
+	if not saving_required:
+		_ai._try_upgrade_production_buildings()
+	# Units/workers keep training while banking for a required building: its
+	# internal holding logic stops extra fighters once a small guard exists.
+	_ai._try_train_units()
+	if not saving_required:
+		_ai._try_train_ships()
+		_ai._try_fortifications()
+		_ai._try_upgrade_economy_buildings()
+
+
+## Holds optional spending while the first missing age-required building
+## (Barracks/Blacksmith/Workshop chain) is still unaffordable so techs, towers
+## and units cannot steal its wood/stone/gold.
+func _is_saving_for_required_building() -> bool:
+	var required_id: StringName = _required_building_for_next_age()
+	if required_id == &"" or not _ai._world.is_building_unlocked(_ai._player_id, required_id):
+		return false
+	var resolved_id: StringName = _ai._resolve_prerequisite_building(required_id)
+	if resolved_id == &"":
+		return false
+	var definition: BuildingDefinition = _ai._world.get_building_definition(resolved_id)
+	if definition == null or not is_finite(_ai._find_placement(resolved_id).x):
+		return false
+	return not _ai._can_afford_cost(definition.get_cost(), _ai._world.get_player_resources(_ai._player_id))
+
+
+## True while the AI should hold optional spending to afford the next age
+## advance (once the economy is running and required buildings exist or are
+## already under construction). Workers keep gathering/building in the meantime.
+func _is_saving_for_age() -> bool:
+	if _ai._elapsed < _ai.AGE_START_SECONDS:
+		return false
+	var next_definition: AgeDefinition = _ai._world.get_next_age_definition(_ai._player_id)
+	if next_definition == null:
+		return false
+	# While an advance is already running, hold optional spending so the new age
+	# starts with resources available for its first research/units.
+	if _ai._world.is_advancing_age(_ai._player_id):
+		return true
+	for required_id: StringName in next_definition.required_buildings:
+		if not _has_building_or_site(required_id):
+			return false
+	return true
+
+
+## Allows at most one Castle-or-later research while the AI is saving for the
+## next age, so late-age hoarding does not leave the technology tree untouched.
+func _should_take_saving_research() -> bool:
+	var age_definition: AgeDefinition = _ai._world.get_current_age_definition(_ai._player_id)
+	if age_definition == null or age_definition.order < 3:
+		return false
+	return _ai._world.get_researched_technologies(_ai._player_id).is_empty()
+
+
+## Starts an age advance once the next age is unlocked/affordable while keeping
+## a small army reserve. Missing required buildings are handled by
+## [method _required_building_for_next_age] via the construction plan.
+func _try_age_progression() -> void:
+	if _ai._elapsed < _ai.AGE_START_SECONDS:
+		return
+	if _ai._world.is_advancing_age(_ai._player_id):
+		return
+	var next_definition: AgeDefinition = _ai._world.get_next_age_definition(_ai._player_id)
+	if next_definition == null:
+		return
+	for required_id: StringName in next_definition.required_buildings:
+		if not _has_building_or_site(required_id):
+			return
+	var check: Dictionary = _ai._world.can_advance_age(_ai._player_id)
+	if not bool(check.get("ok", false)):
+		return
+	var cost: Dictionary = _ai._world.get_age_advance_cost(_ai._player_id)
+	var resources: Dictionary = _ai._world.get_player_resources(_ai._player_id)
+	# Reserves only apply to resources the age actually charges, so a food-only
+	# advance never stalls on a few missing gold/wood coins.
+	if int(cost.get("wood", 0)) > 0 and int(resources.get("wood", 0)) - int(cost.get("wood", 0)) < _ai.AGE_RESERVE_WOOD:
+		return
+	if int(cost.get("gold", 0)) > 0 and int(resources.get("gold", 0)) - int(cost.get("gold", 0)) < _ai.AGE_RESERVE_GOLD:
+		return
+	if int(resources.get("stone", 0)) < int(cost.get("stone", 0)):
+		return
+	if int(cost.get("food", 0)) > 0 and int(resources.get("food", 0)) - int(cost.get("food", 0)) < _ai.AGE_RESERVE_FOOD:
+		return
+	_ai._world.request_advance_age(_ai._player_id)
+
+
+## Starts the highest-priority available research the AI can afford while
+## keeping a small reserve. Deterministic: fixed priority list, no randomness.
+func _try_research() -> void:
+	if _ai._elapsed < _ai.RESEARCH_START_SECONDS:
+		return
+	if _ai._world.get_active_research(_ai._player_id) != &"":
+		return
+	var available: Array[StringName] = _ai._world.get_available_research_ids(_ai._player_id)
+	if available.is_empty():
+		return
+	# Resources cannot change until a request succeeds (success returns below),
+	# so read the player snapshot once instead of per priority candidate.
+	var resources: Dictionary = _ai._world.get_player_resources(_ai._player_id)
+	for tech_id: StringName in _ai.RESEARCH_PRIORITY:
+		if not available.has(tech_id):
+			continue
+		var definition: TechnologyDefinition = _ai._world.get_technology_definition(tech_id)
+		if definition == null:
+			continue
+		var cost: Dictionary = definition.get_cost()
+		if int(resources.get("wood", 0)) - int(cost.get("wood", 0)) < _ai.RESEARCH_RESERVE_WOOD:
+			continue
+		if int(resources.get("stone", 0)) < int(cost.get("stone", 0)):
+			continue
+		if int(resources.get("gold", 0)) - int(cost.get("gold", 0)) < _ai.RESEARCH_RESERVE_GOLD:
+			continue
+		if int(resources.get("food", 0)) - int(cost.get("food", 0)) < _ai.RESEARCH_RESERVE_FOOD:
+			continue
+		if not _ai._can_spend_preserving_age(cost):
+			# A heavily fortified target switches the AI to economy/tech mode:
+			# its first research may dip into the age bank, then the age reserve
+			# applies again so repeated techs never stall the Castle/Imperial bank.
+			# Castle-or-later saving allows at most one fallback research when
+			# no technology has completed yet (no idle hoarding tech tree).
+			var fallback_research: bool = (
+				(_ai._tc_too_tough and _ai._world.get_researched_technologies(_ai._player_id).is_empty())
+				or _should_take_saving_research()
+			)
+			if not fallback_research:
+				continue
+		if bool(_ai._world.request_research(_ai._player_id, tech_id).get("ok", false)):
+			return
+
+
+## First required building of the next age that has neither a completed
+## building nor a construction site yet, or &"" when none is missing.
+func _required_building_for_next_age() -> StringName:
+	var next_definition: AgeDefinition = _ai._world.get_next_age_definition(_ai._player_id)
+	if next_definition == null:
+		return &""
+	for required_id: StringName in next_definition.required_buildings:
+		if not _has_building_or_site(required_id):
+			return required_id
+	return &""
+
+
+func _has_building_or_site(building_id: StringName) -> bool:
+	var family: Array[StringName] = SkirmishContentRegistry.get_building_family_ids(building_id)
+	if family.is_empty():
+		family.append(building_id)
+	for building: BuildingEntity in _ai._own_buildings():
+		if building.definition != null and family.has(building.definition.building_id):
+			return true
+	return false
+
+
+func _own_age_order() -> int:
+	if _ai._world == null:
+		return 0
+	var age_service: AgeService = _ai._world.get_age_service()
+	if age_service != null:
+		return age_service.get_current_age_order(_ai._player_id)
+	var definition: AgeDefinition = _ai._world.get_current_age_definition(_ai._player_id)
+	return definition.order if definition != null else 0
+
+
+## Concedes through the public surrender intent once recovery is impossible:
+## no Town Center, no Workers to rebuild it, at most one fighter, an opponent
+## already reached the Imperial Age and the match has passed the 8:00 mark.
+func _try_concede_if_hopeless() -> void:
+	if _ai._world == null or _ai._world.is_match_over() or _ai._elapsed < _ai.CONCESSION_MIN_SECONDS:
+		return
+	if _ai._get_own_town_center() != null or not _ai._own_workers().is_empty():
+		return
+	if _ai._count_fighters() > 1:
+		return
+	for hostile_id: int in _ai._hostile_player_ids():
+		var hostile_age: AgeDefinition = _ai._world.get_current_age_definition(hostile_id)
+		if hostile_age != null and hostile_age.order >= 4:
+			_ai._world.request_resign(_ai._player_id)
+			return
+
+
+func _is_post_outpost() -> bool:
+	var age_definition: AgeDefinition = _ai._world.get_current_age_definition(_ai._player_id)
+	if age_definition != null and age_definition.order >= 2:
+		return true
+	# During the Outpost -> Feudal advance treat the AI as Feudal-capable so
+	# Workers/army can be trained while the 45 s advance runs.
+	if _ai._world.is_advancing_age(_ai._player_id):
+		var next_definition: AgeDefinition = _ai._world.get_next_age_definition(_ai._player_id)
+		if next_definition != null and next_definition.order >= 2:
+			return true
+	return false

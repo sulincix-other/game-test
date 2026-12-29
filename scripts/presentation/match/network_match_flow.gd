@@ -8,6 +8,7 @@ extends RefCounted
 ## match end / terminal states into the shared [SkirmishHud] result overlay
 ## through [MatchResultModel].
 
+const RESULT_RULES = preload("res://scripts/presentation/match/network_match_result_rules.gd")
 const RECONNECT_LAYER: int = 20
 const RESULT_PROMPT_ACTIVE: String = "Enter — Ready for Rematch  ·  Esc — Leave to Menu"
 const RESULT_PROMPT_WAITING: String = "Waiting for other players to ready for a rematch"
@@ -17,6 +18,9 @@ const REMATCH_READY_LABEL: String = "Rematch Ready — Waiting"
 var _match: NetworkSkirmishMatch = null
 var _reconnect_overlay: ReconnectOverlay = null
 var _pause_remaining_seconds: float = 0.0
+var _final_snapshot: Dictionary = {}
+var _final_winner_player_id: int = 0
+var _final_winner_team_id: int = 0
 
 
 func setup(match_node: NetworkSkirmishMatch) -> void:
@@ -39,6 +43,9 @@ func get_overlay() -> ReconnectOverlay:
 
 func reset() -> void:
 	_pause_remaining_seconds = 0.0
+	_final_snapshot = {}
+	_final_winner_player_id = 0
+	_final_winner_team_id = 0
 	if _reconnect_overlay != null:
 		_reconnect_overlay.hide_overlay()
 
@@ -212,9 +219,16 @@ func on_match_finished(winner_player_id: int, winner_team_id: int, final_snapsho
 	_match.get_input().set_input_enabled(false)
 	_match.get_input().cancel_placement()
 	world.set_match_state(false, true)
+	_final_snapshot = final_snapshot.duplicate(true) if not final_snapshot.is_empty() else {}
+	_final_winner_player_id = winner_player_id
+	_final_winner_team_id = winner_team_id
 	var elapsed: float = _match.get_elapsed()
-	if not final_snapshot.is_empty():
-		elapsed = float(final_snapshot.get("elapsed", elapsed))
+	if _final_snapshot.has("elapsed"):
+		var raw_elapsed: Variant = _final_snapshot.get("elapsed")
+		if (raw_elapsed is int or raw_elapsed is float):
+			var final_elapsed: float = float(raw_elapsed)
+			if is_finite(final_elapsed) and final_elapsed >= 0.0:
+				elapsed = final_elapsed
 	var reason: StringName = resolve_match_end_reason()
 	var team_scores: Dictionary = {}
 	if world.is_territory_enabled():
@@ -222,6 +236,9 @@ func on_match_finished(winner_player_id: int, winner_team_id: int, final_snapsho
 			var resolved_team: int = world.get_player_team(player_id)
 			if resolved_team > 0:
 				team_scores[resolved_team] = world.get_team_score(resolved_team)
+		team_scores = RESULT_RULES.collect_team_scores_from_snapshot(
+			world, _final_snapshot, team_scores
+		)
 	world.set_match_result({
 		"winner_player_id": winner_player_id, "winner_team_id": winner_team_id,
 		"reason": reason, "elapsed_seconds": elapsed, "team_scores": team_scores,
@@ -255,21 +272,18 @@ func on_local_ai_takeover(slot: int, ai_name: String) -> void:
 	_match.refresh_ui(true)
 
 
-## Final snapshots carry no reason token; territory target / eliminations seen
-## by this client give a readable hint, otherwise the neutral "match complete".
+## Final snapshots carry no reason token: elimination flags (authoritative final
+## snapshot first, then HUD world state) distinguish elimination from a
+## surrender/forfeit without inventing score/time-limit outcomes.
 func resolve_match_end_reason() -> StringName:
+	if _match == null:
+		return &"default"
 	var world: NetworkHudWorld = _match.get_hud_world()
-	if world.is_territory_enabled():
-		var target: float = float(world.get_territory_options().get(TerritoryService.OPTION_SCORE_TARGET, 600.0))
-		var top_score: float = 0.0
-		for team_id: int in world.get_active_player_ids():
-			top_score = maxf(top_score, world.get_team_score(world.get_player_team(team_id)))
-		if target > 0.0 and top_score >= target - 0.001:
-			return &"territory_score"
-	for player_id: int in world.get_active_player_ids():
-		if player_id != _match.get_local_slot() and world.is_player_eliminated(player_id):
-			return &"elimination"
-	return &"default"
+	if world == null:
+		return &"default"
+	return RESULT_RULES.resolve_end_reason(
+		world, _match.get_local_slot(), _final_winner_player_id, _final_winner_team_id, _final_snapshot
+	)
 
 
 ## Enables/labels the shared result overlay's buttons (rematch ready flow).

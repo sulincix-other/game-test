@@ -31,7 +31,7 @@ const SECTION_META: Dictionary = {
 	&"ages": {
 		"title": "Ages & Research",
 		"kicker": "PROGRESSION",
-		"subtitle": "The four ages, their unlocks and every technology in the codex.",
+		"subtitle": "Every age, its unlocks and every technology in the codex.",
 	},
 	&"counters": {
 		"title": "Counters",
@@ -62,8 +62,8 @@ const DAMAGE_TYPE_LABELS: Dictionary = {
 	&"siege": "Siege", &"magic": "Magic", &"fire": "Fire",
 }
 
-## Shared ability definitions (everything in data/abilities except the seven
-## hero skills loaded through [HeroSkillRules]). Stored as ids only; paths are
+## Shared ability definitions (everything in data/abilities except the hero
+## skills loaded through [HeroSkillRules]). Stored as ids only; paths are
 ## resolved below so content validation never mistakes this list for a registry.
 const ABILITY_DIR: String = "res://data/abilities"
 const SHARED_ABILITY_IDS: Array[StringName] = [
@@ -105,7 +105,35 @@ static func get_section_ids() -> Array[StringName]:
 
 
 static func get_section_meta(section_id: StringName) -> Dictionary:
-	return (SECTION_META.get(section_id, {}) as Dictionary).duplicate(true)
+	var meta: Dictionary = (SECTION_META.get(section_id, {}) as Dictionary).duplicate(true)
+	if meta.has("subtitle"):
+		meta["subtitle"] = _resolve_section_subtitle(section_id, String(meta.get("subtitle", "")))
+	return meta
+
+
+## Number of authored ages from data/ages for count-consistent copy.
+static func get_age_count() -> int:
+	return get_ages().size()
+
+
+## Number of hero skill key slots (shared skills plus the nation skill slot).
+static func get_hero_skill_slot_count() -> int:
+	var count: int = HERO_SKILL_KEY_ACTIONS.size()
+	if NATION_SKILL_KEY_ACTION != &"":
+		count += 1
+	return count
+
+
+## Number of hero skill definitions shown in the codex.
+static func get_hero_skill_count() -> int:
+	var loaded: int = get_hero_skill_abilities().size()
+	return loaded if loaded > 0 else HeroSkillRules.ALL_SKILL_IDS.size()
+
+
+## Number of shared ability catalogue entries authored for the codex.
+static func get_shared_ability_count() -> int:
+	var loaded: int = get_shared_ability_abilities().size()
+	return loaded if loaded > 0 else SHARED_ABILITY_IDS.size()
 
 
 static func build_section(section_id: StringName) -> Dictionary:
@@ -205,7 +233,7 @@ static func get_controls_groups() -> Array[Dictionary]:
 				_action_row("Aim ranged attack", [&"hero_ranged_aim"], "Hold right mouse to aim with a ranged hero; the amber reticle shows the aim line."),
 				_action_row("Shoot / strike", [&"hero_attack"], "Left-click to loose the aimed shot with a ranged hero or strike in a melee cone. A miss shows a notice."),
 				_action_row(
-					"Hero skills 1 to 4", [&"hero_skill_mount", &"hero_skill_mend", &"hero_skill_retinue", &"hero_skill_nation"],
+					"Hero skills 1 to %d" % get_hero_skill_slot_count(), [&"hero_skill_mount", &"hero_skill_mend", &"hero_skill_retinue", &"hero_skill_nation"],
 					"%s Warhorse (mount/dismount), %s Mend Allies, %s Call Retinue, %s your nation skill. Full details are in Heroes & Abilities." % [
 						_action_first_key(&"hero_skill_mount", "1"), _action_first_key(&"hero_skill_mend", "2"),
 						_action_first_key(&"hero_skill_retinue", "3"), _action_first_key(&"hero_skill_nation", "4"),
@@ -218,13 +246,13 @@ static func get_controls_groups() -> Array[Dictionary]:
 			"note": "Mouse wheel zooms the camera; over the command menu it flips pages.",
 			"rows": [
 				_action_row("Combat log", [&"toggle_combat_log"], "Open or close the combat log inside the command menu; newest entries appear first."),
-				_action_row("Help Codex", [&"toggle_help"], "Open this Help Codex during a match. Esc closes it. Rebind this key in Settings, Controls."),
+				_action_row("Help Codex", [&"toggle_help"], "Open this Help Codex during a match. Esc closes it; local Skirmish pauses while it is open, online matches keep running on the server. Rebind this key in Settings, Controls."),
 				_action_row("Hide / show HUD", [&"toggle_hud"], "Toggle the HUD on and off."),
 				_action_row(
 					"Cancel action / Pause menu", [&"cancel_action"],
-					"Cancel placement or close the open panel; otherwise open the pause menu."
+					"Cancel placement or close the open panel; otherwise open the pause menu. Local Skirmish pauses; online matches keep running on the dedicated server."
 				),
-				_action_row("Restart skirmish", [&"restart_match"], "Start a fresh skirmish after the match has ended."),
+				_action_row("Restart skirmish", [&"restart_match"], "Start a fresh local Skirmish after the match has ended; online rematches use the result panel."),
 				_note_row("Mouse wheel", ["Wheel"], "Zoom the camera, or flip pages while hovering the command menu."),
 			],
 		},
@@ -234,7 +262,7 @@ static func get_controls_groups() -> Array[Dictionary]:
 
 # --- Abilities ----------------------------------------------------------------
 
-## All 16 authored abilities: 7 hero skills first, then 9 shared catalogue entries.
+## All authored abilities: hero skills first, then shared catalogue entries.
 static func get_abilities() -> Array[Dictionary]:
 	var entries: Array[Dictionary] = []
 	for entry: Dictionary in get_hero_skill_abilities():
@@ -244,7 +272,7 @@ static func get_abilities() -> Array[Dictionary]:
 	return entries
 
 
-## The seven hero skills (data/abilities loaded through HeroSkillRules) in slot order.
+## Hero skills (data/abilities loaded through HeroSkillRules) in slot order.
 static func get_hero_skill_abilities() -> Array[Dictionary]:
 	var entries: Array[Dictionary] = []
 	var definitions: Dictionary = HeroSkillRules.load_skill_definitions()
@@ -273,7 +301,7 @@ static func get_hero_skill_abilities() -> Array[Dictionary]:
 	return entries
 
 
-## The nine shared ability definitions from data/abilities.
+## The shared ability catalogue definitions from data/abilities.
 static func get_shared_ability_abilities() -> Array[Dictionary]:
 	var entries: Array[Dictionary] = []
 	for ability_id: StringName in SHARED_ABILITY_IDS:
@@ -517,13 +545,22 @@ static func _card(title: String, rows: Array[Dictionary], note: String = "") -> 
 
 static func _make_section(section_id: StringName) -> Dictionary:
 	var meta: Dictionary = SECTION_META.get(section_id, {}) as Dictionary
+	var fallback_subtitle: String = String(meta.get("subtitle", ""))
 	return {
 		"id": section_id,
 		"title": String(meta.get("title", String(section_id).capitalize())),
 		"kicker": String(meta.get("kicker", "")),
-		"subtitle": String(meta.get("subtitle", "")),
+		"subtitle": _resolve_section_subtitle(section_id, fallback_subtitle),
 		"cards": [] as Array[Dictionary],
 	}
+
+
+static func _resolve_section_subtitle(section_id: StringName, fallback: String) -> String:
+	if section_id == &"ages":
+		var count: int = get_age_count()
+		var noun: String = "age" if count == 1 else "ages"
+		return "The %d %s, their unlocks and every technology in the codex." % [count, noun]
+	return fallback
 
 
 static func _card_search_text(card: Dictionary) -> String:
@@ -760,16 +797,7 @@ static func _ability_display_name(ability_id: StringName) -> String:
 static func get_territory_sites() -> Array[Dictionary]:
 	var rows: Array[Dictionary] = []
 	for definition: CaptureSiteDefinition in CaptureSiteRegistry.get_definitions():
-		var income_parts: Array[String] = []
-		if definition.wood_per_interval > 0:
-			income_parts.append("%d wood" % definition.wood_per_interval)
-		if definition.gold_per_interval > 0:
-			income_parts.append("%d gold" % definition.gold_per_interval)
-		if definition.food_per_interval > 0:
-			income_parts.append("%d food" % definition.food_per_interval)
-		var income_text: String = "no resource income"
-		if not income_parts.is_empty():
-			income_text = "%s every %s s" % [", ".join(PackedStringArray(income_parts)), _format_number(definition.income_interval)]
+		var income_text: String = format_capture_site_income(definition)
 		var detail: String = "%s Holds: %s. Capture time %s s for one unit; up to %d units capture faster. Contested sites stop progress." % [
 			definition.description, income_text, _format_number(definition.capture_seconds), definition.max_capturers,
 		]
@@ -779,6 +807,48 @@ static func get_territory_sites() -> Array[Dictionary]:
 			detail
 		))
 	return rows
+
+
+## One capture site's income text, e.g. `15 gold every 10 s`.
+static func format_capture_site_income(definition: CaptureSiteDefinition, include_interval: bool = true) -> String:
+	if definition == null:
+		return "no resource income"
+	var income_parts: Array[String] = []
+	if definition.wood_per_interval > 0:
+		income_parts.append("%d wood" % definition.wood_per_interval)
+	if definition.gold_per_interval > 0:
+		income_parts.append("%d gold" % definition.gold_per_interval)
+	if definition.food_per_interval > 0:
+		income_parts.append("%d food" % definition.food_per_interval)
+	if income_parts.is_empty():
+		return "no resource income"
+	var income_text: String = ", ".join(PackedStringArray(income_parts))
+	if include_interval and definition.income_interval > 0.0:
+		return "%s every %s s" % [income_text, _format_number(definition.income_interval)]
+	return income_text
+
+
+## Summary of every authored capture site and its payout, e.g.
+## `Crossroads (15 gold), River Ford (15 food) and Gold Pass (20 gold) pay every 10 s`.
+static func get_capture_site_income_summary() -> String:
+	var definitions: Array[CaptureSiteDefinition] = CaptureSiteRegistry.get_definitions()
+	if definitions.is_empty():
+		return "Captured sites"
+	var uniform_interval: bool = true
+	var first_interval: float = definitions[0].income_interval
+	for definition: CaptureSiteDefinition in definitions:
+		if not is_equal_approx(definition.income_interval, first_interval):
+			uniform_interval = false
+			break
+	var parts: Array[String] = []
+	for definition: CaptureSiteDefinition in definitions:
+		var income_text: String = format_capture_site_income(definition, not uniform_interval)
+		parts.append("%s (%s)" % [definition.display_name, income_text])
+	var joined: String = _join_words(parts, "and")
+	var verb: String = "pays" if definitions.size() == 1 else "pay"
+	if uniform_interval and first_interval > 0.0:
+		return "%s %s every %s s" % [joined, verb, _format_number(first_interval)]
+	return "%s %s" % [joined, verb]
 
 
 # --- Name resolution helpers --------------------------------------------------
@@ -828,3 +898,17 @@ static func _join_or(labels: Array[String], fallback: String) -> String:
 	if labels.is_empty():
 		return fallback
 	return " or ".join(PackedStringArray(labels)) if labels.size() > 1 else labels[0]
+
+
+## Joins labels with commas and a final conjunction, e.g. `A, B and C`.
+static func _join_words(labels: Array[String], conjunction: String) -> String:
+	if labels.is_empty():
+		return ""
+	if labels.size() == 1:
+		return labels[0]
+	if labels.size() == 2:
+		return "%s %s %s" % [labels[0], conjunction, labels[1]]
+	var head: PackedStringArray = PackedStringArray()
+	for index: int in range(labels.size() - 1):
+		head.append(labels[index])
+	return "%s %s %s" % [", ".join(head), conjunction, labels[labels.size() - 1]]

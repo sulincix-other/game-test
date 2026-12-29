@@ -30,12 +30,12 @@ const HEURISTIC_WEIGHT: float = 1.4
 ## deterministic partial route instead of expanding the whole map.
 const POCKET_PROBE_LIMIT: int = 1024
 const UNREACHABLE_PARTIAL_EXPANSIONS: int = 512
-## Before a query pays full A* (or a full-grid component pass on lazy grids)
-## it runs a bounded probe. When the probe cannot finish, run-length connected
-## components decide reachability so large walled-off regions / separated
-## islands reject in <= UNREACHABLE_PARTIAL_EXPANSIONS expansions while long
-## reachable detours still run the full deterministic A*.
-const CONNECTIVITY_PROBE_EXPANSIONS: int = UNREACHABLE_PARTIAL_EXPANSIONS
+## Run-length connected components are only consulted when the cell grid was
+## supplied precomputed (labelling is then a cheap C++ row scan). On lazy
+## callback grids a normal query must never trigger a full-grid callback sweep:
+## the bounded goal-pocket flood handles tiny sealed pockets and deterministic
+## A* runs directly, with disconnected results capped to the same bounded
+## partial path when the reachable component is exhausted.
 
 const DIRS: Array[Vector2i] = [
 	Vector2i(-1, 0), Vector2i(1, 0), Vector2i(0, -1), Vector2i(0, 1),
@@ -294,26 +294,29 @@ func find_path(from: Vector2, to: Vector2) -> Dictionary:
 	if _goal_in_tiny_closed_pocket(start_cell, goal_cell):
 		expansion_limit = mini(expansion_limit, UNREACHABLE_PARTIAL_EXPANSIONS)
 		astar = _astar(start_cell, goal_cell, desired_cell, expansion_limit)
-	elif _components_ready:
+	elif _cells_precomputed or _components_ready:
+		if not _components_ready:
+			_ensure_components()
 		if _cells_connected(start_cell, goal_cell):
 			astar = _astar(start_cell, goal_cell, desired_cell, expansion_limit)
 		else:
 			astar = _astar(start_cell, goal_cell, desired_cell, mini(expansion_limit, UNREACHABLE_PARTIAL_EXPANSIONS))
 	else:
-		var probe_limit: int = mini(expansion_limit, CONNECTIVITY_PROBE_EXPANSIONS)
-		astar = _astar(start_cell, goal_cell, desired_cell, probe_limit)
-		var probe_cells: Array[Vector2i] = astar.get("cells", [] as Array[Vector2i]) as Array[Vector2i]
-		var probe_found: bool = (
-			not bool(astar.get("partial", true))
-			and not probe_cells.is_empty()
-			and probe_cells[probe_cells.size() - 1] == goal_cell
-		)
-		if not probe_found and _heap_len > 0:
-			_ensure_components()
-			if _cells_connected(start_cell, goal_cell):
-				astar = _astar(start_cell, goal_cell, desired_cell, expansion_limit)
-			else:
-				astar = _astar(start_cell, goal_cell, desired_cell, mini(expansion_limit, UNREACHABLE_PARTIAL_EXPANSIONS))
+		# Lazy callback grid: run the deterministic A* directly (identical to
+		# the connected-component path) instead of paying a full-grid callback
+		# sweep inside a query. Only when the reachable component is fully
+		# exhausted do we re-run the bounded partial so unreachable results
+		# match the disconnected component branch deterministically.
+		astar = _astar(start_cell, goal_cell, desired_cell, expansion_limit)
+		if (
+			bool(astar.get("partial", false))
+			and _heap_len == 0
+			and last_expansions > UNREACHABLE_PARTIAL_EXPANSIONS
+		):
+			astar = _astar(
+				start_cell, goal_cell, desired_cell,
+				mini(expansion_limit, UNREACHABLE_PARTIAL_EXPANSIONS)
+			)
 	var cells: Array[Vector2i] = astar.get("cells", [] as Array[Vector2i]) as Array[Vector2i]
 	if cells.is_empty():
 		return {"ok": false, "no_path": true, "adjusted": true, "target": Vector3(to.x, 0.0, to.y), "waypoints": [] as Array[Vector3]}
