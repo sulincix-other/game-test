@@ -192,6 +192,7 @@ func _process(delta: float) -> void:
 		_behind_marker_bridge.tick(delta, markers_hidden)
 	if _flow != null:
 		_flow.update_reconnect_overlay(delta)
+		_flow.update_rematch_flow(delta)
 	_refresh_accumulator += delta
 	if _refresh_accumulator >= HUD_REFRESH_INTERVAL:
 		_refresh_accumulator = 0.0

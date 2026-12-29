@@ -12,11 +12,13 @@ const RESULT_RULES = preload("res://scripts/presentation/match/network_match_res
 const RECONNECT_LAYER: int = 20
 const RESULT_PROMPT_ACTIVE: String = "Enter — Ready for Rematch  ·  Esc — Leave to Menu"
 const RESULT_PROMPT_WAITING: String = "Waiting for other players to ready for a rematch"
+const RESULT_PROMPT_COUNTDOWN: String = "Match starting in:"
 const RESULT_PROMPT_TERMINAL: String = "Enter — Return to Menu"
 const REMATCH_READY_LABEL: String = "Rematch Ready — Waiting"
 
 var _match: NetworkSkirmishMatch = null
 var _reconnect_overlay: ReconnectOverlay = null
+var _rematch_flow: NetworkMatchRematch = null
 var _pause_remaining_seconds: float = 0.0
 var _final_snapshot: Dictionary = {}
 var _final_winner_player_id: int = 0
@@ -35,6 +37,16 @@ func setup(match_node: NetworkSkirmishMatch) -> void:
 	_reconnect_overlay.name = "ReconnectOverlay"
 	_reconnect_overlay.visible = false
 	layer.add_child(_reconnect_overlay)
+	
+	# Rematch flow
+	_rematch_flow = NetworkMatchRematch.new()
+	_rematch_flow.setup(_match)
+	if _rematch_flow.rematch_countdown_started.is_connected(_on_rematch_countdown_started):
+		_rematch_flow.rematch_countdown_started.disconnect(_on_rematch_countdown_started)
+	if _rematch_flow.rematch_countdown_tick.is_connected(_on_rematch_countdown_tick):
+		_rematch_flow.rematch_countdown_tick.disconnect(_on_rematch_countdown_tick)
+	_rematch_flow.rematch_countdown_started.connect(_on_rematch_countdown_started)
+	_rematch_flow.rematch_countdown_tick.connect(_on_rematch_countdown_tick)
 
 
 func get_overlay() -> ReconnectOverlay:
@@ -48,6 +60,8 @@ func reset() -> void:
 	_final_winner_team_id = 0
 	if _reconnect_overlay != null:
 		_reconnect_overlay.hide_overlay()
+	if _rematch_flow != null:
+		_rematch_flow.reset()
 
 
 func update_reconnect_overlay(delta: float) -> void:
@@ -59,6 +73,12 @@ func update_reconnect_overlay(delta: float) -> void:
 	if _match.is_paused_for_reconnect():
 		_pause_remaining_seconds = maxf(_pause_remaining_seconds - delta, 0.0)
 		_reconnect_overlay.update_countdown(_pause_remaining_seconds)
+
+
+func update_rematch_flow(delta: float) -> void:
+	if _rematch_flow == null or not _match.is_match_over():
+		return
+	_rematch_flow.update_rematch_countdown(delta)
 
 
 # --- Pause / reconnect / AI takeover handlers ----------------------------------
@@ -307,7 +327,32 @@ func configure_result_buttons(terminal: bool) -> void:
 	if prompt_label != null:
 		if terminal or ai_takeover:
 			prompt_label.text = RESULT_PROMPT_TERMINAL
+		elif _rematch_flow != null and _rematch_flow.is_countdown_active():
+			var secs: float = _rematch_flow.get_rematch_countdown_seconds()
+			prompt_label.text = "%s %d" % [RESULT_PROMPT_COUNTDOWN, maxi(1, int(secs + 0.5))]
 		elif rematch_ready:
 			prompt_label.text = RESULT_PROMPT_WAITING
 		else:
 			prompt_label.text = RESULT_PROMPT_ACTIVE
+
+
+# --- Rematch countdown handlers ------------------------------------------------
+
+func _on_rematch_countdown_started(remaining_seconds: float) -> void:
+	if _match == null or _match.get_hud() == null:
+		return
+	_match.get_hud().show_feedback("Rematch starting — %.1f seconds" % remaining_seconds, false)
+	_match.get_hud_presenter().add_combat_entry("Rematch countdown started.", &"event")
+	configure_result_buttons(false)
+
+
+func _on_rematch_countdown_tick(remaining_seconds: float) -> void:
+	if _match == null or _match.get_hud() == null:
+		return
+	configure_result_buttons(false)
+	# Update the prompt label with current countdown
+	var hud: SkirmishHud = _match.get_hud()
+	var overlay: Control = hud.get_result_overlay()
+	var prompt_label: Label = overlay.find_child("ResultPromptLabel", true, false) as Label if overlay != null else null
+	if prompt_label != null:
+		prompt_label.text = "%s %d" % [RESULT_PROMPT_COUNTDOWN, maxi(1, int(remaining_seconds + 0.5))]
