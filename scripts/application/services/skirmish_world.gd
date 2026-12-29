@@ -154,6 +154,18 @@ const GarrisonService = preload("res://scripts/application/services/world/skirmi
 const WildlifeService = preload("res://scripts/application/services/world/skirmish_wildlife_service.gd")
 const VisibilityRuntime = preload("res://scripts/application/services/world/skirmish_visibility_runtime.gd")
 const ErrorMessageService = preload("res://scripts/application/services/world/skirmish_error_message_service.gd")
+const World3QueryServiceRuntime = preload("res://scripts/application/services/world/world3_query_service.gd")
+const World3EntityHooksServiceRuntime = preload("res://scripts/application/services/world/world3_entity_hooks_service.gd")
+const World3CombatServiceRuntime = preload("res://scripts/application/services/world/world3_combat_service.gd")
+const World3MatchServiceRuntime = preload("res://scripts/application/services/world/world3_match_service.gd")
+const World3HeroServiceRuntime = preload("res://scripts/application/services/world/world3_hero_service.gd")
+const World3NationTechServiceRuntime = preload("res://scripts/application/services/world/world3_nation_tech_service.gd")
+const World3TickServiceRuntime = preload("res://scripts/application/services/world/world3_tick_service.gd")
+const World3EconomyServiceRuntime = preload("res://scripts/application/services/world/world3_economy_service.gd")
+const World3LifecycleServiceRuntime = preload("res://scripts/application/services/world/world3_lifecycle_service.gd")
+const World3BuildProductionServiceRuntime = preload("res://scripts/application/services/world/world3_build_production_service.gd")
+const World3WorkerOrdersServiceRuntime = preload("res://scripts/application/services/world/world3_worker_orders_service.gd")
+const World3CommandServiceRuntime = preload("res://scripts/application/services/world/world3_command_service.gd")
 const UNDER_ATTACK_ALERT_COOLDOWN: float = 6.0
 const UNDER_ATTACK_ALERT_CELL_SIZE: float = 10.0
 ## Battle Realms-style drill: converting an existing Worker is cheaper/faster.
@@ -421,6 +433,18 @@ var _next_entity_id: int = 1
 var _income_accumulators: Dictionary = {}
 ## Reused spatial-hash buffers for the per-tick unit spacing pass.
 var _unit_spacing: UnitSpacingRuntime = null
+var _world3_query: World3QueryServiceRuntime = null
+var _world3_entity_hooks: World3EntityHooksServiceRuntime = null
+var _world3_combat: World3CombatServiceRuntime = null
+var _world3_match: World3MatchServiceRuntime = null
+var _world3_hero: World3HeroServiceRuntime = null
+var _world3_nation_tech: World3NationTechServiceRuntime = null
+var _world3_ticks: World3TickServiceRuntime = null
+var _world3_economy: World3EconomyServiceRuntime = null
+var _world3_lifecycle: World3LifecycleServiceRuntime = null
+var _world3_build_production: World3BuildProductionServiceRuntime = null
+var _world3_worker_orders: World3WorkerOrdersServiceRuntime = null
+var _world3_command: World3CommandServiceRuntime = null
 ## Passive-income breakdown cache per player, versioned for safe invalidation.
 var _passive_income_cache: Dictionary = {}
 var _passive_income_version: int = 0
@@ -441,6 +465,30 @@ var _nations_active: bool = false
 
 
 func _init() -> void:
+	_world3_query = World3QueryServiceRuntime.new()
+	_world3_query.configure(self)
+	_world3_entity_hooks = World3EntityHooksServiceRuntime.new()
+	_world3_entity_hooks.configure(self)
+	_world3_combat = World3CombatServiceRuntime.new()
+	_world3_combat.configure(self)
+	_world3_match = World3MatchServiceRuntime.new()
+	_world3_match.configure(self)
+	_world3_hero = World3HeroServiceRuntime.new()
+	_world3_hero.configure(self)
+	_world3_nation_tech = World3NationTechServiceRuntime.new()
+	_world3_nation_tech.configure(self)
+	_world3_ticks = World3TickServiceRuntime.new()
+	_world3_ticks.configure(self)
+	_world3_economy = World3EconomyServiceRuntime.new()
+	_world3_economy.configure(self)
+	_world3_lifecycle = World3LifecycleServiceRuntime.new()
+	_world3_lifecycle.configure(self)
+	_world3_build_production = World3BuildProductionServiceRuntime.new()
+	_world3_build_production.configure(self)
+	_world3_worker_orders = World3WorkerOrdersServiceRuntime.new()
+	_world3_worker_orders.configure(self)
+	_world3_command = World3CommandServiceRuntime.new()
+	_world3_command.configure(self)
 	_unit_definitions = SkirmishContentRegistry.get_unit_definitions()
 	_building_definitions = SkirmishContentRegistry.get_building_definitions()
 	_worker_specializations = SkirmishContentRegistry.get_worker_specialization_definitions().duplicate()
@@ -1131,185 +1179,91 @@ func _update_visibility() -> bool:
 ## Assigns [param nation_id] to an active [param player_id]. Accepts full ids
 ## ("nation.aurelith") or short names ("aurelith"); random/unknown are rejected.
 func set_player_nation(player_id: int, nation_id: StringName) -> bool:
-	if not is_active_player(player_id):
-		return false
-	var normalized: StringName = NationRegistry.normalize_choice(nation_id)
-	if normalized == NationRegistry.RANDOM_CHOICE or String(normalized).is_empty():
-		return false
-	var definition: NationDefinition = NationRegistry.get_nation_definition(normalized)
-	if not _is_assignable_nation(definition):
-		return false
-	_player_nations[player_id] = definition
-	_nations_active = true
-	_invalidate_passive_income()
-	_visibility.mark_dirty()
-	return true
+	return _world3_nation_tech.set_player_nation(player_id, nation_id)
 
 
 ## Nation definition for [param player_id]; players 1/2 default to Aurelith and
 ## Ironvale when none was assigned (null for any other id).
 func get_player_nation(player_id: int) -> NationDefinition:
-	var assigned: NationDefinition = _player_nations.get(player_id) as NationDefinition
-	if _is_assignable_nation(assigned):
-		return assigned
-	if player_id == PLAYER_ID:
-		return NationRegistry.get_nation_definition(NationRegistry.get_default_player_nation_id())
-	if is_active_player(player_id):
-		return NationRegistry.get_nation_definition(NationRegistry.get_default_enemy_nation_id())
-	return null
+	return _world3_nation_tech.get_player_nation(player_id)
 
 
 func get_player_nation_id(player_id: int) -> StringName:
-	var definition: NationDefinition = get_player_nation(player_id)
-	return definition.nation_id if definition != null else &""
+	return _world3_nation_tech.get_player_nation_id(player_id)
 
 
 ## Sanitized nation modifiers for [param player_id] (all 13 multipliers plus a
 ## copy of starting_resources; neutral 1.0 payload for unknown players).
 func get_nation_modifiers(player_id: int) -> Dictionary:
-	var definition: NationDefinition = get_player_nation(player_id) if _nations_active else null
-	if definition != null:
-		return definition.get_modifiers()
-	var neutral: Dictionary = {}
-	for key: String in NationDefinition.MULTIPLIER_KEYS:
-		neutral[key] = 1.0
-	neutral["starting_resources"] = {}
-	return neutral
+	return _world3_nation_tech.get_nation_modifiers(player_id)
 
 
 func get_nation_unit_max_health(player_id: int, definition: UnitDefinition) -> float:
-	if definition == null:
-		return 0.0
-	var modifiers: Dictionary = get_nation_modifiers(player_id)
-	return maxf(definition.max_health * float(modifiers["unit_hp_multiplier"]), SkirmishTechBonuses.MIN_HEALTH)
+	return _world3_nation_tech.get_nation_unit_max_health(player_id, definition)
 
 
 ## Outgoing damage multiplier for [param definition] under its owner's nation:
 ## melee roles (infantry/cavalry/support) use melee_damage_multiplier, ranged
 ## roles use ranged_damage_multiplier; other roles stay neutral.
 func get_nation_unit_damage_multiplier(player_id: int, definition: UnitDefinition) -> float:
-	if definition == null:
-		return 1.0
-	var modifiers: Dictionary = get_nation_modifiers(player_id)
-	match _unit_damage_role(definition):
-		&"ranged":
-			return float(modifiers["ranged_damage_multiplier"])
-		&"melee":
-			return float(modifiers["melee_damage_multiplier"])
-	return 1.0
+	return _world3_nation_tech.get_nation_unit_damage_multiplier(player_id, definition)
 
 
 func get_nation_unit_speed_multiplier(player_id: int, definition: UnitDefinition) -> float:
-	if definition == null:
-		return 1.0
-	var modifiers: Dictionary = get_nation_modifiers(player_id)
-	var multiplier: float = float(modifiers["unit_speed_multiplier"])
-	if definition.role == &"cavalry":
-		multiplier *= float(modifiers["cavalry_speed_multiplier"])
-	return multiplier
+	return _world3_nation_tech.get_nation_unit_speed_multiplier(player_id, definition)
 
 
 func get_nation_gather_multiplier(player_id: int, gathered_kind: StringName) -> float:
-	var definition: NationDefinition = get_player_nation(player_id) if _nations_active else null
-	if definition == null:
-		return 1.0
-	# Food-yield nodes report raw kinds (berry/sheep/deer/boar/fish); normalize
-	# them (plus "meat") to the food axis so food_gather_multiplier applies.
-	var normalized: StringName = StringName(HarvestState.get_deposit_kind(gathered_kind))
-	if gathered_kind == &"meat":
-		normalized = &"food"
-	return definition.get_gather_multiplier(normalized)
+	return _world3_nation_tech.get_nation_gather_multiplier(player_id, gathered_kind)
 
 
 func get_nation_gold_income_multiplier(player_id: int) -> float:
-	return float(get_nation_modifiers(player_id)["gold_income_multiplier"])
+	return _world3_nation_tech.get_nation_gold_income_multiplier(player_id)
 
 
 func get_nation_food_income_multiplier(player_id: int) -> float:
-	return float(get_nation_modifiers(player_id)["food_income_multiplier"])
+	return _world3_nation_tech.get_nation_food_income_multiplier(player_id)
 
 
 func get_nation_research_speed_multiplier(player_id: int) -> float:
-	return float(get_nation_modifiers(player_id)["research_speed_multiplier"])
+	return _world3_nation_tech.get_nation_research_speed_multiplier(player_id)
 
 
 func get_nation_building_hp_multiplier(player_id: int) -> float:
-	return float(get_nation_modifiers(player_id)["building_hp_multiplier"])
+	return _world3_nation_tech.get_nation_building_hp_multiplier(player_id)
 
 
 func _is_assignable_nation(definition: NationDefinition) -> bool:
-	return definition != null and definition.validate().is_empty()
+	return _world3_nation_tech._is_assignable_nation(definition)
 
 
 func _ensure_player_nations() -> void:
-	_invalidate_passive_income()
-	for player_id: int in _active_player_ids:
-		if _is_assignable_nation(_player_nations.get(player_id) as NationDefinition):
-			continue
-		var default_id: StringName = (
-			NationRegistry.get_default_player_nation_id()
-			if player_id == PLAYER_ID
-			else NationRegistry.get_default_enemy_nation_id()
-		)
-		_player_nations[player_id] = NationRegistry.get_nation_definition(default_id)
+	_world3_nation_tech._ensure_player_nations()
 
 
 func _player_owns_nation(player_id: int, nation: NationDefinition) -> bool:
-	if nation == null or not is_active_player(player_id):
-		return false
-	return get_player_nation_id(player_id) == nation.nation_id
+	return _world3_nation_tech._player_owns_nation(player_id, nation)
 
 
 ## &"nation_locked" when [param item_id] is another nation's unique content,
 ## &"" when shared or owned by [param player_id]'s nation.
 func _nation_lock_reason(player_id: int, item_id: StringName) -> StringName:
-	var owner_nation: NationDefinition = NationRegistry.get_item_owner_nation(item_id)
-	if owner_nation == null or _player_owns_nation(player_id, owner_nation):
-		return &""
-	return &"nation_locked"
+	return _world3_nation_tech._nation_lock_reason(player_id, item_id)
 
 
 func _unit_damage_role(definition: UnitDefinition) -> StringName:
-	if definition == null:
-		return &""
-	match definition.role:
-		&"ranged":
-			return &"ranged"
-		&"infantry", &"cavalry", &"support":
-			return &"melee"
-		&"naval":
-			return &"ranged" if definition.attack_range > 3.0 else &"melee"
-	return &""
+	return _world3_nation_tech._unit_damage_role(definition)
 
 
 ## Tech/age-resolved unit stats with nation max-health and speed modifiers
 ## folded in (nation damage applies when the unit deals damage).
 func _resolve_unit_stats_for(player_id: int, definition: UnitDefinition) -> Dictionary:
-	var stats: Dictionary = SkirmishTechBonuses.resolve_unit_stats(definition, get_effects(player_id))
-	if definition == null:
-		return stats
-	var modifiers: Dictionary = get_nation_modifiers(player_id)
-	stats["max_health"] = maxf(
-		float(stats.get("max_health", 0.0)) * float(modifiers["unit_hp_multiplier"]),
-		SkirmishTechBonuses.MIN_HEALTH
-	)
-	stats["move_speed"] = float(stats.get("move_speed", 0.0)) * get_nation_unit_speed_multiplier(player_id, definition)
-	return stats
+	return _world3_nation_tech._resolve_unit_stats_for(player_id, definition)
 
 
 ## Tech/age-resolved building stats with the nation building_hp_multiplier folded in.
 func _resolve_building_stats_for(player_id: int, definition: BuildingDefinition) -> Dictionary:
-	var stats: Dictionary = SkirmishTechBonuses.resolve_building_stats(definition, get_effects(player_id))
-	if definition == null:
-		return stats
-	var relic_building_multiplier: float = 1.0
-	if _hero_rpg_service != null and _hero_rpg_service.has_player(player_id):
-		relic_building_multiplier = _hero_rpg_service.get_relic_multiplier(player_id, "building_health_multiplier")
-	stats["max_health"] = maxf(
-		float(stats.get("max_health", 0.0)) * get_nation_building_hp_multiplier(player_id) * relic_building_multiplier,
-		SkirmishTechBonuses.MIN_HEALTH
-	)
-	return stats
+	return _world3_nation_tech._resolve_building_stats_for(player_id, definition)
 
 
 func _spawn_resource_layout() -> void:
@@ -2204,35 +2158,19 @@ func _unit_display_name(entity_id: int) -> String:
 # --- Technology and age event handlers --------------------------------------
 
 func _on_research_started(player_id: int, tech_id: StringName) -> void:
-	research_started.emit(player_id, tech_id)
-	var definition: TechnologyDefinition = get_technology_definition(tech_id)
-	if definition != null:
-		_emit_feedback(player_id, "Researching %s." % definition.display_name, false)
+	_world3_nation_tech._on_research_started(player_id, tech_id)
 
 
 func _on_research_completed(player_id: int, tech_id: StringName) -> void:
-	_research_paid_costs.erase(player_id)
-	refresh_player_effects(player_id)
-	research_completed.emit(player_id, tech_id)
-	var definition: TechnologyDefinition = get_technology_definition(tech_id)
-	if definition != null:
-		_emit_feedback(player_id, "%s research complete." % definition.display_name, false)
+	_world3_nation_tech._on_research_completed(player_id, tech_id)
 
 
 func _on_age_advance_started(player_id: int, target_age_id: StringName) -> void:
-	age_advance_started.emit(player_id, target_age_id)
-	var target: AgeDefinition = SkirmishContentRegistry.get_age_definition(target_age_id)
-	if target != null:
-		_emit_feedback(player_id, "Advancing to %s." % target.display_name, false)
+	_world3_nation_tech._on_age_advance_started(player_id, target_age_id)
 
 
 func _on_age_advanced(player_id: int, previous_age_id: StringName, new_age_id: StringName) -> void:
-	refresh_player_effects(player_id)
-	age_advanced.emit(player_id, previous_age_id, new_age_id)
-	var new_age: AgeDefinition = SkirmishContentRegistry.get_age_definition(new_age_id)
-	if new_age != null:
-		_emit_feedback(player_id, "%s reached!" % new_age.display_name, false)
-	_emit_population_changed(player_id)
+	_world3_nation_tech._on_age_advanced(player_id, previous_age_id, new_age_id)
 
 
 ## Recomputes combined tech x age effects for [param player_id] and applies them
@@ -2240,21 +2178,7 @@ func _on_age_advanced(player_id: int, previous_age_id: StringName, new_age_id: S
 ## killed or revived). Gather/build multipliers stack with worker
 ## specializations inside the entities.
 func refresh_player_effects(player_id: int) -> void:
-	_invalidate_passive_income()
-	_visibility.mark_dirty()
-	var effects: Dictionary = get_effects(player_id)
-	var gather_multiplier: float = SkirmishTechBonuses.get_multiplier(effects, "gather_rate_multiplier")
-	var build_multiplier: float = SkirmishTechBonuses.get_multiplier(effects, "build_speed_multiplier")
-	for unit: SkirmishUnitEntity in _unit_entities:
-		if unit.owner_player_id != player_id or not unit.is_alive() or unit.definition == null:
-			continue
-		unit.apply_resolved_stats(_resolve_unit_stats_for(player_id, unit.definition))
-		unit.set_economy_multipliers(gather_multiplier, build_multiplier)
-	for building: BuildingEntity in _building_entities:
-		if building.owner_player_id != player_id or not building.is_alive() or building.definition == null:
-			continue
-		var building_stats: Dictionary = _resolve_building_stats_for(player_id, building.definition)
-		building.apply_resolved_stats(building_stats)
+	_world3_nation_tech.refresh_player_effects(player_id)
 
 
 # --- Getters ----------------------------------------------------------------
@@ -2389,168 +2313,81 @@ func get_building_definition(building_id: StringName) -> BuildingDefinition:
 
 ## Prerequisite building ids for [param building_id] in authored order.
 func get_building_prerequisites(building_id: StringName) -> Array[StringName]:
-	var definition: BuildingDefinition = get_building_definition(building_id)
-	if definition == null:
-		return []
-	return definition.get_prerequisites()
+	return _world3_query.get_building_prerequisites(building_id)
 
 
 ## Prerequisites of [param building_id] not yet completed by [param player_id]
 ## (own, alive, constructed buildings only; order preserved from the definition).
 func get_missing_prerequisites(player_id: int, building_id: StringName) -> Array[StringName]:
-	var missing: Array[StringName] = []
-	var definition: BuildingDefinition = get_building_definition(building_id)
-	if definition == null:
-		return missing
-	for prerequisite_id: StringName in definition.prerequisite_buildings:
-		if not _has_completed_building(player_id, prerequisite_id):
-			missing.append(prerequisite_id)
-	return missing
+	return _world3_query.get_missing_prerequisites(player_id, building_id)
 
 
 func has_building_prerequisites(player_id: int, building_id: StringName) -> bool:
-	return get_missing_prerequisites(player_id, building_id).is_empty()
+	return _world3_query.has_building_prerequisites(player_id, building_id)
 
 
 ## Short unique role sentence for tooltips/selection (empty when unknown).
 func get_building_role_summary(building_id: StringName) -> String:
-	var definition: BuildingDefinition = get_building_definition(building_id)
-	return definition.role_summary if definition != null else ""
+	return _world3_query.get_building_role_summary(building_id)
 
 
 ## Side-effect-free construction gate. Reason precedence: match_over,
 ## unknown_building, not_buildable, nation_locked/age_locked, missing_prerequisite,
 ## not_enough_resources (only when include_cost). No position/terrain/worker checks.
 func can_build_building(player_id: int, building_id: StringName, include_cost: bool = true) -> Dictionary:
-	var missing: Array[StringName] = []
-	if not _is_match_live():
-		return {"ok": false, "reason": &"match_over", "missing_prerequisites": missing}
-	var definition: BuildingDefinition = get_building_definition(building_id)
-	if definition == null:
-		return {"ok": false, "reason": &"unknown_building", "missing_prerequisites": missing}
-	if not definition.buildable:
-		return {"ok": false, "reason": &"not_buildable", "missing_prerequisites": missing}
-	if not is_building_unlocked(player_id, building_id):
-		var lock_reason: StringName = _nation_lock_reason(player_id, building_id)
-		return {
-			"ok": false,
-			"reason": lock_reason if lock_reason != &"" else &"age_locked",
-			"missing_prerequisites": missing,
-		}
-	missing = get_missing_prerequisites(player_id, building_id)
-	if not missing.is_empty():
-		return {"ok": false, "reason": &"missing_prerequisite", "missing_prerequisites": missing}
-	if include_cost:
-		var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-		if inventory == null or not inventory.can_afford_cost(definition.get_cost()):
-			return {"ok": false, "reason": &"not_enough_resources", "missing_prerequisites": missing}
-	return {"ok": true, "reason": &"ok", "missing_prerequisites": missing}
+	return _world3_query.can_build_building(player_id, building_id, include_cost)
 
 
 ## Buildable building ids in deterministic authored order (never upgrade-only).
 func get_buildable_building_ids() -> Array[StringName]:
-	var ids: Array[StringName] = []
-	for building_id: StringName in _building_definitions.keys():
-		var definition: BuildingDefinition = _building_definitions[building_id] as BuildingDefinition
-		if definition != null and definition.buildable:
-			ids.append(building_id)
-	return ids
+	return _world3_query.get_buildable_building_ids()
 
 
 ## Buildable building ids offered to [param player_id]'s build menu: every
 ## shared buildable structure plus that player's own nation-unique building
 ## (age gating stays with [method is_building_unlocked]/[method can_place_building]).
 func get_buildable_building_ids_for_player(player_id: int) -> Array[StringName]:
-	var ids: Array[StringName] = []
-	if not is_active_player(player_id):
-		return ids
-	for building_id: StringName in get_buildable_building_ids():
-		var owner_nation: NationDefinition = NationRegistry.get_item_owner_nation(building_id)
-		if owner_nation == null or _player_owns_nation(player_id, owner_nation):
-			ids.append(building_id)
-	return ids
+	return _world3_query.get_buildable_building_ids_for_player(player_id)
 
 
 ## Unit ids [param trainer_building_id] can currently train for [param player_id]
 ## (age-unlocked shared units plus own nation-unique units only).
 func get_trainable_unit_ids_for_player(player_id: int, trainer_building_id: StringName) -> Array[StringName]:
-	var ids: Array[StringName] = []
-	if not is_active_player(player_id):
-		return ids
-	var definition: BuildingDefinition = get_building_definition(trainer_building_id)
-	if definition == null:
-		return ids
-	for unit_id: StringName in definition.trains:
-		if is_unit_unlocked(player_id, unit_id):
-			ids.append(unit_id)
-	return ids
+	return _world3_query.get_trainable_unit_ids_for_player(player_id, trainer_building_id)
 
 
 ## Upgrade target definition for an existing building. [param target_id] empty
 ## selects the primary (first) option; unknown/unsupported ids return null.
 func get_upgrade_target_definition(building_entity_id: int, target_id: StringName = &"") -> BuildingDefinition:
-	var building: BuildingEntity = get_building_by_id(building_entity_id)
-	if building == null or building.definition == null:
-		return null
-	var wanted: StringName = target_id
-	if wanted == &"":
-		var options: Array[StringName] = building.definition.get_upgrade_target_ids()
-		if options.is_empty():
-			return null
-		wanted = options[0]
-	elif not building.definition.get_upgrade_target_ids().has(wanted):
-		return null
-	return get_building_definition(wanted)
+	return _world3_query.get_upgrade_target_definition(building_entity_id, target_id)
 
 ## Target cost for one upgrade option (primary when [param target_id] empty);
 ## zeros when there is no such upgrade.
 func get_upgrade_cost(building_entity_id: int, target_id: StringName = &"") -> Dictionary:
-	var target: BuildingDefinition = get_upgrade_target_definition(building_entity_id, target_id)
-	if target == null:
-		return {"wood": 0, "stone": 0, "gold": 0}
-	return target.get_cost()
+	return _world3_query.get_upgrade_cost(building_entity_id, target_id)
 
 
 ## Upgrade duration (target build time); 0.0 when there is no upgrade.
 ## Flat passive gold income per second authored on [param building_id] (0.0 for
 ## unknown buildings or structures without income).
 func get_building_income_gold_per_second(building_id: StringName) -> float:
-	var definition: BuildingDefinition = get_building_definition(building_id)
-	if definition == null:
-		return 0.0
-	return definition.income_gold_per_second
+	return _world3_query.get_building_income_gold_per_second(building_id)
 
 
 ## Flat passive food income per second authored on [param building_id] (0.0 for
 ## unknown buildings or structures without food income).
 func get_building_income_food_per_second(building_id: StringName) -> float:
-	var definition: BuildingDefinition = get_building_definition(building_id)
-	if definition == null:
-		return 0.0
-	return definition.income_food_per_second
+	return _world3_query.get_building_income_food_per_second(building_id)
 
 
 ## Unit ids [param building_entity_id]'s owner may currently train there,
 ## filtered by the owner's unlocked age content (definition order).
 func get_units_for_building(building_entity_id: int) -> Array[StringName]:
-	var ids: Array[StringName] = []
-	var building: BuildingEntity = get_building_by_id(building_entity_id)
-	if (
-		building == null or building.definition == null
-		or not building.is_alive() or not building.is_constructed()
-	):
-		return ids
-	for unit_id: StringName in building.definition.trains:
-		if is_unit_unlocked(building.owner_player_id, unit_id):
-			ids.append(unit_id)
-	return ids
+	return _world3_query.get_units_for_building(building_entity_id)
 
 
 func get_upgrade_time(building_entity_id: int, target_id: StringName = &"") -> float:
-	var target: BuildingDefinition = get_upgrade_target_definition(building_entity_id, target_id)
-	if target == null:
-		return 0.0
-	return target.build_time_seconds
+	return _world3_query.get_upgrade_time(building_entity_id, target_id)
 
 
 func get_worker_specialization_definition(spec_id: StringName) -> WorkerSpecializationDefinition:
@@ -2570,95 +2407,50 @@ func get_worker_specializations() -> Dictionary:
 
 
 func get_player_resources(player_id: int) -> Dictionary:
-	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-	if inventory == null:
-		return {"wood": 0, "stone": 0, "gold": 0, "food": 0}
-	_flush_income(player_id)
-	return inventory.get_snapshot()
+	return _world3_economy.get_player_resources(player_id)
 
 
 ## Extended 6-key wallet view (wood, stone, gold, food, iron, mana).
 ## get_player_resources keeps its legacy 4-key shape for existing callers/tests.
 func get_player_extended_resources(player_id: int) -> Dictionary:
-	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-	if inventory == null:
-		return {"wood": 0, "stone": 0, "gold": 0, "food": 0, "iron": 0, "mana": 0}
-	_flush_income(player_id)
-	return inventory.get_extended_snapshot()
+	return _world3_economy.get_player_extended_resources(player_id)
 
 
 func get_player_iron(player_id: int) -> int:
-	return int(get_player_extended_resources(player_id).get("iron", 0))
+	return _world3_economy.get_player_iron(player_id)
 
 
 func get_player_mana(player_id: int) -> int:
-	return int(get_player_extended_resources(player_id).get("mana", 0))
+	return _world3_economy.get_player_mana(player_id)
 
 
 ## 6-layer economy snapshot: resources (6 kinds), population (used/cap) and
 ## effective conditional income (all rates include passive conditions, Field
 ## aura scaling and the owner's active multiplier chain).
 func get_economy_layers(player_id: int) -> Dictionary:
-	var resources: Dictionary = get_player_extended_resources(player_id)
-	var population: Dictionary = get_population(player_id)
-	return {
-		"resources": resources,
-		"population": {"used": int(population["used"]), "cap": int(population["cap"])},
-		"income": {
-			"gold_per_second": get_player_gold_income_per_second(player_id),
-			"food_per_second": get_player_food_income_per_second(player_id),
-			"trade_gold_per_second": get_player_trade_gold_per_second(player_id),
-		},
-	}
+	return _world3_economy.get_economy_layers(player_id)
 
 
 ## Effective base building rate after passive condition and Field-aura scaling,
 ## before nation/trader/relic player multipliers. 0.0 when inactive or invalid.
 func get_building_effective_food_income(building: BuildingEntity) -> float:
-	return _get_effective_building_income(building, PassiveIncomeRules.RESOURCE_FOOD)
+	return _world3_economy.get_building_effective_food_income(building)
 
 
 ## Effective base building gold rate after the trade-network condition, before
 ## player multipliers. 0.0 when inactive or invalid.
 func get_building_effective_gold_income(building: BuildingEntity) -> float:
-	return _get_effective_building_income(building, PassiveIncomeRules.RESOURCE_GOLD)
+	return _world3_economy.get_building_effective_gold_income(building)
 
 
 ## Number of own completed living Fields inside [param building]'s Field aura
 ## (0 when not built/alive or when the building has no Field-aura income).
 func get_farm_field_count(building: BuildingEntity) -> int:
-	if building == null or building.definition == null:
-		return 0
-	if not building.is_alive() or not building.is_constructed():
-		return 0
-	var breakdown: Dictionary = _get_passive_income_breakdown_cached(building.owner_player_id)
-	for raw_row: Variant in breakdown.get("rows", []) as Array:
-		var row: Dictionary = raw_row as Dictionary
-		if row.get("source_kind") != PassiveIncomeRules.SOURCE_KIND_BUILDING:
-			continue
-		if int(row.get("entity_id", 0)) != building.entity_id:
-			continue
-		if row.get("condition_kind") == PassiveIncomeRules.KIND_FIELD_AURA:
-			return int(row.get("field_count", 0))
-	return 0
+	return _world3_economy.get_farm_field_count(building)
 
 
 func _get_effective_building_income(building: BuildingEntity, resource_kind: StringName) -> float:
-	if building == null or building.definition == null:
-		return 0.0
-	if not building.is_alive() or not building.is_constructed():
-		return 0.0
-	var breakdown: Dictionary = _get_passive_income_breakdown_cached(building.owner_player_id)
-	for raw_row: Variant in breakdown.get("rows", []) as Array:
-		var row: Dictionary = raw_row as Dictionary
-		if row.get("source_kind") != PassiveIncomeRules.SOURCE_KIND_BUILDING:
-			continue
-		if int(row.get("entity_id", 0)) != building.entity_id:
-			continue
-		if row.get("resource_kind") != resource_kind:
-			continue
-		return float(row.get("condition_rate", 0.0))
-	return 0.0
+	return _world3_economy._get_effective_building_income(building, resource_kind)
 
 
 ## Full conditional passive-income breakdown for [param player_id]:
@@ -2669,422 +2461,197 @@ func _get_effective_building_income(building: BuildingEntity, resource_kind: Str
 ## deterministically sorted by PassiveIncomeRules. Returns the shared cached
 ## snapshot: callers must treat it as read-only.
 func get_passive_income_breakdown(player_id: int) -> Dictionary:
-	return _get_passive_income_breakdown_cached(player_id)
+	return _world3_economy.get_passive_income_breakdown(player_id)
 
 
 ## Shared cached breakdown for hot tick/query paths. The returned dictionary
 ## must be treated as read-only; every relevant entity/economy/territory
 ## change bumps [_passive_income_version] so the cache rebuilds lazily.
 func _get_passive_income_breakdown_cached(player_id: int) -> Dictionary:
-	var cached_variant: Variant = _passive_income_cache.get(player_id)
-	if cached_variant is Dictionary:
-		var cached: Dictionary = cached_variant as Dictionary
-		if int(cached.get("version", -1)) == _passive_income_version:
-			return cached["breakdown"] as Dictionary
-	var buildings_snapshot: Array[Dictionary] = []
-	for building: BuildingEntity in get_buildings(player_id):
-		if building == null or building.definition == null:
-			continue
-		buildings_snapshot.append({
-			"entity_id": building.entity_id,
-			"owner_id": building.owner_player_id,
-			"position": Vector2(building.global_position.x, building.global_position.z),
-			"constructed": building.is_constructed(),
-			"alive": building.is_alive(),
-			"definition": building.definition,
-		})
-	var units_snapshot: Array[Dictionary] = []
-	for unit: SkirmishUnitEntity in get_units(player_id):
-		if unit == null or unit.definition == null:
-			continue
-		units_snapshot.append({
-			"entity_id": unit.entity_id,
-			"owner_id": unit.owner_player_id,
-			"alive": unit.is_alive(),
-			"definition": unit.definition,
-			"specialization_id": unit.get_specialization(),
-		})
-	var hero_snapshot: Dictionary = {"alive": false, "equipped_relic_ids": [] as Array[StringName]}
-	var hero_unit: SkirmishUnitEntity = get_hero_unit(player_id)
-	if hero_unit != null and hero_unit.is_alive():
-		hero_snapshot["alive"] = true
-		var relic_view: Dictionary = get_hero_relic(player_id)
-		var equipped_raw: Variant = relic_view.get("equipped_relic_ids", [])
-		var equipped_ids: Array[StringName] = []
-		if equipped_raw is Array:
-			for raw_id: Variant in equipped_raw as Array:
-				equipped_ids.append(StringName(str(raw_id)))
-		hero_snapshot["equipped_relic_ids"] = equipped_ids
-	var sites_snapshot: Array[Dictionary] = []
-	var player_team: int = get_player_team(player_id)
-	for raw_site: Variant in get_capture_sites():
-		if not (raw_site is Dictionary):
-			continue
-		var site: Dictionary = raw_site as Dictionary
-		var site_def: CaptureSiteDefinition = site.get("definition") as CaptureSiteDefinition
-		if site_def == null:
-			continue
-		var owner_team: int = int(site.get("owner_team", 0))
-		sites_snapshot.append({
-			"site_id": site.get("site_id", &""),
-			"name": site_def.display_name,
-			"owner_team": owner_team,
-			"player_team": player_team,
-			"owner_team_alive": _is_team_alive_for_passive_income(owner_team),
-			"contested": bool(site.get("contested", false)),
-			"definition": site_def,
-		})
-	var relic_specs: Array[Dictionary] = []
-	if _hero_rpg_service != null:
-		for relic_id: StringName in [&"relic.sunstone", &"relic.mana_crystal"]:
-			var relic: RelicDefinition = _hero_rpg_service.get_relic_definition(relic_id)
-			if relic == null:
-				continue
-			var bonuses: Dictionary = relic.get_bonuses()
-			if relic_id == &"relic.sunstone":
-				relic_specs.append({
-					"relic_id": relic_id, "display_name": relic.display_name,
-					"resource_kind": PassiveIncomeRules.RESOURCE_GOLD, "base_rate": 0.0,
-					"modifier_bonus": float(bonuses.get("gold_income_multiplier", 0.0)),
-					"bonus_key": "gold_income_multiplier",
-				})
-			elif relic_id == &"relic.mana_crystal":
-				relic_specs.append({
-					"relic_id": relic_id, "display_name": relic.display_name,
-					"resource_kind": PassiveIncomeRules.RESOURCE_MANA,
-					"base_rate": float(bonuses.get("mana_per_second", 0.0)),
-					"modifier_bonus": 0.0, "bonus_key": "mana_per_second",
-				})
-	var multipliers: Dictionary = {
-		"gold_income_multiplier": _get_player_gold_income_multiplier(player_id),
-		"food_income_multiplier": get_nation_food_income_multiplier(player_id),
-	}
-	var breakdown: Dictionary = PassiveIncomeRules.build_player_breakdown(
-		player_id, buildings_snapshot, units_snapshot, hero_snapshot,
-		sites_snapshot, relic_specs, multipliers
-	)
-	_passive_income_cache[player_id] = {
-		"version": _passive_income_version,
-		"breakdown": breakdown,
-	}
-	return breakdown
+	return _world3_economy._get_passive_income_breakdown_cached(player_id)
 
 
 func _is_team_alive_for_passive_income(team_id: int) -> bool:
-	if team_id <= 0:
-		return false
-	for player_id: int in _active_player_ids:
-		if get_player_team(player_id) == team_id and not is_player_eliminated(player_id):
-			return true
-	return false
+	return _world3_economy._is_team_alive_for_passive_income(team_id)
 
 
 ## Effective passive food income per second: sum of condition-active building
 ## food rates (Field aura included; 0 without an own Field in aura), scaled by
 ## the nation food income multiplier.
 func get_player_food_income_per_second(player_id: int) -> float:
-	return float(_get_passive_income_breakdown_cached(player_id).get("food_per_second", 0.0))
+	return _world3_economy.get_player_food_income_per_second(player_id)
 
 
 ## Effective passive gold income per second from buildings: Market/Bazaar/
 ## Caravanserai pay only with an active trade network (own living Trader or
 ## Merchant Cog); scaled by the gold-income multiplier chain when active.
 func get_player_gold_income_per_second(player_id: int) -> float:
-	return float(_get_passive_income_breakdown_cached(player_id).get("gold_per_second", 0.0))
+	return _world3_economy.get_player_gold_income_per_second(player_id)
 
 
 ## Effective passive trade gold per second: Merchant Cog pays only with an own
 ## completed Market/Bazaar/Caravanserai trade hub; scaled by the same gold chain.
 func get_player_trade_gold_per_second(player_id: int) -> float:
-	return float(_get_passive_income_breakdown_cached(player_id).get("trade_gold_per_second", 0.0))
+	return _world3_economy.get_player_trade_gold_per_second(player_id)
 
 
 ## Sanitized authored passive trade gold per second for a single unit definition
 ## (before the trade-hub condition and income multipliers).
 func get_unit_trade_gold_per_second(definition: UnitDefinition) -> float:
-	if definition == null or not is_finite(definition.trade_gold_per_second):
-		return 0.0
-	return maxf(definition.trade_gold_per_second, 0.0)
+	return _world3_economy.get_unit_trade_gold_per_second(definition)
 
 
 func _get_player_gold_income_multiplier(player_id: int) -> float:
-	var best: float = 1.0
-	for unit: SkirmishUnitEntity in get_units(player_id):
-		var definition: WorkerSpecializationDefinition = unit.get_specialization_definition()
-		if definition == null:
-			continue
-		best = maxf(best, SkirmishTechBonuses.get_gold_income_multiplier(definition))
-	# Sunstone (and any future gold-income relic) applies only while a living
-	# hero carries it; hero death drops relics, and the live-hero check is an
-	# explicit second guard for the HERO_RELIC passive condition.
-	var relic_multiplier: float = 1.0
-	if _hero_rpg_service != null and _hero_rpg_service.has_player(player_id) and get_hero_unit(player_id) != null:
-		relic_multiplier = _hero_rpg_service.get_relic_multiplier(player_id, "gold_income_multiplier")
-	return best * get_nation_gold_income_multiplier(player_id) * relic_multiplier
+	return _world3_economy._get_player_gold_income_multiplier(player_id)
 
 
 func get_population(player_id: int) -> Dictionary:
-	var used: int = 0
-	for unit: SkirmishUnitEntity in _unit_entities:
-		if unit.owner_player_id == player_id and unit.is_alive() and unit.definition != null:
-			used += unit.definition.population_cost
-	var cap: int = 0
-	for building: BuildingEntity in _building_entities:
-		if (
-			building.owner_player_id == player_id and building.is_alive()
-			and building.is_constructed() and building.definition != null
-		):
-			cap += building.definition.population_bonus
-	if _age_service != null:
-		cap += _age_service.get_population_bonus(player_id)
-	return {"used": used, "cap": cap}
+	return _world3_economy.get_population(player_id)
 
 
 # --- Age and technology getters ---------------------------------------------
 
 func get_age_service() -> AgeService:
-	return _age_service
+	return _world3_nation_tech.get_age_service()
 
 
 func get_technology_service() -> TechnologyService:
-	return _technology_service
+	return _world3_nation_tech.get_technology_service()
 
 
 func get_technology_definition(tech_id: StringName) -> TechnologyDefinition:
-	return _technology_definitions.get(tech_id) as TechnologyDefinition
+	return _world3_nation_tech.get_technology_definition(tech_id)
 
 
 ## All authored technology ids in deterministic registry order.
 func get_technology_ids() -> Array[StringName]:
-	return SkirmishContentRegistry.get_technology_ids()
+	return _world3_nation_tech.get_technology_ids()
 
 
 ## Technologies hosted by [param building_id], sorted by unlocking age order,
 ## then tier, then id. Unknown/empty building ids yield an empty list.
 func get_technologies_for_building(building_id: StringName) -> Array[StringName]:
-	var result: Array[StringName] = []
-	if String(building_id).strip_edges().is_empty():
-		return result
-	# Tiered buildings (Veteran/Elite Barracks, Archery Range, Stable) host the
-	# same technologies as their base family building.
-	var family_ids: Array[StringName] = SkirmishContentRegistry.get_building_family_ids(building_id)
-	if family_ids.is_empty():
-		family_ids.append(building_id)
-	for tech_id: StringName in get_technology_ids():
-		var definition: TechnologyDefinition = get_technology_definition(tech_id)
-		if definition != null and family_ids.has(definition.required_building):
-			result.append(tech_id)
-	result.sort_custom(func(a: StringName, b: StringName) -> bool:
-		var age_a: AgeDefinition = get_unlocking_age_definition(a)
-		var age_b: AgeDefinition = get_unlocking_age_definition(b)
-		var order_a: int = age_a.order if age_a != null else 999999
-		var order_b: int = age_b.order if age_b != null else 999999
-		if order_a != order_b:
-			return order_a < order_b
-		var tier_a: int = int((get_technology_definition(a) as TechnologyDefinition).tier)
-		var tier_b: int = int((get_technology_definition(b) as TechnologyDefinition).tier)
-		if tier_a != tier_b:
-			return tier_a < tier_b
-		return String(a) < String(b)
-	)
-	return result
+	return _world3_nation_tech.get_technologies_for_building(building_id)
 
 
 ## Host building id of a known technology, or &"" when unknown/unhosted.
 func get_technology_host_building_id(tech_id: StringName) -> StringName:
-	var definition: TechnologyDefinition = get_technology_definition(tech_id)
-	if definition == null:
-		return &""
-	return definition.required_building
+	return _world3_nation_tech.get_technology_host_building_id(tech_id)
 
 
 ## Combined effects for [param player_id]: researched technologies multiplied
 ## with the current age's perks (all 10 canonical keys present).
 func get_effects(player_id: int) -> Dictionary:
-	var tech_effects: Dictionary = {}
-	if _technology_service != null:
-		tech_effects = _technology_service.get_effects(player_id)
-	var age_perks: Dictionary = {}
-	if _age_service != null:
-		age_perks = _age_service.get_perk_effects(player_id)
-	return SkirmishTechBonuses.combine_effects(tech_effects, age_perks)
+	return _world3_nation_tech.get_effects(player_id)
 
 
 func get_researched_technologies(player_id: int) -> Array[StringName]:
-	if _technology_service == null:
-		return []
-	return _technology_service.get_researched(player_id)
+	return _world3_nation_tech.get_researched_technologies(player_id)
 
 
 func get_active_research(player_id: int) -> StringName:
-	if _technology_service == null:
-		return &""
-	return _technology_service.get_active_research(player_id)
+	return _world3_nation_tech.get_active_research(player_id)
 
 
 ## Active research progress in [0.0, 1.0]; 0.0 when idle.
 func get_research_progress(player_id: int) -> float:
-	if _technology_service == null:
-		return 0.0
-	return _technology_service.get_active_progress(player_id)
+	return _world3_nation_tech.get_research_progress(player_id)
 
 
 ## Seconds remaining on the active research; 0.0 when idle.
 func get_research_remaining(player_id: int) -> float:
-	if _technology_service == null:
-		return 0.0
-	return _technology_service.get_active_remaining(player_id)
+	return _world3_nation_tech.get_research_remaining(player_id)
 
 
 ## Technologies whose prerequisites/building are satisfied and whose age is
 ## unlocked, excluding already researched ones (sorted). Affordability is
 ## intentionally not considered; use [method can_research] for the full gate.
 func get_available_research_ids(player_id: int) -> Array[StringName]:
-	var available: Array[StringName] = []
-	if _technology_service == null or _technology_service.get_technology_tree() == null:
-		return available
-	var tree: TechnologyTree = _technology_service.get_technology_tree()
-	var candidates: Array[StringName] = tree.get_available_ids(
-		get_researched_technologies(player_id), _completed_building_ids(player_id)
-	)
-	for tech_id: StringName in candidates:
-		if is_technology_unlocked(player_id, tech_id):
-			available.append(tech_id)
-	return available
+	return _world3_nation_tech.get_available_research_ids(player_id)
 
 
 func get_current_age(player_id: int) -> StringName:
-	if _age_service == null:
-		return &""
-	return _age_service.get_current_age(player_id)
+	return _world3_nation_tech.get_current_age(player_id)
 
 
 func get_current_age_definition(player_id: int) -> AgeDefinition:
-	if _age_service == null:
-		return null
-	return _age_service.get_current_age_definition(player_id)
+	return _world3_nation_tech.get_current_age_definition(player_id)
 
 
 func get_next_age_definition(player_id: int) -> AgeDefinition:
-	if _age_service == null:
-		return null
-	return _age_service.get_next_age_definition(player_id)
+	return _world3_nation_tech.get_next_age_definition(player_id)
 
 
 ## Host building id required to advance to [param player_id]'s next age, or &""
 ## at max age / when no next age exists.
 func get_age_host_building_id(player_id: int) -> StringName:
-	var next_definition: AgeDefinition = get_next_age_definition(player_id)
-	if next_definition == null:
-		return &""
-	return next_definition.host_building_id
+	return _world3_nation_tech.get_age_host_building_id(player_id)
 
 
 func is_advancing_age(player_id: int) -> bool:
-	return _age_service != null and _age_service.is_advancing(player_id)
+	return _world3_nation_tech.is_advancing_age(player_id)
 
 
 func get_age_advance_progress(player_id: int) -> float:
-	if _age_service == null:
-		return 0.0
-	return _age_service.get_advance_progress(player_id)
+	return _world3_nation_tech.get_age_advance_progress(player_id)
 
 
 func get_age_advance_remaining(player_id: int) -> float:
-	if _age_service == null:
-		return 0.0
-	return _age_service.get_advance_remaining(player_id)
+	return _world3_nation_tech.get_age_advance_remaining(player_id)
 
 
 ## Cost of advancing to the next age; zeros when already at the final age.
 func get_age_advance_cost(player_id: int) -> Dictionary:
-	var next_definition: AgeDefinition = get_next_age_definition(player_id)
-	if next_definition == null:
-		return {"wood": 0, "stone": 0, "gold": 0}
-	return next_definition.get_advance_cost()
+	return _world3_nation_tech.get_age_advance_cost(player_id)
 
 
 ## Active age perks only (not combined with technologies; see [method get_effects]).
 func get_age_perk_effects(player_id: int) -> Dictionary:
-	if _age_service == null:
-		return SkirmishTechBonuses.combine_effects({}, {})
-	return _age_service.get_perk_effects(player_id)
+	return _world3_nation_tech.get_age_perk_effects(player_id)
 
 
 func get_age_population_bonus(player_id: int) -> int:
-	if _age_service == null:
-		return 0
-	return _age_service.get_population_bonus(player_id)
+	return _world3_nation_tech.get_age_population_bonus(player_id)
 
 
 ## Cumulative unlocked unit ids up to the player's current age.
 func get_unlocked_unit_ids(player_id: int) -> Array[StringName]:
-	return _unlocked_list(player_id, "units")
+	return _world3_nation_tech.get_unlocked_unit_ids(player_id)
 
 
 ## Cumulative unlocked building ids up to the player's current age.
 func get_unlocked_building_ids(player_id: int) -> Array[StringName]:
-	return _unlocked_list(player_id, "buildings")
+	return _world3_nation_tech.get_unlocked_building_ids(player_id)
 
 
 ## Cumulative unlocked technology ids up to the player's current age.
 func get_unlocked_technology_ids(player_id: int) -> Array[StringName]:
-	return _unlocked_list(player_id, "technologies")
+	return _world3_nation_tech.get_unlocked_technology_ids(player_id)
 
 
 func is_unit_unlocked(player_id: int, unit_id: StringName) -> bool:
-	return _is_unlocked_item(player_id, unit_id, "units")
+	return _world3_nation_tech.is_unit_unlocked(player_id, unit_id)
 
 
 func is_building_unlocked(player_id: int, building_id: StringName) -> bool:
-	return _is_unlocked_item(player_id, building_id, "buildings")
+	return _world3_nation_tech.is_building_unlocked(player_id, building_id)
 
 
 func is_technology_unlocked(player_id: int, tech_id: StringName) -> bool:
-	return _is_unlocked_item(player_id, tech_id, "technologies")
+	return _world3_nation_tech.is_technology_unlocked(player_id, tech_id)
 
 
 ## Age whose unlock list contains [param item_id], or null (for "Requires X").
 func get_unlocking_age_definition(item_id: StringName) -> AgeDefinition:
-	return SkirmishContentRegistry.get_unlocking_age_definition(item_id)
+	return _world3_nation_tech.get_unlocking_age_definition(item_id)
 
 
 func _unlocked_list(player_id: int, key: String) -> Array[StringName]:
-	var result: Array[StringName] = []
-	if _age_service == null:
-		return result
-	var current_order: int = _age_service.get_current_age_order(player_id)
-	var nation: NationDefinition = get_player_nation(player_id) if _nations_active else null
-	var nation_id: StringName = nation.nation_id if nation != null else &""
-	var cache_key: String = "%d|%s|%d|%d|%s" % [
-		player_id, key, current_order, 1 if _nations_active else 0, String(nation_id)
-	]
-	var cached: Variant = _unlocked_list_cache.get(cache_key)
-	if cached is Array:
-		return cached as Array[StringName]
-	var unlocked: Dictionary = SkirmishContentRegistry.get_unlocked_ids_up_to(current_order)
-	var source: Array = unlocked.get(key, []) as Array
-	for item: Variant in source:
-		result.append(StringName(item))
-	# Shared content is always included above; once nations are assigned, add
-	# this player's own nation uniques whose unlock age order is at or below the
-	# current age. Other nations' uniques are never added (_nation_lock_reason).
-	if _nations_active and nation != null and (key == "units" or key == "buildings"):
-		var unique_ids: Array[StringName] = nation.unique_units if key == "units" else nation.unique_buildings
-		for item_id: StringName in unique_ids:
-			if result.has(item_id):
-				continue
-			var unlock_age: AgeDefinition = SkirmishContentRegistry.get_unlocking_age_definition(item_id)
-			if unlock_age != null and unlock_age.order <= current_order:
-				result.append(item_id)
-	_unlocked_list_cache[cache_key] = result
-	return result
+	return _world3_nation_tech._unlocked_list(player_id, key)
 
 
 func _is_unlocked_item(player_id: int, item_id: StringName, key: String) -> bool:
-	if String(item_id).strip_edges().is_empty():
-		return false
-	return _unlocked_list(player_id, key).has(item_id)
+	return _world3_nation_tech._is_unlocked_item(player_id, item_id, key)
 
 
 func get_production_queue(building_entity_id: int) -> Array[StringName]:
@@ -3430,81 +2997,43 @@ func request_stop(player_id: int, entity_ids: Array[int]) -> bool:
 ## Formation preference currently effective for [param unit_id]: explicit
 ## override from set_formation_preference, else definition.preferred_formation.
 func get_unit_formation(unit_id: int) -> StringName:
-	if _unit_formations.has(unit_id):
-		return FormationRules.normalize(_unit_formations[unit_id] as StringName)
-	var unit: SkirmishUnitEntity = get_unit_by_id(unit_id)
-	if unit != null and unit.definition != null:
-		return FormationRules.get_preferred_formation(unit.definition)
-	return FormationRules.DEFAULT_FORMATION
+	return _world3_command.get_unit_formation(unit_id)
 
 
 ## Read-only copy of the live [FormationRules] modifiers for [param unit_id],
 ## normalized through the unit's current formation preference.
 func get_unit_formation_effects(unit_id: int) -> Dictionary:
-	return FormationEffectsRules.get_formation_effects(get_unit_formation(unit_id))
+	return _world3_command.get_unit_formation_effects(unit_id)
 
 
 ## Group formation used when an order does not name one (majority of units,
 ## ties -> lowest selected id's formation).
 func get_formation_for_units(unit_ids: Array[int]) -> StringName:
-	var counts: Dictionary = {}
-	var best: StringName = FormationRules.DEFAULT_FORMATION
-	var best_count: int = 0
-	for unit_id: int in unit_ids:
-		var formation: StringName = get_unit_formation(unit_id)
-		var count: int = int(counts.get(formation, 0)) + 1
-		counts[formation] = count
-		if count > best_count:
-			best = formation
-			best_count = count
-	return best
+	return _world3_command.get_formation_for_units(unit_ids)
 
 
 ## Sets the per-unit formation preference used by subsequent group orders.
 func set_formation_preference(player_id: int, unit_ids: Array[int], formation: StringName) -> bool:
-	if not _is_match_live():
-		return false
-	if not FormationRules.is_valid(formation):
-		_emit_feedback(player_id, "Unknown formation.", true)
-		return false
-	var normalized: StringName = FormationRules.normalize(formation)
-	var units: Array[SkirmishUnitEntity] = _collect_owned_units(player_id, unit_ids)
-	if units.is_empty():
-		return false
-	for unit: SkirmishUnitEntity in units:
-		_unit_formations[unit.entity_id] = normalized
-	_emit_feedback(player_id, "Formation: %s." % FormationRules.get_display_name(normalized), false)
-	return true
+	return _world3_command.set_formation_preference(player_id, unit_ids, formation)
 
 
 ## Pending (Shift-queued) orders of [param unit_id], execution order.
 func get_order_queue(unit_id: int) -> Array[Dictionary]:
-	var queue: OrderQueue = _order_queues.get(unit_id) as OrderQueue
-	if queue == null:
-		return []
-	return queue.get_entries()
+	return _world3_command.get_order_queue(unit_id)
 
 
 ## All non-empty pending queues of [param player_id]: `{unit_id: [orders]}`.
 func get_order_queues(player_id: int) -> Dictionary:
-	var result: Dictionary = {}
-	for unit: SkirmishUnitEntity in get_units(player_id):
-		if unit == null or not unit.is_alive():
-			continue
-		var entries: Array[Dictionary] = get_order_queue(unit.entity_id)
-		if not entries.is_empty():
-			result[unit.entity_id] = entries
-	return result
+	return _world3_command.get_order_queues(player_id)
 
 
 ## Active command-layer order of [param unit_id] ({type, destination, ...} or {}).
 func get_active_command_order(unit_id: int) -> Dictionary:
-	var state: Dictionary = _command_orders.get(unit_id, {}) as Dictionary
-	return state.duplicate(true)
+	return _world3_command.get_active_command_order(unit_id)
 
 
 func get_under_attack_alert_cooldown_seconds() -> float:
-	return UNDER_ATTACK_ALERT_COOLDOWN
+	return _world3_command.get_under_attack_alert_cooldown_seconds()
 
 
 ## Server-authoritative attack-move (R): advance toward [param destination] in
@@ -3513,27 +3042,7 @@ func request_attack_move(
 	player_id: int, unit_ids: Array[int], destination: Vector3,
 	formation: StringName = &"", queued: bool = false
 ) -> bool:
-	if not _is_match_live():
-		return false
-	if not destination.is_finite() or not get_bounds().has_point(Vector2(destination.x, destination.z)):
-		_emit_feedback(player_id, "Attack-move destination is outside the battlefield.", true)
-		return false
-	if queued:
-		return _submit_queued_order(player_id, unit_ids, {
-			"type": OrderQueue.ORDER_ATTACK_MOVE, "position": destination, "formation": formation,
-		} if formation != &"" else {"type": OrderQueue.ORDER_ATTACK_MOVE, "position": destination})
-	var units: Array[SkirmishUnitEntity] = _collect_owned_units(player_id, unit_ids)
-	if units.is_empty():
-		return false
-	var chosen_formation: StringName = _resolve_order_formation(player_id, formation, units)
-	if chosen_formation == &"":
-		return false
-	var slots: Dictionary = _plan_group_slots(units, destination, chosen_formation)
-	for unit: SkirmishUnitEntity in units:
-		_clear_command_layer(unit.entity_id)
-		var slot: Vector3 = slots.get(unit.entity_id, destination) as Vector3
-		_start_attack_move(unit, slot, destination, chosen_formation)
-	return true
+	return _world3_command.request_attack_move(player_id, unit_ids, destination, formation, queued)
 
 
 ## Server-authoritative patrol (P): alternate between the unit's start point and
@@ -3542,27 +3051,7 @@ func request_patrol(
 	player_id: int, unit_ids: Array[int], target_point: Vector3,
 	formation: StringName = &"", queued: bool = false
 ) -> bool:
-	if not _is_match_live():
-		return false
-	if not target_point.is_finite() or not get_bounds().has_point(Vector2(target_point.x, target_point.z)):
-		_emit_feedback(player_id, "Patrol destination is outside the battlefield.", true)
-		return false
-	if queued:
-		return _submit_queued_order(player_id, unit_ids, {
-			"type": OrderQueue.ORDER_PATROL, "position": target_point, "formation": formation,
-		} if formation != &"" else {"type": OrderQueue.ORDER_PATROL, "position": target_point})
-	var units: Array[SkirmishUnitEntity] = _collect_owned_units(player_id, unit_ids)
-	if units.is_empty():
-		return false
-	var chosen_formation: StringName = _resolve_order_formation(player_id, formation, units)
-	if chosen_formation == &"":
-		return false
-	var slots: Dictionary = _plan_group_slots(units, target_point, chosen_formation)
-	for unit: SkirmishUnitEntity in units:
-		_clear_command_layer(unit.entity_id)
-		var slot: Vector3 = slots.get(unit.entity_id, target_point) as Vector3
-		_start_patrol(unit, slot, target_point, chosen_formation)
-	return true
+	return _world3_command.request_patrol(player_id, unit_ids, target_point, formation, queued)
 
 
 ## Generic queue submission (HUD/network): order is one canonical order dict
@@ -3571,64 +3060,17 @@ func request_patrol(
 func request_queue_order(
 	player_id: int, unit_ids: Array[int], order: Dictionary, shift_append: bool = true
 ) -> bool:
-	if not _is_match_live():
-		return false
-	if shift_append:
-		return _submit_queued_order(player_id, unit_ids, order)
-	var normalized: Dictionary = _normalize_world_order(player_id, order)
-	if normalized.is_empty():
-		_emit_feedback(player_id, "Invalid order.", true)
-		return false
-	var units: Array[SkirmishUnitEntity] = _collect_owned_units(player_id, unit_ids)
-	if units.is_empty():
-		return false
-	for unit: SkirmishUnitEntity in units:
-		_clear_command_layer(unit.entity_id)
-		_queue_for(unit.entity_id).replace_with(normalized)
-		_advance_order_queue(unit)
-	return true
+	return _world3_command.request_queue_order(player_id, unit_ids, order, shift_append)
 
 
 ## Cancels one pending queued order per selected unit (index -1 = newest).
 func cancel_queued_order(player_id: int, unit_ids: Array[int], index: int = -1) -> bool:
-	if not _is_match_live():
-		return false
-	if index < -1 or index >= ORDER_QUEUE_LIMIT:
-		return false
-	var units: Array[SkirmishUnitEntity] = _collect_owned_units(player_id, unit_ids)
-	if units.is_empty():
-		return false
-	var removed: int = 0
-	for unit: SkirmishUnitEntity in units:
-		var queue: OrderQueue = _order_queues.get(unit.entity_id) as OrderQueue
-		if queue == null or queue.is_empty():
-			continue
-		var ok: bool = queue.cancel_last() if index < 0 else queue.remove_at(index)
-		if ok:
-			removed += 1
-	if removed <= 0:
-		_emit_feedback(player_id, "No queued order to cancel.", true)
-		return false
-	return true
+	return _world3_command.cancel_queued_order(player_id, unit_ids, index)
 
 
 ## Clears pending queued orders (current active order keeps running).
 func clear_order_queue(player_id: int, unit_ids: Array[int]) -> bool:
-	if not _is_match_live():
-		return false
-	var units: Array[SkirmishUnitEntity] = _collect_owned_units(player_id, unit_ids)
-	if units.is_empty():
-		return false
-	var cleared: bool = false
-	for unit: SkirmishUnitEntity in units:
-		var queue: OrderQueue = _order_queues.get(unit.entity_id) as OrderQueue
-		if queue != null and not queue.is_empty():
-			queue.clear()
-			cleared = true
-	if not cleared:
-		_emit_feedback(player_id, "No queued orders to clear.", true)
-		return false
-	return true
+	return _world3_command.clear_order_queue(player_id, unit_ids)
 
 
 ## True when hostile damage qualifies for a new alert (per player + 10 m cell
@@ -3636,55 +3078,30 @@ func clear_order_queue(player_id: int, unit_ids: Array[int]) -> bool:
 func _maybe_emit_under_attack_alert(
 	player_id: int, entity_id: int, position: Vector3, severity: StringName
 ) -> void:
-	if player_id <= 0 or not position.is_finite():
-		return
-	var cell_x: int = int(floor(position.x / UNDER_ATTACK_ALERT_CELL_SIZE))
-	var cell_z: int = int(floor(position.z / UNDER_ATTACK_ALERT_CELL_SIZE))
-	var key: String = "%d:%d:%d" % [player_id, cell_x, cell_z]
-	var next_allowed: float = float(_under_attack_alert_cooldowns.get(key, -INF))
-	if _world_sim_time < next_allowed:
-		return
-	_under_attack_alert_cooldowns[key] = _world_sim_time + UNDER_ATTACK_ALERT_COOLDOWN
-	under_attack_alert.emit(player_id, entity_id, position, severity)
+	_world3_command._maybe_emit_under_attack_alert(player_id, entity_id, position, severity)
 
 
 func _queue_for(unit_id: int) -> OrderQueue:
-	var queue: OrderQueue = _order_queues.get(unit_id) as OrderQueue
-	if queue == null:
-		queue = OrderQueue.new(ORDER_QUEUE_LIMIT)
-		_order_queues[unit_id] = queue
-	return queue
+	return _world3_command._queue_for(unit_id)
 
 
 ## Drops active command-layer state and pending queue for [param unit_id].
 func _clear_command_layer(unit_id: int) -> void:
-	_command_orders.erase(unit_id)
-	var queue: OrderQueue = _order_queues.get(unit_id) as OrderQueue
-	if queue != null:
-		queue.clear()
+	_world3_command._clear_command_layer(unit_id)
 
 
 func _clear_command_state(unit_id: int) -> void:
-	_command_orders.erase(unit_id)
+	_world3_command._clear_command_state(unit_id)
 
 
 func _resolve_order_formation(
 	player_id: int, formation: StringName, units: Array[SkirmishUnitEntity]
 ) -> StringName:
-	if formation != &"":
-		if not FormationRules.is_valid(formation):
-			_emit_feedback(player_id, "Unknown formation.", true)
-			return &""
-		return FormationRules.normalize(formation)
-	var ids: Array[int] = []
-	for unit: SkirmishUnitEntity in units:
-		ids.append(unit.entity_id)
-	return get_formation_for_units(ids)
+	return _world3_command._resolve_order_formation(player_id, formation, units)
 
 
 func _unit_facing(unit: SkirmishUnitEntity) -> Vector3:
-	var heading := Vector3(sin(unit.rotation.y), 0.0, cos(unit.rotation.y))
-	return heading if heading.length_squared() > 0.0001 else Vector3.FORWARD
+	return _world3_command._unit_facing(unit)
 
 
 ## Deterministic world slots around [param destination], facing travel direction
@@ -3693,495 +3110,93 @@ func _unit_facing(unit: SkirmishUnitEntity) -> Vector3:
 func _plan_group_slots(
 	units: Array[SkirmishUnitEntity], destination: Vector3, formation: StringName
 ) -> Dictionary:
-	var ids: Array[int] = []
-	var centroid := Vector3.ZERO
-	for unit: SkirmishUnitEntity in units:
-		ids.append(unit.entity_id)
-		centroid += unit.global_position
-	if units.is_empty():
-		return {}
-	centroid /= float(units.size())
-	var facing := Vector3(destination.x - centroid.x, 0.0, destination.z - centroid.z)
-	if facing.length_squared() < 0.0001:
-		facing = _unit_facing(units[0])
-	else:
-		facing = facing.normalized()
-	return FormationRules.plan_slots(ids, destination, facing, formation)
+	return _world3_command._plan_group_slots(units, destination, formation)
 
 
 ## Canonicalizes one world-valid command order (supported queue types only).
 func _normalize_world_order(player_id: int, raw: Dictionary) -> Dictionary:
-	var normalized: Dictionary = OrderQueue.normalize_order(raw)
-	if normalized.is_empty():
-		return {}
-	var order_type: StringName = normalized.get("type", &"") as StringName
-	match order_type:
-		OrderQueue.ORDER_MOVE, OrderQueue.ORDER_ATTACK_MOVE, OrderQueue.ORDER_PATROL:
-			if not normalized.has("position"):
-				return {}
-			var position: Vector3 = normalized["position"] as Vector3
-			if not position.is_finite() or not get_bounds().has_point(Vector2(position.x, position.z)):
-				return {}
-		OrderQueue.ORDER_ATTACK:
-			if not normalized.has("target_id"):
-				return {}
-			var target: Node3D = get_entity_by_id(int(normalized["target_id"]))
-			if target == null or not is_instance_valid(target) or not _is_enemy_attack_target(target, player_id):
-				return {}
-		_:
-			return {}
-	if normalized.has("formation"):
-		var raw_formation: StringName = normalized["formation"] as StringName
-		if not FormationRules.is_valid(raw_formation):
-			return {}
-		normalized["formation"] = FormationRules.normalize(raw_formation)
-	return normalized
+	return _world3_command._normalize_world_order(player_id, raw)
 
 
 func _submit_queued_order(player_id: int, entity_ids: Array[int], raw: Dictionary) -> bool:
-	if not _is_match_live():
-		return false
-	var units: Array[SkirmishUnitEntity] = _collect_owned_units(player_id, entity_ids)
-	if units.is_empty():
-		return false
-	var normalized: Dictionary = _normalize_world_order(player_id, raw)
-	if normalized.is_empty():
-		_emit_feedback(player_id, "Invalid queued order.", true)
-		return false
-	var appended: int = 0
-	var full: bool = false
-	for unit: SkirmishUnitEntity in units:
-		var queue: OrderQueue = _queue_for(unit.entity_id)
-		if queue.is_full():
-			full = true
-			continue
-		if not queue.append(normalized):
-			continue
-		appended += 1
-		if _is_unit_ready_for_next_order(unit):
-			_advance_order_queue(unit)
-	if full:
-		_emit_feedback(player_id, "Order queue is full.", true)
-	if appended <= 0:
-		if not full:
-			_emit_feedback(player_id, "Invalid queued order.", true)
-		return false
-	return true
+	return _world3_command._submit_queued_order(player_id, entity_ids, raw)
 
 
 func _is_unit_ready_for_next_order(unit: SkirmishUnitEntity) -> bool:
-	if unit == null or not unit.is_alive():
-		return false
-	if _command_orders.has(unit.entity_id):
-		return false
-	if is_priest_channeling(unit.entity_id):
-		return false
-	return unit.get_task() == SkirmishUnitEntity.TASK_IDLE
+	return _world3_command._is_unit_ready_for_next_order(unit)
 
 
 func _advance_order_queue(unit: SkirmishUnitEntity) -> bool:
-	if unit == null or not unit.is_alive():
-		return false
-	var guard: int = 0
-	while guard <= ORDER_QUEUE_LIMIT:
-		guard += 1
-		var queue: OrderQueue = _order_queues.get(unit.entity_id) as OrderQueue
-		if queue == null or queue.is_empty():
-			return false
-		var entry: Dictionary = queue.pop_next()
-		if entry.is_empty():
-			return false
-		if _execute_order_entry(unit, entry):
-			return true
-	return false
+	return _world3_command._advance_order_queue(unit)
 
 
 ## Executes one canonical order entry for a single unit. Returns true when the
 ## unit started executing it; false for stale/invalid entries (caller pops next).
 func _execute_order_entry(unit: SkirmishUnitEntity, entry: Dictionary) -> bool:
-	var order_type: StringName = entry.get("type", &"") as StringName
-	var formation: StringName = entry.get("formation", &"") as StringName
-	if order_type == OrderQueue.ORDER_ATTACK:
-		var target_id: int = int(entry.get("target_id", 0))
-		var target: Node3D = get_entity_by_id(target_id)
-		if target == null or not is_instance_valid(target) or not _is_enemy_attack_target(target, unit.owner_player_id):
-			return false
-		_cancel_conversion_for_order(unit)
-		_clear_auto_attack(unit.entity_id)
-		_drop_carried_sheep(unit)
-		_blocked_attack_time.erase(unit.entity_id)
-		unit.order_attack(target_id)
-		return true
-	var position: Vector3 = entry.get("position", Vector3.ZERO) as Vector3
-	if not position.is_finite() or not get_bounds().has_point(Vector2(position.x, position.z)):
-		return false
-	var facing: Vector3 = _unit_facing(unit)
-	match order_type:
-		OrderQueue.ORDER_MOVE:
-			_clear_command_state(unit.entity_id)
-			_order_group_move_unit(unit, position, position)
-			return unit.get_task() == SkirmishUnitEntity.TASK_MOVE
-		OrderQueue.ORDER_ATTACK_MOVE:
-			_clear_command_state(unit.entity_id)
-			_start_attack_move(unit, position, position, formation)
-			return true
-		OrderQueue.ORDER_PATROL:
-			_clear_command_state(unit.entity_id)
-			_start_patrol(unit, position, position, formation, facing)
-			return true
-	return false
+	return _world3_command._execute_order_entry(unit, entry)
 
 
 func _command_acquisition_radius(unit: SkirmishUnitEntity) -> float:
-	var vision: float = unit.get_vision_range()
-	if not is_finite(vision) or vision <= 0.0:
-		return OrderRules.DEFAULT_ACQUISITION_RADIUS
-	return maxf(vision, 1.0)
+	return _world3_command._command_acquisition_radius(unit)
 
 
 func _start_attack_move(
 	unit: SkirmishUnitEntity, destination: Vector3, raw_destination: Vector3,
 	formation: StringName
 ) -> void:
-	var start: Vector3 = unit.global_position
-	_command_orders[unit.entity_id] = {
-		"type": &"attack_move",
-		"destination": destination,
-		"raw_destination": raw_destination,
-		"anchor": start,
-		"target_id": 0,
-		"issued_move": false,
-		"acquisition_radius": _command_acquisition_radius(unit),
-		"formation": formation,
-	}
-	_issue_command_move(unit, destination, raw_destination)
+	_world3_command._start_attack_move(unit, destination, raw_destination, formation)
 
 
 func _start_patrol(
 	unit: SkirmishUnitEntity, destination: Vector3, raw_destination: Vector3,
 	formation: StringName, return_facing: Vector3 = Vector3.ZERO
 ) -> void:
-	var start: Vector3 = unit.global_position
-	var facing_to_target := Vector3(destination.x - start.x, 0.0, destination.z - start.z)
-	if facing_to_target.length_squared() < 0.0001:
-		facing_to_target = return_facing if return_facing.length_squared() > 0.0001 else _unit_facing(unit)
-	_command_orders[unit.entity_id] = {
-		"type": &"patrol",
-		"destination": destination,
-		"raw_destination": raw_destination,
-		"point_a": start,
-		"point_b": destination,
-		"heading_to_b": true,
-		"anchor": start,
-		"target_id": 0,
-		"issued_move": false,
-		"acquisition_radius": _command_acquisition_radius(unit),
-		"formation": formation,
-	}
-	_issue_command_move(unit, destination, raw_destination)
+	_world3_command._start_patrol(unit, destination, raw_destination, formation, return_facing)
 
 
 func _issue_command_move(
 	unit: SkirmishUnitEntity, destination: Vector3, raw_destination: Vector3
 ) -> bool:
-	var state: Dictionary = _command_orders.get(unit.entity_id, {}) as Dictionary
-	_cancel_conversion_for_order(unit)
-	_clear_auto_attack(unit.entity_id)
-	_move_stall_time.erase(unit.entity_id)
-	_attack_route_targets.erase(unit.entity_id)
-	_blocked_attack_time.erase(unit.entity_id)
-	var no_path: bool = false
-	if unit.definition != null and unit.definition.is_naval():
-		var target: Vector3 = destination
-		if not is_naval_water_position(target.x, target.z, SHIP_WATER_MARGIN):
-			target = raw_destination
-		if not is_naval_water_position(target.x, target.z, SHIP_WATER_MARGIN):
-			unit.order_stop()
-			return false
-		no_path = _order_unit_move_with_route(unit, target, &"naval")
-	else:
-		no_path = _order_unit_move_with_route(unit, destination, &"land")
-	if not state.is_empty():
-		state["issued_move"] = true
-		state["target_id"] = 0
-	return not no_path
+	return _world3_command._issue_command_move(unit, destination, raw_destination)
 
 
 func _execute_next_queued_order(unit: SkirmishUnitEntity) -> bool:
-	return _advance_order_queue(unit)
+	return _world3_command._execute_next_queued_order(unit)
 
 
 func _advance_idle_order_queues(units: Array[SkirmishUnitEntity]) -> void:
-	for unit: SkirmishUnitEntity in units:
-		if not is_instance_valid(unit) or not unit.is_alive():
-			continue
-		if _command_orders.has(unit.entity_id):
-			continue
-		if not _is_unit_ready_for_next_order(unit):
-			continue
-		var queue: OrderQueue = _order_queues.get(unit.entity_id) as OrderQueue
-		if queue == null or queue.is_empty():
-			continue
-		_advance_order_queue(unit)
+	_world3_command._advance_idle_order_queues(units)
 
 
 ## Builds visible hostile candidates for attack-move/patrol acquisition. Cached
 ## per owner and siege capability for the current tick.
 func _command_candidates_for(unit: SkirmishUnitEntity, cache: Dictionary) -> Array[Dictionary]:
-	if unit.get_attack_damage() <= 0.0:
-		return [] as Array[Dictionary]
-	var owner_id: int = unit.owner_player_id
-	var is_siege: bool = unit.definition != null and SiegeRules.is_siege_attacker(unit.definition)
-	var key: String = "%d:%s" % [owner_id, "siege" if is_siege else "line"]
-	if cache.has(key):
-		return cache[key] as Array[Dictionary]
-	var list: Array[Dictionary] = []
-	var hostile_set: Dictionary = {}
-	for hostile_id: int in get_hostile_player_ids(owner_id):
-		hostile_set[hostile_id] = true
-	var fog_enabled: bool = is_fog_enabled()
-	if not hostile_set.is_empty():
-		for candidate_unit: SkirmishUnitEntity in _unit_entities:
-			if not is_instance_valid(candidate_unit) or not candidate_unit.is_alive():
-				continue
-			var candidate_owner: int = candidate_unit.owner_player_id
-			if candidate_owner <= 0 or not hostile_set.has(candidate_owner) or candidate_unit.entity_id <= 0:
-				continue
-			var candidate_position: Vector3 = candidate_unit.global_position
-			if fog_enabled and not is_position_visible_to(owner_id, candidate_position):
-				continue
-			list.append({
-				"entity_id": candidate_unit.entity_id,
-				"position": candidate_position,
-				"hostile": true,
-				"visible": true,
-				"targetable": true,
-				"alive": true,
-			})
-		for building: BuildingEntity in _building_entities:
-			if not is_instance_valid(building) or not building.is_alive():
-				continue
-			var building_owner: int = building.owner_player_id
-			if building_owner <= 0 or not hostile_set.has(building_owner) or building.entity_id <= 0:
-				continue
-			if not is_siege:
-				var building_def: BuildingDefinition = building.definition
-				if building_def != null and SiegeRules.requires_siege_attacker(building_def):
-					continue
-			var building_position: Vector3 = building.global_position
-			if fog_enabled and not is_position_visible_to(owner_id, building_position):
-				continue
-			list.append({
-				"entity_id": building.entity_id,
-				"position": building_position,
-				"hostile": true,
-				"visible": true,
-				"targetable": true,
-				"alive": true,
-			})
-		# Preserve the legacy _entities dictionary order (ascending entity id)
-		# across the unit/building split so equidistant target ties are stable.
-		list.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-			return int(a["entity_id"]) < int(b["entity_id"])
-		)
-	cache[key] = list
-	return list
+	return _world3_command._command_candidates_for(unit, cache)
 
 
 func _tick_command_orders(units: Array[SkirmishUnitEntity]) -> void:
-	if _command_orders.is_empty():
-		return
-	var candidates_by_owner: Dictionary = {}
-	for unit: SkirmishUnitEntity in units:
-		if not is_instance_valid(unit) or not unit.is_alive():
-			continue
-		if not _command_orders.has(unit.entity_id):
-			continue
-		if _conversion_service != null and _conversion_service.is_channeling(unit.entity_id):
-			_clear_command_state(unit.entity_id)
-			continue
-		_tick_command_order_unit(unit, candidates_by_owner)
+	_world3_command._tick_command_orders(units)
 
 
 func _tick_command_order_unit(unit: SkirmishUnitEntity, candidates_by_owner: Dictionary) -> void:
-	var state: Dictionary = _command_orders.get(unit.entity_id, {}) as Dictionary
-	if state.is_empty():
-		return
-	var order_type: StringName = state.get("type", &"") as StringName
-	var destination: Vector3 = state.get("destination", unit.global_position) as Vector3
-	var raw_destination: Vector3 = state.get("raw_destination", destination) as Vector3
-	var radius: float = float(state.get("acquisition_radius", OrderRules.DEFAULT_ACQUISITION_RADIUS))
-	var task: StringName = unit.get_task()
-	if task == SkirmishUnitEntity.TASK_ATTACK:
-		var current_target_id: int = unit.get_task_target_id()
-		var current_target: Node3D = get_entity_by_id(current_target_id)
-		var anchor: Vector3 = state.get("anchor", unit.global_position) as Vector3
-		var still_valid: bool = (
-			current_target != null and is_instance_valid(current_target)
-			and _is_enemy_attack_target(current_target, unit.owner_player_id)
-			and OrderRules.is_within_leash(anchor, current_target.global_position, radius)
-		)
-		if still_valid:
-			state["target_id"] = current_target_id
-			return
-		# Target died or left leash: drop the attack and re-decide this tick.
-		_clear_attack_route(unit)
-		unit.order_stop()
-		state["target_id"] = 0
-		task = unit.get_task()
-	elif task != SkirmishUnitEntity.TASK_MOVE and task != SkirmishUnitEntity.TASK_IDLE:
-		# Workers doing gather/build/carry keep worker priority; drop stale state.
-		_clear_command_state(unit.entity_id)
-		return
-	var target_id: int = int(state.get("target_id", 0))
-	var issued_move: bool = bool(state.get("issued_move", false))
-	if task == SkirmishUnitEntity.TASK_IDLE and target_id == 0 and issued_move:
-		var distance_to_destination: float = AutoAttackRules.planar_distance(unit.global_position, destination)
-		if distance_to_destination > OrderRules.DEFAULT_ARRIVAL_DISTANCE:
-			# Move ended early (blocked/stalled): finish this order cleanly.
-			_finish_command_order(unit, order_type)
-			return
-	var candidates: Array[Dictionary] = _command_candidates_for(unit, candidates_by_owner)
-	var decision: Dictionary = OrderRules.decide_attack_move(
-		unit.global_position, destination, candidates, 0, Vector3.ZERO, false,
-		Vector3.INF, radius, OrderRules.DEFAULT_ARRIVAL_DISTANCE
-	)
-	var action: StringName = decision.get("action", &"idle") as StringName
-	if action == &"arrived":
-		if order_type == &"patrol":
-			var heading_to_b: bool = not bool(state.get("heading_to_b", true))
-			state["heading_to_b"] = heading_to_b
-			var next_destination: Vector3 = (
-				(state["point_b"] as Vector3) if heading_to_b else (state["point_a"] as Vector3)
-			)
-			state["destination"] = next_destination
-			state["raw_destination"] = next_destination
-			state["target_id"] = 0
-			var target_raw: Vector3 = raw_destination if heading_to_b else next_destination
-			_issue_command_move(unit, next_destination, target_raw)
-			return
-		_finish_command_order(unit, order_type)
-		return
-	if action == &"attack":
-		var acquired_id: int = int(decision.get("target_id", 0))
-		if acquired_id > 0:
-			if task != SkirmishUnitEntity.TASK_ATTACK:
-				state["anchor"] = unit.global_position
-				state["issued_move"] = false
-				_blocked_attack_time.erase(unit.entity_id)
-				_attack_route_targets.erase(unit.entity_id)
-				unit.order_attack(acquired_id)
-			state["target_id"] = acquired_id
-		return
-	if action == &"move":
-		if task != SkirmishUnitEntity.TASK_MOVE:
-			_issue_command_move(unit, destination, raw_destination)
+	_world3_command._tick_command_order_unit(unit, candidates_by_owner)
 
 
 func _finish_command_order(unit: SkirmishUnitEntity, _order_type: StringName) -> void:
-	_clear_command_state(unit.entity_id)
-	_advance_order_queue(unit)
+	_world3_command._finish_command_order(unit, _order_type)
 
 
 func request_gather(player_id: int, worker_ids: Array[int], node_entity_id: int) -> bool:
-	if not _is_match_live():
-		return false
-	var node: ResourceNodeEntity = get_resource_node_by_id(node_entity_id)
-	if node != null and is_instance_valid(node) and node.is_sapling():
-		_emit_feedback(
-			player_id,
-			"Saplings cannot be harvested yet. They grow into trees in %s." % TreePlantingRules.format_duration(node.get_growth_remaining_seconds()),
-			true
-		)
-		return false
-	if node == null or not node.is_alive() or node.get_remaining() <= 0 or node.is_carried():
-		_emit_feedback(player_id, "That resource node is no longer available.", true)
-		return false
-	if node.resource_kind == &"sheep" and node.get_stage() == ResourceNodeEntity.STAGE_ALIVE:
-		var sheep_owner: int = node.get_owner_player_id()
-		var friendly_owner: bool = sheep_owner == 0 or not _livestock_is_hostile(player_id, sheep_owner)
-		if not LivestockRules.can_slaughter_gather(player_id, sheep_owner, friendly_owner):
-			_emit_feedback(player_id, "That sheep belongs to another nation.", true)
-			return false
-	var workers: Array[SkirmishUnitEntity] = _collect_owned_units(player_id, worker_ids)
-	if workers.is_empty():
-		return false
-	for worker: SkirmishUnitEntity in workers:
-		if not worker.is_worker():
-			_emit_feedback(player_id, "Only workers can gather resources.", true)
-			return false
-		var worker_naval: bool = worker.definition != null and worker.definition.is_naval()
-		if node.is_naval_kind() and not worker_naval:
-			_emit_feedback(player_id, "Only fishing boats can gather fish.", true)
-			return false
-		if worker_naval and not node.is_naval_kind():
-			_emit_feedback(player_id, "Fishing boats can only gather fish.", true)
-			return false
-		if worker_naval:
-			# Reject shoals in another disconnected pond/lake so a boat never
-			# runs into the bank and stalls trying to reach unreachable water.
-			var boat_point := Vector2(worker.global_position.x, worker.global_position.z)
-			var fish_point := Vector2(node.global_position.x, node.global_position.z)
-			if not can_naval_reach(boat_point, fish_point):
-				_emit_feedback(player_id, "No water route to that fish shoal.", true)
-				return false
-	var assigned_workers: Array[SkirmishUnitEntity] = workers
-	if node.resource_kind == &"tree":
-		var requested_ids: Array[int] = []
-		for worker: SkirmishUnitEntity in workers:
-			requested_ids.append(worker.entity_id)
-		if _tree_worker_occupant_id(node.entity_id, requested_ids) != 0:
-			_emit_feedback(player_id, "A worker is already chopping this tree.", true)
-			return false
-		if workers.size() > 1:
-			# One tree = one chopper: keep the closest worker (or the one
-			# already assigned to this tree) and leave the others unchanged.
-			var chosen: SkirmishUnitEntity = null
-			for worker: SkirmishUnitEntity in workers:
-				if worker.get_task_target_id() == node.entity_id \
-						and (worker.get_worker_task() == SkirmishUnitEntity.TASK_GATHER \
-						or worker.get_worker_task() == SkirmishUnitEntity.TASK_DELIVER):
-					chosen = worker
-					break
-			if chosen == null:
-				var best_distance: float = INF
-				for worker: SkirmishUnitEntity in workers:
-					var distance: float = _planar_distance_xz(worker.global_position, node.global_position)
-					if chosen == null or distance < best_distance - 0.0001 \
-							or (absf(distance - best_distance) <= 0.0001 and worker.entity_id < chosen.entity_id):
-						chosen = worker
-						best_distance = distance
-			assigned_workers = [chosen] as Array[SkirmishUnitEntity]
-			_emit_feedback(player_id, "Only one worker can chop each tree.", false)
-	for worker: SkirmishUnitEntity in assigned_workers:
-		_cancel_conversion_for_order(worker)
-		_clear_auto_attack(worker.entity_id)
-		_clear_command_layer(worker.entity_id)
-		_drop_carried_sheep(worker)
-		_worker_service.assign_gather(worker, node)
-	return true
+	return _world3_worker_orders.request_gather(player_id, worker_ids, node_entity_id)
 
 
 ## True when another living Worker is already assigned to chop [param node_entity_id].
 func is_tree_work_occupied(node_entity_id: int, excluding_worker_id: int = 0) -> bool:
-	if node_entity_id <= 0:
-		return false
-	var ignored: Array[int] = []
-	if excluding_worker_id > 0:
-		ignored.append(excluding_worker_id)
-	return _tree_worker_occupant_id(node_entity_id, ignored) != 0
+	return _world3_worker_orders.is_tree_work_occupied(node_entity_id, excluding_worker_id)
 
 
 func _tree_worker_occupant_id(node_entity_id: int, ignored_ids: Array[int]) -> int:
-	for unit: SkirmishUnitEntity in _unit_entities:
-		if not is_instance_valid(unit) or not unit.is_alive() or ignored_ids.has(unit.entity_id):
-			continue
-		var task: StringName = unit.get_worker_task()
-		if task != SkirmishUnitEntity.TASK_GATHER and task != SkirmishUnitEntity.TASK_DELIVER:
-			continue
-		if unit.get_task_target_id() == node_entity_id:
-			return unit.entity_id
-	return 0
+	return _world3_worker_orders._tree_worker_occupant_id(node_entity_id, ignored_ids)
 
 
 ## Validates whether [param player_id] may plant a sapling at [param position].
@@ -4189,56 +3204,7 @@ func _tree_worker_occupant_id(node_entity_id: int, ignored_ids: Array[int]) -> i
 ## [param ignored_worker_id] lets a Worker arriving at the spot ignore its own
 ## body in the clearance check (other units/buildings still block).
 func can_plant_sapling(player_id: int, position: Vector3, ignored_worker_id: int = 0) -> Dictionary:
-	var cost: Dictionary = TreePlantingRules.get_cost()
-	if not _is_match_live():
-		return {"ok": false, "reason": TreePlantingRules.REASON_MATCH_OVER, "message": "The match is over.", "cost": cost}
-	if not is_active_player(player_id):
-		return {"ok": false, "reason": TreePlantingRules.REASON_INVALID_PLAYER, "message": "Unknown player.", "cost": cost}
-	if not is_finite(position.x) or not is_finite(position.z):
-		return {"ok": false, "reason": TreePlantingRules.REASON_INVALID_POSITION, "message": TreePlantingRules.FEEDBACK_INVALID_POSITION, "cost": cost}
-	var x: float = position.x
-	var z: float = position.z
-	var bounds: Rect2 = get_bounds()
-	var inset: float = TreePlantingRules.MIN_BOUNDS_INSET
-	if bounds.size.x <= 0.0 or x < bounds.position.x + inset or x > bounds.end.x - inset or z < bounds.position.y + inset or z > bounds.end.y - inset:
-		return {"ok": false, "reason": TreePlantingRules.REASON_INVALID_POSITION, "message": TreePlantingRules.FEEDBACK_INVALID_POSITION, "cost": cost}
-	if is_water_position(x, z, 0.5) or _is_mountain_blocked(x, z, 0.6) or not _is_resource_position_dry(x, z):
-		return {"ok": false, "reason": TreePlantingRules.REASON_INVALID_POSITION, "message": TreePlantingRules.FEEDBACK_INVALID_POSITION, "cost": cost}
-	var clearance: float = TreePlantingRules.MIN_ENTITY_CLEARANCE
-	if is_position_blocked_by_building(x, z, clearance) or is_position_blocked_by_wall(x, z, clearance) or is_position_blocked_by_natural_obstacle(x, z, 0.75):
-		return {"ok": false, "reason": TreePlantingRules.REASON_POSITION_BLOCKED, "message": TreePlantingRules.FEEDBACK_POSITION_BLOCKED, "cost": cost}
-	var too_close_result: Dictionary = {"ok": false, "reason": TreePlantingRules.REASON_TOO_CLOSE, "message": TreePlantingRules.FEEDBACK_TOO_CLOSE, "cost": cost}
-	var sapling_count: int = 0
-	for node: ResourceNodeEntity in get_resource_nodes():
-		if node == null or not is_instance_valid(node):
-			continue
-		if node.is_sapling() and int(_sapling_planters.get(node.entity_id, 0)) == player_id:
-			sapling_count += 1
-		var node_dist: float = Vector2(x - node.global_position.x, z - node.global_position.z).length()
-		var required: float = TreePlantingRules.MIN_SAPLING_SPACING if node.is_sapling() else clearance + maxf(node.get_blocking_radius(), 0.0)
-		if node_dist < required:
-			return too_close_result
-	if sapling_count >= TreePlantingRules.MAX_SAPLINGS_PER_PLAYER:
-		return {"ok": false, "reason": TreePlantingRules.REASON_SAPLING_LIMIT, "message": TreePlantingRules.get_limit_feedback(), "cost": cost}
-	for unit: SkirmishUnitEntity in _unit_entities:
-		if not is_instance_valid(unit):
-			continue
-		if ignored_worker_id > 0 and unit.entity_id == ignored_worker_id:
-			continue
-		if unit.is_alive() and not unit.is_naval() and Vector2(x - unit.global_position.x, z - unit.global_position.z).length() < clearance:
-			return too_close_result
-	for building: BuildingEntity in _building_entities:
-		if not is_instance_valid(building):
-			continue
-		if building.is_alive():
-			var footprint: Vector2 = building.definition.footprint if building.definition != null else Vector2(2.2, 2.2)
-			if Vector2(x - building.global_position.x, z - building.global_position.z).length() < footprint.length() * 0.5 + clearance:
-				return too_close_result
-	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-	if inventory == null or not inventory.can_afford_cost(cost):
-		return {"ok": false, "reason": TreePlantingRules.REASON_NOT_ENOUGH_RESOURCES, "message": TreePlantingRules.get_not_enough_feedback(), "cost": cost}
-	var species: StringName = TreePlantingRules.species_for_position(Vector3(x, 0.0, z))
-	return {"ok": true, "reason": &"ok", "message": "Ready to plant.", "cost": cost, "variant": species, "position": Vector3(x, _ground_height_at(x, z), z)}
+	return _world3_worker_orders.can_plant_sapling(player_id, position, ignored_worker_id)
 
 
 ## Sends the nearest selected own land Worker to walk to [param position] and
@@ -4247,47 +3213,7 @@ func can_plant_sapling(player_id: int, position: Vector3, ignored_worker_id: int
 ## its mature tree stay neutral (owner 0) like map trees; the planter id is
 ## tracked separately for the per-player sapling cap and feedback.
 func request_plant_sapling(player_id: int, position: Vector3, worker_ids: Array[int] = []) -> Dictionary:
-	var cost: Dictionary = TreePlantingRules.get_cost()
-	if not _is_match_live():
-		return {"ok": false, "reason": TreePlantingRules.REASON_MATCH_OVER, "message": "The match is over.", "cost": cost}
-	if not is_active_player(player_id):
-		return {"ok": false, "reason": TreePlantingRules.REASON_INVALID_PLAYER, "message": "Unknown player.", "cost": cost}
-	var workers: Array[SkirmishUnitEntity] = _collect_owned_workers(player_id, worker_ids)
-	if workers.is_empty():
-		var no_worker_msg: String = TreePlantingRules.get_no_worker_feedback()
-		_emit_feedback(player_id, no_worker_msg, true)
-		return {"ok": false, "reason": TreePlantingRules.REASON_NO_WORKER, "message": no_worker_msg, "cost": cost}
-	for worker: SkirmishUnitEntity in workers:
-		if worker.is_naval():
-			var naval_msg: String = TreePlantingRules.get_no_land_worker_feedback()
-			_emit_feedback(player_id, naval_msg, true)
-			return {"ok": false, "reason": TreePlantingRules.REASON_NO_WORKER, "message": naval_msg, "cost": cost}
-	var ground_target := Vector3(position.x, 0.0, position.z)
-	var chosen: SkirmishUnitEntity = _nearest_unit_to_position(workers, ground_target)
-	if chosen == null:
-		var missing_msg: String = TreePlantingRules.get_no_worker_feedback()
-		_emit_feedback(player_id, missing_msg, true)
-		return {"ok": false, "reason": TreePlantingRules.REASON_NO_WORKER, "message": missing_msg, "cost": cost}
-	var validation: Dictionary = can_plant_sapling(player_id, position, chosen.entity_id)
-	if not bool(validation.get("ok", false)):
-		var reason: StringName = validation.get("reason", &"") as StringName
-		var message: String = str(validation.get("message", TreePlantingRules.FEEDBACK_INVALID_POSITION))
-		if reason != TreePlantingRules.REASON_MATCH_OVER and reason != TreePlantingRules.REASON_INVALID_PLAYER:
-			_emit_feedback(player_id, message, true)
-		return validation.duplicate(true)
-	var planting_pos: Vector3 = validation.get("position", position) as Vector3
-	var species: StringName = validation.get("variant", &"pine") as StringName
-	_cancel_conversion_for_order(chosen)
-	_clear_auto_attack(chosen.entity_id)
-	_clear_command_layer(chosen.entity_id)
-	_drop_carried_sheep(chosen)
-	_worker_service.assign_plant(chosen, planting_pos)
-	var heading_text: String = TreePlantingRules.get_heading_feedback()
-	_emit_feedback(player_id, heading_text, false)
-	return {
-		"ok": true, "reason": &"ok", "message": heading_text, "cost": validation.get("cost", cost),
-		"variant": species, "position": planting_pos, "worker_id": chosen.entity_id, "pending": true,
-	}
+	return _world3_worker_orders.request_plant_sapling(player_id, position, worker_ids)
 
 
 ## Completes a Worker's pending planting order once it reaches [param position].
@@ -4295,128 +3221,22 @@ func request_plant_sapling(player_id: int, position: Vector3, worker_ids: Array[
 ## itself), spends food atomically and spawns a neutral sapling tracked to the
 ## Worker owner for the per-player cap and maturity feedback.
 func complete_sapling_planting(unit: SkirmishUnitEntity, position: Vector3) -> Dictionary:
-	if unit == null or not is_instance_valid(unit) or not unit.is_alive():
-		return {"ok": false, "reason": TreePlantingRules.REASON_NO_WORKER, "message": TreePlantingRules.get_no_worker_feedback()}
-	var player_id: int = unit.owner_player_id
-	if not _is_match_live():
-		return {"ok": false, "reason": TreePlantingRules.REASON_MATCH_OVER, "message": "The match is over."}
-	if not unit.is_worker() or unit.is_naval() or not is_active_player(player_id):
-		return {"ok": false, "reason": TreePlantingRules.REASON_NO_WORKER, "message": TreePlantingRules.get_no_worker_feedback()}
-	if not position.is_finite() or _planar_distance_xz(unit.global_position, position) > TreePlantingRules.WORKER_REACH + 0.2:
-		return {"ok": false, "reason": TreePlantingRules.REASON_INVALID_POSITION, "message": TreePlantingRules.FEEDBACK_INVALID_POSITION}
-	var cost: Dictionary = TreePlantingRules.get_cost()
-	var validation: Dictionary = can_plant_sapling(player_id, position, unit.entity_id)
-	if not bool(validation.get("ok", false)):
-		var reason: StringName = validation.get("reason", &"") as StringName
-		var message: String = str(validation.get("message", TreePlantingRules.FEEDBACK_INVALID_POSITION))
-		if reason != TreePlantingRules.REASON_MATCH_OVER and reason != TreePlantingRules.REASON_INVALID_PLAYER:
-			_emit_feedback(player_id, message, true)
-		return validation.duplicate(true)
-	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-	if inventory == null or not inventory.spend_cost(cost):
-		_emit_feedback(player_id, TreePlantingRules.get_not_enough_feedback(), true)
-		return {"ok": false, "reason": TreePlantingRules.REASON_NOT_ENOUGH_RESOURCES, "message": TreePlantingRules.get_not_enough_feedback(), "cost": cost}
-	var ground_position: Vector3 = validation.get("position", position) as Vector3
-	var species: StringName = validation.get("variant", &"pine") as StringName
-	var sapling: ResourceNodeEntity = _spawn_resource_node(&"sapling", 0, Vector2(ground_position.x, ground_position.z), species)
-	if sapling == null:
-		inventory.refund_cost(cost)
-		return {"ok": false, "reason": TreePlantingRules.REASON_INVALID_POSITION, "message": TreePlantingRules.FEEDBACK_INVALID_POSITION, "cost": cost}
-	sapling.set_owner_player_id(0)
-	_sapling_planters[sapling.entity_id] = player_id
-	var feedback_text: String = TreePlantingRules.get_planted_feedback(TreePlantingRules.FOOD_COST)
-	_emit_feedback(player_id, feedback_text, false)
-	sapling_planted.emit(sapling.entity_id, sapling.global_position, species)
-	EventBus.publish(&"sapling_planted", {
-		"node_id": sapling.entity_id, "owner_player_id": sapling.get_owner_player_id(),
-		"planter_player_id": player_id,
-		"variant": species, "position": sapling.global_position,
-	})
-	return {
-		"ok": true, "reason": &"ok", "message": feedback_text, "cost": cost,
-		"entity_id": sapling.entity_id, "variant": species,
-		"position": sapling.global_position, "owner_player_id": 0, "planter_player_id": player_id,
-	}
+	return _world3_worker_orders.complete_sapling_planting(unit, position)
 
 
 func request_assign_build(player_id: int, worker_ids: Array[int], building_entity_id: int) -> bool:
-	if not _is_match_live():
-		return false
-	var building: BuildingEntity = get_building_by_id(building_entity_id)
-	if building == null or not building.is_alive() or building.owner_player_id != player_id:
-		return false
-	if building.is_constructed():
-		_emit_feedback(player_id, "That building is already complete.", true)
-		return false
-	var workers: Array[SkirmishUnitEntity] = _collect_owned_units(player_id, worker_ids)
-	if workers.is_empty():
-		return false
-	for worker: SkirmishUnitEntity in workers:
-		if not worker.is_worker():
-			_emit_feedback(player_id, "Only workers can construct buildings.", true)
-			return false
-		if worker.definition != null and worker.definition.is_naval():
-			_emit_feedback(player_id, "Ships cannot construct buildings.", true)
-			return false
-	for worker: SkirmishUnitEntity in workers:
-		_cancel_conversion_for_order(worker)
-		_clear_auto_attack(worker.entity_id)
-		_clear_command_layer(worker.entity_id)
-		_drop_carried_sheep(worker)
-		_worker_service.assign_build(worker, building)
-	return true
+	return _world3_worker_orders.request_assign_build(player_id, worker_ids, building_entity_id)
 
 
 ## Sends own Workers to tend a completed, ready Field. Rejects unconstructed,
 ## non-field, enemy, renewing or exhausted fields with player feedback.
 func request_work_field(player_id: int, worker_ids: Array[int], building_entity_id: int) -> bool:
-	if not _is_match_live():
-		return false
-	var building: BuildingEntity = get_building_by_id(building_entity_id)
-	if building == null or not building.is_alive() or building.owner_player_id != player_id:
-		return false
-	if not building.is_constructed() or not building.is_field():
-		return false
-	var field_state: FieldState = building.get_field_state()
-	if field_state == null:
-		return false
-	if field_state.is_renewing():
-		_emit_feedback(player_id, "The field is being replanted.", true)
-		return false
-	if not field_state.is_ready():
-		_emit_feedback(player_id, "The field is exhausted: %d wood is needed to replant it." % field_state.get_renew_wood_cost(), true)
-		return false
-	var workers: Array[SkirmishUnitEntity] = _collect_owned_units(player_id, worker_ids)
-	if workers.is_empty():
-		return false
-	for worker: SkirmishUnitEntity in workers:
-		if not worker.is_worker():
-			_emit_feedback(player_id, "Only workers can tend fields.", true)
-			return false
-		if worker.definition != null and worker.definition.is_naval():
-			_emit_feedback(player_id, "Ships cannot tend fields.", true)
-			return false
-	for worker: SkirmishUnitEntity in workers:
-		_cancel_conversion_for_order(worker)
-		_clear_auto_attack(worker.entity_id)
-		_clear_command_layer(worker.entity_id)
-		_drop_carried_sheep(worker)
-		_worker_service.assign_field(worker, building)
-	return true
+	return _world3_worker_orders.request_work_field(player_id, worker_ids, building_entity_id)
 
 
 ## Field state snapshot plus entity_id/player_id, or empty for non-field ids.
 func get_field_state(building_entity_id: int) -> Dictionary:
-	var building: BuildingEntity = get_building_by_id(building_entity_id)
-	if building == null or not is_instance_valid(building) or not building.is_field():
-		return {}
-	var field_state: FieldState = building.get_field_state()
-	if field_state == null:
-		return {}
-	var snapshot: Dictionary = field_state.get_snapshot()
-	snapshot["entity_id"] = building.entity_id
-	snapshot["player_id"] = building.owner_player_id
-	return snapshot
+	return _world3_economy.get_field_state(building_entity_id)
 
 
 ## Sets the rally point of one or more own, completed unit-producing buildings.
@@ -4429,88 +3249,22 @@ func get_field_state(building_entity_id: int) -> Dictionary:
 func request_set_rally_point(
 	player_id: int, building_ids: Array[int], position: Vector3
 ) -> Dictionary:
-	if not _is_match_live():
-		return _request_result(false, &"match_inactive", "The match is not running.")
-	if building_ids.is_empty():
-		return _request_result(false, &"no_buildings", "Select a production building first.")
-	if not position.is_finite():
-		return _request_result(false, &"invalid_position", "Cannot set a rally point there.")
-	var bounds: Rect2 = get_bounds()
-	if not bounds.has_point(Vector2(position.x, position.z)):
-		return _request_result(false, &"out_of_bounds", "Rally point is outside the battlefield.")
-	var buildings: Array[BuildingEntity] = []
-	var naval_producer: bool = false
-	for building_id: int in building_ids:
-		var building: BuildingEntity = get_building_by_id(building_id)
-		if building == null or not is_instance_valid(building) or not building.is_alive():
-			return _request_result(false, &"invalid_building", "That building is no longer available.")
-		if building.owner_player_id != player_id:
-			return _request_result(false, &"not_owned", "You can only set rally points for your own buildings.")
-		if not building.is_constructed():
-			return _request_result(false, &"not_constructed", "Finish construction before setting a rally point.")
-		if building.definition == null or building.definition.trains.is_empty():
-			return _request_result(
-				false, &"not_production", "%s does not train units." % building.get_display_name()
-			)
-		if buildings.is_empty():
-			naval_producer = _is_naval_producer(building.definition)
-		elif _is_naval_producer(building.definition) != naval_producer:
-			return _request_result(
-				false, &"mixed_producers", "Select land or naval production buildings, not both."
-			)
-		buildings.append(building)
-	var resolved: Vector3 = Vector3.INF
-	if naval_producer:
-		if not is_naval_water_position(position.x, position.z, SHIP_WATER_MARGIN):
-			return _request_result(false, &"naval_rally_needs_water", "Ships need a rally point on open water.")
-		resolved = Vector3(position.x, get_water_level(), position.z)
-	else:
-		var land_x: float = clampf(
-			position.x, bounds.position.x + MOVE_BOUNDS_INSET, bounds.end.x - MOVE_BOUNDS_INSET
-		)
-		var land_z: float = clampf(
-			position.z, bounds.position.y + MOVE_BOUNDS_INSET, bounds.end.y - MOVE_BOUNDS_INSET
-		)
-		resolved = Vector3(land_x, _ground_height_at(land_x, land_z), land_z)
-	var stored_ids: Array[int] = []
-	for building: BuildingEntity in buildings:
-		_rally_points[building.entity_id] = resolved
-		stored_ids.append(building.entity_id)
-		rally_point_changed.emit(building.entity_id, resolved)
-	var message: String = "Rally point set."
-	if stored_ids.size() > 1:
-		message = "Rally point set for %d buildings." % stored_ids.size()
-	elif naval_producer:
-		message = "Rally point set on water."
-	return {
-		"ok": true,
-		"reason": &"",
-		"message": message,
-		"building_ids": stored_ids,
-		"position": resolved,
-		"naval": naval_producer,
-	}
+	return _world3_worker_orders.request_set_rally_point(player_id, building_ids, position)
 
 
 ## True when [param building_id] currently has a stored rally point.
 func has_rally_point(building_id: int) -> bool:
-	return _rally_points.has(building_id)
+	return _world3_worker_orders.has_rally_point(building_id)
 
 
 ## Stored rally point for [param building_id], or Vector3.INF when unset.
 func get_rally_point(building_id: int) -> Vector3:
-	var raw: Variant = _rally_points.get(building_id)
-	if raw is Vector3:
-		return raw as Vector3
-	return Vector3.INF
+	return _world3_worker_orders.get_rally_point(building_id)
 
 
 ## Removes the stored rally point of one building (no-op when unset).
 func clear_rally_point(building_id: int) -> void:
-	if not _rally_points.has(building_id):
-		return
-	_rally_points.erase(building_id)
-	rally_point_changed.emit(building_id, Vector3.INF)
+	_world3_worker_orders.clear_rally_point(building_id)
 
 
 ## Orders own alive Workers to carry their current cargo to [param building_id],
@@ -4524,89 +3278,7 @@ func clear_rally_point(building_id: int) -> void:
 func request_deliver_resources(
 	player_id: int, worker_ids: Array[int], building_id: int
 ) -> Dictionary:
-	if not _is_match_live():
-		return _request_result(false, &"match_inactive", "The match is not running.")
-	var building: BuildingEntity = get_building_by_id(building_id)
-	if building == null or not is_instance_valid(building) or not building.is_alive():
-		return _request_result(false, &"invalid_building", "That drop-off building is no longer available.")
-	if building.owner_player_id != player_id:
-		return _request_result(false, &"not_owned", "You can only deliver to your own buildings.")
-	if not building.is_constructed():
-		return _request_result(false, &"not_constructed", "Finish construction before delivering there.")
-	if worker_ids.is_empty():
-		return _request_result(false, &"no_workers", "Select your own Workers first.")
-	var workers: Array[SkirmishUnitEntity] = []
-	for worker_id: int in worker_ids:
-		var worker: SkirmishUnitEntity = get_unit_by_id(worker_id)
-		if worker == null or not is_instance_valid(worker) or not worker.is_alive():
-			return _request_result(false, &"invalid_worker", "That Worker is no longer available.")
-		if worker.owner_player_id != player_id:
-			return _request_result(false, &"not_owned", "You can only command your own Workers.")
-		if not worker.is_worker():
-			return _request_result(false, &"not_worker", "Only Workers can deliver resources.")
-		workers.append(worker)
-	var carrying: Array[SkirmishUnitEntity] = []
-	for worker: SkirmishUnitEntity in workers:
-		if worker.get_carried_amount() <= 0:
-			continue
-		if worker.is_trader_worker() and not can_trader_deliver_to(building):
-			return _request_result(
-				false, &"trader_requires_market", TRADER_REQUIRES_MARKET_MESSAGE
-			)
-		carrying.append(worker)
-	if carrying.is_empty():
-		if building.definition == null or building.definition.dropoff_kinds.is_empty():
-			return _request_result(
-				false, &"not_dropoff", "%s does not accept resources." % building.get_display_name()
-			)
-		return _request_result(false, &"nothing_carried", "Those Workers are not carrying any resources.")
-	if building.definition == null or building.definition.dropoff_kinds.is_empty():
-		return _request_result(
-			false, &"not_dropoff", "%s does not accept resources." % building.get_display_name()
-		)
-	var cargo: Dictionary = {}
-	for worker: SkirmishUnitEntity in carrying:
-		var amount: int = worker.get_carried_amount()
-		var kind: StringName = worker.get_carried_kind()
-		if not building.definition.accepts_dropoff(kind):
-			return _request_result(
-				false, &"incompatible_cargo",
-				"%s does not accept %s." % [building.get_display_name(), _resource_kind_label(kind)]
-			)
-		cargo[kind] = int(cargo.get(kind, 0)) + amount
-	var commanded_ids: Array[int] = []
-	var total: int = 0
-	for worker: SkirmishUnitEntity in carrying:
-		var resume_target_id: int = 0
-		var task: StringName = worker.get_worker_task()
-		if (
-			task == SkirmishUnitEntity.TASK_GATHER
-			or task == SkirmishUnitEntity.TASK_DELIVER
-			or task == SkirmishUnitEntity.TASK_BUILD
-		):
-			resume_target_id = worker.get_task_target_id()
-		_cancel_conversion_for_order(worker)
-		_clear_auto_attack(worker.entity_id)
-		_clear_command_layer(worker.entity_id)
-		_drop_carried_sheep(worker)
-		_worker_service.assign_deliver(worker, building, resume_target_id)
-		commanded_ids.append(worker.entity_id)
-		total += worker.get_carried_amount()
-	var message: String = "Workers delivering %d resources to %s." % [total, building.get_display_name()]
-	if cargo.size() == 1:
-		var only_kind: StringName = StringName(str(cargo.keys()[0]))
-		message = "Workers delivering %d %s to %s." % [
-			total, _resource_kind_label(only_kind), building.get_display_name()
-		]
-	return {
-		"ok": true,
-		"reason": &"",
-		"message": message,
-		"worker_ids": commanded_ids,
-		"cargo": cargo,
-		"dropoff_id": building.entity_id,
-		"delivered": 0,
-	}
+	return _world3_worker_orders.request_deliver_resources(player_id, worker_ids, building_id)
 
 
 ## Shared `{ok, reason, message}` shape for the request_*_ point/delivery APIs.
@@ -4616,39 +3288,18 @@ static func _request_result(ok: bool, reason: StringName, message: String) -> Di
 
 ## True when every unit trained by [param definition] is naval (Dock/Shipyard).
 func _is_naval_producer(definition: BuildingDefinition) -> bool:
-	if definition == null or definition.trains.is_empty():
-		return false
-	for unit_id: StringName in definition.trains:
-		var unit_definition: UnitDefinition = get_unit_definition(unit_id)
-		if unit_definition == null or not unit_definition.is_naval():
-			return false
-	return true
+	return _world3_worker_orders._is_naval_producer(definition)
 
 
 func _resource_kind_label(kind: StringName) -> String:
-	return String(RESOURCE_KIND_LABELS.get(kind, String(kind)))
+	return _world3_worker_orders._resource_kind_label(kind)
 
 
 ## Sends a freshly produced unit to its building's stored rally point using the
 ## same domain rules as request_move (ships stay on navigable water, land units
 ## route over fords). Returns true when a move order was issued.
 func _apply_rally_point_to_unit(unit: SkirmishUnitEntity, building: BuildingEntity) -> bool:
-	if unit == null or building == null or not unit.is_alive():
-		return false
-	if not _rally_points.has(building.entity_id):
-		return false
-	var point: Vector3 = _rally_points[building.entity_id] as Vector3
-	if not point.is_finite() or not get_bounds().has_point(Vector2(point.x, point.z)):
-		return false
-	if unit.definition != null and unit.definition.is_naval():
-		if not is_naval_water_position(point.x, point.z, SHIP_WATER_MARGIN):
-			return false
-		var ship_target := Vector3(point.x, get_water_level(), point.z)
-		_order_unit_move_with_route(unit, ship_target, &"naval")
-		return true
-	var land_target := Vector3(point.x, _ground_height_at(point.x, point.z), point.z)
-	_order_unit_move_with_route(unit, land_target, &"land")
-	return true
+	return _world3_worker_orders._apply_rally_point_to_unit(unit, building)
 
 
 ## True while [param obb]'s axis-aligned bounds sit fully inside the world bounds.
@@ -4682,44 +3333,7 @@ func request_build(
 	position: Vector3,
 	yaw: float = 0.0
 ) -> Dictionary:
-	var validation: Dictionary = can_place_building(player_id, building_id, position, true, yaw)
-	if not bool(validation["ok"]):
-		var reason: StringName = validation["reason"] as StringName
-		var missing: Array[StringName] = []
-		if validation.has("missing_prerequisites"):
-			missing.assign(validation["missing_prerequisites"])
-		_emit_feedback(player_id, _placement_error_message(reason, building_id, missing), true)
-		var rejected: Dictionary = {"ok": false, "reason": reason, "building": null}
-		if not missing.is_empty():
-			rejected["missing_prerequisites"] = missing
-		return rejected
-	var definition: BuildingDefinition = get_building_definition(building_id)
-	var workers: Array[SkirmishUnitEntity] = _collect_owned_workers(player_id, worker_ids)
-	if workers.is_empty():
-		_emit_feedback(player_id, "Select at least one worker to build.", true)
-		return {"ok": false, "reason": &"no_worker", "building": null}
-	for worker: SkirmishUnitEntity in workers:
-		if worker.definition != null and worker.definition.is_naval():
-			_emit_feedback(player_id, "Ships cannot construct buildings.", true)
-			return {"ok": false, "reason": &"no_worker", "building": null}
-	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-	var placement_cost: Dictionary = _cost_snapshot(definition.get_cost())
-	if inventory == null or not inventory.spend_cost(placement_cost):
-		return {"ok": false, "reason": &"not_enough_resources", "building": null}
-	var placed_position: Vector3 = validation.get("position", position) as Vector3
-	var placed_yaw: float = float(validation.get("yaw", 0.0))
-	var building: BuildingEntity = _spawn_building(player_id, building_id, placed_position, false, placed_yaw)
-	if building == null:
-		inventory.refund_cost(placement_cost)
-		return {"ok": false, "reason": &"unknown_building", "building": null}
-	_building_placement_costs[building.entity_id] = placement_cost.duplicate(true)
-	for worker: SkirmishUnitEntity in workers:
-		_clear_auto_attack(worker.entity_id)
-		_clear_command_layer(worker.entity_id)
-		_drop_carried_sheep(worker)
-		_worker_service.assign_build(worker, building)
-	_emit_feedback(player_id, "Construction site placed: %s." % definition.display_name, false)
-	return {"ok": true, "reason": &"ok", "building": building}
+	return _world3_build_production.request_build(player_id, worker_ids, building_id, position, yaw)
 
 ## Per-segment wall yaws for a tile line batch: explicit [param yaws] entries
 ## win but are rounded to a right angle (tile cells never rotate diagonally);
@@ -4728,34 +3342,7 @@ func request_build(
 func _resolve_wall_line_yaws(
 	definition: BuildingDefinition, positions: Array[Vector3], yaws: Array
 ) -> Array[float]:
-	if definition != null and not definition.blocks_movement:
-		return []
-	var resolved: Array[float] = []
-	for index: int in range(positions.size()):
-		if index < yaws.size():
-			var raw_yaw: Variant = yaws[index]
-			if raw_yaw is float or raw_yaw is int:
-				var axis_yaw: float = WallLinePlanner.normalize_tile_yaw(float(raw_yaw))
-				resolved.append(WallLinePlanner.normalize_wall_yaw(axis_yaw))
-				continue
-		var position: Vector3 = positions[index]
-		var tile_yaw: float = 0.0
-		var has_direction: bool = false
-		if index > 0:
-			var prev: Vector3 = positions[index - 1]
-			if Vector2(position.x - prev.x, position.z - prev.z).length_squared() > 0.0001:
-				tile_yaw = WallLinePlanner.get_tile_step_yaw(
-					BuildGrid.get_tile_at(prev), BuildGrid.get_tile_at(position)
-				)
-				has_direction = true
-		if not has_direction and index + 1 < positions.size():
-			var next: Vector3 = positions[index + 1]
-			if Vector2(next.x - position.x, next.z - position.z).length_squared() > 0.0001:
-				tile_yaw = WallLinePlanner.get_tile_step_yaw(
-					BuildGrid.get_tile_at(position), BuildGrid.get_tile_at(next)
-				)
-		resolved.append(WallLinePlanner.normalize_wall_yaw(tile_yaw))
-	return resolved
+	return _world3_build_production._resolve_wall_line_yaws(definition, positions, yaws)
 
 
 ## Places a chained line of tile wall construction sites (1x1 tile cells).
@@ -4774,258 +3361,58 @@ func request_build_wall_line(
 	positions: Array[Vector3],
 	yaws: Array = []
 ) -> Dictionary:
-	var result: Dictionary = {
-		"ok": false, "reason": &"no_positions", "building_id": building_id,
-		"placed": [] as Array[BuildingEntity], "placed_count": 0, "skipped": 0, "spent": {},
-	}
-	if positions.is_empty():
-		_emit_feedback(player_id, "Drag across the ground to plan a wall line.", true)
-		return result
-	var definition: BuildingDefinition = get_building_definition(building_id)
-	if definition == null or not SiegeRules.is_wall_definition(definition):
-		result.reason = &"not_wall"
-		_emit_feedback(player_id, "Only walls can be placed as a line.", true)
-		return result
-	var workers: Array[SkirmishUnitEntity] = _collect_owned_workers(player_id, worker_ids)
-	if workers.is_empty():
-		result.reason = &"no_worker"
-		_emit_feedback(player_id, "Select at least one worker to build.", true)
-		return result
-	for worker: SkirmishUnitEntity in workers:
-		if worker.definition != null and worker.definition.is_naval():
-			result.reason = &"no_worker"
-			_emit_feedback(player_id, "Ships cannot construct buildings.", true)
-			return result
-	var early: Dictionary = can_build_building(player_id, building_id, false)
-	if not bool(early["ok"]):
-		var early_reason: StringName = StringName(early.get("reason", &"blocked"))
-		var early_missing: Array[StringName] = []
-		if early.has("missing_prerequisites"):
-			early_missing.assign(early["missing_prerequisites"])
-		result.reason = early_reason
-		_emit_feedback(player_id, _placement_error_message(early_reason, building_id, early_missing), true)
-		if not early_missing.is_empty():
-			result["missing_prerequisites"] = early_missing
-		return result
-	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-	var cost: Dictionary = definition.get_cost()
-	var placed_sites: Array[BuildingEntity] = []
-	var spent: Dictionary = {}
-	var last_reason: StringName = &"blocked"
-	var stopped_for_resources: bool = false
-	var limit: int = mini(positions.size(), MAX_WALL_LINE_SEGMENTS)
-	# Snap every requested center to its 1x1 tile cell first (the same lattice
-	# the client planner and can_place_building use).
-	var snapped_positions: Array[Vector3] = []
-	for raw_position: Vector3 in positions:
-		snapped_positions.append(BuildGrid.snap_for_definition(definition, raw_position))
-	var resolved_yaws: Array[float] = _resolve_wall_line_yaws(definition, snapped_positions, yaws)
-	for index: int in range(limit):
-		var position: Vector3 = snapped_positions[index]
-		if index > 0:
-			var prev_cell: Vector2i = BuildGrid.get_tile_at(snapped_positions[index - 1])
-			var cell: Vector2i = BuildGrid.get_tile_at(position)
-			if not WallLinePlanner.are_cells_edge_adjacent(prev_cell, cell):
-				# Skip disconnected points; still build every valid segment.
-				last_reason = &"not_contiguous"
-				continue
-		var segment_yaw: float = resolved_yaws[index] if index < resolved_yaws.size() else 0.0
-		var validation: Dictionary = can_place_building(player_id, building_id, position, true, segment_yaw)
-		if not bool(validation["ok"]):
-			last_reason = StringName(validation.get("reason", &"blocked"))
-			if last_reason == &"not_enough_resources":
-				stopped_for_resources = true
-				break
-			# Ignore failing wall tiles (blocked/occupied/out-of-bounds/too
-			# close) and continue placing every buildable segment in the drag.
-			continue
-		if inventory == null or not inventory.spend_cost(cost):
-			last_reason = &"not_enough_resources"
-			stopped_for_resources = true
-			break
-		var placed_position: Vector3 = validation.get("position", position) as Vector3
-		var building: BuildingEntity = _spawn_building(
-			player_id, building_id, placed_position, false, float(validation.get("yaw", segment_yaw))
-		)
-		if building == null:
-			inventory.refund_cost(cost)
-			last_reason = &"unknown_building"
-			break
-		_building_placement_costs[building.entity_id] = _cost_snapshot(cost)
-		for worker: SkirmishUnitEntity in workers:
-			_clear_auto_attack(worker.entity_id)
-			_drop_carried_sheep(worker)
-		if placed_sites.size() < workers.size():
-			var builder: SkirmishUnitEntity = workers[placed_sites.size() % workers.size()]
-			_worker_service.assign_build(builder, building)
-		placed_sites.append(building)
-		_accumulate_spent_cost(spent, cost)
-	result["placed"] = placed_sites
-	result["placed_count"] = placed_sites.size()
-	result["skipped"] = positions.size() - placed_sites.size()
-	result["spent"] = spent
-	if placed_sites.is_empty():
-		result.reason = last_reason
-		var failure: String = _placement_error_message(last_reason, building_id, [] as Array[StringName])
-		if last_reason == &"blocked":
-			failure = SkirmishHudFormat.describe_reason(&"blocked")
-		_emit_feedback(player_id, failure, true)
-		return result
-	for worker_index: int in range(workers.size()):
-		var worker: SkirmishUnitEntity = workers[worker_index]
-		var queue: Array[int] = []
-		var cursor: int = worker_index
-		while cursor < placed_sites.size():
-			queue.append(placed_sites[cursor].entity_id)
-			cursor += workers.size()
-		if queue.size() > 1:
-			_wall_chain_queues[worker.entity_id] = queue
-		else:
-			_wall_chain_queues.erase(worker.entity_id)
-	var summary: String = "Wall line placed: %d segment%s" % [
-		placed_sites.size(), "" if placed_sites.size() == 1 else "s",
-	]
-	var not_placed: int = positions.size() - placed_sites.size()
-	if not_placed > 0:
-		summary += " (%d not placed)" % not_placed
-	if stopped_for_resources:
-		summary += " — out of resources"
-	_emit_feedback(player_id, summary + ".", false)
-	result["ok"] = true
-	result["reason"] = &"ok"
-	return result
+	return _world3_build_production.request_build_wall_line(player_id, worker_ids, building_id, positions, yaws)
 
 
 func _accumulate_spent_cost(spent: Dictionary, cost: Dictionary) -> void:
-	for raw_key: Variant in cost.keys():
-		var amount: int = int(cost[raw_key])
-		if amount <= 0:
-			continue
-		spent[raw_key] = int(spent.get(raw_key, 0)) + amount
+	_world3_build_production._accumulate_spent_cost(spent, cost)
 
 
 func _collect_builders_of(building_entity_id: int) -> Array[SkirmishUnitEntity]:
-	var builders: Array[SkirmishUnitEntity] = []
-	for unit: SkirmishUnitEntity in _unit_entities:
-		if not is_instance_valid(unit):
-			continue
-		if unit.get_worker_task() == SkirmishUnitEntity.TASK_BUILD and unit.get_task_target_id() == building_entity_id:
-			builders.append(unit)
-	return builders
+	return _world3_build_production._collect_builders_of(building_entity_id)
 
 
 ## Moves each worker whose wall finished on to the next pending site of its
 ## chained line (pruning sites that were destroyed or already completed).
 func _continue_wall_chains(workers: Array[SkirmishUnitEntity], completed_id: int) -> void:
-	if workers.is_empty() or _wall_chain_queues.is_empty():
-		return
-	for worker: SkirmishUnitEntity in workers:
-		if worker == null or not worker.is_alive():
-			continue
-		var raw_queue: Variant = _wall_chain_queues.get(worker.entity_id)
-		if not (raw_queue is Array):
-			continue
-		var queue: Array = raw_queue as Array
-		if not queue.is_empty() and int(queue[0]) == completed_id:
-			queue.pop_front()
-		var assigned: bool = false
-		while not queue.is_empty():
-			var next_id: int = int(queue[0])
-			var site: BuildingEntity = get_building_by_id(next_id)
-			if (
-				site != null and site.is_alive() and not site.is_constructed()
-				and site.owner_player_id == worker.owner_player_id
-			):
-				_worker_service.assign_build(worker, site)
-				assigned = true
-				break
-			queue.pop_front()
-		if not assigned:
-			_wall_chain_queues.erase(worker.entity_id)
+	_world3_build_production._continue_wall_chains(workers, completed_id)
 
 
 ## True for building definitions whose completed footprint is a solid land
 ## obstacle: ordinary land buildings plus walls/gates. Dock/Shipyard
 ## (requires_water) and Fields never block land units.
 func _definition_blocks_land_units(definition: BuildingDefinition) -> bool:
-	if definition == null:
-		return false
-	return not definition.requires_water and not definition.is_field()
+	return _world3_build_production._definition_blocks_land_units(definition)
 
 
 ## True when [param building] is currently a solid land obstacle: alive,
 ## completed, non-water/non-field, and for walls/gates neither open nor
 ## breached. Unfinished construction sites are walkable until completion.
 func _building_blocks_land_units(building: BuildingEntity) -> bool:
-	if building == null or not is_instance_valid(building):
-		return false
-	if not building.is_alive() or not building.is_constructed():
-		return false
-	var definition: BuildingDefinition = building.definition
-	if not _definition_blocks_land_units(definition):
-		return false
-	if definition.blocks_movement:
-		if definition.is_gate and is_gate_open(building.entity_id):
-			return false
-		if not SiegeRules.blocks_movement(
-			definition, building.get_health(), building.get_max_health()
-		):
-			return false
-	return true
+	return _world3_build_production._building_blocks_land_units(building)
 
 
 ## Pushes land units standing inside a newly completed solid building (wall,
 ## gate, house, barracks, ...) to the nearest free edge so completion never
 ## traps builders or nearby units. Deterministic; avoids adjacent footprints.
 func _push_units_out_of_completed_wall(wall: BuildingEntity) -> void:
-	if wall == null or not is_instance_valid(wall) or wall.definition == null:
-		return
-	if not _building_blocks_land_units(wall):
-		return
-	_ensure_building_blocker_caches()
-	var blockers: Array[BuildingEntity] = _collect_solid_blockers()
-	_push_overlapping_units_out(blockers)
+	_world3_build_production._push_units_out_of_completed_wall(wall)
 
 
 ## Ordinary completed land buildings currently blocking movement (no walls).
 func _collect_solid_blockers() -> Array[BuildingEntity]:
-	var blockers: Array[BuildingEntity] = []
-	for building: BuildingEntity in _navigation.building_blockers():
-		if is_instance_valid(building):
-			blockers.append(building)
-	for building: BuildingEntity in _navigation.wall_blockers():
-		if is_instance_valid(building):
-			blockers.append(building)
-	return blockers
+	return _world3_build_production._collect_solid_blockers()
 
 
 func _push_overlapping_units_out(blockers: Array[BuildingEntity]) -> void:
-	if blockers.is_empty():
-		return
-	# Build each blocker OBB/AABB once per tick instead of once per unit pair
-	# (8p ~120 units x ~30 blockers used to rebuild OBB dictionaries every tick).
-	var obbs: Array = []
-	var obb_bounds: Array = []
-	var broad_reach: float = UNIT_BODY_RADIUS + 0.06
-	for building: BuildingEntity in blockers:
-		var obb: Dictionary = get_building_obb(building)
-		obbs.append(obb)
-		obb_bounds.append(FootprintCollision.obb_bounds(obb).grow(broad_reach))
-	for unit: SkirmishUnitEntity in _unit_entities:
-		if not is_instance_valid(unit) or not unit.is_alive() or unit.is_naval():
-			continue
-		if _push_unit_out_of_solid_buildings(unit, blockers, obbs, obb_bounds):
-			snap_unit_to_ground(unit)
+	_world3_build_production._push_overlapping_units_out(blockers)
 
 
 ## Server-authority safety net run once per simulation tick: any land unit
 ## whose body overlaps a solid building footprint is moved to the nearest free
 ## footprint edge (never naval units, never teleports across the map).
 func _resolve_units_inside_solid_buildings() -> void:
-	_ensure_building_blocker_caches()
-	if not _navigation.has_building_blockers():
-		return
-	_push_overlapping_units_out(_collect_solid_blockers())
+	_world3_build_production._resolve_units_inside_solid_buildings()
 
 
 ## Pushes [param unit] out of any solid building it overlaps. Returns true when
@@ -5036,63 +3423,13 @@ func _push_unit_out_of_solid_buildings(
 	unit: SkirmishUnitEntity, blockers: Array[BuildingEntity],
 	obbs: Array = [], obb_bounds: Array = []
 ) -> bool:
-	if unit == null or not is_instance_valid(unit):
-		return false
-	var margin: float = UNIT_BODY_RADIUS + 0.05
-	var point := Vector2(unit.global_position.x, unit.global_position.z)
-	var current: Vector2 = point
-	var moved: bool = false
-	var use_cache: bool = obbs.size() == blockers.size() and obb_bounds.size() == blockers.size()
-	for _iteration: int in range(3):
-		var overlapping: BuildingEntity = null
-		for index: int in range(blockers.size()):
-			var building: BuildingEntity = blockers[index]
-			if not is_instance_valid(building):
-				continue
-			var obb: Dictionary
-			if use_cache:
-				if not (obb_bounds[index] as Rect2).has_point(current):
-					continue
-				obb = obbs[index] as Dictionary
-			else:
-				obb = get_building_obb(building)
-			if FootprintCollision.circle_overlap(obb, current, margin):
-				overlapping = building
-				break
-		if overlapping == null:
-			break
-		var pushed: Vector2 = _nearest_free_building_exit(
-			current, overlapping, blockers, margin
-		)
-		if pushed.distance_squared_to(current) <= 0.000001:
-			break
-		current = pushed
-		moved = true
-	if not moved:
-		return false
-	unit.global_position.x = current.x
-	unit.global_position.z = current.y
-	return true
+	return _world3_build_production._push_unit_out_of_solid_buildings(unit, blockers, obbs, obb_bounds)
 
 
 func _nearest_free_building_exit(
 	point: Vector2, primary: BuildingEntity, blockers: Array[BuildingEntity], margin: float
 ) -> Vector2:
-	var obb: Dictionary = get_building_obb(primary)
-	var bounds: Rect2 = get_bounds().grow(-MOVE_BOUNDS_INSET)
-	for candidate: Vector2 in FootprintCollision.push_out_candidates(obb, point, margin):
-		if bounds.size.x > 0.0 and not bounds.has_point(candidate):
-			continue
-		var blocked: bool = false
-		for other: BuildingEntity in blockers:
-			if other == primary or not is_instance_valid(other):
-				continue
-			if FootprintCollision.circle_overlap(get_building_obb(other), candidate, margin):
-				blocked = true
-				break
-		if not blocked:
-			return candidate
-	return FootprintCollision.push_point_out(obb, point, margin)
+	return _world3_build_production._nearest_free_building_exit(point, primary, blockers, margin)
 
 ## Feedback text shown when a non-siege attacker is ordered onto a stone+ wall/gate.
 const SIEGE_REQUIRED_MESSAGE: String = "Siege weapons are required to attack stone fortifications."
@@ -5102,12 +3439,7 @@ const SIEGE_REQUIRED_MESSAGE: String = "Siege weapons are required to attack sto
 ## gates authored with [member BuildingDefinition.siege_only_attack] only accept
 ## siege-capable attackers (role siege or ram/bombard/artillery/sunder tags).
 func _attack_blocked_by_siege_requirement(attacker_def: Variant, target: Node3D) -> bool:
-	if not (target is BuildingEntity):
-		return false
-	var building: BuildingEntity = target as BuildingEntity
-	if building.definition == null or not SiegeRules.requires_siege_attacker(building.definition):
-		return false
-	return not SiegeRules.is_siege_attacker(attacker_def)
+	return _world3_build_production._attack_blocked_by_siege_requirement(attacker_def, target)
 
 
 ## Side-effect-free validation shared by every player attack order. Returns
@@ -5116,115 +3448,16 @@ func _attack_blocked_by_siege_requirement(attacker_def: Variant, target: Node3D)
 ## [code]unit_ids[/code] holds the units that may legally receive the order
 ## (non-siege units are filtered out of a mixed selection).
 func can_attack_target(player_id: int, unit_ids: Array[int], target_entity_id: int) -> Dictionary:
-	if not _is_match_live():
-		return {"ok": false, "reason": &"match_over", "message": "The match is over.", "unit_ids": [] as Array[int], "skipped": 0}
-	var target: Node3D = get_entity_by_id(target_entity_id)
-	if not _is_enemy_attack_target(target, player_id):
-		return {
-			"ok": false, "reason": &"invalid_target",
-			"message": "Select an enemy unit, building or wild animal to attack.",
-			"unit_ids": [] as Array[int], "skipped": 0,
-		}
-	if is_fog_enabled() and not is_entity_visible_to(player_id, target):
-		return {
-			"ok": false, "reason": &"hidden", "message": "Target is hidden by fog of war.",
-			"unit_ids": [] as Array[int], "skipped": 0,
-		}
-	var units: Array[SkirmishUnitEntity] = _collect_owned_units(player_id, unit_ids)
-	if units.is_empty():
-		return {"ok": false, "reason": &"no_units", "message": "Select at least one unit.", "unit_ids": [] as Array[int], "skipped": 0}
-	var siege_only_target: bool = (
-		target is BuildingEntity and (target as BuildingEntity).definition != null
-		and SiegeRules.requires_siege_attacker((target as BuildingEntity).definition)
-	)
-	var allowed_ids: Array[int] = []
-	var skipped: int = 0
-	for unit: SkirmishUnitEntity in units:
-		if unit.definition == null or not SiegeRules.is_siege_attacker(unit.definition):
-			if siege_only_target:
-				skipped += 1
-				continue
-		allowed_ids.append(unit.entity_id)
-	if allowed_ids.is_empty():
-		return {
-			"ok": false, "reason": &"needs_siege", "message": SIEGE_REQUIRED_MESSAGE,
-			"unit_ids": allowed_ids, "skipped": skipped,
-		}
-	return {"ok": true, "reason": &"ok", "message": "", "unit_ids": allowed_ids, "skipped": skipped}
+	return _world3_build_production.can_attack_target(player_id, unit_ids, target_entity_id)
 
 
 func request_attack(
 	player_id: int, unit_ids: Array[int], target_entity_id: int, queued: bool = false
 ) -> bool:
-	var check: Dictionary = can_attack_target(player_id, unit_ids, target_entity_id)
-	if not bool(check.get("ok", false)):
-		_emit_feedback(player_id, String(check.get("message", "Cannot attack that target.")), true)
-		return false
-	var target: Node3D = get_entity_by_id(target_entity_id)
-	if target == null:
-		return false
-	var allowed_ids: Array[int] = []
-	allowed_ids.assign(check.get("unit_ids", [] as Array[int]))
-	if queued:
-		return _submit_queued_order(player_id, allowed_ids, {
-			"type": OrderQueue.ORDER_ATTACK, "target_id": target_entity_id,
-		})
-	var units: Array[SkirmishUnitEntity] = _collect_owned_units(player_id, allowed_ids)
-	if units.is_empty():
-		return false
-	for unit: SkirmishUnitEntity in units:
-		_cancel_conversion_for_order(unit)
-		_clear_auto_attack(unit.entity_id)
-		_clear_command_layer(unit.entity_id)
-		_blocked_attack_time.erase(unit.entity_id)
-		_drop_carried_sheep(unit)
-		unit.order_attack(target_entity_id)
-	if int(check.get("skipped", 0)) > 0:
-		_emit_feedback(player_id, SIEGE_REQUIRED_MESSAGE, false)
-	return true
+	return _world3_build_production.request_attack(player_id, unit_ids, target_entity_id, queued)
 
 func request_train(player_id: int, building_entity_id: int, unit_id: StringName) -> Dictionary:
-	if not _is_match_live():
-		return {"ok": false, "reason": &"match_over"}
-	var building: BuildingEntity = get_building_by_id(building_entity_id)
-	if building == null or building.owner_player_id != player_id:
-		return {"ok": false, "reason": &"not_owner"}
-	if not building.is_alive() or building.definition == null:
-		return {"ok": false, "reason": &"not_constructed"}
-	if not building.is_constructed():
-		return {"ok": false, "reason": &"not_constructed"}
-	var definition: UnitDefinition = get_unit_definition(unit_id)
-	if definition == null or not building.definition.trains.has(unit_id):
-		return {"ok": false, "reason": &"cannot_train"}
-	if not is_unit_unlocked(player_id, unit_id):
-		var lock_reason: StringName = _nation_lock_reason(player_id, unit_id)
-		if lock_reason != &"":
-			_emit_feedback(player_id, _placement_error_message(lock_reason, unit_id), true)
-			return {"ok": false, "reason": lock_reason}
-		_emit_feedback(player_id, _age_locked_message(unit_id), true)
-		return {"ok": false, "reason": &"age_locked"}
-	if definition.is_naval() and _find_naval_spawn_near_building(building) == Vector3.INF:
-		_emit_feedback(player_id, "No space on water near the Dock.", true)
-		return {"ok": false, "reason": &"no_spawn_space"}
-	if _production_service.get_queue_length(building_entity_id) >= SkirmishProductionService.MAX_QUEUE_LENGTH:
-		return {"ok": false, "reason": &"queue_full"}
-	var population: Dictionary = get_population(player_id)
-	if int(population["used"]) + definition.population_cost > int(population["cap"]):
-		_emit_feedback(player_id, "Population cap reached. Build more structures.", true)
-		return {"ok": false, "reason": &"population_cap"}
-	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-	var cost: Dictionary = get_unit_cost(player_id, unit_id)
-	if inventory == null or not inventory.can_afford_cost(cost):
-		_emit_feedback(player_id, "Not enough resources to train %s." % definition.display_name, true)
-		return {"ok": false, "reason": &"not_enough_resources"}
-	if not inventory.spend_cost(cost):
-		return {"ok": false, "reason": &"not_enough_resources"}
-	var duration: float = SkirmishTechBonuses.apply_train_time_multiplier(
-		definition.train_time_seconds, get_effects(player_id)
-	)
-	_production_service.enqueue(building_entity_id, unit_id, duration, false, cost)
-	_emit_feedback(player_id, "Training %s." % definition.display_name, false)
-	return {"ok": true, "reason": &"ok"}
+	return _world3_build_production.request_train(player_id, building_entity_id, unit_id)
 
 
 ## Side-effect-free validation for a Worker -> worker-type drill conversion,
@@ -5235,36 +3468,7 @@ func can_drill_worker(
 	building_entity_id: int,
 	unit_id: StringName
 ) -> Dictionary:
-	if not _is_match_live():
-		return {"ok": false, "reason": &"match_over"}
-	var worker: SkirmishUnitEntity = get_unit_by_id(worker_entity_id)
-	if worker == null or not worker.is_alive() or worker.owner_player_id != player_id:
-		return {"ok": false, "reason": &"not_owner"}
-	if not worker.is_worker():
-		return {"ok": false, "reason": &"not_worker"}
-	if worker.definition != null and worker.definition.is_naval():
-		return {"ok": false, "reason": &"not_worker"}
-	var building: BuildingEntity = get_building_by_id(building_entity_id)
-	if building == null or not building.is_alive() or building.owner_player_id != player_id:
-		return {"ok": false, "reason": &"not_owner"}
-	if not building.is_constructed() or building.definition == null:
-		return {"ok": false, "reason": &"not_constructed"}
-	var target: UnitDefinition = get_unit_definition(unit_id)
-	# Worker drill conversions may only target worker unit types: a Worker
-	# must never transform into a soldier, ship or other non-worker unit.
-	if target == null or not target.is_worker() or target.is_naval() or not building.definition.trains.has(unit_id):
-		return {"ok": false, "reason": &"cannot_train"}
-	if not is_unit_unlocked(player_id, unit_id):
-		return {"ok": false, "reason": &"age_locked"}
-	if _production_service.get_queue_length(building_entity_id) >= SkirmishProductionService.MAX_QUEUE_LENGTH:
-		return {"ok": false, "reason": &"queue_full"}
-	var population: Dictionary = get_population(player_id)
-	if int(population["used"]) - 1 + target.population_cost > int(population["cap"]):
-		return {"ok": false, "reason": &"population_cap"}
-	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-	if inventory == null or not inventory.can_afford_cost(get_drill_cost(unit_id)):
-		return {"ok": false, "reason": &"not_enough_resources"}
-	return {"ok": true, "reason": &"ok"}
+	return _world3_build_production.can_drill_worker(player_id, worker_entity_id, building_entity_id, unit_id)
 
 
 ## Converts an existing Worker into a worker-type unit at a constructed
@@ -5277,36 +3481,7 @@ func request_drill_worker(
 	building_entity_id: int,
 	unit_id: StringName
 ) -> Dictionary:
-	var validation: Dictionary = can_drill_worker(player_id, worker_entity_id, building_entity_id, unit_id)
-	if not bool(validation["ok"]):
-		var reason: StringName = validation["reason"] as StringName
-		_emit_feedback(player_id, _drill_error_message(reason, unit_id), true)
-		return {"ok": false, "reason": reason}
-	var worker: SkirmishUnitEntity = get_unit_by_id(worker_entity_id)
-	var building: BuildingEntity = get_building_by_id(building_entity_id)
-	var target: UnitDefinition = get_unit_definition(unit_id)
-	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-	var drill_cost: Dictionary = _cost_snapshot(get_drill_cost(unit_id))
-	if inventory == null or not inventory.spend_cost(drill_cost):
-		return {"ok": false, "reason": &"not_enough_resources"}
-	var worker_name: String = worker.get_display_name()
-	var building_name: String = building.get_display_name()
-	# Carried resources are returned to the owner before the Worker leaves.
-	var carried_kind: StringName = worker.get_carried_kind()
-	var carried_amount: int = worker.get_carried_amount()
-	worker.clear_carried()
-	if carried_amount > 0 and carried_kind != &"":
-		inventory.add(carried_kind, carried_amount)
-	_consume_worker_for_drill(worker)
-	_production_service.enqueue(
-		building_entity_id, unit_id, get_drill_time_for_player(player_id, unit_id), true, drill_cost
-	)
-	_emit_feedback(
-		player_id,
-		"%s entered %s for drill: %s." % [worker_name, building_name, target.display_name],
-		false
-	)
-	return {"ok": true, "reason": &"ok"}
+	return _world3_build_production.request_drill_worker(player_id, worker_entity_id, building_entity_id, unit_id)
 
 
 ## Side-effect-free validation for an instant, one-time Worker specialization.
@@ -5315,25 +3490,7 @@ func request_drill_worker(
 func can_specialize_worker(
 	player_id: int, worker_entity_id: int, specialization_id: StringName
 ) -> Dictionary:
-	if not _is_match_live():
-		return {"ok": false, "reason": &"match_over"}
-	var worker: SkirmishUnitEntity = get_unit_by_id(worker_entity_id)
-	if worker == null or not worker.is_alive() or worker.owner_player_id != player_id:
-		return {"ok": false, "reason": &"not_owner"}
-	if not worker.is_worker():
-		return {"ok": false, "reason": &"not_worker"}
-	if worker.definition != null and worker.definition.is_naval():
-		return {"ok": false, "reason": &"not_worker"}
-	var definition: WorkerSpecializationDefinition = get_worker_specialization_definition(specialization_id)
-	if definition == null:
-		return {"ok": false, "reason": &"unknown_specialization"}
-	if not worker.get_specialization().is_empty():
-		return {"ok": false, "reason": &"already_specialized"}
-	if definition.has_cost():
-		var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-		if inventory == null or not inventory.can_afford_cost(definition.get_cost()):
-			return {"ok": false, "reason": &"not_enough_resources"}
-	return {"ok": true, "reason": &"ok"}
+	return _world3_build_production.can_specialize_worker(player_id, worker_entity_id, specialization_id)
 
 
 ## Specializes an owned generic Worker in place (instant, no population change).
@@ -5341,25 +3498,7 @@ func can_specialize_worker(
 func request_specialize_worker(
 	player_id: int, worker_entity_id: int, specialization_id: StringName
 ) -> Dictionary:
-	var validation: Dictionary = can_specialize_worker(player_id, worker_entity_id, specialization_id)
-	if not bool(validation["ok"]):
-		var reason: StringName = validation["reason"] as StringName
-		_emit_feedback(player_id, _specialization_error_message(reason), true)
-		return {"ok": false, "reason": reason}
-	var worker: SkirmishUnitEntity = get_unit_by_id(worker_entity_id)
-	var definition: WorkerSpecializationDefinition = get_worker_specialization_definition(specialization_id)
-	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-	if definition.has_cost():
-		if inventory == null or not inventory.spend_cost(definition.get_cost()):
-			return {"ok": false, "reason": &"not_enough_resources"}
-	if not worker.apply_specialization(definition):
-		if definition.has_cost() and inventory != null:
-			inventory.refund_cost(definition.get_cost())
-		return {"ok": false, "reason": &"already_specialized"}
-	_invalidate_passive_income()
-	worker_specialized.emit(worker, specialization_id)
-	_emit_feedback(player_id, "Worker specialized as %s." % definition.display_name, false)
-	return {"ok": true, "reason": &"ok"}
+	return _world3_build_production.request_specialize_worker(player_id, worker_entity_id, specialization_id)
 
 
 ## Side-effect-free validation for one in-place upgrade option. [param target_id]
@@ -5373,42 +3512,12 @@ func can_upgrade_building_to(
 	target_id: StringName = &"",
 	check_affordability: bool = true
 ) -> Dictionary:
-	if not _is_match_live():
-		return {"ok": false, "reason": &"match_over"}
-	var building: BuildingEntity = get_building_by_id(building_entity_id)
-	if building == null or not building.is_alive() or building.owner_player_id != player_id:
-		return {"ok": false, "reason": &"not_owner"}
-	if not building.is_constructed():
-		return {"ok": false, "reason": &"not_constructed"}
-	if building.is_upgrading():
-		return {"ok": false, "reason": &"already_upgrading"}
-	if _has_active_repair(building_entity_id):
-		return {"ok": false, "reason": &"repair_in_progress"}
-	if building.definition == null:
-		return {"ok": false, "reason": &"no_upgrade"}
-	var options: Array[StringName] = building.definition.get_upgrade_target_ids()
-	if options.is_empty():
-		return {"ok": false, "reason": &"no_upgrade"}
-	var wanted: StringName = target_id
-	if wanted == &"":
-		wanted = options[0]
-	elif not options.has(wanted):
-		return {"ok": false, "reason": &"invalid_option"}
-	var target: BuildingDefinition = get_building_definition(wanted)
-	if target == null:
-		return {"ok": false, "reason": &"invalid_option"}
-	if not is_building_unlocked(player_id, target.building_id):
-		return {"ok": false, "reason": &"age_locked", "target_id": wanted}
-	if check_affordability:
-		var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-		if inventory == null or not inventory.can_afford_cost(target.get_cost()):
-			return {"ok": false, "reason": &"not_enough_resources", "target_id": wanted}
-	return {"ok": true, "reason": &"ok", "target_id": wanted}
+	return _world3_build_production.can_upgrade_building_to(player_id, building_entity_id, target_id, check_affordability)
 
 
 ## Legacy primary-option validation (first upgrade target).
 func can_upgrade_building(player_id: int, building_entity_id: int) -> Dictionary:
-	return can_upgrade_building_to(player_id, building_entity_id, &"")
+	return _world3_build_production.can_upgrade_building(player_id, building_entity_id)
 
 
 ## Ordered upgrade options for [param building_entity_id] as HUD-ready
@@ -5416,35 +3525,7 @@ func can_upgrade_building(player_id: int, building_entity_id: int) -> Dictionary
 ## time_seconds, available, reason, reason_text}. [param player_id] 0 falls
 ## back to the building owner for read-only callers.
 func get_upgrade_options(building_entity_id: int, player_id: int = 0) -> Array[Dictionary]:
-	var result: Array[Dictionary] = []
-	var building: BuildingEntity = get_building_by_id(building_entity_id)
-	if building == null or not is_instance_valid(building) or building.definition == null:
-		return result
-	var viewer: int = player_id if player_id > 0 else building.owner_player_id
-	var target_ids: Array[StringName] = building.definition.get_upgrade_target_ids()
-	for target_id: StringName in target_ids:
-		var target: BuildingDefinition = get_building_definition(target_id)
-		if target == null:
-			continue
-		var validation: Dictionary = can_upgrade_building_to(viewer, building_entity_id, target_id, true)
-		var available: bool = bool(validation.get("ok", false))
-		var reason: StringName = &"" if available else StringName(validation.get("reason", &"no_upgrade"))
-		var reason_text: String = "" if available else _upgrade_error_message(reason, target.building_id)
-		var cost: Dictionary = target.get_cost()
-		var duration: float = target.build_time_seconds
-		result.append({
-			"option_id": target_id,
-			"target_id": target_id,
-			"name": target.display_name,
-			"display_name": target.display_name,
-			"cost": cost,
-			"time": duration,
-			"time_seconds": duration,
-			"available": available,
-			"reason": reason,
-			"reason_text": reason_text,
-		})
-	return result
+	return _world3_build_production.get_upgrade_options(building_entity_id, player_id)
 
 
 ## Starts an in-place upgrade to [param target_id] (empty = primary/first
@@ -5453,223 +3534,65 @@ func get_upgrade_options(building_entity_id: int, player_id: int = 0) -> Array[D
 func request_upgrade_building(
 	player_id: int, building_entity_id: int, target_id: StringName = &""
 ) -> Dictionary:
-	var validation: Dictionary = can_upgrade_building_to(player_id, building_entity_id, target_id)
-	if not bool(validation["ok"]):
-		var reason: StringName = validation["reason"] as StringName
-		var rejected_target: BuildingDefinition = get_upgrade_target_definition(building_entity_id, target_id)
-		var rejected_id: StringName = (
-			rejected_target.building_id if rejected_target != null else target_id
-		)
-		_emit_feedback(player_id, _upgrade_error_message(reason, rejected_id), true)
-		return {"ok": false, "reason": reason}
-	var resolved_target_id: StringName = validation.get("target_id", target_id) as StringName
-	var building: BuildingEntity = get_building_by_id(building_entity_id)
-	var target: BuildingDefinition = get_upgrade_target_definition(building_entity_id, resolved_target_id)
-	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-	var upgrade_cost: Dictionary = _cost_snapshot(target.get_cost()) if target != null else {}
-	if inventory == null or target == null or not inventory.spend_cost(upgrade_cost):
-		return {"ok": false, "reason": &"not_enough_resources"}
-	var old_name: String = building.get_display_name()
-	if not building.begin_upgrade(target):
-		inventory.refund_cost(upgrade_cost)
-		return {"ok": false, "reason": &"already_upgrading"}
-	_upgrade_paid_costs[building_entity_id] = upgrade_cost.duplicate(true)
-	_emit_feedback(player_id, "Upgrading %s to %s." % [old_name, target.display_name], false)
-	return {"ok": true, "reason": &"ok"}
+	return _world3_build_production.request_upgrade_building(player_id, building_entity_id, target_id)
 
 # --- Cancel / refund lifecycle (server-authoritative) ------------------------
 
 ## Copies positive integer cost entries into a normalized String-key snapshot.
 func _cost_snapshot(cost: Dictionary) -> Dictionary:
-	var result: Dictionary = {}
-	for raw_kind: Variant in cost.keys():
-		var key_type: int = typeof(raw_kind)
-		if key_type != TYPE_STRING and key_type != TYPE_STRING_NAME:
-			continue
-		var raw_amount: Variant = cost[raw_kind]
-		if not (raw_amount is int or raw_amount is float):
-			continue
-		var amount: int = int(raw_amount)
-		if amount > 0:
-			result[String(raw_kind)] = amount
-	return result
+	return _world3_lifecycle._cost_snapshot(cost)
 
 
 func _construction_refund_for(building: BuildingEntity) -> Dictionary:
-	if building == null or not is_instance_valid(building):
-		return {}
-	var stored: Variant = _building_placement_costs.get(building.entity_id)
-	if stored is Dictionary and not (stored as Dictionary).is_empty():
-		return _cost_snapshot(stored as Dictionary)
-	if building.definition != null:
-		return _cost_snapshot(building.definition.get_cost())
-	return {}
+	return _world3_lifecycle._construction_refund_for(building)
 
 
 ## Exact placement cost a cancel would refund for an own construction site
 ## (empty when the building is missing/invalid). Read-only HUD preview.
 func get_construction_refund(building_entity_id: int) -> Dictionary:
-	var building: BuildingEntity = get_building_by_id(building_entity_id)
-	if building == null or not is_instance_valid(building) or not building.is_alive():
-		return {}
-	if building.is_constructed():
-		return {}
-	return _construction_refund_for(building)
+	return _world3_lifecycle.get_construction_refund(building_entity_id)
 
 
 ## Side-effect-free validation for canceling an unfinished construction site.
 ## Only the owner's alive, incomplete, non-canceled site is eligible.
 func can_cancel_construction(player_id: int, building_entity_id: int) -> Dictionary:
-	if not _is_match_live():
-		return {"ok": false, "reason": &"match_over"}
-	if not is_active_player(player_id):
-		return {"ok": false, "reason": &"not_owner"}
-	var building: BuildingEntity = get_building_by_id(building_entity_id)
-	if (
-		building == null or not is_instance_valid(building) or not building.is_alive()
-		or building.is_canceled() or building.owner_player_id != player_id
-	):
-		return {"ok": false, "reason": &"not_owner"}
-	if building.is_constructed():
-		return {"ok": false, "reason": &"already_constructed"}
-	if building.is_upgrading():
-		return {"ok": false, "reason": &"already_upgrading"}
-	return {
-		"ok": true, "reason": &"ok",
-		"refund": _construction_refund_for(building),
-	}
+	return _world3_lifecycle.can_cancel_construction(player_id, building_entity_id)
 
 
 ## Cancels an own incomplete construction site: refunds the original placement
 ## cost exactly once, frees builders/wall chains, clears collision/routes and
 ## removes the site. Subsequent calls reject because the entity is gone.
 func request_cancel_construction(player_id: int, building_entity_id: int) -> Dictionary:
-	var validation: Dictionary = can_cancel_construction(player_id, building_entity_id)
-	if not bool(validation.get("ok", false)):
-		var reason: StringName = validation["reason"] as StringName
-		_emit_feedback(player_id, _lifecycle_error_message(reason), true)
-		return {"ok": false, "reason": reason}
-	var building: BuildingEntity = get_building_by_id(building_entity_id)
-	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-	if building == null or inventory == null:
-		return {"ok": false, "reason": &"not_owner"}
-	var refund: Dictionary = _construction_refund_for(building)
-	building.mark_canceled()
-	inventory.refund_cost(refund)
-	var refund_text: String = SkirmishHudFormat.format_cost(refund)
-	_despawn_canceled_building(building)
-	_building_placement_costs.erase(building_entity_id)
-	_emit_feedback(player_id, "Construction canceled: refunded %s." % refund_text, false)
-	building_construction_canceled.emit(building_entity_id, refund.duplicate(true))
-	return {"ok": true, "reason": &"ok", "refund": refund}
+	return _world3_lifecycle.request_cancel_construction(player_id, building_entity_id)
 
 
 ## Removes a canceled construction site without death morale, victory checks or
 ## elimination refresh. Frees assigned builders, prunes wall chain queues and
 ## clears every per-building cache before removing the entity.
 func _despawn_canceled_building(building: BuildingEntity) -> void:
-	var entity_id: int = building.entity_id
-	var owner_id: int = building.owner_player_id
-	_invalidate_routes()
-	_wall_breach_states.erase(entity_id)
-	_gate_states.erase(entity_id)
-	_gate_progress.erase(entity_id)
-	_clear_attackers_of(entity_id)
-	_clear_builders_of(entity_id)
-	_prune_wall_chain_queues_for(entity_id)
-	_stop_repair_crew_of(entity_id, true)
-	_production_service.clear(entity_id)
-	if _rally_points.has(entity_id):
-		_rally_points.erase(entity_id)
-		rally_point_changed.emit(entity_id, Vector3.INF)
-	_tower_cooldowns.erase(entity_id)
-	_field_depletion_notified.erase(entity_id)
-	building.cancel_upgrade()
-	building.set_selected(false)
-	_unregister_entity(entity_id, building)
-	entity_removed.emit(entity_id)
-	_emit_population_changed(owner_id)
-	building.queue_free()
+	_world3_lifecycle._despawn_canceled_building(building)
 
 
 func _prune_wall_chain_queues_for(building_entity_id: int) -> void:
-	if _wall_chain_queues.is_empty():
-		return
-	for raw_worker_id: Variant in _wall_chain_queues.keys():
-		var worker_id: int = int(raw_worker_id)
-		var raw_queue: Variant = _wall_chain_queues.get(worker_id)
-		if not (raw_queue is Array):
-			_wall_chain_queues.erase(worker_id)
-			continue
-		var queue: Array = raw_queue as Array
-		while queue.has(building_entity_id):
-			queue.erase(building_entity_id)
-		if queue.is_empty():
-			_wall_chain_queues.erase(worker_id)
+	_world3_lifecycle._prune_wall_chain_queues_for(building_entity_id)
 
 
 func _production_refund_for_entry(
 	building: BuildingEntity, unit_id: StringName, is_drill: bool
 ) -> Dictionary:
-	if building == null or unit_id == &"":
-		return {}
-	if is_drill:
-		return _cost_snapshot(get_drill_cost(unit_id))
-	return _cost_snapshot(get_unit_cost(building.owner_player_id, unit_id))
+	return _world3_lifecycle._production_refund_for_entry(building, unit_id, is_drill)
 
 
 ## Read-only HUD preview for canceling production at [param index] (-1 = last).
 ## Cost comes from the stored paid snapshot (falls back to current rules only
 ## for legacy entries enqueued without one).
 func get_production_cancel_preview(building_entity_id: int, index: int = -1) -> Dictionary:
-	var building: BuildingEntity = get_building_by_id(building_entity_id)
-	if building == null or not is_instance_valid(building) or not building.is_alive():
-		return {"ok": false, "reason": &"not_owner", "cost": {}}
-	if not building.is_constructed():
-		return {"ok": false, "reason": &"not_constructed", "cost": {}}
-	var queue_length: int = _production_service.get_queue_length(building_entity_id)
-	if queue_length <= 0:
-		return {"ok": false, "reason": &"empty_queue", "cost": {}, "queue_length": 0}
-	var resolved: int = _production_service.resolve_index(building_entity_id, index)
-	if resolved < 0:
-		return {
-			"ok": false, "reason": &"invalid_index", "cost": {},
-			"queue_length": queue_length, "building_entity_id": building_entity_id,
-		}
-	var entries: Array[Dictionary] = _production_service.get_entries(building_entity_id)
-	if resolved >= entries.size():
-		return {"ok": false, "reason": &"invalid_index", "cost": {}}
-	var entry: Dictionary = entries[resolved]
-	var unit_id: StringName = entry.get("unit_id", &"") as StringName
-	var is_drill: bool = bool(entry.get("is_drill", false))
-	var stored_cost: Dictionary = _production_service.get_entry_cost(building_entity_id, resolved)
-	var cost: Dictionary = stored_cost if not stored_cost.is_empty() else _production_refund_for_entry(building, unit_id, is_drill)
-	var definition: UnitDefinition = get_unit_definition(unit_id)
-	var unit_name: String = definition.display_name if definition != null else String(unit_id)
-	return {
-		"ok": true, "reason": &"ok",
-		"building_entity_id": building_entity_id,
-		"index": resolved, "queue_length": queue_length, "was_front": resolved == 0,
-		"unit_id": unit_id, "unit_name": unit_name, "is_drill": is_drill,
-		"cost": _cost_snapshot(cost),
-	}
+	return _world3_lifecycle.get_production_cancel_preview(building_entity_id, index)
 
 
 ## Side-effect-free validation for canceling one production queue entry.
 func can_cancel_production(player_id: int, building_entity_id: int, index: int = -1) -> Dictionary:
-	if not _is_match_live():
-		return {"ok": false, "reason": &"match_over"}
-	if not is_active_player(player_id):
-		return {"ok": false, "reason": &"not_owner"}
-	var building: BuildingEntity = get_building_by_id(building_entity_id)
-	if (
-		building == null or not is_instance_valid(building) or not building.is_alive()
-		or building.owner_player_id != player_id
-	):
-		return {"ok": false, "reason": &"not_owner"}
-	if not building.is_constructed():
-		return {"ok": false, "reason": &"not_constructed"}
-	return get_production_cancel_preview(building_entity_id, index)
+	return _world3_lifecycle.can_cancel_production(player_id, building_entity_id, index)
 
 
 ## Cancels a paid production queue entry: refunds its stored paid cost once,
@@ -5679,160 +3602,42 @@ func can_cancel_production(player_id: int, building_entity_id: int, index: int =
 func request_cancel_production(
 	player_id: int, building_entity_id: int, index: int = -1
 ) -> Dictionary:
-	var validation: Dictionary = can_cancel_production(player_id, building_entity_id, index)
-	if not bool(validation.get("ok", false)):
-		var reason: StringName = validation["reason"] as StringName
-		_emit_feedback(player_id, _lifecycle_error_message(reason), true)
-		return {"ok": false, "reason": reason}
-	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-	if inventory == null:
-		return {"ok": false, "reason": &"not_owner"}
-	var canceled: Dictionary = _production_service.cancel_entry(building_entity_id, index)
-	if not bool(canceled.get("ok", false)):
-		var cancel_reason: StringName = canceled.get("reason", &"empty_queue") as StringName
-		_emit_feedback(player_id, _lifecycle_error_message(cancel_reason), true)
-		return {"ok": false, "reason": cancel_reason}
-	var unit_id: StringName = canceled.get("unit_id", &"") as StringName
-	var is_drill: bool = bool(canceled.get("is_drill", false))
-	var stored_cost: Dictionary = _cost_snapshot(canceled.get("cost", {}) as Dictionary)
-	var refund: Dictionary = stored_cost
-	if refund.is_empty():
-		var building: BuildingEntity = get_building_by_id(building_entity_id)
-		refund = _production_refund_for_entry(building, unit_id, is_drill)
-	inventory.refund_cost(refund)
-	var definition: UnitDefinition = get_unit_definition(unit_id)
-	var unit_name: String = definition.display_name if definition != null else String(unit_id)
-	var refund_text: String = SkirmishHudFormat.format_cost(refund)
-	var resolved_index: int = int(canceled.get("index", 0))
-	_emit_feedback(
-		player_id,
-		"Production canceled: %s — refunded %s." % [unit_name, refund_text],
-		false
-	)
-	production_canceled.emit(building_entity_id, unit_id, refund, resolved_index)
-	return {
-		"ok": true, "reason": &"ok", "unit_id": unit_id, "index": resolved_index,
-		"refund": refund, "queue_length": int(canceled.get("queue_length", 0)),
-	}
+	return _world3_lifecycle.request_cancel_production(player_id, building_entity_id, index)
 
 
 func _upgrade_refund_for(building: BuildingEntity) -> Dictionary:
-	if building == null or not is_instance_valid(building):
-		return {}
-	var stored: Variant = _upgrade_paid_costs.get(building.entity_id)
-	if stored is Dictionary and not (stored as Dictionary).is_empty():
-		return _cost_snapshot(stored as Dictionary)
-	var target: BuildingDefinition = building.get_upgrade_target_definition()
-	if target != null:
-		return _cost_snapshot(target.get_cost())
-	return {}
+	return _world3_lifecycle._upgrade_refund_for(building)
 
 
 ## Read-only HUD preview for canceling an active in-place upgrade.
 func get_upgrade_cancel_preview(player_id: int, building_entity_id: int) -> Dictionary:
-	var validation: Dictionary = can_cancel_upgrade(player_id, building_entity_id)
-	var building: BuildingEntity = get_building_by_id(building_entity_id)
-	var target_name: String = ""
-	var target_id: StringName = &""
-	if building != null and is_instance_valid(building):
-		target_id = building.get_upgrade_target_id()
-		var target: BuildingDefinition = building.get_upgrade_target_definition()
-		if target != null:
-			target_name = target.display_name
-		elif building.definition != null:
-			target_name = building.definition.display_name
-	var result: Dictionary = validation.duplicate(true)
-	result["building_entity_id"] = building_entity_id
-	result["target_id"] = target_id
-	result["target_name"] = target_name
-	if not result.has("refund"):
-		result["refund"] = {}
-	result["cost"] = result["refund"]
-	return result
+	return _world3_lifecycle.get_upgrade_cancel_preview(player_id, building_entity_id)
 
 
 ## Side-effect-free validation for canceling an active in-place upgrade. Only
 ## the owner's alive, completed, currently-upgrading building qualifies.
 func can_cancel_upgrade(player_id: int, building_entity_id: int) -> Dictionary:
-	if not _is_match_live():
-		return {"ok": false, "reason": &"match_over"}
-	if not is_active_player(player_id):
-		return {"ok": false, "reason": &"not_owner"}
-	var building: BuildingEntity = get_building_by_id(building_entity_id)
-	if (
-		building == null or not is_instance_valid(building) or not building.is_alive()
-		or building.owner_player_id != player_id
-	):
-		return {"ok": false, "reason": &"not_owner"}
-	if not building.is_constructed():
-		return {"ok": false, "reason": &"not_constructed"}
-	if not building.is_upgrading():
-		return {"ok": false, "reason": &"not_upgrading"}
-	return {"ok": true, "reason": &"ok", "refund": _upgrade_refund_for(building)}
+	return _world3_lifecycle.can_cancel_upgrade(player_id, building_entity_id)
 
 
 ## Cancels an active upgrade: refunds the paid target-definition cost once,
 ## clears progress/target state and keeps the previous definition, stats and
 ## visuals (nothing was swapped yet). Completion rejects as not_upgrading.
 func request_cancel_upgrade(player_id: int, building_entity_id: int) -> Dictionary:
-	var validation: Dictionary = can_cancel_upgrade(player_id, building_entity_id)
-	if not bool(validation.get("ok", false)):
-		var reason: StringName = validation["reason"] as StringName
-		_emit_feedback(player_id, _lifecycle_error_message(reason), true)
-		return {"ok": false, "reason": reason}
-	var building: BuildingEntity = get_building_by_id(building_entity_id)
-	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-	if building == null or inventory == null:
-		return {"ok": false, "reason": &"not_owner"}
-	var refund: Dictionary = _upgrade_refund_for(building)
-	var target_id: StringName = building.get_upgrade_target_id()
-	var target: BuildingDefinition = building.get_upgrade_target_definition()
-	var target_name: String = target.display_name if target != null else String(target_id)
-	building.cancel_upgrade()
-	_upgrade_paid_costs.erase(building_entity_id)
-	inventory.refund_cost(refund)
-	_emit_feedback(
-		player_id,
-		"Upgrade canceled: %s — refunded %s." % [target_name, SkirmishHudFormat.format_cost(refund)],
-		false
-	)
-	upgrade_canceled.emit(building_entity_id, target_id, refund.duplicate(true))
-	return {"ok": true, "reason": &"ok", "target_id": target_id, "refund": refund}
+	return _world3_lifecycle.request_cancel_upgrade(player_id, building_entity_id)
 
 
 # --- Technology and age intents ---------------------------------------------
 
 ## Ids of the player's alive, constructed buildings (their definitions' ids).
 func _completed_building_ids(player_id: int) -> Array[StringName]:
-	var ids: Array[StringName] = []
-	for building: BuildingEntity in get_buildings(player_id):
-		if building.is_constructed() and building.definition != null:
-			for family_id: StringName in SkirmishContentRegistry.get_building_family_ids(building.definition.building_id):
-				if not ids.has(family_id):
-					ids.append(family_id)
-			if not ids.has(building.definition.building_id):
-				ids.append(building.definition.building_id)
-	return ids
+	return _world3_nation_tech._completed_building_ids(player_id)
 
 
 ## True when [param player_id] owns an alive, constructed [param building_id]
 ## or any primary-upgrade tier in its building family.
 func _has_completed_building(player_id: int, building_id: StringName) -> bool:
-	if String(building_id).strip_edges().is_empty():
-		return true
-	var family: Array[StringName] = SkirmishContentRegistry.get_building_family_ids(building_id)
-	if family.is_empty():
-		family.append(building_id)
-	for building: BuildingEntity in _building_entities:
-		if (
-			building != null and is_instance_valid(building)
-			and building.owner_player_id == player_id
-			and building.is_alive() and building.is_constructed()
-			and building.definition != null
-			and family.has(building.definition.building_id)
-		):
-			return true
-	return false
+	return _world3_nation_tech._has_completed_building(player_id, building_id)
 
 
 ## Side-effect-free research gate. Order: valid player id (not_owner), match
@@ -5841,345 +3646,100 @@ func _has_completed_building(player_id: int, building_id: StringName) -> bool:
 ## missing_prerequisite, missing_building, research_in_progress), affordability
 ## (not_enough_resources).
 func can_research(player_id: int, tech_id: StringName) -> Dictionary:
-	if not is_active_player(player_id):
-		return {"ok": false, "reason": &"not_owner"}
-	if not _is_match_live():
-		return {"ok": false, "reason": &"match_over"}
-	var definition: TechnologyDefinition = get_technology_definition(tech_id)
-	if definition == null:
-		return {"ok": false, "reason": &"unknown_tech"}
-	if not is_technology_unlocked(player_id, tech_id):
-		return {"ok": false, "reason": &"age_locked"}
-	var service_check: Dictionary = _technology_service.can_start_research(
-		player_id, tech_id, _completed_building_ids(player_id)
-	)
-	if not bool(service_check.get("ok", false)):
-		return {
-			"ok": false,
-			"reason": StringName(service_check.get("reason", &"unknown_tech")),
-		}
-	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-	if inventory == null or not inventory.can_afford_cost(definition.get_cost()):
-		return {"ok": false, "reason": &"not_enough_resources"}
-	return {"ok": true, "reason": &"ok"}
+	return _world3_nation_tech.can_research(player_id, tech_id)
 
 
 ## Requests one technology research. Spends [method TechnologyDefinition.get_cost]
 ## atomically once and starts it; no worker/building busy state is involved.
 func request_research(player_id: int, tech_id: StringName) -> Dictionary:
-	var validation: Dictionary = can_research(player_id, tech_id)
-	if not bool(validation["ok"]):
-		var reason: StringName = validation["reason"] as StringName
-		_emit_feedback(player_id, _research_error_message(reason, tech_id), true)
-		return {"ok": false, "reason": reason}
-	var definition: TechnologyDefinition = get_technology_definition(tech_id)
-	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-	var research_cost: Dictionary = _cost_snapshot(definition.get_cost()) if definition != null else {}
-	if definition == null or inventory == null or not inventory.spend_cost(research_cost):
-		return {"ok": false, "reason": &"not_enough_resources"}
-	var start_result: Dictionary = _technology_service.start_research(
-		player_id, tech_id, _completed_building_ids(player_id)
-	)
-	if not bool(start_result.get("ok", false)):
-		inventory.refund_cost(research_cost)
-		return {"ok": false, "reason": StringName(start_result.get("reason", &"unknown_tech"))}
-	_research_paid_costs[player_id] = {"tech_id": tech_id, "cost": research_cost.duplicate(true)}
-	return {"ok": true, "reason": &"ok"}
+	return _world3_nation_tech.request_research(player_id, tech_id)
 
 
 ## Side-effect-free age advance gate. Order: valid player id (not_owner), match
 ## live (match_over), AgeService checks (max_age, advancing, missing_building
 ## from own alive constructed buildings), affordability (not_enough_resources).
 func can_advance_age(player_id: int) -> Dictionary:
-	if not is_active_player(player_id):
-		return {"ok": false, "reason": &"not_owner"}
-	if not _is_match_live():
-		return {"ok": false, "reason": &"match_over"}
-	var completed_buildings: Array[StringName] = _completed_building_ids(player_id)
-	var service_check: Dictionary = _age_service.can_start_advance(
-		player_id, completed_buildings
-	)
-	if not bool(service_check.get("ok", false)):
-		return {
-			"ok": false,
-			"reason": StringName(service_check.get("reason", &"max_age")),
-		}
-	var next_definition: AgeDefinition = get_next_age_definition(player_id)
-	if next_definition == null:
-		return {"ok": false, "reason": &"max_age"}
-	var host_building_id: StringName = next_definition.host_building_id
-	if (
-		not String(host_building_id).strip_edges().is_empty()
-		and not completed_buildings.has(host_building_id)
-	):
-		return {"ok": false, "reason": &"missing_building"}
-	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-	if inventory == null or not inventory.can_afford_cost(next_definition.get_advance_cost()):
-		return {"ok": false, "reason": &"not_enough_resources"}
-	return {"ok": true, "reason": &"ok"}
+	return _world3_nation_tech.can_advance_age(player_id)
 
 
 ## Starts advancing to the next age: spends the age's advance cost atomically,
 ## then starts the deterministic [AgeService] timer. Only one advance per player
 ## at a time; no cancel or refund once started.
 func request_advance_age(player_id: int) -> Dictionary:
-	var validation: Dictionary = can_advance_age(player_id)
-	if not bool(validation["ok"]):
-		var reason: StringName = validation["reason"] as StringName
-		_emit_feedback(player_id, _age_error_message(reason, player_id), true)
-		return {"ok": false, "reason": reason}
-	var next_definition: AgeDefinition = get_next_age_definition(player_id)
-	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-	if next_definition == null or inventory == null or not inventory.spend_cost(next_definition.get_advance_cost()):
-		return {"ok": false, "reason": &"not_enough_resources"}
-	var start_result: Dictionary = _age_service.start_advance(
-		player_id, _completed_building_ids(player_id)
-	)
-	if not bool(start_result.get("ok", false)):
-		inventory.refund_cost(next_definition.get_advance_cost())
-		return {"ok": false, "reason": StringName(start_result.get("reason", &"max_age"))}
-	return {"ok": true, "reason": &"ok"}
+	return _world3_nation_tech.request_advance_age(player_id)
 
 
 ## Convenience: reason of [method can_advance_age] (`&"ok"` when advanceable).
 func get_age_advance_block_reason(player_id: int) -> StringName:
-	return StringName(can_advance_age(player_id).get("reason", &"ok"))
+	return _world3_nation_tech.get_age_advance_block_reason(player_id)
 
 
 # --- Cancel research / repair lifecycle -------------------------------------
 
 func _research_refund_for(player_id: int, tech_id: StringName) -> Dictionary:
-	var stored: Variant = _research_paid_costs.get(player_id)
-	if stored is Dictionary:
-		var entry: Dictionary = stored as Dictionary
-		if StringName(str(entry.get("tech_id", &""))) == tech_id:
-			var stored_cost: Variant = entry.get("cost", {})
-			if stored_cost is Dictionary and not (stored_cost as Dictionary).is_empty():
-				return _cost_snapshot(stored_cost as Dictionary)
-	var definition: TechnologyDefinition = get_technology_definition(tech_id)
-	if definition != null:
-		return _cost_snapshot(definition.get_cost())
-	return {}
+	return _world3_lifecycle._research_refund_for(player_id, tech_id)
 
 
 ## Side-effect-free validation for canceling the player's active research. Only
 ## the exact tech currently being researched qualifies; completed, idle and
 ## other-tech requests reject without mutation.
 func can_cancel_research(player_id: int, tech_id: StringName) -> Dictionary:
-	if not is_active_player(player_id):
-		return {"ok": false, "reason": &"not_owner"}
-	if not _is_match_live():
-		return {"ok": false, "reason": &"match_over"}
-	if get_technology_definition(tech_id) == null:
-		return {"ok": false, "reason": &"unknown_tech"}
-	if _technology_service == null:
-		return {"ok": false, "reason": &"not_in_progress"}
-	var service_check: Dictionary = _technology_service.can_cancel_research(player_id, tech_id)
-	if not bool(service_check.get("ok", false)):
-		var reason: StringName = StringName(service_check.get("reason", &"not_in_progress"))
-		return {"ok": false, "reason": reason}
-	return {"ok": true, "reason": &"ok", "refund": _research_refund_for(player_id, tech_id)}
+	return _world3_lifecycle.can_cancel_research(player_id, tech_id)
 
 
 ## Read-only HUD preview for canceling active research.
 func get_research_cancel_preview(player_id: int, tech_id: StringName) -> Dictionary:
-	var validation: Dictionary = can_cancel_research(player_id, tech_id)
-	var result: Dictionary = {
-		"ok": bool(validation.get("ok", false)),
-		"reason": validation.get("reason", &"not_in_progress") as StringName,
-		"tech_id": tech_id, "name": "", "cost": {}, "refund": {},
-	}
-	var definition: TechnologyDefinition = get_technology_definition(tech_id)
-	if definition != null:
-		result["name"] = definition.display_name
-	if bool(result["ok"]):
-		var refund: Dictionary = _research_refund_for(player_id, tech_id)
-		result["refund"] = refund
-		result["cost"] = refund.duplicate(true)
-	return result
+	return _world3_lifecycle.get_research_cancel_preview(player_id, tech_id)
 
 
 ## Cancels the active research of [param player_id] when it matches [param
 ## tech_id]: stops the timer, keeps the tech unresearched/restartable, applies
 ## no effects and refunds the paid cost exactly once.
 func request_cancel_research(player_id: int, tech_id: StringName) -> Dictionary:
-	var validation: Dictionary = can_cancel_research(player_id, tech_id)
-	if not bool(validation.get("ok", false)):
-		var reason: StringName = validation["reason"] as StringName
-		_emit_feedback(player_id, _lifecycle_error_message(reason), true)
-		return {"ok": false, "reason": reason}
-	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-	if inventory == null or _technology_service == null:
-		return {"ok": false, "reason": &"not_owner"}
-	var canceled: Dictionary = _technology_service.cancel_research(player_id, tech_id)
-	if not bool(canceled.get("ok", false)):
-		var cancel_reason: StringName = StringName(canceled.get("reason", &"not_in_progress"))
-		_emit_feedback(player_id, _lifecycle_error_message(cancel_reason), true)
-		return {"ok": false, "reason": cancel_reason}
-	var refund: Dictionary = _research_refund_for(player_id, tech_id)
-	_research_paid_costs.erase(player_id)
-	inventory.refund_cost(refund)
-	var definition: TechnologyDefinition = get_technology_definition(tech_id)
-	var tech_name: String = definition.display_name if definition != null else String(tech_id)
-	_emit_feedback(
-		player_id,
-		"Research canceled: %s — refunded %s." % [tech_name, SkirmishHudFormat.format_cost(refund)],
-		false
-	)
-	research_canceled.emit(player_id, tech_id, refund.duplicate(true))
-	return {"ok": true, "reason": &"ok", "tech_id": tech_id, "refund": refund}
+	return _world3_lifecycle.request_cancel_research(player_id, tech_id)
 
 
 ## Active repair crew state for [param building_entity_id], pruning workers
 ## whose task no longer targets this building. Empty when nobody is repairing.
 func _prune_repair_state(building_entity_id: int) -> Dictionary:
-	var raw: Variant = _repair_states.get(building_entity_id)
-	if not (raw is Dictionary):
-		return {}
-	var state: Dictionary = raw as Dictionary
-	var active: Array[int] = []
-	var raw_workers: Variant = state.get("workers", [])
-	if raw_workers is Array:
-		for raw_id: Variant in raw_workers as Array:
-			var worker_id: int = int(raw_id)
-			var unit: SkirmishUnitEntity = get_unit_by_id(worker_id)
-			if (
-				unit != null and unit.is_alive()
-				and unit.get_worker_task() == SkirmishUnitEntity.TASK_REPAIR
-				and unit.get_task_target_id() == building_entity_id
-				and not active.has(worker_id)
-			):
-				active.append(worker_id)
-	if active.is_empty():
-		_repair_states.erase(building_entity_id)
-		return {}
-	state["workers"] = active
-	return state
+	return _world3_lifecycle._prune_repair_state(building_entity_id)
 
 
 func _has_active_repair(building_entity_id: int) -> bool:
-	return not _prune_repair_state(building_entity_id).is_empty()
+	return _world3_lifecycle._has_active_repair(building_entity_id)
 
 
 ## True while a live crew is assigned to repair [param building_entity_id].
 func is_building_being_repaired(building_entity_id: int) -> bool:
-	return _has_active_repair(building_entity_id)
+	return _world3_lifecycle.is_building_being_repaired(building_entity_id)
 
 
 ## Remaining prepaid repair health for [param building_entity_id] (0 idle).
 func get_repair_remaining_hp(building_entity_id: int) -> float:
-	var state: Dictionary = _prune_repair_state(building_entity_id)
-	if state.is_empty():
-		return 0.0
-	return maxf(float(state.get("remaining_hp", 0.0)), 0.0)
+	return _world3_lifecycle.get_repair_remaining_hp(building_entity_id)
 
 
 func _stop_repair_crew_of(building_entity_id: int, emit_stop: bool) -> void:
-	var raw: Variant = _repair_states.get(building_entity_id)
-	if not (raw is Dictionary):
-		return
-	var state: Dictionary = raw as Dictionary
-	_repair_states.erase(building_entity_id)
-	var raw_workers: Variant = state.get("workers", [])
-	if raw_workers is Array:
-		for raw_id: Variant in raw_workers as Array:
-			var unit: SkirmishUnitEntity = get_unit_by_id(int(raw_id))
-			if (
-				unit != null and unit.is_alive()
-				and unit.get_worker_task() == SkirmishUnitEntity.TASK_REPAIR
-				and unit.get_task_target_id() == building_entity_id
-			):
-				unit.order_stop()
-	if emit_stop:
-		repair_stopped.emit(building_entity_id, &"building_removed")
+	_world3_lifecycle._stop_repair_crew_of(building_entity_id, emit_stop)
 
 
 func _detach_worker_from_repairs(
 	worker_id: int, reason: StringName, except_building_entity_id: int = 0
 ) -> void:
-	if _repair_states.is_empty():
-		return
-	for raw_building_id: Variant in _repair_states.keys():
-		var building_entity_id: int = int(raw_building_id)
-		if building_entity_id == except_building_entity_id:
-			continue
-		var state: Dictionary = _repair_states[building_entity_id] as Dictionary
-		var raw_workers: Variant = state.get("workers", [])
-		if not (raw_workers is Array):
-			_repair_states.erase(building_entity_id)
-			continue
-		var workers: Array = raw_workers as Array
-		if not workers.has(worker_id):
-			continue
-		while workers.has(worker_id):
-			workers.erase(worker_id)
-		if workers.is_empty():
-			_repair_states.erase(building_entity_id)
-			repair_stopped.emit(building_entity_id, reason)
-			var building: BuildingEntity = get_building_by_id(building_entity_id)
-			if building != null and building.is_alive() and building.is_constructed():
-				_emit_feedback(
-					building.owner_player_id,
-					"Repair stopped: no Workers remain.",
-					true
-				)
+	_world3_lifecycle._detach_worker_from_repairs(worker_id, reason, except_building_entity_id)
 
 
 ## Side-effect-free validation for repairing [param building_entity_id] as
 ## [param player_id]. Rejects enemy/missing, unfinished, upgrading, full-health
 ## and already-being-repaired buildings.
 func can_repair_building(player_id: int, building_entity_id: int) -> Dictionary:
-	if not _is_match_live():
-		return {"ok": false, "reason": &"match_over"}
-	if not is_active_player(player_id):
-		return {"ok": false, "reason": &"not_owner"}
-	var building: BuildingEntity = get_building_by_id(building_entity_id)
-	if (
-		building == null or not is_instance_valid(building) or not building.is_alive()
-		or building.owner_player_id != player_id
-	):
-		return {"ok": false, "reason": &"not_owner"}
-	if not building.is_constructed():
-		return {"ok": false, "reason": &"not_constructed"}
-	if building.is_upgrading():
-		return {"ok": false, "reason": &"already_upgrading"}
-	if not RepairRules.is_damaged(building.get_health(), building.get_max_health()):
-		return {"ok": false, "reason": &"full_health"}
-	if _has_active_repair(building_entity_id):
-		return {"ok": false, "reason": &"repair_in_progress"}
-	return {"ok": true, "reason": &"ok"}
+	return _world3_lifecycle.can_repair_building(player_id, building_entity_id)
 
 
 ## HUD/read-only repair estimate for [param building_entity_id]: health,
 ## up-front cost, estimated seconds for one generic worker and eligibility.
 func get_repair_info(building_entity_id: int, player_id: int = 0) -> Dictionary:
-	var building: BuildingEntity = get_building_by_id(building_entity_id)
-	if building == null or not is_instance_valid(building) or not building.is_alive():
-		return {"ok": false, "reason": &"not_owner", "cost": {}, "building_entity_id": building_entity_id}
-	var owner_id: int = building.owner_player_id
-	var viewer: int = player_id if player_id > 0 else owner_id
-	var health: float = building.get_health()
-	var max_health: float = building.get_max_health()
-	var definition: BuildingDefinition = building.definition
-	var missing: float = RepairRules.missing_health(health, max_health)
-	var base_cost: Dictionary = definition.get_cost() if definition != null else {}
-	var cost: Dictionary = _cost_snapshot(RepairRules.repair_cost(base_cost, health, max_health))
-	var time_seconds: float = 0.0
-	if definition != null:
-		time_seconds = RepairRules.estimate_seconds(max_health, definition.build_time_seconds, missing)
-	var validation: Dictionary = can_repair_building(viewer, building_entity_id)
-	var repairing: bool = _has_active_repair(building_entity_id)
-	return {
-		"ok": bool(validation.get("ok", false)),
-		"reason": validation.get("reason", &"not_owner") as StringName,
-		"building_entity_id": building_entity_id,
-		"building_id": definition.building_id if definition != null else &"",
-		"name": building.get_display_name(),
-		"owner_player_id": owner_id,
-		"health": health, "max_health": max_health, "missing_health": missing,
-		"cost": cost, "time_seconds": time_seconds, "repairing": repairing,
-		"remaining_hp": get_repair_remaining_hp(building_entity_id),
-	}
+	return _world3_lifecycle.get_repair_info(building_entity_id, player_id)
 
 
 ## Starts a repair order: validates the own constructed damaged building and
@@ -6188,142 +3748,25 @@ func get_repair_info(building_entity_id: int, player_id: int = 0) -> Dictionary:
 func request_repair(
 	player_id: int, worker_ids: Array[int], building_entity_id: int
 ) -> Dictionary:
-	var validation: Dictionary = can_repair_building(player_id, building_entity_id)
-	if not bool(validation.get("ok", false)):
-		var reason: StringName = validation["reason"] as StringName
-		_emit_feedback(player_id, _lifecycle_error_message(reason), true)
-		return {"ok": false, "reason": reason}
-	var building: BuildingEntity = get_building_by_id(building_entity_id)
-	if building == null or building.definition == null:
-		return {"ok": false, "reason": &"not_owner"}
-	var workers: Array[SkirmishUnitEntity] = _collect_owned_workers(player_id, worker_ids)
-	if workers.is_empty():
-		_emit_feedback(player_id, "Select at least one Worker to repair.", true)
-		return {"ok": false, "reason": &"no_worker"}
-	for worker: SkirmishUnitEntity in workers:
-		if worker.definition != null and worker.definition.is_naval():
-			_emit_feedback(player_id, "Ships cannot repair buildings.", true)
-			return {"ok": false, "reason": &"no_worker"}
-	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-	var health: float = building.get_health()
-	var max_health: float = building.get_max_health()
-	var missing: float = RepairRules.missing_health(health, max_health)
-	var cost: Dictionary = _cost_snapshot(
-		RepairRules.repair_cost(building.definition.get_cost(), health, max_health)
-	)
-	if inventory == null or not inventory.spend_cost(cost):
-		_emit_feedback(player_id, "Not enough resources to repair %s." % building.get_display_name(), true)
-		return {"ok": false, "reason": &"not_enough_resources"}
-	var assigned_ids: Array[int] = []
-	for worker: SkirmishUnitEntity in workers:
-		if assigned_ids.has(worker.entity_id):
-			continue
-		_detach_worker_from_repairs(worker.entity_id, &"reassigned", building_entity_id)
-		_clear_auto_attack(worker.entity_id)
-		_clear_command_layer(worker.entity_id)
-		_drop_carried_sheep(worker)
-		_worker_service.assign_repair(worker, building)
-		assigned_ids.append(worker.entity_id)
-	if assigned_ids.is_empty():
-		inventory.refund_cost(cost)
-		return {"ok": false, "reason": &"no_worker"}
-	_repair_states[building_entity_id] = {
-		"workers": assigned_ids,
-		"remaining_hp": missing,
-		"total_hp": missing,
-	}
-	_emit_feedback(
-		player_id,
-		"Repair started: %s — paid %s." % [building.get_display_name(), SkirmishHudFormat.format_cost(cost)],
-		false
-	)
-	repair_started.emit(building_entity_id, assigned_ids.duplicate())
-	return {"ok": true, "reason": &"ok", "cost": cost, "assigned_workers": assigned_ids}
+	return _world3_lifecycle.request_repair(player_id, worker_ids, building_entity_id)
 
 
 ## True while [param unit] may keep repairing [param building]: still on
 ## TASK_REPAIR for that building, part of the active crew, building alive,
 ## constructed, not upgrading and still damaged.
 func can_continue_repair(unit: SkirmishUnitEntity, building: BuildingEntity) -> bool:
-	if unit == null or not is_instance_valid(unit) or not unit.is_alive():
-		return false
-	if not unit.is_worker() or building == null or not is_instance_valid(building):
-		return false
-	if unit.get_worker_task() != SkirmishUnitEntity.TASK_REPAIR:
-		return false
-	if unit.get_task_target_id() != building.entity_id:
-		return false
-	if not building.is_alive() or not building.is_constructed() or building.is_upgrading():
-		return false
-	if not RepairRules.is_damaged(building.get_health(), building.get_max_health()):
-		return false
-	var state: Dictionary = _prune_repair_state(building.entity_id)
-	if state.is_empty():
-		return false
-	var workers: Variant = state.get("workers", [])
-	return workers is Array and (workers as Array).has(unit.entity_id)
+	return _world3_lifecycle.can_continue_repair(unit, building)
 
 
 ## Applies authoritative repair work for one tick of [param unit]'s repair.
 ## Heals at most the prepaid remaining HP and never above max health; finishes
 ## and frees the crew when the prepaid work is exhausted.
 func apply_repair_work(unit: SkirmishUnitEntity, building: BuildingEntity, delta: float) -> void:
-	if not can_continue_repair(unit, building):
-		return
-	if delta <= 0.0 or not is_finite(delta):
-		return
-	var raw_state: Variant = _repair_states.get(building.entity_id)
-	if not (raw_state is Dictionary):
-		return
-	var state: Dictionary = raw_state as Dictionary
-	var definition: BuildingDefinition = building.definition
-	if definition == null:
-		return
-	var remaining: float = maxf(float(state.get("remaining_hp", 0.0)), 0.0)
-	if remaining <= RepairRules.DAMAGE_EPSILON:
-		_finish_repair(building)
-		return
-	var total_power: float = unit.get_effective_build_power()
-	var heal_amount: float = RepairRules.heal_for_delta(
-		building.get_max_health(), definition.build_time_seconds, total_power, delta
-	)
-	if heal_amount <= 0.0:
-		return
-	var allowed: float = maxf(building.get_max_health() - building.get_health(), 0.0)
-	var applied: float = minf(heal_amount, minf(remaining, allowed))
-	if applied > 0.0:
-		building.get_state().heal(applied)
-		remaining = maxf(remaining - applied, 0.0)
-		state["remaining_hp"] = remaining
-	if remaining <= RepairRules.DAMAGE_EPSILON:
-		_finish_repair(building)
+	_world3_lifecycle.apply_repair_work(unit, building, delta)
 
 
 func _finish_repair(building: BuildingEntity) -> void:
-	if building == null or not is_instance_valid(building):
-		return
-	var building_entity_id: int = building.entity_id
-	var raw_state: Variant = _repair_states.get(building_entity_id)
-	_repair_states.erase(building_entity_id)
-	if raw_state is Dictionary:
-		var raw_workers: Variant = (raw_state as Dictionary).get("workers", [])
-		if raw_workers is Array:
-			for raw_id: Variant in raw_workers as Array:
-				var unit: SkirmishUnitEntity = get_unit_by_id(int(raw_id))
-				if (
-					unit != null and unit.is_alive()
-					and unit.get_worker_task() == SkirmishUnitEntity.TASK_REPAIR
-					and unit.get_task_target_id() == building_entity_id
-				):
-					unit.order_stop()
-	var owner_id: int = building.owner_player_id
-	var building_name: String = building.get_display_name()
-	if RepairRules.is_damaged(building.get_health(), building.get_max_health()):
-		repair_stopped.emit(building_entity_id, &"exhausted")
-		_emit_feedback(owner_id, "Repairs on %s halted." % building_name, true)
-		return
-	repair_completed.emit(building_entity_id)
-	_emit_feedback(owner_id, "%s repaired." % building_name, false)
+	_world3_lifecycle._finish_repair(building)
 
 
 # --- Simulation ticks -------------------------------------------------------
@@ -6391,115 +3834,19 @@ func advance(delta: float) -> void:
 
 
 func _tick_research(delta: float) -> void:
-	if _technology_service == null:
-		return
-	# Nation research_speed_multiplier scales each player's research progress.
-	# Active research only ticks while its host building stands for that player;
-	# without the host the timer pauses (no refund or loss) and resumes later.
-	for player_id: int in _active_player_ids:
-		var active_tech: StringName = _technology_service.get_active_research(player_id)
-		if active_tech == &"":
-			continue
-		var host_building_id: StringName = get_technology_host_building_id(active_tech)
-		if not _has_completed_building(player_id, host_building_id):
-			continue
-		_technology_service.advance_player(player_id, delta * get_nation_research_speed_multiplier(player_id))
+	_world3_ticks._tick_research(delta)
 
 
 func _tick_age_advance(delta: float) -> void:
-	if _age_service == null:
-		return
-	# Age advance only ticks while the next age's host building stands for that
-	# player; without it the timer pauses and resumes when the host is rebuilt.
-	for player_id: int in _active_player_ids:
-		if not _age_service.is_advancing(player_id):
-			continue
-		var host_building_id: StringName = get_age_host_building_id(player_id)
-		if not _has_completed_building(player_id, host_building_id):
-			continue
-		_age_service.advance_player(player_id, delta * get_nation_research_speed_multiplier(player_id))
+	_world3_ticks._tick_age_advance(delta)
 
 
 func _tick_production(delta: float) -> void:
-	var buildings: Array[BuildingEntity] = _tick_building_buffer
-	buildings.clear()
-	buildings.append_array(_building_entities)
-	for building: BuildingEntity in buildings:
-		if not is_instance_valid(building) or not building.is_alive() or not building.is_constructed():
-			continue
-		if building.is_upgrading():
-			continue
-		if not _production_service.has_active_queue(building.entity_id):
-			continue
-		var was_drill: bool = _production_service.is_front_drill(building.entity_id)
-		var unit_id: StringName = _production_service.advance(building.entity_id, delta)
-		if unit_id == &"" or not building.is_alive():
-			continue
-		var definition: UnitDefinition = get_unit_definition(unit_id)
-		if definition == null:
-			continue
-		var spawn_position: Vector3 = _find_spawn_position(building)
-		if definition.is_naval():
-			spawn_position = _find_naval_spawn_near_building(building)
-			if spawn_position == Vector3.INF:
-				var refund_inventory: ResourceInventory = _economies.get(building.owner_player_id) as ResourceInventory
-				if refund_inventory != null:
-					refund_inventory.refund_cost(get_unit_cost(building.owner_player_id, unit_id))
-				_emit_feedback(building.owner_player_id, "No space on water near the Dock.", true)
-				continue
-		var unit: SkirmishUnitEntity = _spawn_unit(building.owner_player_id, unit_id, spawn_position)
-		if unit == null:
-			continue
-		# Newly produced units walk to the building's rally point when one is set.
-		_apply_rally_point_to_unit(unit, building)
-		_emit_population_changed(building.owner_player_id)
-		unit_trained.emit(unit)
-		if was_drill:
-			_emit_feedback(building.owner_player_id, "Drill complete: %s." % definition.display_name, false)
-		else:
-			_emit_feedback(building.owner_player_id, "%s trained." % definition.display_name, false)
-		if not _is_match_live():
-			return
+	_world3_ticks._tick_production(delta)
 
 
 func _tick_upgrades(delta: float) -> void:
-	var buildings: Array[BuildingEntity] = _tick_building_buffer
-	buildings.clear()
-	buildings.append_array(_building_entities)
-	for building: BuildingEntity in buildings:
-		if not is_instance_valid(building) or not building.is_alive():
-			continue
-		if not building.is_upgrading():
-			continue
-		var target: BuildingDefinition = building.get_upgrade_target_definition()
-		if target == null or target.build_time_seconds <= 0.0:
-			continue
-		if not building.advance_upgrade(delta / target.build_time_seconds):
-			continue
-		if not building.is_alive():
-			continue
-		var previous_id: StringName = building.definition.building_id if building.definition != null else &""
-		var new_id: StringName = target.building_id
-		var target_stats: Dictionary = _resolve_building_stats_for(building.owner_player_id, target)
-		if not building.complete_upgrade(target_stats):
-			continue
-		_invalidate_passive_income()
-		_upgrade_paid_costs.erase(building.entity_id)
-		# A breached wall that converts into a fresh gate/tower/next tier is
-		# repaired to full health, so clear its breach marker.
-		if _wall_breach_states.has(building.entity_id):
-			_wall_breach_states.erase(building.entity_id)
-			building.set_meta(&"wall_breached", false)
-			building.set_meta(&"wall_breach_visual", &"")
-		_initialize_gate_state(building)
-		_invalidate_routes()
-		_visibility.mark_dirty()
-		_push_units_out_of_completed_wall(building)
-		_emit_population_changed(building.owner_player_id)
-		building_upgraded.emit(building, previous_id, new_id)
-		_emit_feedback(building.owner_player_id, "%s completed." % building.get_display_name(), false)
-		if not _is_match_live():
-			return
+	_world3_ticks._tick_upgrades(delta)
 
 
 ## Accumulates fractional passive gold and food income from the condition-aware
@@ -6507,175 +3854,33 @@ func _tick_upgrades(delta: float) -> void:
 ## and banks whole units through the inventory. Inactive sources pay nothing and
 ## leave accumulators untouched (no payout, no fractional drift).
 func _tick_income(delta: float) -> void:
-	if delta <= 0.0:
-		return
-	var trade_rates: Array[float] = []
-	for player_id: int in _active_player_ids:
-		var breakdown: Dictionary = _get_passive_income_breakdown_cached(player_id)
-		# Reuse this breakdown for the trade pass below instead of recomputing
-		# every player's snapshots a second time (8p ~4.5 ms/tick saved).
-		trade_rates.append(float(breakdown.get("trade_gold_per_second", 0.0)))
-		var gold_rate: float = float(breakdown.get("gold_per_second", 0.0))
-		if gold_rate > 0.0:
-			var gold_total: float = float(_income_accumulators.get(player_id, 0.0)) + gold_rate * delta
-			var gold_whole: int = int(floor(gold_total))
-			if gold_whole > 0:
-				_income_accumulators[player_id] = gold_total - float(gold_whole)
-				var gold_inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-				if gold_inventory != null:
-					gold_inventory.add(ResourceInventory.GOLD, gold_whole)
-					_record_resources_gathered(player_id, ResourceInventory.GOLD, gold_whole)
-			else:
-				_income_accumulators[player_id] = gold_total
-		var food_rate: float = float(breakdown.get("food_per_second", 0.0))
-		if food_rate > 0.0:
-			var food_total: float = float(_food_income_accumulators.get(player_id, 0.0)) + food_rate * delta
-			var food_whole: int = int(floor(food_total))
-			if food_whole > 0:
-				_food_income_accumulators[player_id] = food_total - float(food_whole)
-				var food_inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-				if food_inventory != null:
-					food_inventory.add(ResourceInventory.FOOD, food_whole)
-					_record_resources_gathered(player_id, ResourceInventory.FOOD, food_whole)
-			else:
-				_food_income_accumulators[player_id] = food_total
-	for index: int in range(_active_player_ids.size()):
-		var trade_rate: float = trade_rates[index]
-		if trade_rate <= 0.0:
-			continue
-		var trade_player_id: int = _active_player_ids[index]
-		var trade_total: float = (
-			float(_unit_gold_income_accumulators.get(trade_player_id, 0.0)) + trade_rate * delta
-		)
-		var trade_whole: int = int(floor(trade_total))
-		if trade_whole > 0:
-			_unit_gold_income_accumulators[trade_player_id] = trade_total - float(trade_whole)
-			var trade_inventory: ResourceInventory = _economies.get(trade_player_id) as ResourceInventory
-			if trade_inventory != null:
-				trade_inventory.add(ResourceInventory.GOLD, trade_whole)
-				_record_resources_gathered(trade_player_id, ResourceInventory.GOLD, trade_whole)
-				gold_changed.emit(trade_player_id, trade_inventory.get_amount(ResourceInventory.GOLD))
-		else:
-			_unit_gold_income_accumulators[trade_player_id] = trade_total
+	_world3_ticks._tick_income(delta)
 
 
 ## Advances every constructed, alive Field: depleted fields auto-spend wood to
 ## start replanting as soon as the owner can afford it (silent while broke);
 ## renewing fields count down and refill on completion.
 func _tick_fields(delta: float) -> void:
-	if delta <= 0.0:
-		return
-	var buildings: Array[BuildingEntity] = _tick_building_buffer
-	buildings.clear()
-	buildings.append_array(_building_entities)
-	for building: BuildingEntity in buildings:
-		if not is_instance_valid(building) or not building.is_alive() or not building.is_constructed():
-			continue
-		if not building.is_field():
-			continue
-		var field_state: FieldState = building.get_field_state()
-		if field_state == null:
-			continue
-		if field_state.is_depleted():
-			_try_start_field_renew(building, field_state)
-			continue
-		if not field_state.is_renewing():
-			continue
-		if not field_state.advance(delta):
-			continue
-		building.apply_field_visual(field_state.get_state())
-		_field_depletion_notified.erase(building.entity_id)
-		field_renewed.emit(building)
-		EventBus.publish(&"field_renewed", {
-			"building_id": building.definition.building_id,
-			"entity_id": building.entity_id,
-			"player_id": building.owner_player_id,
-			"position": _ground_position(building.global_position),
-			"remaining": field_state.get_remaining(),
-			"capacity": field_state.get_capacity(),
-		})
-		_emit_feedback(building.owner_player_id, "%s renewed: %d food ready." % [
-			building.get_display_name(), field_state.get_remaining(),
-		], false)
+	_world3_ticks._tick_fields(delta)
 
 
 ## Atomically spends the field's replant wood and starts its regrow timer.
 ## Returns false (without spending or feedback) when not depleted/unaffordable.
 func _try_start_field_renew(building: BuildingEntity, field_state: FieldState) -> bool:
-	if building == null or field_state == null or not field_state.is_depleted():
-		return false
-	var player_id: int = building.owner_player_id
-	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-	var cost: int = field_state.get_renew_wood_cost()
-	if inventory == null or cost <= 0 or not inventory.can_afford_cost({"wood": cost}):
-		return false
-	if not inventory.spend_cost({"wood": cost}):
-		return false
-	if not field_state.begin_renew():
-		inventory.refund_cost({"wood": cost})
-		return false
-	building.apply_field_visual(field_state.get_state())
-	field_renew_started.emit(building, cost)
-	EventBus.publish(&"field_renew_started", {
-		"building_id": building.definition.building_id,
-		"entity_id": building.entity_id,
-		"player_id": player_id,
-		"position": _ground_position(building.global_position),
-		"wood_spent": cost,
-	})
-	_emit_feedback(player_id, "Spent %d wood to replant the %s." % [cost, building.get_display_name()], false)
-	return true
+	return _world3_ticks._try_start_field_renew(building, field_state)
 
 
 ## Accumulates passive trade gold from living owned Merchant Cogs (0.35/s each
 ## with an own completed Market/Bazaar/Caravanserai hub; 0 otherwise), scaled by
 ## the gold-income multiplier chain and banked as whole coins.
 func _tick_trade_income(delta: float) -> void:
-	for player_id: int in _active_player_ids:
-		var trade_rate: float = get_player_trade_gold_per_second(player_id)
-		if trade_rate <= 0.0:
-			continue
-		var total: float = float(_unit_gold_income_accumulators.get(player_id, 0.0)) + trade_rate * delta
-		var whole: int = int(floor(total))
-		if whole > 0:
-			_unit_gold_income_accumulators[player_id] = total - float(whole)
-			var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-			if inventory != null:
-				inventory.add(ResourceInventory.GOLD, whole)
-				_record_resources_gathered(player_id, ResourceInventory.GOLD, whole)
-				gold_changed.emit(player_id, inventory.get_amount(ResourceInventory.GOLD))
-		else:
-			_unit_gold_income_accumulators[player_id] = total
+	_world3_ticks._tick_trade_income(delta)
 
 
 ## Banks any whole gold and food pending in [param player_id]'s fractional
 ## income accumulators (also replayed on resource reads).
 func _flush_income(player_id: int) -> void:
-	var total: float = float(_income_accumulators.get(player_id, 0.0))
-	if total >= 1.0:
-		var whole: int = int(floor(total))
-		_income_accumulators[player_id] = total - float(whole)
-		var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-		if inventory != null:
-			inventory.add(ResourceInventory.GOLD, whole)
-			_record_resources_gathered(player_id, ResourceInventory.GOLD, whole)
-	var food_total: float = float(_food_income_accumulators.get(player_id, 0.0))
-	if food_total >= 1.0:
-		var food_whole: int = int(floor(food_total))
-		_food_income_accumulators[player_id] = food_total - float(food_whole)
-		var food_inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-		if food_inventory != null:
-			food_inventory.add(ResourceInventory.FOOD, food_whole)
-			_record_resources_gathered(player_id, ResourceInventory.FOOD, food_whole)
-	var trade_total: float = float(_unit_gold_income_accumulators.get(player_id, 0.0))
-	if trade_total >= 1.0:
-		var trade_whole: int = int(floor(trade_total))
-		_unit_gold_income_accumulators[player_id] = trade_total - float(trade_whole)
-		var trade_inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-		if trade_inventory != null:
-			trade_inventory.add(ResourceInventory.GOLD, trade_whole)
-			_record_resources_gathered(player_id, ResourceInventory.GOLD, trade_whole)
-			gold_changed.emit(player_id, trade_inventory.get_amount(ResourceInventory.GOLD))
+	_world3_ticks._flush_income(player_id)
 
 
 func _tick_units(delta: float) -> void:
@@ -7149,152 +4354,7 @@ func _find_blocking_enemy_wall(unit: SkirmishUnitEntity, max_distance: float) ->
 ## fortified/wall targets). Emits [signal combat_hit_resolved] with the full
 ## breakdown, wall-breach feedback and optional morale shocks.
 func _apply_damage_to_entity(target: Node3D, amount: float, source: Node3D = null) -> void:
-	if target == null or not is_instance_valid(target) or not is_finite(amount) or amount <= 0.0:
-		return
-	if target is BuildingEntity:
-		var defending_building: BuildingEntity = target as BuildingEntity
-		if defending_building.definition != null and SiegeRules.requires_siege_attacker(defending_building.definition):
-			var incoming_def: Variant = null
-			if source is SkirmishUnitEntity:
-				incoming_def = (source as SkirmishUnitEntity).definition
-			elif source is BuildingEntity:
-				incoming_def = (source as BuildingEntity).definition
-			if not SiegeRules.is_siege_attacker(incoming_def):
-				if source is SkirmishUnitEntity:
-					_emit_feedback((source as SkirmishUnitEntity).owner_player_id, SIEGE_REQUIRED_MESSAGE, true)
-				return
-	var attacker_def: Variant = null
-	var attacker_id: int = 0
-	var attacker_owner: int = 0
-	if source is SkirmishUnitEntity:
-		var attacker_unit: SkirmishUnitEntity = source as SkirmishUnitEntity
-		attacker_def = attacker_unit.definition
-		attacker_id = attacker_unit.entity_id
-		attacker_owner = attacker_unit.owner_player_id
-	elif source is BuildingEntity:
-		var attacker_building: BuildingEntity = source as BuildingEntity
-		attacker_def = attacker_building.definition
-		attacker_id = attacker_building.entity_id
-		attacker_owner = attacker_building.owner_player_id
-	var final_amount: float = amount
-	if source is SkirmishUnitEntity:
-		# Formation damage modifier scales outgoing unit damage once per hit.
-		final_amount = FormationEffectsRules.apply_damage_multiplier(
-			final_amount, get_unit_formation(attacker_id)
-		)
-	if source is SkirmishUnitEntity and attacker_def is UnitDefinition:
-		# Nation melee/ranged damage multipliers scale outgoing unit damage.
-		final_amount *= get_nation_unit_damage_multiplier(attacker_owner, attacker_def as UnitDefinition)
-	if target is SkirmishUnitEntity and source is SkirmishUnitEntity:
-		var target_unit: SkirmishUnitEntity = target as SkirmishUnitEntity
-		var source_unit: SkirmishUnitEntity = source as SkirmishUnitEntity
-		if (
-			target_unit.definition != null and target_unit.definition.is_naval()
-			and source_unit.definition != null
-			and source_unit.definition.damage_multiplier_vs_naval > 1.0
-		):
-			final_amount *= source_unit.definition.damage_multiplier_vs_naval
-	if source is SkirmishUnitEntity and attacker_owner > 0:
-		final_amount *= _get_hero_command_aura_damage_multiplier(
-			attacker_owner, source as SkirmishUnitEntity
-		)
-	var target_def: Variant = null
-	var target_id: int = 0
-	var target_kind: StringName = &"entity"
-	if target is SkirmishUnitEntity:
-		var typed_target_unit: SkirmishUnitEntity = target as SkirmishUnitEntity
-		target_def = typed_target_unit.definition
-		target_id = typed_target_unit.entity_id
-		target_kind = &"unit"
-	elif target is BuildingEntity:
-		var typed_target_building: BuildingEntity = target as BuildingEntity
-		target_def = typed_target_building.definition
-		target_id = typed_target_building.entity_id
-		target_kind = &"building"
-	elif target is ResourceNodeEntity:
-		target_id = (target as ResourceNodeEntity).entity_id
-		target_kind = &"animal"
-	var context: Dictionary = {"attacker_id": attacker_id, "target_id": target_id}
-	if _combat_resolver.is_morale_enabled() and attacker_id > 0 and attacker_def is UnitDefinition:
-		var morale_multiplier: float = _combat_resolver.get_damage_multiplier(attacker_id)
-		if is_finite(morale_multiplier) and morale_multiplier > 0.0 and not is_equal_approx(morale_multiplier, 1.0):
-			context["bonus_multiplier"] = morale_multiplier
-	var resolution: Dictionary = _combat_resolver.resolve_damage(attacker_def, target_def, final_amount, context)
-	var applied_amount: float = float(resolution.get("damage", 0.0))
-	if target is SkirmishUnitEntity:
-		var target_unit_for_armor: SkirmishUnitEntity = target as SkirmishUnitEntity
-		if _hero_rpg_service != null and _hero_rpg_service.has_player(target_unit_for_armor.owner_player_id):
-			applied_amount = HeroRpgRules.apply_relic_armor(
-				applied_amount,
-				_hero_rpg_service.get_relic_bonus(target_unit_for_armor.owner_player_id, "armor_multiplier")
-			)
-		if target_unit_for_armor.get_hero_armor_bonus() > 0.0:
-			applied_amount = HeroRpgRules.apply_hero_armor_bonus(
-				applied_amount, target_unit_for_armor.get_hero_armor_bonus()
-			)
-		if target_unit_for_armor.has_method("get_mount_damage_taken_multiplier"):
-			var mount_vulnerability: float = float(
-				target_unit_for_armor.call("get_mount_damage_taken_multiplier")
-			)
-			if is_finite(mount_vulnerability) and mount_vulnerability > 0.0:
-				applied_amount *= mount_vulnerability
-		# Formation armor modifier scales incoming unit damage (< 1.0 reduces it).
-		applied_amount = FormationEffectsRules.apply_armor_multiplier(
-			applied_amount, get_unit_formation(target_unit_for_armor.entity_id)
-		)
-	if applied_amount <= 0.0 or not is_finite(applied_amount):
-		return
-	if target is ResourceNodeEntity:
-		# Living game animals take combat damage; the killing hit turns them
-		# into a harvestable carcass and stops their attackers.
-		var animal: ResourceNodeEntity = target as ResourceNodeEntity
-		if source is Node3D and animal.is_live_animal():
-			animal.note_threat((source as Node3D).global_position, attacker_id)
-		var killed: bool = animal.apply_damage(applied_amount)
-		_emit_combat_hit(resolution, applied_amount, attacker_def, target_def, attacker_id, target_id, target_kind, 0, not killed)
-		if killed:
-			var killer_player_id: int = 0
-			if source is SkirmishUnitEntity:
-				killer_player_id = (source as SkirmishUnitEntity).owner_player_id
-			handle_game_killed(animal, true, killer_player_id)
-		return
-	var state: UnitState = target.call("get_state") as UnitState
-	if state == null:
-		return
-	var target_owner: int = int(target.get("owner_player_id"))
-	var health_before: float = state.get_current_health()
-	var max_health: float = state.get_max_health()
-	if _combat_resolver.is_morale_enabled():
-		if attacker_id > 0:
-			_combat_resolver.mark_in_combat(attacker_id)
-		if target_kind == &"unit":
-			_combat_resolver.mark_in_combat(target_id)
-	var target_was_alive: bool = state.is_alive()
-	state.apply_damage(applied_amount)
-	var still_alive: bool = state.is_alive()
-	var health_after: float = state.get_current_health() if still_alive else 0.0
-	var hostile_hit: bool = (
-		attacker_owner > 0 and target_owner > 0 and attacker_owner != target_owner
-		and is_hostile(attacker_owner, target_owner)
-	)
-	if hostile_hit and source is SkirmishUnitEntity:
-		_apply_hero_lifesteal(source as SkirmishUnitEntity, applied_amount)
-	if hostile_hit and target_was_alive and not still_alive:
-		_award_hero_kill_xp(attacker_owner, target_owner, target_kind)
-	_emit_combat_hit(resolution, applied_amount, attacker_def, target_def, attacker_id, target_id, target_kind, target_owner, still_alive)
-	if hostile_hit and target_kind == &"building" and still_alive:
-		_note_garrison_host_damage(target_id, _world_sim_time)
-	if hostile_hit and target_owner > 0 and (target_kind == &"unit" or target_kind == &"building"):
-		_maybe_emit_under_attack_alert(target_owner, target_id, target.global_position, target_kind)
-	if target_kind == &"building":
-		_update_wall_breach_state(target as BuildingEntity, attacker_def)
-	if (
-		_combat_resolver.is_morale_enabled() and target_kind == &"unit"
-		and still_alive and health_before > health_after
-	):
-		var shock: float = _combat_resolver.compute_damage_shock(health_before, health_after, max_health)
-		if not is_zero_approx(shock):
-			_apply_morale_delta_and_emit(target_id, shock, &"damage")
+	_world3_combat._apply_damage_to_entity(target, amount, source)
 
 
 func _emit_combat_hit(
@@ -7308,132 +4368,48 @@ func _emit_combat_hit(
 	target_owner: int,
 	target_alive: bool
 ) -> void:
-	var payload: Dictionary = DamageMatrix.to_hit_payload(resolution)
-	payload["attacker_id"] = attacker_id
-	payload["target_id"] = target_id
-	payload["damage"] = applied_damage
-	payload["raw_damage"] = float(resolution.get("raw_damage", 0.0))
-	payload["total_multiplier"] = float(resolution.get("total_multiplier", 1.0))
-	payload["bonus_multiplier"] = float(resolution.get("bonus_multiplier", 1.0))
-	payload["wall_multiplier"] = float(resolution.get("wall_multiplier", 1.0))
-	payload["siege_keyword"] = StringName(resolution.get("siege_keyword", &"none"))
-	payload["target_kind"] = target_kind
-	payload["target_owner_player_id"] = target_owner
-	payload["target_alive"] = target_alive
-	payload["attacker_def_id"] = CounterRules.get_definition_id(attacker_def)
-	payload["target_def_id"] = CounterRules.get_definition_id(target_def)
-	combat_hit_resolved.emit(payload)
-	EventBus.publish(&"combat_hit", payload)
+	_world3_combat._emit_combat_hit(resolution, applied_damage, attacker_def, target_def, attacker_id, target_id, target_kind, target_owner, target_alive)
 
 
 # --- Combat tactics helpers (P1-01) -----------------------------------------
 
 ## True when (x, z) lies inside any authored ford disc.
 func is_ford_at(x: float, z: float) -> bool:
-	return AmphibiousRules.is_ford_position(get_map_definition(), x, z)
+	return _world3_combat.is_ford_at(x, z)
 
 
 func _is_unit_in_ford(unit: SkirmishUnitEntity) -> bool:
-	if unit == null or unit.definition == null or unit.definition.is_naval():
-		return false
-	return is_ford_at(unit.global_position.x, unit.global_position.z)
+	return _world3_combat._is_unit_in_ford(unit)
 
 
 ## Owner's fallback rally point while routed (Town Center, else first building,
 ## else the player's spawn position).
 func _get_retreat_point_for(player_id: int) -> Vector3:
-	var fallback: BuildingEntity = null
-	for building: BuildingEntity in get_buildings(player_id):
-		if not is_instance_valid(building) or not building.is_alive() or not building.is_constructed():
-			continue
-		if building.definition != null and building.definition.building_id == &"building.town_center":
-			return building.global_position
-		if fallback == null:
-			fallback = building
-	if fallback != null:
-		return fallback.global_position
-	if _map == null:
-		return Vector3.INF
-	return _spawn_position_for_player(player_id)
+	return _world3_combat._get_retreat_point_for(player_id)
 
 
 func _tick_routed_unit(unit: SkirmishUnitEntity, delta: float) -> void:
-	var retreat: Vector3 = _get_retreat_point_for(unit.owner_player_id)
-	if not is_finite(retreat.x) or not is_finite(retreat.z):
-		unit.order_stop()
-		return
-	if _planar_distance_xz(unit.global_position, retreat) <= ARRIVAL_DISTANCE:
-		unit.order_stop()
-		return
-	if unit.get_task() != SkirmishUnitEntity.TASK_MOVE or unit.get_move_target().distance_squared_to(retreat) > 0.01:
-		unit.order_move(retreat)
-	var speed: float = _combat_resolver.get_move_speed_multiplier(unit.entity_id)
-	unit.advance_towards(retreat, ARRIVAL_DISTANCE, delta * speed)
-	snap_unit_to_ground(unit)
+	_world3_combat._tick_routed_unit(unit, delta)
 
 
 func _on_unit_routed(unit_id: int) -> void:
-	var unit: SkirmishUnitEntity = get_unit_by_id(unit_id)
-	if unit == null or not unit.is_alive():
-		return
-	_clear_auto_attack(unit_id)
-	unit.order_stop()
+	_world3_combat._on_unit_routed(unit_id)
 
 
 func _on_unit_recovered(unit_id: int) -> void:
-	var unit: SkirmishUnitEntity = get_unit_by_id(unit_id)
-	if unit == null or not unit.is_alive():
-		return
-	if unit.get_task() != SkirmishUnitEntity.TASK_MOVE:
-		return
-	var retreat: Vector3 = _get_retreat_point_for(unit.owner_player_id)
-	if is_finite(retreat.x) and unit.get_move_target().distance_squared_to(retreat) <= 0.05:
-		unit.order_stop()
+	_world3_combat._on_unit_recovered(unit_id)
 
 
 func _tick_combat_morale(delta: float) -> void:
-	if not _combat_resolver.is_morale_enabled():
-		return
-	var transitions: Array[Dictionary] = _combat_resolver.tick(delta)
-	for transition: Dictionary in transitions:
-		var changed: bool = bool(transition.get("changed", false))
-		var routed: bool = bool(transition.get("became_routed", false))
-		var recovered: bool = bool(transition.get("recovered", false))
-		if not changed and not routed and not recovered:
-			continue
-		var unit_id: int = int(transition.get("unit_id", 0))
-		var unit: SkirmishUnitEntity = get_unit_by_id(unit_id)
-		transition["owner_player_id"] = unit.owner_player_id if unit != null else 0
-		_emit_morale_transition(transition)
+	_world3_combat._tick_combat_morale(delta)
 
 
 func _emit_morale_transition(transition: Dictionary) -> void:
-	var payload: Dictionary = transition.duplicate()
-	var unit_id: int = int(payload.get("unit_id", 0))
-	payload["entity_id"] = unit_id
-	payload["morale"] = float(payload.get("morale", MoraleRules.DEFAULT_MORALE))
-	payload["state"] = payload.get("state", MoraleRules.STATE_STEADY)
-	payload["recovered"] = bool(payload.get("recovered", false))
-	unit_morale_changed.emit(payload)
-	EventBus.publish(&"morale_changed", payload)
-	if bool(payload.get("became_routed", false)) or bool(payload.get("recovered", false)):
-		EventBus.publish(&"unit_routed", payload)
-	if bool(payload.get("became_routed", false)):
-		_on_unit_routed(unit_id)
-	elif bool(payload.get("recovered", false)):
-		_on_unit_recovered(unit_id)
+	_world3_combat._emit_morale_transition(transition)
 
 
 func _apply_morale_delta_and_emit(unit_id: int, delta: float, reason: StringName) -> Dictionary:
-	if not _combat_resolver.is_morale_enabled():
-		return {"ok": false, "unit_id": unit_id, "reason": &"morale_disabled"}
-	var transition: Dictionary = _combat_resolver.apply_morale_delta(unit_id, delta, reason)
-	if not bool(transition.get("ok", false)):
-		return transition
-	var unit: SkirmishUnitEntity = get_unit_by_id(unit_id)
-	transition["owner_player_id"] = unit.owner_player_id if unit != null else 0
-	_emit_morale_transition(transition)
-	return transition
+	return _world3_combat._apply_morale_delta_and_emit(unit_id, delta, reason)
 
 
 ## Applies the table-driven ally/leader loss shock to same-owner units within
@@ -7441,79 +4417,19 @@ func _apply_morale_delta_and_emit(unit_id: int, delta: float, reason: StringName
 func _apply_death_morale_shock(
 	owner_player_id: int, world_position: Vector3, dead_entity_id: int, is_hero: bool
 ) -> void:
-	if not _combat_resolver.is_morale_enabled():
-		return
-	var delta: float = MoraleRules.get_event_delta(&"leader_died" if is_hero else &"ally_died")
-	if is_zero_approx(delta):
-		return
-	for ally: SkirmishUnitEntity in _unit_entities.duplicate():
-		if not is_instance_valid(ally) or ally.entity_id == dead_entity_id or not ally.is_alive():
-			continue
-		if ally.owner_player_id != owner_player_id:
-			continue
-		if _planar_distance_xz(ally.global_position, world_position) > SkirmishCombatResolver.MORALE_SHOCK_RADIUS:
-			continue
-		_apply_morale_delta_and_emit(ally.entity_id, delta, &"death_shock")
+	_world3_combat._apply_death_morale_shock(owner_player_id, world_position, dead_entity_id, is_hero)
 
 
 ## Announces and marks the intact -> breached wall transition once per segment.
 func _update_wall_breach_state(building: BuildingEntity, attacker_def: Variant = null) -> void:
-	if building == null or not is_instance_valid(building):
-		return
-	if _entities.get(building.entity_id) != building or not building.is_alive():
-		return
-	var definition: BuildingDefinition = building.definition
-	if definition == null or not definition.blocks_movement:
-		return
-	if _wall_breach_states.has(building.entity_id):
-		return
-	var breach: Dictionary = SiegeRules.get_breach_state(definition, building.get_health(), building.get_max_health())
-	if not bool(breach.get("is_breached", false)):
-		return
-	_wall_breach_states[building.entity_id] = true
-	_invalidate_routes()
-	building.set_meta(&"wall_breached", true)
-	building.set_meta(&"wall_breach_visual", &"breached")
-	if building.has_method("get_damage_visual"):
-		var visual: Variant = building.call("get_damage_visual")
-		if visual != null and visual.has_method("advance"):
-			visual.call("advance", 0.0)
-	var payload: Dictionary = breach.duplicate()
-	payload["entity_id"] = building.entity_id
-	payload["owner_player_id"] = building.owner_player_id
-	payload["building_id"] = definition.building_id
-	payload["position"] = building.global_position
-	payload["health"] = building.get_health()
-	payload["max_health"] = building.get_max_health()
-	payload["siege_keyword"] = SiegeRules.get_siege_keyword(attacker_def)
-	payload["attacker_def_id"] = CounterRules.get_definition_id(attacker_def)
-	wall_breached.emit(payload)
-	EventBus.publish(&"wall_breached", payload)
-	_emit_feedback(building.owner_player_id, "%s breached!" % building.get_display_name(), true)
-	for hostile_id: int in get_hostile_player_ids(building.owner_player_id):
-		_emit_feedback(hostile_id, "Enemy %s breached!" % building.get_display_name(), false)
+	_world3_combat._update_wall_breach_state(building, attacker_def)
 
 
 # --- Counter hints (P1-01, read-only for AI/UI) ----------------------------
 
 ## Resolves a definition, content id or entity id for [CounterRules] helpers.
 func _resolve_counter_subject(subject: Variant) -> Variant:
-	if subject is StringName or subject is String:
-		var content_id: StringName = StringName(subject)
-		var unit_definition: UnitDefinition = get_unit_definition(content_id)
-		if unit_definition != null:
-			return unit_definition
-		var building_definition: BuildingDefinition = get_building_definition(content_id)
-		if building_definition != null:
-			return building_definition
-		return subject
-	if subject is int or subject is float:
-		var entity: Node3D = get_entity_by_id(int(subject))
-		if entity == null:
-			return subject
-		var entity_definition: Variant = entity.get("definition")
-		return entity_definition if entity_definition != null else subject
-	return subject
+	return _world3_combat._resolve_counter_subject(subject)
 
 
 ## Read-only counter advice for one attacker/target pair using [CounterRules].
@@ -7521,42 +4437,14 @@ func _resolve_counter_subject(subject: Variant) -> Variant:
 func get_counter_hint(
 	attacker_def: Variant, target_def: Variant, context: Dictionary = {}
 ) -> Dictionary:
-	return CounterRules.get_counter_hint(
-		_resolve_counter_subject(attacker_def),
-		_resolve_counter_subject(target_def),
-		context
-	)
+	return _world3_combat.get_counter_hint(attacker_def, target_def, context)
 
 
 ## Counter advice for two live world entities (ids default into the payload).
 func get_counter_hint_for_entities(
 	attacker_entity_id: int, target_entity_id: int, context: Dictionary = {}
 ) -> Dictionary:
-	var attacker: Node3D = get_entity_by_id(attacker_entity_id)
-	var target: Node3D = get_entity_by_id(target_entity_id)
-	if attacker == null or target == null:
-		return {
-			"attacker_id": attacker_entity_id,
-			"target_id": target_entity_id,
-			"attacker_def_id": &"",
-			"target_def_id": &"",
-			"multiplier": 1.0,
-			"matrix_multiplier": 1.0,
-			"tag_multiplier": 1.0,
-			"advantage": &"even",
-			"matched_tags": [] as Array[StringName],
-			"damage_type": DamageMatrix.DEFAULT_DAMAGE_TYPE,
-			"armor_type": DamageMatrix.DEFAULT_ARMOR_TYPE,
-			"text": "",
-		}
-	var typed_context: Dictionary = context.duplicate()
-	if not typed_context.has("attacker_id"):
-		typed_context["attacker_id"] = attacker_entity_id
-	if not typed_context.has("target_id"):
-		typed_context["target_id"] = target_entity_id
-	return CounterRules.get_counter_hint(
-		attacker.get("definition"), target.get("definition"), typed_context
-	)
+	return _world3_combat.get_counter_hint_for_entities(attacker_entity_id, target_entity_id, context)
 
 
 ## Candidate attacker definitions ranked against [param target_def] by
@@ -7565,27 +4453,14 @@ func get_counter_hint_for_entities(
 func get_counter_hints_for_target(
 	target_def: Variant, candidate_defs: Array = [], context: Dictionary = {}
 ) -> Array[Dictionary]:
-	var resolved_target: Variant = _resolve_counter_subject(target_def)
-	var candidates: Array = candidate_defs
-	if candidates.is_empty():
-		var registry_defs: Array[UnitDefinition] = []
-		for raw_id: Variant in _unit_definitions.keys():
-			var definition: UnitDefinition = _unit_definitions[raw_id] as UnitDefinition
-			if definition != null:
-				registry_defs.append(definition)
-		registry_defs.sort_custom(func(a: UnitDefinition, b: UnitDefinition) -> bool:
-			return String(CounterRules.get_definition_id(a)) < String(CounterRules.get_definition_id(b))
-		)
-		for definition: UnitDefinition in registry_defs:
-			candidates.append(definition)
-	return CounterRules.get_counter_units(resolved_target, candidates, context)
+	return _world3_combat.get_counter_hints_for_target(target_def, candidate_defs, context)
 
 
 ## Alias for AI/HUD callers asking for counter advice against a target type/id.
 func get_counter_advice_for_target(
 	target_type: Variant, candidate_defs: Array = [], context: Dictionary = {}
 ) -> Array[Dictionary]:
-	return get_counter_hints_for_target(target_type, candidate_defs, context)
+	return _world3_combat.get_counter_advice_for_target(target_type, candidate_defs, context)
 
 
 # --- Amphibious landings & transport (P1-01) --------------------------------
@@ -7904,67 +4779,11 @@ func _is_wild_animal_position_walkable(x: float, z: float) -> bool:
 ## attacks, berry regrow) running before worker ticks so a boar can interrupt a
 ## harvester. Also sweeps nodes whose stage transition still needs world work.
 func _tick_resource_nodes(delta: float) -> void:
-	var nodes: Array[ResourceNodeEntity] = _tick_node_buffer
-	var animal_nodes: Array[ResourceNodeEntity] = _tick_animal_node_buffer
-	var sheep_nodes: Array[ResourceNodeEntity] = _tick_sheep_node_buffer
-	nodes.clear()
-	animal_nodes.clear()
-	sheep_nodes.clear()
-	for resource_entity: ResourceNodeEntity in _resource_node_entities:
-		nodes.append(resource_entity)
-		var kind: StringName = resource_entity.resource_kind
-		if kind == &"sheep" or kind == &"deer" or kind == &"boar":
-			animal_nodes.append(resource_entity)
-			if kind == &"sheep":
-				sheep_nodes.append(resource_entity)
-	if nodes.is_empty():
-		return
-	var units: Array[SkirmishUnitEntity] = _tick_resource_unit_buffer
-	units.clear()
-	for unit_entity: SkirmishUnitEntity in _unit_entities:
-		if is_instance_valid(unit_entity) and unit_entity.is_alive():
-			units.append(unit_entity)
-	var map_context: Dictionary = _resource_map_context
-	if map_context.is_empty():
-		_rebuild_resource_map_context()
-		map_context = _resource_map_context
-	_startle_deer_herds(animal_nodes, units)
-	for node: ResourceNodeEntity in nodes:
-		if not is_instance_valid(node):
-			continue
-		var kind: StringName = node.resource_kind
-		if kind == &"sapling":
-			if node.advance_sapling_growth(delta):
-				_mature_sapling_node(node)
-			continue
-		if kind == &"sheep" or kind == &"deer" or kind == &"boar" or kind == &"berry" or kind == &"tree":
-			var stage: StringName = node.get_stage()
-			# Static trees/wood/stone/gold/fish and intact berries have no
-			# per-tick behavior; only animals and regrowing berries do.
-			if kind == &"sheep" or kind == &"deer" or kind == &"boar":
-				# The world's herd pass above already performed the per-tick
-				# deer proximity scan; skip the duplicate per-deer unit scan.
-				node.advance_behavior(delta, units, map_context, kind == &"deer")
-			elif kind == &"berry" and stage == ResourceNodeEntity.STAGE_REGROWING:
-				node.advance_behavior(delta, units, map_context)
-			if kind == &"tree" and stage == ResourceNodeEntity.STAGE_FELLED:
-				handle_tree_felled(node)
-				continue
-			if kind == &"sheep" or kind == &"deer" or kind == &"boar":
-				handle_game_killed(node, false, 0)
-			if kind == &"berry" and node.consume_regrow_event():
-				_on_berry_bush_regrown(node)
-	_tick_livestock(delta, sheep_nodes, units)
+	_world3_entity_hooks._tick_resource_nodes(delta)
 
 
 func _is_resource_position_dry(x: float, z: float) -> bool:
-	if is_water_position(x, z, 0.05):
-		return false
-	if _is_mountain_blocked(x, z, 0.0):
-		return false
-	if is_position_blocked_by_wall(x, z, 0.3):
-		return false
-	return not is_position_blocked_by_building(x, z, 0.3)
+	return _world3_entity_hooks._is_resource_position_dry(x, z)
 
 
 func is_naval_unit(unit: Node3D) -> bool:
@@ -7974,89 +4793,17 @@ func is_naval_unit(unit: Node3D) -> bool:
 
 
 func _tick_towers(delta: float) -> void:
-	for key: int in _tower_cooldowns.keys():
-		_tower_cooldowns[key] = maxf(float(_tower_cooldowns[key]) - delta, 0.0)
-	var buildings: Array[BuildingEntity] = _tick_building_buffer
-	buildings.clear()
-	buildings.append_array(_building_entities)
-	var units_by_owner: Dictionary = {}
-	var have_units_cache: bool = false
-	for building: BuildingEntity in buildings:
-		if not is_instance_valid(building) or not building.is_alive() or not building.is_constructed():
-			continue
-		if building.is_upgrading():
-			continue
-		var definition: BuildingDefinition = building.definition
-		if definition == null or building.get_attack_damage() <= 0.0 or definition.attack_range <= 0.0:
-			continue
-		var cooldown: float = float(_tower_cooldowns.get(building.entity_id, 0.0))
-		if cooldown > 0.0:
-			continue
-		if not have_units_cache:
-			have_units_cache = true
-			for owned_unit: SkirmishUnitEntity in _unit_entities:
-				if not is_instance_valid(owned_unit) or not owned_unit.is_alive():
-					continue
-				var owner_id: int = owned_unit.owner_player_id
-				var owner_units: Array = units_by_owner.get(owner_id, []) as Array
-				if not units_by_owner.has(owner_id):
-					units_by_owner[owner_id] = owner_units
-				owner_units.append(owned_unit)
-		var target: SkirmishUnitEntity = _find_nearest_hostile_unit(
-			building.owner_player_id, building.global_position, definition.attack_range, units_by_owner
-		)
-		if target == null:
-			continue
-		_tower_cooldowns[building.entity_id] = definition.attack_interval
-		_apply_damage_to_entity(target, building.get_attack_damage(), building)
-		if not _is_match_live():
-			return
+	_world3_ticks._tick_towers(delta)
 
 
 func _tick_healing(delta: float) -> void:
-	var buildings: Array[BuildingEntity] = _tick_building_buffer
-	buildings.clear()
-	buildings.append_array(_building_entities)
-	for building: BuildingEntity in buildings:
-		if not is_instance_valid(building) or not building.is_alive() or not building.is_constructed():
-			continue
-		var definition: BuildingDefinition = building.definition
-		if definition == null or definition.heal_per_second <= 0.0:
-			continue
-		var amount: float = definition.heal_per_second * delta
-		var owner_id: int = building.owner_player_id
-		for unit: SkirmishUnitEntity in _unit_entities:
-			if (
-				not is_instance_valid(unit) or not unit.is_alive()
-				or unit.owner_player_id != owner_id
-			):
-				continue
-			if _planar_distance_xz(unit.global_position, building.global_position) > HEAL_RADIUS:
-				continue
-			if unit.get_health() < unit.get_max_health():
-				unit.get_state().heal(amount)
+	_world3_ticks._tick_healing(delta)
 
 
 func _find_nearest_hostile_unit(
 	player_id: int, from: Vector3, max_range: float, units_by_owner: Dictionary = {}
 ) -> SkirmishUnitEntity:
-	var best: SkirmishUnitEntity = null
-	var best_distance: float = max_range + 0.0001
-	for hostile_id: int in get_hostile_player_ids(player_id):
-		var hostile_units: Array
-		if units_by_owner.has(hostile_id):
-			hostile_units = units_by_owner[hostile_id] as Array
-		else:
-			hostile_units = get_units(hostile_id) as Array
-		for raw_unit: Variant in hostile_units:
-			var unit: SkirmishUnitEntity = raw_unit as SkirmishUnitEntity
-			if not is_instance_valid(unit) or not unit.is_alive():
-				continue
-			var distance: float = _planar_distance_xz(unit.global_position, from)
-			if distance <= best_distance:
-				best_distance = distance
-				best = unit
-	return best
+	return _world3_ticks._find_nearest_hostile_unit(player_id, from, max_range, units_by_owner)
 
 
 # --- Internal hooks used by worker service and runtime entities -------------
@@ -8181,56 +4928,33 @@ func snap_unit_to_ground(unit: SkirmishUnitEntity) -> void:
 
 
 func deposit_resource(player_id: int, kind: StringName, amount: int) -> void:
-	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-	if inventory == null or amount <= 0:
-		return
-	inventory.add(kind, amount)
+	_world3_economy.deposit_resource(player_id, kind, amount)
 
 
 ## Banks a genuine worker gather/field/fish delivery and records it in the
 ## player's cumulative match gather totals. Raw [method deposit_resource]
 ## grants stay untracked (test/admin stocking).
 func deposit_gathered_resource(player_id: int, kind: StringName, amount: int) -> void:
-	if amount <= 0:
-		return
-	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-	if inventory == null:
-		return
-	inventory.add(kind, amount)
-	_record_resources_gathered(player_id, kind, amount)
+	_world3_economy.deposit_gathered_resource(player_id, kind, amount)
 
 
 ## True when [param building] is an alive, completed Market or Bazaar. Trader
 ## Workers may only deposit cargo at these buildings (ownership is checked by
 ## the caller/drop-off resolver).
 func can_trader_deliver_to(building: BuildingEntity) -> bool:
-	if building == null or not is_instance_valid(building):
-		return false
-	if not building.is_alive() or not building.is_constructed() or building.definition == null:
-		return false
-	return TRADER_DROPOFF_BUILDING_IDS.has(building.definition.building_id)
+	return _world3_economy.can_trader_deliver_to(building)
 
 
 ## Entity ids of [param player_id]'s alive completed Markets/Bazaars, in
 ## deterministic entity order. Used by trader UI/diagnostics and tests.
 func get_trader_dropoff_ids(player_id: int) -> Array[int]:
-	var ids: Array[int] = []
-	for building: BuildingEntity in get_buildings(player_id):
-		if can_trader_deliver_to(building):
-			ids.append(building.entity_id)
-	ids.sort()
-	return ids
+	return _world3_economy.get_trader_dropoff_ids(player_id)
 
 
 ## Emits the missing-Market/Bazaar hint for [param player_id], throttled per
 ## player to at most once per [constant TRADER_DROPOFF_FEEDBACK_INTERVAL_SECONDS].
 func notify_trader_missing_dropoff(player_id: int, worker_id: int = 0) -> void:
-	var now: float = _world_sim_time
-	var last: float = float(_trader_dropoff_feedback_times.get(player_id, -INF))
-	if last > -INF and now - last < TRADER_DROPOFF_FEEDBACK_INTERVAL_SECONDS:
-		return
-	_trader_dropoff_feedback_times[player_id] = now
-	_emit_feedback(player_id, TRADER_MISSING_DROPOFF_MESSAGE, true)
+	_world3_economy.notify_trader_missing_dropoff(player_id, worker_id)
 
 
 ## Authoritative Trader deposit at a completed own Market/Bazaar. Deposits the
@@ -8243,148 +4967,17 @@ func notify_trader_missing_dropoff(player_id: int, worker_id: int = 0) -> void:
 ## Nation/passive gold-income multipliers are NOT applied to this deposit.
 ## Returns {ok, reason, resource_kind, resource_amount, gold_amount}.
 func deposit_trader_cargo(worker: SkirmishUnitEntity, building: BuildingEntity) -> Dictionary:
-	var rejected: Dictionary = {
-		"ok": false, "reason": &"trader_requires_market",
-		"resource_kind": &"", "resource_amount": 0, "gold_amount": 0,
-	}
-	if (
-		worker == null or not is_instance_valid(worker) or not worker.is_alive()
-		or not worker.is_worker() or not worker.is_trader_worker()
-	):
-		rejected["reason"] = &"not_trader"
-		return rejected
-	if (
-		building == null or not is_instance_valid(building) or not building.is_alive()
-		or not building.is_constructed() or building.owner_player_id != worker.owner_player_id
-		or not can_trader_deliver_to(building)
-	):
-		return rejected
-	var kind: StringName = worker.get_carried_kind()
-	var amount: int = worker.get_carried_amount()
-	if amount <= 0 or kind == &"":
-		rejected["reason"] = &"nothing_carried"
-		return rejected
-	if building.definition == null or not building.definition.accepts_dropoff(kind):
-		rejected["reason"] = &"incompatible_cargo"
-		return rejected
-	var inventory: ResourceInventory = _economies.get(worker.owner_player_id) as ResourceInventory
-	if inventory == null:
-		rejected["reason"] = &"no_economy"
-		return rejected
-	var kept_kind: StringName = kind
-	var kept_amount: int = 0
-	var gold_added: int = 0
-	if kind == ResourceInventory.GOLD:
-		# Gold cargo stays gold 1:1: it is reported entirely as gold_amount so
-		# resource_amount + gold_amount always equals the total banked value.
-		kept_amount = 0
-		gold_added = amount
-		inventory.add(ResourceInventory.GOLD, gold_added)
-		_record_resources_gathered(worker.owner_player_id, ResourceInventory.GOLD, gold_added)
-	else:
-		var gold_base: int = int(floor(float(amount) * 0.5))
-		kept_amount = amount - gold_base
-		var trade_bonus: float = 1.0
-		var spec: WorkerSpecializationDefinition = worker.get_specialization_definition()
-		if spec != null:
-			trade_bonus = SkirmishTechBonuses.get_trade_bonus_multiplier(spec)
-		gold_added = maxi(0, roundi(float(gold_base) * trade_bonus))
-		if kept_amount > 0:
-			inventory.add(kept_kind, kept_amount)
-			_record_resources_gathered(worker.owner_player_id, kept_kind, kept_amount)
-		if gold_added > 0:
-			inventory.add(ResourceInventory.GOLD, gold_added)
-			_record_resources_gathered(worker.owner_player_id, ResourceInventory.GOLD, gold_added)
-	if gold_added > 0:
-		gold_changed.emit(worker.owner_player_id, inventory.get_amount(ResourceInventory.GOLD))
-	worker.clear_carried()
-	var building_name: String = building.get_display_name()
-	if kind == ResourceInventory.GOLD:
-		_emit_feedback(
-			worker.owner_player_id,
-			"Trader delivered %d gold at the %s." % [gold_added, building_name],
-			false
-		)
-	elif gold_added > 0:
-		_emit_feedback(
-			worker.owner_player_id,
-			"Trader delivered %d %s and %d gold at the %s." % [
-				kept_amount, _resource_kind_label(kept_kind), gold_added, building_name,
-			],
-			false
-		)
-	else:
-		_emit_feedback(
-			worker.owner_player_id,
-			"Trader delivered %d %s at the %s." % [
-				kept_amount, _resource_kind_label(kept_kind), building_name,
-			],
-			false
-		)
-	trader_cargo_deposited.emit(
-		worker.owner_player_id, worker.entity_id, building.entity_id,
-		kept_kind, kept_amount, gold_added
-	)
-	return {
-		"ok": true, "reason": &"",
-		"resource_kind": kept_kind, "resource_amount": kept_amount,
-		"gold_amount": gold_added,
-	}
+	return _world3_economy.deposit_trader_cargo(worker, building)
 
 
 ## Grows a mature sapling into a normal standing tree: registers its land
 ## obstacle, expels overlapping units, refreshes visuals and reports feedback.
 func _mature_sapling_node(node: ResourceNodeEntity) -> void:
-	if node == null or not is_instance_valid(node) or _entities.get(node.entity_id) != node:
-		return
-	if not node.mature_sapling():
-		return
-	var owner_id: int = node.get_owner_player_id()
-	var planter_id: int = int(_sapling_planters.get(node.entity_id, 0))
-	_sapling_planters.erase(node.entity_id)
-	var variant: StringName = node.get_variant()
-	var ground_pos: Vector3 = _ground_position(node.global_position)
-	var blocking_radius: float = node.get_blocking_radius()
-	_sync_natural_obstacle_node(node)
-	_push_units_out_of_obstacle(ground_pos.x, ground_pos.z, blocking_radius)
-	if planter_id > 0:
-		_emit_feedback(planter_id, TreePlantingRules.get_matured_feedback(variant), false)
-	sapling_matured.emit(node.entity_id, ground_pos, variant)
-	EventBus.publish(&"sapling_matured", {
-		"node_id": node.entity_id, "owner_player_id": owner_id,
-		"planter_player_id": planter_id,
-		"variant": variant, "position": ground_pos,
-	})
+	_world3_entity_hooks._mature_sapling_node(node)
 
 
 func handle_resource_node_depleted(node: ResourceNodeEntity, player_id: int = 0) -> void:
-	if node == null or not is_instance_valid(node):
-		return
-	if _entities.get(node.entity_id) != node:
-		return
-	if node.is_fellable():
-		# Trees only ever leave the world by being felled into a log pile.
-		handle_tree_felled(node)
-		return
-	if node.can_regrow() and node.begin_regrow():
-		# Berry bushes survive picking: the entity stays and regrows later.
-		node.set_selected(false)
-		_sync_natural_obstacle_node(node)
-		var bush_pos: Vector3 = _ground_position(node.global_position)
-		berry_bush_depleted.emit(node.entity_id, bush_pos)
-		EventBus.publish(&"berry_bush_depleted", {
-			"node_id": node.entity_id,
-			"position": bush_pos,
-		})
-		if player_id != 0:
-			_emit_feedback(player_id, HarvestState.BERRY_DEPLETED_FEEDBACK, false)
-		return
-	node.set_selected(false)
-	_remove_natural_obstacle_node(node)
-	_sapling_planters.erase(node.entity_id)
-	_unregister_entity(node.entity_id, node)
-	entity_removed.emit(node.entity_id)
-	node.queue_free()
+	_world3_entity_hooks.handle_resource_node_depleted(node, player_id)
 
 
 ## Fells a tree exactly once: emits tree_felled before removal, removes the
@@ -8394,102 +4987,18 @@ func handle_resource_node_depleted(node: ResourceNodeEntity, player_id: int = 0)
 ## Pushes every land unit overlapping a newly created circular natural
 ## obstacle to the nearest point outside its blocking radius + body radius.
 func _push_units_out_of_obstacle(x: float, z: float, obstacle_radius: float) -> void:
-	if obstacle_radius <= 0.0:
-		return
-	var minimum: float = obstacle_radius + UNIT_BODY_RADIUS + 0.05
-	var minimum_sq: float = minimum * minimum
-	for unit: SkirmishUnitEntity in _unit_entities:
-		if not is_instance_valid(unit) or not unit.is_alive() or unit.is_naval():
-			continue
-		var dx: float = unit.global_position.x - x
-		var dz: float = unit.global_position.z - z
-		var distance_sq: float = dx * dx + dz * dz
-		if distance_sq >= minimum_sq:
-			continue
-		var distance: float = sqrt(distance_sq)
-		var dir_x: float = 1.0
-		var dir_z: float = 0.0
-		if distance > 0.0001:
-			dir_x = dx / distance
-			dir_z = dz / distance
-		var pushed := Vector3(x + dir_x * minimum, unit.global_position.y, z + dir_z * minimum)
-		pushed = _clamp_to_bounds(pushed, MOVE_BOUNDS_INSET)
-		unit.global_position = Vector3(pushed.x, _ground_height_at(pushed.x, pushed.z), pushed.z)
-		var cleared: Array[Vector3] = []
-		unit.set_move_via(cleared)
+	_world3_entity_hooks._push_units_out_of_obstacle(x, z, obstacle_radius)
 
 
 func handle_tree_felled(node: ResourceNodeEntity) -> ResourceNodeEntity:
-	if node == null or not is_instance_valid(node):
-		return null
-	if _entities.get(node.entity_id) != node or not node.is_fellable():
-		return null
-	var tree_id: int = node.entity_id
-	var ground_pos: Vector3 = _ground_position(node.global_position)
-	var variant: StringName = node.get_variant()
-	var wood_amount: int = maxi(node.get_yield_amount(), 0)
-	_last_felled_variant = variant
-	tree_felled.emit(tree_id, ground_pos, variant)
-	node.set_selected(false)
-	_remove_natural_obstacle_node(node)
-	_unregister_entity(tree_id, node)
-	entity_removed.emit(tree_id)
-	node.queue_free()
-	var log_pile: ResourceNodeEntity = null
-	if wood_amount > 0:
-		log_pile = _spawn_resource_node(&"logs", wood_amount, Vector2(ground_pos.x, ground_pos.z), variant)
-		# The falling tree becomes a wider log pile; never leave its chopper
-		# standing inside the new blocking footprint (1x1 tree -> logs radius).
-		_push_units_out_of_obstacle(
-			ground_pos.x, ground_pos.z, log_pile.get_blocking_radius() if log_pile != null else 0.0
-		)
-		for unit: SkirmishUnitEntity in _unit_entities:
-			if not is_instance_valid(unit):
-				continue
-			var task: StringName = unit.get_worker_task()
-			if task != SkirmishUnitEntity.TASK_GATHER and task != SkirmishUnitEntity.TASK_DELIVER:
-				continue
-			if unit.get_task_target_id() == tree_id:
-				unit.retarget_gather_node(log_pile.entity_id)
-	EventBus.publish(&"tree_felled", {
-		"node_id": tree_id,
-		"variant": variant,
-		"position": ground_pos,
-		"log_pile_id": log_pile.entity_id if log_pile != null else 0,
-		"wood_amount": wood_amount,
-	})
-	return log_pile
+	return _world3_entity_hooks.handle_tree_felled(node)
 
 
 ## Reports an animal death (worker slaughter/hunt or combat kill). Emits
 ## animal_killed once per animal, stops its attackers and sends feedback.
 ## Returns true when this call handled the kill.
 func handle_game_killed(node: ResourceNodeEntity, by_combat: bool, killer_player_id: int = 0) -> bool:
-	if node == null or not is_instance_valid(node):
-		return false
-	if _entities.get(node.entity_id) != node:
-		return false
-	if not node.consume_kill_event():
-		return false
-	var kind: StringName = node.resource_kind
-	var ground_pos: Vector3 = _ground_position(node.global_position)
-	_clear_attackers_of(node.entity_id)
-	if kind == &"sheep":
-		# A sheep killed while linked to a carrier must free the worker's hands.
-		for carrier: SkirmishUnitEntity in _unit_entities:
-			if is_instance_valid(carrier) and carrier.get_carried_sheep_id() == node.entity_id:
-				carrier.clear_carried_sheep()
-	animal_killed.emit(node.entity_id, kind, ground_pos, by_combat)
-	EventBus.publish(&"animal_killed", {
-		"node_id": node.entity_id,
-		"kind": kind,
-		"position": ground_pos,
-		"by_combat": by_combat,
-		"killer_player_id": killer_player_id,
-	})
-	if killer_player_id != 0:
-		_emit_feedback(killer_player_id, HarvestState.get_kill_feedback(kind, by_combat), false)
-	return true
+	return _world3_entity_hooks.handle_game_killed(node, by_combat, killer_player_id)
 
 
 ## Emits harvest_strike for chop/slaughter/hunt strike batches (FX/audio hook).
@@ -8499,356 +5008,76 @@ func report_harvest_strikes(
 	source_position: Vector3 = Vector3.INF,
 	source_entity_id: int = 0
 ) -> void:
-	if node == null or not is_instance_valid(node) or strikes <= 0:
-		return
-	if _entities.get(node.entity_id) != node:
-		return
-	if (
-		node.is_live_animal() and node.is_wild() and is_finite(source_position.x)
-		and is_finite(source_position.z)
-	):
-		node.note_threat(source_position, source_entity_id)
-	var strike_kind: StringName = HarvestState.get_strike_kind_for_kind(node.resource_kind)
-	if strike_kind == &"":
-		return
-	var ground_pos: Vector3 = _ground_position(node.global_position)
-	var hits: Vector2i = node.get_stage_hits()
-	harvest_strike.emit(
-		node.entity_id, node.resource_kind, strike_kind, hits.x, hits.y, ground_pos
-	)
-	EventBus.publish(&"harvest_strike", {
-		"node_id": node.entity_id,
-		"kind": node.resource_kind,
-		"stage": node.get_stage(),
-		"strike_kind": strike_kind,
-		"hits_done": hits.x,
-		"hits_total": hits.y,
-		"position": ground_pos,
-	})
+	_world3_entity_hooks.report_harvest_strikes(node, strikes, source_position, source_entity_id)
 
 
 func _on_berry_bush_regrown(node: ResourceNodeEntity) -> void:
-	if node == null or not is_instance_valid(node) or _entities.get(node.entity_id) != node:
-		return
-	_sync_natural_obstacle_node(node)
-	var ground_pos: Vector3 = _ground_position(node.global_position)
-	berry_bush_regrown.emit(node.entity_id, ground_pos)
-	EventBus.publish(&"berry_bush_regrown", {
-		"node_id": node.entity_id,
-		"position": ground_pos,
-	})
+	_world3_entity_hooks._on_berry_bush_regrown(node)
 
 
 func _ground_position(position: Vector3) -> Vector3:
-	return Vector3(position.x, _ground_height_at(position.x, position.z), position.z)
+	return _world3_entity_hooks._ground_position(position)
 
 
 ## Handles a Field being harvested clean: emits field_depleted once per cycle,
 ## publishes the EventBus topic, gives afford/need feedback and immediately
 ## tries to start the wood-funded replant (which may begin the same tick).
 func handle_field_depleted(building: BuildingEntity, _player_id: int) -> void:
-	if building == null or not is_instance_valid(building):
-		return
-	if _entities.get(building.entity_id) != building:
-		return
-	if not building.is_alive() or not building.is_field():
-		return
-	var field_state: FieldState = building.get_field_state()
-	if field_state == null or not field_state.is_depleted():
-		return
-	if _field_depletion_notified.has(building.entity_id):
-		return
-	_field_depletion_notified[building.entity_id] = true
-	var owner_id: int = building.owner_player_id
-	var cost: int = field_state.get_renew_wood_cost()
-	building.apply_field_visual(field_state.get_state())
-	field_depleted.emit(building)
-	EventBus.publish(&"field_depleted", {
-		"building_id": building.definition.building_id,
-		"entity_id": building.entity_id,
-		"player_id": owner_id,
-		"position": _ground_position(building.global_position),
-		"capacity": field_state.get_capacity(),
-		"renew_wood_cost": cost,
-	})
-	var inventory: ResourceInventory = _economies.get(owner_id) as ResourceInventory
-	var affordable: bool = inventory != null and inventory.can_afford_cost({"wood": cost})
-	if affordable:
-		_emit_feedback(owner_id, "Field harvested clean. Replanting for %d wood" % cost, false)
-	else:
-		_emit_feedback(owner_id, "Field exhausted. Not enough wood to replant (needs %d wood)." % cost, true)
-	_try_start_field_renew(building, field_state)
+	_world3_economy.handle_field_depleted(building, _player_id)
 
 
 func handle_building_completed(building: BuildingEntity) -> void:
-	if building == null or not is_instance_valid(building) or not building.is_alive():
-		return
-	_invalidate_routes()
-	_visibility.mark_dirty()
-	var completion_owner: int = building.owner_player_id
-	var chain_builders: Array[SkirmishUnitEntity] = _collect_builders_of(building.entity_id)
-	_clear_builders_of(building.entity_id)
-	_push_units_out_of_completed_wall(building)
-	_continue_wall_chains(chain_builders, building.entity_id)
-	if building.definition != null and building.definition.is_bridge:
-		# Bridges belong to nobody once finished (neutral, but destructible).
-		building.owner_player_id = 0
-		building.set_selected(false)
-	_emit_population_changed(completion_owner)
-	if building.is_field():
-		if building.get_field_state() == null:
-			building.ensure_field_state(true)
-		var field_state: FieldState = building.get_field_state()
-		if field_state != null:
-			field_state.fill()
-			building.apply_field_visual(field_state.get_state())
-			_field_depletion_notified.erase(building.entity_id)
-	_invalidate_passive_income()
-	building_completed.emit(building)
-	_emit_feedback(completion_owner, "%s completed." % building.get_display_name(), false)
+	_world3_entity_hooks.handle_building_completed(building)
 
 
 func _on_unit_died(unit: SkirmishUnitEntity) -> void:
-	if unit == null or _entities.get(unit.entity_id) != unit:
-		return
-	var death_owner_id: int = unit.owner_player_id
-	var death_position: Vector3 = unit.global_position
-	_clear_auto_attack(unit.entity_id)
-	_clear_command_layer(unit.entity_id)
-	_blocked_attack_time.erase(unit.entity_id)
-	_wall_chain_queues.erase(unit.entity_id)
-	_transport.on_unit_removed(unit.entity_id)
-	_detach_worker_from_repairs(unit.entity_id, &"worker_died")
-	_combat_resolver.remove_unit(unit.entity_id)
-	_drop_carried_sheep(unit)
-	if _conversion_service != null:
-		_conversion_service.notify_unit_removed(unit.entity_id)
-	_clear_attackers_of(unit.entity_id)
-	unit.set_selected(false)
-	var was_hero: bool = unit.has_meta(&"is_hero")
-	var dead_hero_id: StringName = &""
-	var dead_hero_owner: int = unit.owner_player_id
-	var dead_hero_name: String = unit.get_display_name()
-	if was_hero:
-		var raw_hero_id: Variant = unit.get_meta(&"hero_id", &"")
-		if raw_hero_id is StringName:
-			dead_hero_id = raw_hero_id as StringName
-		elif raw_hero_id is String:
-			dead_hero_id = StringName(raw_hero_id as String)
-		if is_heroes_enabled():
-			# No free automatic respawn: the hero waits for a paid Town Center recall.
-			_fallen_heroes[dead_hero_owner] = dead_hero_id
-			if _hero_rpg_service != null:
-				_hero_rpg_service.drop_hero_relics(dead_hero_owner, _ground_position(death_position))
-			_emit_feedback(
-				dead_hero_owner,
-				"%s has fallen — recall at the Town Center." % dead_hero_name,
-				false
-			)
-	_unregister_entity(unit.entity_id, unit)
-	entity_removed.emit(unit.entity_id)
-	_emit_population_changed(unit.owner_player_id)
-	_apply_death_morale_shock(death_owner_id, death_position, unit.entity_id, was_hero)
-	unit.queue_free()
-	if was_hero and _is_match_live():
-		hero_died.emit(dead_hero_owner, dead_hero_id)
-		_refresh_eliminations_and_victory()
-		return
-	_refresh_eliminations_and_victory()
+	_world3_entity_hooks._on_unit_died(unit)
 
 
 func _on_building_died(building: BuildingEntity) -> void:
-	if building == null or _entities.get(building.entity_id) != building:
-		return
-	var building_owner_id: int = building.owner_player_id
-	var building_position: Vector3 = building.global_position
-	_invalidate_routes()
-	_wall_breach_states.erase(building.entity_id)
-	_gate_states.erase(building.entity_id)
-	_gate_progress.erase(building.entity_id)
-	_clear_attackers_of(building.entity_id)
-	_stop_repair_crew_of(building.entity_id, true)
-	_building_placement_costs.erase(building.entity_id)
-	_upgrade_paid_costs.erase(building.entity_id)
-	_production_service.clear(building.entity_id)
-	_on_garrison_host_destroyed(building.entity_id)
-	if _rally_points.has(building.entity_id):
-		_rally_points.erase(building.entity_id)
-		rally_point_changed.emit(building.entity_id, Vector3.INF)
-	_tower_cooldowns.erase(building.entity_id)
-	_field_depletion_notified.erase(building.entity_id)
-	building.cancel_upgrade()
-	building.set_selected(false)
-	_unregister_entity(building.entity_id, building)
-	entity_removed.emit(building.entity_id)
-	if building.owner_player_id > 0:
-		_emit_population_changed(building.owner_player_id)
-		_apply_death_morale_shock(building_owner_id, building_position, building.entity_id, false)
-	var was_town_center: bool = (
-		building.definition != null and building.definition.building_id == &"building.town_center"
-	)
-	var owner_id: int = building.owner_player_id
-	building.queue_free()
-	_refresh_eliminations_and_victory()
-	# Legacy no-roster 2-player matches keep the original town-center-destruction
-	# victory rule so existing 2p behavior stays identical. Roster/team worlds
-	# use strict last-team-with-entities elimination above.
-	if was_town_center and _roster == null and _is_match_live():
-		var legacy_winner: int = get_opposing_player_id(owner_id)
-		if legacy_winner > 0:
-			_end_match(legacy_winner)
+	_world3_entity_hooks._on_building_died(building)
 
 
 func _clear_builders_of(building_entity_id: int) -> void:
-	for unit: SkirmishUnitEntity in _unit_entities.duplicate():
-		if not is_instance_valid(unit):
-			continue
-		if unit.get_worker_task() == SkirmishUnitEntity.TASK_BUILD and unit.get_task_target_id() == building_entity_id:
-			unit.order_stop()
+	_world3_entity_hooks._clear_builders_of(building_entity_id)
 
 
 func _consume_worker_for_drill(worker: SkirmishUnitEntity) -> void:
-	# No death event: the Worker leaves the roster alive to become a soldier.
-	_clear_auto_attack(worker.entity_id)
-	_wall_chain_queues.erase(worker.entity_id)
-	_detach_worker_from_repairs(worker.entity_id, &"worker_consumed")
-	_blocked_attack_time.erase(worker.entity_id)
-	_combat_resolver.remove_unit(worker.entity_id)
-	if _conversion_service != null:
-		_conversion_service.notify_unit_removed(worker.entity_id)
-	_clear_attackers_of(worker.entity_id)
-	_drop_carried_sheep(worker)
-	worker.order_stop()
-	worker.set_selected(false)
-	_unregister_entity(worker.entity_id, worker)
-	_emit_population_changed(worker.owner_player_id)
-	entity_removed.emit(worker.entity_id)
-	worker.queue_free()
-	_refresh_eliminations_and_victory()
+	_world3_entity_hooks._consume_worker_for_drill(worker)
 
 
 func _clear_attackers_of(target_entity_id: int) -> void:
-	for unit: SkirmishUnitEntity in _unit_entities.duplicate():
-		if not is_instance_valid(unit):
-			continue
-		if unit.get_worker_task() == SkirmishUnitEntity.TASK_ATTACK and unit.get_task_target_id() == target_entity_id:
-			unit.order_stop()
+	_world3_entity_hooks._clear_attackers_of(target_entity_id)
 
 
 func _on_conversion_started(priest_entity_id: int, target_entity_id: int, owner_player_id: int) -> void:
-	var priest: SkirmishUnitEntity = get_unit_by_id(priest_entity_id)
-	var target: SkirmishUnitEntity = get_unit_by_id(target_entity_id)
-	EventBus.publish(&"unit_conversion_started", {
-		"priest_entity_id": priest_entity_id,
-		"target_entity_id": target_entity_id,
-		"owner_player_id": owner_player_id,
-	})
-	unit_conversion_started.emit(priest, target)
-	_emit_feedback(
-		owner_player_id, "Priest is converting %s." % _unit_display_name(target_entity_id), false
-	)
+	_world3_entity_hooks._on_conversion_started(priest_entity_id, target_entity_id, owner_player_id)
 
 
 func _on_conversion_completed(
 	target_entity_id: int, from_player_id: int, to_player_id: int, duration_seconds: float
 ) -> void:
-	var unit: SkirmishUnitEntity = get_unit_by_id(target_entity_id)
-	if unit == null:
-		return
-	_transfer_converted_owner(unit, to_player_id)
-	var unit_name: String = unit.get_display_name()
-	EventBus.publish(&"unit_converted", {
-		"entity_id": target_entity_id,
-		"from_player_id": from_player_id,
-		"to_player_id": to_player_id,
-		"duration_seconds": duration_seconds,
-		"world_position": unit.global_position,
-	})
-	unit_converted.emit(unit, from_player_id, to_player_id, duration_seconds)
-	var seconds: int = int(roundf(duration_seconds))
-	_emit_feedback(to_player_id, "%s converted to your side for %ds!" % [unit_name, seconds], false)
-	_emit_feedback(from_player_id, "Your %s was converted by an enemy Priest!" % unit_name, true)
+	_world3_entity_hooks._on_conversion_completed(target_entity_id, from_player_id, to_player_id, duration_seconds)
 
 
 func _on_conversion_reverted(target_entity_id: int, to_player_id: int) -> void:
-	var unit: SkirmishUnitEntity = get_unit_by_id(target_entity_id)
-	if unit == null or not unit.is_alive():
-		return
-	var converter_id: int = unit.owner_player_id
-	_transfer_converted_owner(unit, to_player_id)
-	var unit_name: String = unit.get_display_name()
-	EventBus.publish(&"unit_conversion_reverted", {
-		"entity_id": target_entity_id,
-		"from_player_id": converter_id,
-		"to_player_id": to_player_id,
-		"world_position": unit.global_position,
-	})
-	unit_conversion_reverted.emit(unit, to_player_id)
-	_emit_feedback(to_player_id, "%s returned to your command." % unit_name, false)
-	if converter_id != to_player_id:
-		_emit_feedback(converter_id, "%s broke free and returned to the enemy." % unit_name, true)
+	_world3_entity_hooks._on_conversion_reverted(target_entity_id, to_player_id)
 
 
 func _on_conversion_cancelled(
 	priest_entity_id: int, target_entity_id: int, owner_player_id: int, reason: StringName
 ) -> void:
-	EventBus.publish(&"unit_conversion_cancelled", {
-		"priest_entity_id": priest_entity_id,
-		"target_entity_id": target_entity_id,
-		"owner_player_id": owner_player_id,
-		"reason": reason,
-	})
-	unit_conversion_cancelled.emit(priest_entity_id, target_entity_id, reason)
-	_emit_feedback(
-		owner_player_id,
-		_conversion_cancel_message(reason),
-		reason != ConversionRules.REASON_ORDER_CHANGED
-	)
+	_world3_entity_hooks._on_conversion_cancelled(priest_entity_id, target_entity_id, owner_player_id, reason)
 
 
 ## Switches [param unit] to [param new_owner_player_id], clears its orders and
 ## refreshes both populations. Converted units count for the new owner.
 func _transfer_converted_owner(unit: SkirmishUnitEntity, new_owner_player_id: int) -> void:
-	var previous_owner: int = unit.owner_player_id
-	_clear_auto_attack(unit.entity_id)
-	_clear_command_layer(unit.entity_id)
-	_blocked_attack_time.erase(unit.entity_id)
-	_drop_carried_sheep(unit)
-	unit.set_owner_player_id(new_owner_player_id)
-	_clear_attackers_of(unit.entity_id)
-	if previous_owner != new_owner_player_id:
-		_invalidate_passive_income()
-		_visibility.mark_dirty()
-		_emit_population_changed(previous_owner)
-		_emit_population_changed(new_owner_player_id)
-		_refresh_eliminations_and_victory()
+	_world3_entity_hooks._transfer_converted_owner(unit, new_owner_player_id)
 
 
 func _end_match(winner_player_id: int, reason: StringName = &"") -> void:
-	if _match_over:
-		return
-	_match_over = true
-	_winner_player_id = winner_player_id
-	_winner_team_id = get_player_team(winner_player_id) if winner_player_id > 0 else 0
-	var resolved_reason: StringName = (
-		reason if not String(reason).is_empty()
-		else TerritoryVictoryRules.REASON_TOWN_CENTER_DESTROYED
-	)
-	if _territory_service.is_enabled():
-		_territory_service.mark_finished(_winner_team_id, resolved_reason)
-		_match_result = _territory_service.get_result(winner_player_id)
-	else:
-		_match_result = {
-			"winner_player_id": winner_player_id,
-			"winner_team_id": _winner_team_id,
-			"reason": resolved_reason,
-			"elapsed_seconds": get_match_elapsed_seconds(),
-			"team_scores": {},
-			"sudden_death": false,
-		}
-	_clear_all_garrisons(&"match_ended")
-	_drop_all_carried_sheep()
-	match_ended.emit(winner_player_id)
+	_world3_match._end_match(winner_player_id, reason)
 
 
 # --- Territory, match clock, score and timer victory (P0-04) ----------------
@@ -8856,136 +5085,58 @@ func _end_match(winner_player_id: int, reason: StringName = &"") -> void:
 ## Places deterministic capture sites (derived from spawn layout/bounds) when
 ## territory is enabled. Legacy worlds stay inert: no sites, no timer, no score.
 func _setup_territory() -> void:
-	var options: Dictionary = get_territory_options()
-	_territory_service.configure(self, bool(options[TerritoryService.OPTION_ENABLED]), options)
-	_invalidate_passive_income()
-	if not _territory_service.is_enabled():
-		return
-	var spawns: Array[Vector3] = []
-	for player_id: int in _active_player_ids:
-		spawns.append(_spawn_position_for_player(player_id))
-	var occupied: Array[Vector3] = []
-	for node_entity: ResourceNodeEntity in _resource_node_entities:
-		occupied.append(node_entity.global_position)
-	for building_entity: BuildingEntity in _building_entities:
-		occupied.append(building_entity.global_position)
-	var definitions: Array[CaptureSiteDefinition] = _territory_service.get_definitions()
-	var capacity: int = 0
-	if _map != null and _map.has_method("get_player_capacity"):
-		var raw_capacity: Variant = _map.call("get_player_capacity")
-		if raw_capacity is int or raw_capacity is float:
-			capacity = int(raw_capacity)
-	if capacity <= 0:
-		var map_definition: MapDefinition = get_map_definition()
-		if map_definition != null:
-			capacity = map_definition.player_capacity
-	var site_count: int = mini(
-		TerritoryPlacement.site_count_for_player_capacity(capacity),
-		definitions.size()
-	)
-	var selected_definitions: Array[CaptureSiteDefinition] = []
-	for index: int in range(site_count):
-		selected_definitions.append(definitions[index])
-	var placed: Array[Dictionary] = TerritoryPlacement.place_sites(
-		selected_definitions,
-		spawns,
-		get_bounds(),
-		Callable(self, "_is_capture_site_spot_valid"),
-		occupied
-	)
-	for entry: Dictionary in placed:
-		var definition: CaptureSiteDefinition = entry["definition"] as CaptureSiteDefinition
-		var spot: Vector3 = entry["position"] as Vector3
-		var pos: Vector3 = Vector3(spot.x, _ground_height_at(spot.x, spot.z), spot.z)
-		_territory_service.add_site(definition, pos, 0)
-	_invalidate_passive_income()
+	_world3_match._setup_territory()
 
 
 ## Walkability/clearance check used by deterministic site placement: centre and
 ## cardinal samples must be dry land inside bounds.
 func _is_capture_site_spot_valid(x: float, z: float, radius: float) -> bool:
-	if not is_finite(x) or not is_finite(z):
-		return false
-	var bounds: Rect2 = get_bounds()
-	if bounds.size.x <= 0.0 or bounds.size.y <= 0.0:
-		return false
-	var inset: float = maxf(2.0, radius * 0.6)
-	if (
-		x < bounds.position.x + inset or x > bounds.end.x - inset
-		or z < bounds.position.y + inset or z > bounds.end.y - inset
-	):
-		return false
-	if is_water_position(x, z, 0.25):
-		return false
-	var sample: float = maxf(radius * 0.5, 1.0)
-	for offset: Vector2 in [
-		Vector2(sample, 0.0), Vector2(-sample, 0.0),
-		Vector2(0.0, sample), Vector2(0.0, -sample),
-	]:
-		if is_water_position(x + offset.x, z + offset.y, 0.1):
-			return false
-	return true
+	return _world3_match._is_capture_site_spot_valid(x, z, radius)
 
 
 ## Read-only snapshot of every placed capture site (empty when disabled).
 func get_capture_sites() -> Array[Dictionary]:
-	return _territory_service.get_sites()
+	return _world3_match.get_capture_sites()
 
 
 ## Read-only snapshot of one site, or {} when unknown/disabled.
 func get_capture_site(site_id: StringName) -> Dictionary:
-	return _territory_service.get_site(site_id)
+	return _world3_match.get_capture_site(site_id)
 
 
 func get_site_owner_team(site_id: StringName) -> int:
-	return _territory_service.get_site_owner_team(site_id)
+	return _world3_match.get_site_owner_team(site_id)
 
 
 func get_site_capture_progress(site_id: StringName) -> float:
-	return _territory_service.get_site_capture_progress(site_id)
+	return _world3_match.get_site_capture_progress(site_id)
 
 
 func get_site_contested(site_id: StringName) -> bool:
-	return _territory_service.is_site_contested(site_id)
+	return _world3_match.get_site_contested(site_id)
 
 
 ## Seconds elapsed since [method start_match] while the match was live. Tracked
 ## for match duration/statistics in every match (territory on or off); elapsed
 ## time never ends a match.
 func get_match_elapsed_seconds() -> float:
-	if _territory_service.is_enabled():
-		return _territory_service.get_elapsed_seconds()
-	return _match_elapsed_seconds
+	return _world3_match.get_match_elapsed_seconds()
 
 
 ## Unlimited sentinel: always 0.0 (no match time limit; never means "expired").
 func get_match_time_remaining() -> float:
-	return TerritoryVictoryRules.UNLIMITED_TIME_LIMIT
+	return _world3_match.get_match_time_remaining()
 
 
 func get_team_score(team_id: int) -> float:
-	if not _territory_service.is_enabled():
-		return 0.0
-	return _territory_service.get_team_score(team_id)
+	return _world3_match.get_team_score(team_id)
 
 
 ## Result dictionary: {winner_player_id, winner_team_id, reason,
 ## elapsed_seconds, team_scores, sudden_death} (winner 0 / reason &"" while the
 ## match is still running).
 func get_match_result() -> Dictionary:
-	if not _match_result.is_empty():
-		return _match_result.duplicate(true)
-	var scores: Dictionary = (
-		_territory_service.get_team_scores() if _territory_service.is_enabled() else {}
-	)
-	return {
-		"winner_player_id": 0,
-		"winner_team_id": 0,
-		"reason": &"",
-		"elapsed_seconds": get_match_elapsed_seconds(),
-		"team_scores": scores,
-		"sudden_death": is_sudden_death(),
-	}
+	return _world3_match.get_match_result()
 
 
 ## Cumulative authoritative resources gathered/banked by [param player_id]
@@ -8994,84 +5145,43 @@ func get_match_result() -> Dictionary:
 ## refunds, carried-cargo returns and raw [method deposit_resource] grants are
 ## excluded. Returns a fresh copy; unknown players get zeroed totals.
 func get_match_resources_gathered(player_id: int) -> Dictionary:
-	var stored: Variant = _resources_gathered.get(player_id)
-	if stored is Dictionary:
-		return (stored as Dictionary).duplicate(true)
-	return _zero_gathered_resources()
+	return _world3_match.get_match_resources_gathered(player_id)
 
 
 func _zero_gathered_resources() -> Dictionary:
-	var totals: Dictionary = {}
-	for kind: StringName in GATHERED_RESOURCE_KINDS:
-		totals[String(kind)] = 0
-	return totals
+	return _world3_match._zero_gathered_resources()
 
 
 ## Adds one positive authoritative resource credit to [param player_id]'s
 ## match totals. Ignores non-positive amounts, unknown players/kinds.
 func _record_resources_gathered(player_id: int, kind: StringName, amount: int) -> void:
-	if amount <= 0 or not is_active_player(player_id):
-		return
-	var key: String = String(kind)
-	if not GATHERED_RESOURCE_KINDS.has(kind):
-		return
-	if not _resources_gathered.has(player_id):
-		_resources_gathered[player_id] = _zero_gathered_resources()
-	var bucket: Dictionary = _resources_gathered[player_id] as Dictionary
-	bucket[key] = int(bucket.get(key, 0)) + amount
+	_world3_match._record_resources_gathered(player_id, kind, amount)
 
 
 ## Credits territory income trickle to one player's authoritative inventory.
 func grant_territory_income(player_id: int, income: Dictionary) -> void:
-	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-	if inventory == null:
-		return
-	for kind: StringName in [&"wood", &"gold", &"food"]:
-		var raw_amount: Variant = income.get(String(kind), income.get(kind, 0))
-		if raw_amount is int or raw_amount is float:
-			var amount: int = int(raw_amount)
-			if amount > 0:
-				inventory.add(kind, amount)
-				_record_resources_gathered(player_id, kind, amount)
+	_world3_match.grant_territory_income(player_id, income)
 
 
 func _on_capture_site_owner_changed(site_id: StringName, owner_team: int, capturing_team: int) -> void:
-	_invalidate_passive_income()
-	if (
-		_hero_rpg_service != null and is_heroes_enabled()
-		and owner_team > 0 and owner_team == capturing_team
-		and _is_match_live()
-	):
-		var team_players: Array[int] = []
-		for player_id: int in _active_player_ids:
-			if get_player_team(player_id) == owner_team:
-				team_players.append(player_id)
-		team_players.sort()
-		for player_id: int in team_players:
-			_hero_rpg_service.award_hero_xp(
-				player_id, HeroRpgRules.XP_SITE_CAPTURE, HeroRpgRules.SOURCE_SITE_CAPTURE
-			)
-	capture_site_owner_changed.emit(site_id, owner_team, capturing_team)
+	_world3_match._on_capture_site_owner_changed(site_id, owner_team, capturing_team)
 
 
 func _on_capture_site_contested_changed(site_id: StringName, contested: bool) -> void:
-	_invalidate_passive_income()
-	capture_site_contested_changed.emit(site_id, contested)
+	_world3_match._on_capture_site_contested_changed(site_id, contested)
 
 
 func _on_territory_score_changed(team_id: int, score: float) -> void:
-	match_score_changed.emit(team_id, score)
+	_world3_match._on_territory_score_changed(team_id, score)
 
 
 ## Legacy hook kept for signal wiring: unlimited matches never emit a warning.
 func _on_territory_time_warning(_seconds_remaining: float) -> void:
-	pass
+	_world3_match._on_territory_time_warning(_seconds_remaining)
 
 
 func _on_territory_victory_decided(winner_team_id: int, reason: StringName) -> void:
-	var winner_id: int = _winner_player_for_team(winner_team_id)
-	if winner_id > 0:
-		_end_match(winner_id, reason)
+	_world3_match._on_territory_victory_decided(winner_team_id, reason)
 
 
 ## Marks any active player with zero alive units/buildings as eliminated and
@@ -9079,263 +5189,81 @@ func _on_territory_victory_decided(winner_team_id: int, reason: StringName) -> v
 ## when only one team still owns any entity; winner is the lowest human id of
 ## that team (else its lowest member id).
 func _refresh_eliminations_and_victory() -> void:
-	if not _match_started or _match_over:
-		return
-	for player_id: int in _active_player_ids:
-		if _eliminated_players.has(player_id):
-			continue
-		if _player_has_alive_entity(player_id):
-			continue
-		_eliminated_players[player_id] = true
-		_invalidate_passive_income()
-		_fallen_heroes.erase(player_id)
-		_clear_garrisons_for_player(player_id, &"owner_eliminated")
-		player_eliminated.emit(player_id)
-	var living_teams: Dictionary = {}
-	for player_id: int in _active_player_ids:
-		if _eliminated_players.has(player_id):
-			continue
-		living_teams[get_player_team(player_id)] = true
-	if living_teams.size() != 1:
-		return
-	var winning_team: int = int(living_teams.keys()[0])
-	var winner_id: int = _winner_player_for_team(winning_team)
-	if winner_id > 0:
-		_end_match(winner_id)
+	_world3_match._refresh_eliminations_and_victory()
 
 
 func _player_has_alive_entity(player_id: int) -> bool:
-	for unit: SkirmishUnitEntity in _unit_entities:
-		if is_instance_valid(unit) and unit.owner_player_id == player_id and unit.is_alive():
-			return true
-	for building: BuildingEntity in _building_entities:
-		if is_instance_valid(building) and building.owner_player_id == player_id and building.is_alive():
-			return true
-	return false
+	return _world3_match._player_has_alive_entity(player_id)
 
 
 func _winner_player_for_team(team_id: int) -> int:
-	var members: Array[int] = []
-	for player_id: int in _active_player_ids:
-		if get_player_team(player_id) == team_id:
-			members.append(player_id)
-	if members.is_empty():
-		return 0
-	members.sort()
-	if _roster != null:
-		var human_ids: Array[int] = _roster.get_human_player_ids()
-		for player_id: int in members:
-			if human_ids.has(player_id):
-				return player_id
-	return members[0]
+	return _world3_match._winner_player_for_team(team_id)
 
 
 # --- Nation heroes (server-authoritative) -----------------------------------
 
 ## True when the match was configured to spawn nation heroes at start.
 func is_heroes_enabled() -> bool:
-	return bool(_match_options.get("heroes_enabled", false))
+	return _world3_hero.is_heroes_enabled()
 
 
 ## True when [param unit] is a spawned nation hero.
 func is_hero_unit(unit: SkirmishUnitEntity) -> bool:
-	return unit != null and is_instance_valid(unit) and unit.has_meta(&"is_hero")
+	return _world3_hero.is_hero_unit(unit)
 
 
 ## Hero definition belonging to [param player_id]'s nation (null when none).
 func get_player_hero_definition(player_id: int) -> HeroDefinition:
-	return NationHeroCatalog.get_nation_hero_definition(get_player_nation(player_id))
+	return _world3_hero.get_player_hero_definition(player_id)
 
 
 ## Alive hero unit owned by [param player_id], or null (dead / not spawned).
 func get_hero_unit(player_id: int) -> SkirmishUnitEntity:
-	var best_id: int = 0
-	for unit: SkirmishUnitEntity in _unit_entities:
-		if unit.owner_player_id != player_id or not unit.is_alive() or not is_hero_unit(unit):
-			continue
-		if best_id == 0 or unit.entity_id < best_id:
-			best_id = unit.entity_id
-	return get_unit_by_id(best_id) if best_id > 0 else null
+	return _world3_hero.get_hero_unit(player_id)
 
 
 ## Deprecated: fallen heroes no longer respawn on a free timer. Kept for
 ## callers/tests that still query it; always returns 0.0.
 func get_hero_respawn_remaining(_player_id: int) -> float:
-	return 0.0
+	return _world3_hero.get_hero_respawn_remaining(_player_id)
 
 
 ## True only when heroes are enabled, the player is active and not eliminated,
 ## and a previously spawned hero is dead awaiting a paid Town Center recall.
 func has_fallen_hero(player_id: int) -> bool:
-	if not is_heroes_enabled() or not is_active_player(player_id):
-		return false
-	if is_player_eliminated(player_id) or not _is_match_live():
-		return false
-	if not _fallen_heroes.has(player_id):
-		return false
-	return get_hero_unit(player_id) == null
+	return _world3_hero.has_fallen_hero(player_id)
 
 
 ## Hero id of [param player_id]'s fallen hero (empty when none is fallen).
 func get_fallen_hero_id(player_id: int) -> StringName:
-	if not has_fallen_hero(player_id):
-		return &""
-	var raw_id: Variant = _fallen_heroes.get(player_id, &"")
-	if raw_id is StringName:
-		return raw_id as StringName
-	if raw_id is String:
-		return StringName(raw_id as String)
-	return &""
+	return _world3_hero.get_fallen_hero_id(player_id)
 
 
 ## Resources required to recall [param player_id]'s fallen hero at the Town
 ## Center ({"gold": int, "food": int}; positive amounts only, {} without a hero).
 func get_hero_recall_cost(player_id: int) -> Dictionary:
-	var definition: HeroDefinition = get_player_hero_definition(player_id)
-	if definition == null:
-		return {}
-	return definition.get_recall_cost()
+	return _world3_hero.get_hero_recall_cost(player_id)
 
 
 ## Side-effect-free Town Center recall gate. See [method request_recall_hero].
 func can_recall_hero(player_id: int) -> Dictionary:
-	var definition: HeroDefinition = get_player_hero_definition(player_id)
-	var result: Dictionary = {
-		"ok": false,
-		"reason": &"heroes_disabled",
-		"cost": get_hero_recall_cost(player_id),
-		"missing": {},
-		"hero_id": definition.hero_id if definition != null else &"",
-		"hero_name": definition.display_name if definition != null else "",
-		"town_center_id": 0,
-	}
-	if not is_heroes_enabled():
-		return result
-	if not _is_match_live():
-		result["reason"] = &"match_over"
-		return result
-	if not is_active_player(player_id) or is_player_eliminated(player_id):
-		result["reason"] = &"eliminated"
-		return result
-	if get_hero_unit(player_id) != null:
-		result["reason"] = &"hero_alive"
-		return result
-	if definition == null or not _fallen_heroes.has(player_id):
-		result["reason"] = &"no_fallen_hero"
-		return result
-	var fallen_id: StringName = get_fallen_hero_id(player_id)
-	if String(fallen_id).is_empty():
-		result["reason"] = &"no_fallen_hero"
-		return result
-	result["hero_id"] = fallen_id
-	var town_center: BuildingEntity = _find_completed_town_center(player_id)
-	if town_center == null:
-		result["reason"] = &"town_center_required"
-		return result
-	result["town_center_id"] = town_center.entity_id
-	var cost: Dictionary = definition.get_recall_cost()
-	var missing: Dictionary = {}
-	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-	if inventory == null:
-		missing = cost.duplicate()
-	else:
-		for kind: String in ["gold", "food"]:
-			var amount: int = int(cost.get(kind, 0))
-			if amount <= 0:
-				continue
-			var have: int = inventory.get_amount(StringName(kind))
-			if have < amount:
-				missing[kind] = amount - have
-	if not missing.is_empty():
-		result["reason"] = &"not_enough_resources"
-		result["missing"] = missing
-		return result
-	if _find_hero_recall_position(town_center) == Vector3.INF:
-		result["reason"] = &"no_space"
-		return result
-	result["ok"] = true
-	result["reason"] = &""
-	return result
+	return _world3_hero.can_recall_hero(player_id)
 
 
 ## Recalls [param player_id]'s fallen hero beside their completed Town Center
 ## for [method get_hero_recall_cost], deducting the price atomically once.
 func request_recall_hero(player_id: int) -> Dictionary:
-	var validation: Dictionary = can_recall_hero(player_id)
-	var result: Dictionary = validation.duplicate(true)
-	result["entity_id"] = 0
-	result["deducted"] = {}
-	if not bool(validation.get("ok", false)):
-		var reason: StringName = validation.get("reason", &"") as StringName
-		_emit_feedback(player_id, _hero_recall_error_message(reason), true)
-		return result
-	var town_center: BuildingEntity = _find_completed_town_center(player_id)
-	var spot: Vector3 = Vector3.INF
-	if town_center != null:
-		spot = _find_hero_recall_position(town_center)
-	if town_center == null or spot == Vector3.INF:
-		result["ok"] = false
-		result["reason"] = &"no_space"
-		_emit_feedback(player_id, _hero_recall_error_message(&"no_space"), true)
-		return result
-	var cost: Dictionary = get_hero_recall_cost(player_id)
-	var inventory: ResourceInventory = _economies.get(player_id) as ResourceInventory
-	if inventory == null or not inventory.spend_cost(cost):
-		result["ok"] = false
-		result["reason"] = &"not_enough_resources"
-		result["missing"] = cost.duplicate()
-		_emit_feedback(player_id, _hero_recall_error_message(&"not_enough_resources"), true)
-		return result
-	var hero: SkirmishUnitEntity = _spawn_nation_hero_at(player_id, spot)
-	if hero == null:
-		inventory.refund_cost(cost)
-		result["ok"] = false
-		result["reason"] = &"no_space"
-		_emit_feedback(player_id, _hero_recall_error_message(&"no_space"), true)
-		return result
-	result["ok"] = true
-	result["reason"] = &""
-	result["entity_id"] = hero.entity_id
-	result["deducted"] = cost.duplicate()
-	result["town_center_id"] = town_center.entity_id
-	_emit_feedback(player_id, "%s recalled at the Town Center." % hero.get_display_name(), false)
-	return result
+	return _world3_hero.request_recall_hero(player_id)
 
 
 func _find_completed_town_center(player_id: int) -> BuildingEntity:
-	for building: BuildingEntity in _building_entities:
-		if not is_instance_valid(building):
-			continue
-		if building.owner_player_id != player_id or not building.is_alive():
-			continue
-		if not building.is_constructed() or building.definition == null:
-			continue
-		if building.definition.building_id != &"building.town_center":
-			continue
-		return building
-	return null
+	return _world3_hero._find_completed_town_center(player_id)
 
 
 ## First walkable, free, in-bounds spot just outside [param town_center]'s
 ## footprint, or Vector3.INF when none exists.
 func _find_hero_recall_position(town_center: BuildingEntity) -> Vector3:
-	if town_center == null or not is_instance_valid(town_center):
-		return Vector3.INF
-	var center: Vector3 = town_center.global_position
-	var half: Vector2 = town_center.get_footprint_half_extents()
-	var base_distance: float = maxf(half.x, half.y) + 1.1
-	for ring: float in [1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0]:
-		for step: int in range(16):
-			var angle: float = TAU * float(step) / 16.0
-			var offset_distance: float = base_distance * ring
-			var candidate := Vector3(
-				center.x + cos(angle) * offset_distance,
-				center.y,
-				center.z + sin(angle) * offset_distance
-			)
-			if _is_spawn_candidate_free(candidate):
-				return Vector3(candidate.x, _ground_height_at(candidate.x, candidate.z), candidate.z)
-	return Vector3.INF
+	return _world3_hero._find_hero_recall_position(town_center)
 
 
 ## Applies one frame of third-person hero input. [param move_direction] is the
@@ -9350,44 +5278,7 @@ func request_hero_move_input(
 	delta: float,
 	sprint: bool = false
 ) -> bool:
-	if not _is_match_live():
-		return false
-	var hero: SkirmishUnitEntity = _owned_hero_unit(player_id, hero_entity_id)
-	if hero == null:
-		return false
-	var step_delta: float = SkirmishHeroRules.sanitize_input_delta(delta)
-	if step_delta <= 0.0:
-		return false
-	var input_direction: Vector3 = SkirmishHeroRules.sanitize_move_direction(move_direction)
-	var look: Vector3 = SkirmishHeroRules.sanitize_look_direction(look_direction)
-	if input_direction == Vector3.ZERO:
-		if hero.get_task() == SkirmishUnitEntity.TASK_MOVE:
-			hero.order_stop()
-		elif hero.get_task() == SkirmishUnitEntity.TASK_IDLE and hero.is_moving():
-			hero.order_stop()
-		if look != Vector3.ZERO and hero.get_task() != SkirmishUnitEntity.TASK_ATTACK:
-			hero.rotation.y = SkirmishHeroRules.get_facing_yaw(look)
-		return true
-	_clear_auto_attack(hero.entity_id)
-	_clear_command_layer(hero.entity_id)
-	_blocked_attack_time.erase(hero.entity_id)
-	if hero.get_task() != SkirmishUnitEntity.TASK_IDLE:
-		hero.order_stop()
-	_ensure_building_blocker_caches()
-	if _navigation.has_building_blockers():
-		if _push_unit_out_of_solid_buildings(hero, _collect_solid_blockers()):
-			snap_unit_to_ground(hero)
-	var speed_multiplier: float = SkirmishHeroRules.get_sprint_multiplier(sprint)
-	var step: float = hero.get_move_speed() * speed_multiplier * step_delta
-	var destination: Vector3 = _clamp_to_bounds(
-		hero.global_position + input_direction * maxf(step, 0.0001), MOVE_BOUNDS_INSET
-	)
-	hero.advance_towards(destination, 0.0, step_delta * speed_multiplier)
-	clamp_entity_to_bounds(hero, MOVE_BOUNDS_INSET)
-	snap_unit_to_ground(hero)
-	if look != Vector3.ZERO:
-		hero.rotation.y = SkirmishHeroRules.get_facing_yaw(look)
-	return true
+	return _world3_hero.request_hero_move_input(player_id, hero_entity_id, move_direction, look_direction, delta, sprint)
 
 
 ## Nearest hostile entity (unit, building or wild animal) in reach of the hero
@@ -9399,58 +5290,26 @@ func find_hero_attack_target(
 	aim_direction: Vector3,
 	max_distance: float = SkirmishHeroRules.HERO_ATTACK_REACH
 ) -> int:
-	if not _is_match_live():
-		return 0
-	var hero: SkirmishUnitEntity = _owned_hero_unit(player_id, hero_entity_id)
-	if hero == null:
-		return 0
-	var candidates: Array[Dictionary] = []
-	for entity: Node3D in _entities.values():
-		if entity == null or not is_instance_valid(entity) or entity == hero:
-			continue
-		if not _is_enemy_attack_target(entity, player_id):
-			continue
-		if is_fog_enabled() and not is_entity_visible_to(player_id, entity):
-			continue
-		var raw_id: Variant = entity.get("entity_id")
-		if raw_id == null:
-			continue
-		candidates.append({
-			"entity_id": int(raw_id),
-			"position": entity.global_position,
-			"radius": _get_target_body_radius(entity),
-		})
-	var reach: float = max_distance
-	if not is_finite(reach) or reach <= 0.0:
-		reach = SkirmishHeroRules.HERO_ATTACK_REACH
-	return SkirmishHeroRules.select_attack_target(candidates, hero.global_position, aim_direction, reach)
+	return _world3_hero.find_hero_attack_target(player_id, hero_entity_id, aim_direction, max_distance)
 
 
 ## Orders [param player_id]'s hero to attack [param target_entity_id] through
 ## the same validated attack path as every other unit.
 func request_hero_attack(player_id: int, hero_entity_id: int, target_entity_id: int) -> bool:
-	if _owned_hero_unit(player_id, hero_entity_id) == null:
-		return false
-	var ids: Array[int] = [hero_entity_id]
-	return request_attack(player_id, ids, target_entity_id)
+	return _world3_hero.request_hero_attack(player_id, hero_entity_id, target_entity_id)
 
 
 func _owned_hero_unit(player_id: int, hero_entity_id: int) -> SkirmishUnitEntity:
-	var hero: SkirmishUnitEntity = get_unit_by_id(hero_entity_id)
-	if hero == null or not hero.is_alive() or hero.owner_player_id != player_id:
-		return null
-	if not is_hero_unit(hero):
-		return null
-	return hero
+	return _world3_hero._owned_hero_unit(player_id, hero_entity_id)
 
 
 ## Public liveness query so services never depend on private world state.
 func is_match_live() -> bool:
-	return _is_match_live()
+	return _world3_hero.is_match_live()
 
 
 func get_hero_ranged_service() -> HeroRangedAttackService:
-	return _hero_ranged_service
+	return _world3_hero.get_hero_ranged_service()
 
 
 ## Authoritative entry point for the hero-mode aimed ranged attack. The caller
@@ -9462,61 +5321,30 @@ func request_hero_ranged_attack(
 	aim_direction: Vector3,
 	aim_distance: float = -1.0
 ) -> Dictionary:
-	if _hero_ranged_service == null:
-		return HeroRangedAttackService.build_failure_result(
-			SkirmishHeroRangedRules.REASON_MATCH_INACTIVE
-		)
-	# Aimed shots must also respect siege-only walls/gates: report needs_siege
-	# up-front (no cooldown spent) instead of firing a harmless projectile.
-	var hero: SkirmishUnitEntity = get_unit_by_id(hero_entity_id)
-	if hero != null and hero.is_alive() and hero.owner_player_id == player_id and is_hero_unit(hero):
-		var hero_def: HeroDefinition = get_player_hero_definition(player_id)
-		var aim: Vector3 = SkirmishHeroRangedRules.sanitize_aim_direction(aim_direction)
-		if (
-			hero_def != null and aim != Vector3.ZERO
-			and SkirmishHeroRangedRules.is_ready(
-				_hero_ranged_service.get_cooldown_remaining(hero_entity_id)
-			)
-		):
-			var target_id: int = _hero_ranged_service._select_target(
-				player_id, hero, hero.global_position, aim, hero_def, aim_distance
-			)
-			var target: Node3D = get_entity_by_id(target_id)
-			if target != null and _attack_blocked_by_siege_requirement(hero.definition, target):
-				_emit_feedback(player_id, SIEGE_REQUIRED_MESSAGE, true)
-				return HeroRangedAttackService.build_failure_result(&"needs_siege")
-	return _hero_ranged_service.request_fire(player_id, hero_entity_id, aim_direction, aim_distance)
+	return _world3_hero.request_hero_ranged_attack(player_id, hero_entity_id, aim_direction, aim_distance)
 
 
 func _on_hero_ranged_shot_fired(shot: Dictionary) -> void:
-	hero_ranged_shot_fired.emit(shot)
+	_world3_hero._on_hero_ranged_shot_fired(shot)
 
 
 func _on_hero_ranged_shot_resolved(shot: Dictionary) -> void:
-	hero_ranged_shot_resolved.emit(shot)
+	_world3_hero._on_hero_ranged_shot_resolved(shot)
 
 
 # --- Hero skills (thin delegates to HeroSkillService) -----------------------
 
 func get_hero_skill_service() -> HeroSkillService:
-	return _hero_skill_service
+	return _world3_hero.get_hero_skill_service()
 
 
 ## Ordered HUD entries for [param player_id]'s hero skills ([] when unavailable).
 func get_hero_skills(player_id: int) -> Array[Dictionary]:
-	if _hero_skill_service == null:
-		return []
-	return _hero_skill_service.get_hero_skill_info(player_id)
+	return _world3_hero.get_hero_skills(player_id)
 
 
 func can_use_hero_skill(player_id: int, ability_id: StringName) -> Dictionary:
-	if _hero_skill_service == null:
-		return {
-			"ok": false,
-			"reason": HeroSkillRules.REASON_UNKNOWN_SKILL,
-			"cooldown_remaining": 0.0,
-		}
-	return _hero_skill_service.can_use(player_id, ability_id)
+	return _world3_hero.can_use_hero_skill(player_id, ability_id)
 
 
 func request_hero_skill(
@@ -9525,271 +5353,129 @@ func request_hero_skill(
 	target_position: Vector3 = Vector3.ZERO,
 	aim_direction: Vector3 = Vector3.ZERO
 ) -> Dictionary:
-	if _hero_skill_service == null:
-		return HeroSkillService.build_failure_result(
-			ability_id, HeroSkillRules.REASON_UNKNOWN_SKILL
-		)
-	return _hero_skill_service.request_skill(
-		player_id, ability_id, target_position, aim_direction
-	)
+	return _world3_hero.request_hero_skill(player_id, ability_id, target_position, aim_direction)
 
 
 func is_hero_mounted(player_id: int) -> bool:
-	return _hero_skill_service != null and _hero_skill_service.is_hero_mounted(player_id)
+	return _world3_hero.is_hero_mounted(player_id)
 
 
 ## Toggles Warhorse mount for [param player_id]. When [param hero_entity_id] is
 ## positive it must match the player's current living hero or the request is
 ## rejected with `no_hero`.
 func request_hero_toggle_mount(player_id: int, hero_entity_id: int = 0) -> Dictionary:
-	if hero_entity_id > 0:
-		var hero: SkirmishUnitEntity = get_hero_unit(player_id)
-		if hero == null or hero.entity_id != hero_entity_id:
-			return HeroSkillService.build_failure_result(
-				HeroSkillRules.ABILITY_WARHORSE, HeroSkillRules.REASON_NO_HERO
-			)
-	return request_hero_skill(player_id, HeroSkillRules.ABILITY_WARHORSE)
+	return _world3_hero.request_hero_toggle_mount(player_id, hero_entity_id)
 
 
 func _on_hero_skill_used(payload: Dictionary) -> void:
-	hero_skill_used.emit(payload)
+	_world3_hero._on_hero_skill_used(payload)
 
 
 func _on_hero_mount_changed(player_id: int, mounted: bool) -> void:
-	hero_mount_changed.emit(player_id, mounted)
+	_world3_hero._on_hero_mount_changed(player_id, mounted)
 
 
 # --- Hero RPG progression & relics (server-authoritative) --------------------
 
 func get_hero_rpg_service() -> SkirmishHeroRpgService:
-	return _hero_rpg_service
+	return _world3_hero.get_hero_rpg_service()
 
 
 ## Authoritative hero progression view for [param player_id] ({} without hero).
 func get_hero_progression(player_id: int) -> Dictionary:
-	if _hero_rpg_service == null:
-		return {}
-	return _hero_rpg_service.get_hero_progression(player_id)
+	return _world3_hero.get_hero_progression(player_id)
 
 
 func get_hero_level(player_id: int) -> int:
-	if _hero_rpg_service == null:
-		return 0
-	return _hero_rpg_service.get_hero_level(player_id)
+	return _world3_hero.get_hero_level(player_id)
 
 
 ## Equipped/owned relic view for [param player_id] ({} without hero).
 func get_hero_relic(player_id: int) -> Dictionary:
-	if _hero_rpg_service == null:
-		return {}
-	return _hero_rpg_service.get_hero_relic(player_id)
+	return _world3_hero.get_hero_relic(player_id)
 
 
 ## Human-readable effect summary for relic [param relic_id] ("" when unknown).
 func get_relic_effect_summary(relic_id: StringName) -> String:
-	if _hero_rpg_service == null:
-		return ""
-	return _hero_rpg_service.get_relic_effect_summary(relic_id)
+	return _world3_hero.get_relic_effect_summary(relic_id)
 
 
 ## Human-readable active relic summary for [param player_id]'s hero.
 func get_hero_relic_effect_summary(player_id: int) -> String:
-	var relic_view: Dictionary = get_hero_relic(player_id)
-	return str(relic_view.get("relic_summary", ""))
+	return _world3_hero.get_hero_relic_effect_summary(player_id)
 
 
 ## Deterministic read-only snapshot of active neutral relic pickups.
 func get_relic_pickups() -> Array[Dictionary]:
-	if _hero_rpg_service == null:
-		return []
-	return _hero_rpg_service.get_relic_pickups()
+	return _world3_hero.get_relic_pickups()
 
 
 ## Validated relic pickup intent. See [SkirmishHeroRpgService.request_pickup_relic].
 func request_pickup_relic(player_id: int, entity_id: int, hero_id: int = 0) -> Dictionary:
-	if _hero_rpg_service == null:
-		return {
-			"ok": false, "reason": HeroRpgRules.REASON_HEROES_DISABLED,
-			"entity_id": entity_id, "relic_id": &"", "relic_name": "",
-			"relic_summary": "", "equipped": false, "slot_index": -1,
-			"position": Vector3.ZERO,
-		}
-	return _hero_rpg_service.request_pickup_relic(player_id, entity_id, hero_id)
+	return _world3_hero.request_pickup_relic(player_id, entity_id, hero_id)
 
 
 ## Validated XP award. Only [HeroRpgRules.VALID_SOURCES] and living heroes.
 func award_hero_xp(player_id: int, amount: int, source: StringName) -> Dictionary:
-	if _hero_rpg_service == null:
-		return {
-			"ok": false, "reason": HeroRpgRules.REASON_HEROES_DISABLED,
-			"player_id": player_id, "hero_id": &"", "source": source,
-			"requested": amount, "gained": 0, "previous_level": 0, "level": 0,
-			"levels_gained": 0, "xp": 0, "xp_to_next": 0, "total_xp": 0,
-			"unlocked_abilities": [] as Array[StringName],
-		}
-	return _hero_rpg_service.award_hero_xp(player_id, amount, source)
+	return _world3_hero.award_hero_xp(player_id, amount, source)
 
 
 func award_objective_xp(player_id: int, amount: int = -1) -> Dictionary:
-	if _hero_rpg_service == null:
-		return {
-			"ok": false, "reason": HeroRpgRules.REASON_HEROES_DISABLED,
-			"player_id": player_id, "hero_id": &"", "source": HeroRpgRules.SOURCE_OBJECTIVE,
-			"requested": amount, "gained": 0, "previous_level": 0, "level": 0,
-			"levels_gained": 0, "xp": 0, "xp_to_next": 0, "total_xp": 0,
-			"unlocked_abilities": [] as Array[StringName],
-		}
-	return _hero_rpg_service.award_objective_xp(player_id, amount)
+	return _world3_hero.award_objective_xp(player_id, amount)
 
 
 ## Command-aura view for [param player_id] ({} without a hero); the radius
 ## already folds the Ancient Crown relic multiplier.
 func get_hero_command_aura(player_id: int) -> Dictionary:
-	if _hero_rpg_service == null or not _hero_rpg_service.has_player(player_id):
-		return {}
-	var modifiers: Dictionary = _hero_rpg_service.get_player_modifiers(player_id)
-	return {
-		"player_id": player_id,
-		"radius": float(modifiers.get("command_aura_radius", 0.0)),
-		"damage_multiplier": float(modifiers.get("command_aura_damage_multiplier", 1.0)),
-		"morale_bonus": float(modifiers.get("command_aura_morale_bonus", 0.0)),
-	}
+	return _world3_hero.get_hero_command_aura(player_id)
 
 
 ## Effective ranged reach for [param player_id]'s hero definition (authored
 ## `ranged_range` plus the Storm Feather relic flat bonus in metres).
 func get_hero_effective_ranged_range(player_id: int, definition: HeroDefinition) -> float:
-	if definition == null:
-		return 0.0
-	var base_range: float = maxf(definition.ranged_range, 0.0)
-	if _hero_rpg_service == null or not _hero_rpg_service.has_player(player_id):
-		return base_range
-	return maxf(base_range + _hero_rpg_service.get_relic_bonus(player_id, "ranged_range_bonus"), 0.0)
+	return _world3_hero.get_hero_effective_ranged_range(player_id, definition)
 
 
 ## Authoritative entity id allocator shared with relic pickups (pickups live in
 ## the same id space as units/buildings but are not scene entities).
 func _allocate_pickup_entity_id() -> int:
-	var entity_id: int = _next_entity_id
-	_next_entity_id += 1
-	return entity_id
+	return _world3_hero._allocate_pickup_entity_id()
 
 
 func _on_hero_rpg_xp_changed(player_id: int, progression: Dictionary) -> void:
-	hero_xp_changed.emit(player_id, progression)
+	_world3_hero._on_hero_rpg_xp_changed(player_id, progression)
 
 
 func _on_hero_rpg_leveled_up(
 	player_id: int, level: int, unlocked_abilities: Array[StringName]
 ) -> void:
-	var hero: SkirmishUnitEntity = get_hero_unit(player_id)
-	if hero != null:
-		_apply_hero_progression_to_unit(player_id, hero)
-	var hero_name: String = "Hero"
-	if hero != null:
-		hero_name = hero.get_display_name()
-	else:
-		var definition: HeroDefinition = get_player_hero_definition(player_id)
-		if definition != null and not definition.display_name.strip_edges().is_empty():
-			hero_name = definition.display_name
-	var message: String = "%s reached level %d." % [hero_name, level]
-	if not unlocked_abilities.is_empty():
-		var ability_names: Array[String] = []
-		for ability_id: StringName in unlocked_abilities:
-			ability_names.append(_hero_rpg_service.get_ability_display_name(ability_id))
-		if not ability_names.is_empty():
-			message += " Unlocked: %s." % ", ".join(ability_names)
-	_emit_feedback(player_id, message, false)
-	hero_leveled_up.emit(player_id, level, unlocked_abilities)
+	_world3_hero._on_hero_rpg_leveled_up(player_id, level, unlocked_abilities)
 
 
 func _on_hero_rpg_relic_picked_up(player_id: int, relic_id: StringName, _entity_id: int) -> void:
-	var relic: RelicDefinition = (
-		_hero_rpg_service.get_relic_definition(relic_id) if _hero_rpg_service != null else null
-	)
-	var relic_name: String = relic.display_name if relic != null else String(relic_id)
-	var summary: String = HeroRpgRules.summarize_bonuses(relic.get_bonuses()) if relic != null else ""
-	var message: String = "Relic equipped: %s." % relic_name
-	if not summary.is_empty():
-		message += " %s." % summary
-	_emit_feedback(player_id, message, false)
-	var position: Vector3 = Vector3.ZERO
-	var hero: SkirmishUnitEntity = get_hero_unit(player_id)
-	if hero != null:
-		position = hero.global_position
-	_invalidate_passive_income()
-	hero_relic_picked_up.emit(player_id, relic_id, position)
+	_world3_hero._on_hero_rpg_relic_picked_up(player_id, relic_id, _entity_id)
 
 
 func _on_hero_rpg_relic_dropped(
 	player_id: int, relic_id: StringName, _entity_id: int, position: Vector3
 ) -> void:
-	var relic: RelicDefinition = (
-		_hero_rpg_service.get_relic_definition(relic_id) if _hero_rpg_service != null else null
-	)
-	var relic_name: String = relic.display_name if relic != null else String(relic_id)
-	_emit_feedback(player_id, "Relic dropped: %s." % relic_name, false)
-	_invalidate_passive_income()
-	hero_relic_dropped.emit(player_id, relic_id, position)
+	_world3_hero._on_hero_rpg_relic_dropped(player_id, relic_id, _entity_id, position)
 
 
 func _on_hero_rpg_relic_effects_changed(player_id: int) -> void:
-	_refresh_player_relic_effects(player_id)
+	_world3_hero._on_hero_rpg_relic_effects_changed(player_id)
 
 
 func _refresh_player_relic_effects(player_id: int) -> void:
-	if _hero_rpg_service == null or not _hero_rpg_service.has_player(player_id):
-		return
-	_invalidate_passive_income()
-	_visibility.mark_dirty()
-	var move_multiplier: float = _hero_rpg_service.get_relic_multiplier(player_id, "move_speed_multiplier")
-	for unit: SkirmishUnitEntity in get_units(player_id):
-		if unit == null or not is_instance_valid(unit):
-			continue
-		if unit.has_method("set_relic_move_speed_multiplier"):
-			unit.set_relic_move_speed_multiplier(move_multiplier)
-	var hero: SkirmishUnitEntity = get_hero_unit(player_id)
-	if hero != null:
-		_apply_hero_progression_to_unit(player_id, hero)
-	for building: BuildingEntity in get_buildings(player_id):
-		if building == null or not is_instance_valid(building) or building.definition == null:
-			continue
-		building.apply_resolved_stats(_resolve_building_stats_for(player_id, building.definition))
+	_world3_hero._refresh_player_relic_effects(player_id)
 
 
 func _apply_hero_progression_to_unit(player_id: int, unit: SkirmishUnitEntity) -> void:
-	if _hero_rpg_service == null or unit == null or not is_instance_valid(unit) or not unit.is_alive():
-		return
-	_visibility.mark_dirty()
-	var progression: Dictionary = _hero_rpg_service.get_hero_progression(player_id)
-	if progression.is_empty():
-		return
-	var bonuses: Dictionary = progression.get("stat_bonuses", {}) as Dictionary
-	unit.set_hero_level_bonuses(
-		float(bonuses.get("max_health_bonus", 0.0)),
-		float(bonuses.get("attack_damage_bonus", 0.0)),
-		float(bonuses.get("armor_bonus", 0.0))
-	)
+	_world3_hero._apply_hero_progression_to_unit(player_id, unit)
 
 
 func _spawn_relic_pickups() -> void:
-	if not is_heroes_enabled() or _hero_rpg_service == null:
-		return
-	var spawn_points: Array[Vector3] = []
-	for player_id: int in _active_player_ids:
-		var spawn: Vector3 = _spawn_position_for_player(player_id)
-		spawn_points.append(spawn)
-		spawn_points.append(spawn + HERO_SPAWN_OFFSET)
-	var used_positions: Array[Vector3] = []
-	var index: int = 0
-	for relic_id: StringName in _hero_rpg_service.get_unowned_relic_ids():
-		var spot: Vector3 = _find_relic_pickup_position(index, spawn_points, used_positions)
-		if spot == Vector3.INF:
-			continue
-		var pickup_id: int = _hero_rpg_service.spawn_relic_pickup(relic_id, spot)
-		if pickup_id > 0:
-			used_positions.append(spot)
-			index += 1
+	_world3_hero._spawn_relic_pickups()
 
 
 ## Deterministic dry-land relic placement inside the playable bounds, keeping
@@ -9797,96 +5483,27 @@ func _spawn_relic_pickups() -> void:
 func _find_relic_pickup_position(
 	index: int, spawn_points: Array[Vector3], used_positions: Array[Vector3]
 ) -> Vector3:
-	var bounds: Rect2 = get_bounds()
-	if bounds.size.x <= 0.0 or bounds.size.y <= 0.0:
-		return Vector3.INF
-	var center: Vector2 = bounds.get_center()
-	var half: Vector2 = bounds.size * 0.5
-	var inner: Rect2 = bounds.grow(-1.5)
-	var ring_fractions: Array[float] = [0.42, 0.58, 0.28, 0.70, 0.20, 0.50, 0.34, 0.64, 0.76, 0.14]
-	for fraction: float in ring_fractions:
-		for step: int in range(24):
-			var angle: float = TAU * (float(step) / 24.0 + float(index) * 0.137)
-			var x: float = center.x + cos(angle) * half.x * fraction
-			var z: float = center.y + sin(angle) * half.y * fraction
-			if _is_relic_spot_free(Vector2(x, z), inner, spawn_points, used_positions):
-				return Vector3(x, _ground_height_at(x, z), z)
-	for attempt: int in range(160):
-		var grid_index: int = (attempt + index * 17) % 160
-		var gx: float = bounds.position.x + (float(grid_index % 16) + 0.5) / 16.0 * bounds.size.x
-		var gz: float = bounds.position.y + (float(grid_index / 16) + 0.5) / 10.0 * bounds.size.y
-		if _is_relic_spot_free(Vector2(gx, gz), inner, spawn_points, used_positions):
-			return Vector3(gx, _ground_height_at(gx, gz), gz)
-	return Vector3.INF
+	return _world3_hero._find_relic_pickup_position(index, spawn_points, used_positions)
 
 
 func _is_relic_spot_free(
 	point: Vector2, inner: Rect2, spawn_points: Array[Vector3], used_positions: Array[Vector3]
 ) -> bool:
-	if not inner.has_point(point):
-		return false
-	if is_water_position(point.x, point.y, 0.45):
-		return false
-	if is_position_blocked_for_unit(point.x, point.y, 1.1, &"land"):
-		return false
-	for spawn: Vector3 in spawn_points:
-		if Vector2(spawn.x - point.x, spawn.z - point.y).length() < HeroRpgRules.PICKUP_MIN_SPAWN_DISTANCE:
-			return false
-	for used: Vector3 in used_positions:
-		if Vector2(used.x - point.x, used.z - point.y).length() < HeroRpgRules.PICKUP_MIN_SPACING:
-			return false
-	return true
+	return _world3_hero._is_relic_spot_free(point, inner, spawn_points, used_positions)
 
 
 func _get_hero_command_aura_damage_multiplier(
 	player_id: int, source_unit: SkirmishUnitEntity
 ) -> float:
-	if _hero_rpg_service == null or not _hero_rpg_service.has_player(player_id):
-		return 1.0
-	if source_unit == null or not is_instance_valid(source_unit):
-		return 1.0
-	var hero: SkirmishUnitEntity = get_hero_unit(player_id)
-	if hero == null or hero.entity_id == source_unit.entity_id:
-		return 1.0
-	var modifiers: Dictionary = _hero_rpg_service.get_player_modifiers(player_id)
-	var radius: float = float(modifiers.get("command_aura_radius", 0.0))
-	if radius <= 0.0:
-		return 1.0
-	if _planar_distance_xz(source_unit.global_position, hero.global_position) > radius:
-		return 1.0
-	var multiplier: float = float(modifiers.get("command_aura_damage_multiplier", 1.0))
-	return multiplier if is_finite(multiplier) and multiplier > 0.0 else 1.0
+	return _world3_hero._get_hero_command_aura_damage_multiplier(player_id, source_unit)
 
 
 func _apply_hero_lifesteal(source_unit: SkirmishUnitEntity, applied_damage: float) -> void:
-	if source_unit == null or not is_instance_valid(source_unit) or not source_unit.is_alive():
-		return
-	if not is_hero_unit(source_unit) or _hero_rpg_service == null:
-		return
-	var owner_id: int = source_unit.owner_player_id
-	if not _hero_rpg_service.has_player(owner_id):
-		return
-	var fraction: float = _hero_rpg_service.get_relic_bonus(owner_id, "lifesteal_fraction")
-	if fraction <= 0.0 or not is_finite(fraction):
-		return
-	var state: UnitState = source_unit.get_state()
-	if state != null and state.is_alive():
-		state.heal(applied_damage * fraction)
+	_world3_hero._apply_hero_lifesteal(source_unit, applied_damage)
 
 
 func _award_hero_kill_xp(attacker_owner: int, target_owner: int, target_kind: StringName) -> void:
-	if _hero_rpg_service == null or attacker_owner <= 0 or target_owner <= 0:
-		return
-	if attacker_owner == target_owner or not is_hostile(attacker_owner, target_owner):
-		return
-	if target_kind == &"unit":
-		_hero_rpg_service.award_hero_xp(
-			attacker_owner, HeroRpgRules.XP_KILL_UNIT, HeroRpgRules.SOURCE_KILL_UNIT
-		)
-	elif target_kind == &"building":
-		_hero_rpg_service.award_hero_xp(
-			attacker_owner, HeroRpgRules.XP_KILL_BUILDING, HeroRpgRules.SOURCE_KILL_BUILDING
-		)
+	_world3_hero._award_hero_kill_xp(attacker_owner, target_owner, target_kind)
 
 
 # --- Query / math helpers ---------------------------------------------------

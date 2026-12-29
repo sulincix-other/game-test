@@ -124,6 +124,7 @@ const GRAPHICS_QUALITY_HIGH: int = 2
 const GRAPHICS_QUALITY_MIN: int = GRAPHICS_QUALITY_LOW
 const GRAPHICS_QUALITY_MAX: int = GRAPHICS_QUALITY_HIGH
 const GRAPHICS_QUALITY_DEFAULT: int = GRAPHICS_QUALITY_MEDIUM
+const GRAPHICS_QUALITY_WEB_DEFAULT: int = GRAPHICS_QUALITY_LOW
 const GRAPHICS_QUALITY_NAMES: Array[StringName] = [&"low", &"medium", &"high"]
 const GRAPHICS_QUALITY_LABELS: Array[String] = ["Low", "Medium", "High"]
 
@@ -212,18 +213,42 @@ static func ensure_loaded(path: String = SETTINGS_PATH) -> void:
 	KeyBindingService.ensure_loaded()
 
 
+## Recommended first-run graphics preset for platform capabilities: Web and
+## mobile builds default to Low (0.75 render scale, no MSAA/shadows/glow/fog);
+## desktop keeps Medium. Used only when settings.cfg has no saved
+## graphics_quality choice, so a manual Low/Medium/High selection always wins.
+static func get_recommended_graphics_quality() -> int:
+	return compute_recommended_graphics_quality(
+		OS.has_feature("web"),
+		OS.has_feature("mobile") or OS.has_feature("android") or OS.has_feature("ios")
+	)
+
+
+## Pure platform-capability policy used by [method get_recommended_graphics_quality].
+static func compute_recommended_graphics_quality(is_web: bool, is_mobile: bool) -> int:
+	if is_web or is_mobile:
+		return GRAPHICS_QUALITY_WEB_DEFAULT
+	return GRAPHICS_QUALITY_DEFAULT
+
+
 ## Loads settings from [param path]. Missing files or invalid entries fall back
-## to [constant DEFAULT_VALUES]. Applies the loaded values to the engine.
+## to [constant DEFAULT_VALUES] (with a platform-recommended graphics preset
+## when no graphics_quality choice was saved). Applies the loaded values to the
+## engine.
 static func load_settings(path: String = SETTINGS_PATH) -> bool:
 	_values = DEFAULT_VALUES.duplicate(true)
 	var config := ConfigFile.new()
 	var error: Error = config.load(path)
+	var has_saved_graphics_quality: bool = false
 	if error == OK:
+		has_saved_graphics_quality = config.has_section_key(SECTION, String(&"graphics_quality"))
 		for key: StringName in KEYS:
 			if config.has_section_key(SECTION, String(key)):
 				_values[key] = _sanitize(key, config.get_value(SECTION, String(key)))
 	elif error != ERR_FILE_NOT_FOUND:
 		push_warning("GameSettings: could not read '%s' (error %d); using defaults." % [path, int(error)])
+	if not has_saved_graphics_quality:
+		_values[&"graphics_quality"] = get_recommended_graphics_quality()
 	apply_to_engine()
 	return error == OK or error == ERR_FILE_NOT_FOUND
 

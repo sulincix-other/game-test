@@ -113,6 +113,26 @@ static func get_shadow_distance(quality: int, base_distance: float = HIGH_SHADOW
 			return minf(resolved_base, HIGH_SHADOW_DISTANCE)
 
 
+## Startup render sanity: resolves the active preset (reading GameSettings),
+## applies renderer-level shadow atlas/filter, viewport MSAA/3D scale and keeps
+## the runtime ProjectSettings mirror consistent before the first 3D frame.
+static func apply_startup_defaults() -> void:
+	var resolved: int = resolve_quality()
+	if not is_headless():
+		_apply_renderer_settings(resolved)
+		ProjectSettings.set_setting(
+			"rendering/anti_aliasing/quality/msaa_3d",
+			int(get_msaa_3d(resolved))
+		)
+		ProjectSettings.set_setting(
+			"rendering/scaling_3d/scale",
+			get_render_scale(resolved)
+		)
+	var tree: SceneTree = Engine.get_main_loop() as SceneTree
+	if tree != null and tree.root != null:
+		apply_to_viewport(tree.root, resolved)
+
+
 ## Applies [param quality] (-1 = current GameSettings preset) live.
 static func apply_quality(quality: int = -1) -> void:
 	var resolved: int = resolve_quality(quality)

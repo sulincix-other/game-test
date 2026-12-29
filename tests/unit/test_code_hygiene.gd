@@ -13,7 +13,6 @@ const MAX_SCRIPT_LINES: int = 1000
 const LEGACY_LARGE_SCRIPTS: Array[String] = [
 	"res://scripts/application/services/skirmish_world.gd",
 	"res://scripts/presentation/skirmish/skirmish_hud.gd",
-	"res://scripts/presentation/skirmish/skirmish_match.gd",
 ]
 
 

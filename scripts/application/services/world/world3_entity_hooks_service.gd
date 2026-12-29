@@ -1,0 +1,513 @@
+class_name World3EntityHooksService
+extends RefCounted
+## Extracted behavior module for [SkirmishWorld] (entity_hooks_service).
+## Owns no state; all authoritative state stays on the world facade.
+
+var _world: SkirmishWorld = null
+
+
+func configure(world: SkirmishWorld) -> void:
+	_world = world
+
+
+func _tick_resource_nodes(delta: float) -> void:
+	var nodes: Array[ResourceNodeEntity] = _world._tick_node_buffer
+	var animal_nodes: Array[ResourceNodeEntity] = _world._tick_animal_node_buffer
+	var sheep_nodes: Array[ResourceNodeEntity] = _world._tick_sheep_node_buffer
+	nodes.clear()
+	animal_nodes.clear()
+	sheep_nodes.clear()
+	for resource_entity: ResourceNodeEntity in _world._resource_node_entities:
+		nodes.append(resource_entity)
+		var kind: StringName = resource_entity.resource_kind
+		if kind == &"sheep" or kind == &"deer" or kind == &"boar":
+			animal_nodes.append(resource_entity)
+			if kind == &"sheep":
+				sheep_nodes.append(resource_entity)
+	if nodes.is_empty():
+		return
+	var units: Array[SkirmishUnitEntity] = _world._tick_resource_unit_buffer
+	units.clear()
+	for unit_entity: SkirmishUnitEntity in _world._unit_entities:
+		if is_instance_valid(unit_entity) and unit_entity.is_alive():
+			units.append(unit_entity)
+	var map_context: Dictionary = _world._resource_map_context
+	if map_context.is_empty():
+		_world._rebuild_resource_map_context()
+		map_context = _world._resource_map_context
+	_world._startle_deer_herds(animal_nodes, units)
+	for node: ResourceNodeEntity in nodes:
+		if not is_instance_valid(node):
+			continue
+		var kind: StringName = node.resource_kind
+		if kind == &"sapling":
+			if node.advance_sapling_growth(delta):
+				_mature_sapling_node(node)
+			continue
+		if kind == &"sheep" or kind == &"deer" or kind == &"boar" or kind == &"berry" or kind == &"tree":
+			var stage: StringName = node.get_stage()
+			# Static trees/wood/stone/gold/fish and intact berries have no
+			# per-tick behavior; only animals and regrowing berries do.
+			if kind == &"sheep" or kind == &"deer" or kind == &"boar":
+				# The world's herd pass above already performed the per-tick
+				# deer proximity scan; skip the duplicate per-deer unit scan.
+				node.advance_behavior(delta, units, map_context, kind == &"deer")
+			elif kind == &"berry" and stage == ResourceNodeEntity.STAGE_REGROWING:
+				node.advance_behavior(delta, units, map_context)
+			if kind == &"tree" and stage == ResourceNodeEntity.STAGE_FELLED:
+				handle_tree_felled(node)
+				continue
+			if kind == &"sheep" or kind == &"deer" or kind == &"boar":
+				handle_game_killed(node, false, 0)
+			if kind == &"berry" and node.consume_regrow_event():
+				_on_berry_bush_regrown(node)
+	_world._tick_livestock(delta, sheep_nodes, units)
+
+
+func _is_resource_position_dry(x: float, z: float) -> bool:
+	if _world.is_water_position(x, z, 0.05):
+		return false
+	if _world._is_mountain_blocked(x, z, 0.0):
+		return false
+	if _world.is_position_blocked_by_wall(x, z, 0.3):
+		return false
+	return not _world.is_position_blocked_by_building(x, z, 0.3)
+
+
+func _mature_sapling_node(node: ResourceNodeEntity) -> void:
+	if node == null or not is_instance_valid(node) or _world._entities.get(node.entity_id) != node:
+		return
+	if not node.mature_sapling():
+		return
+	var owner_id: int = node.get_owner_player_id()
+	var planter_id: int = int(_world._sapling_planters.get(node.entity_id, 0))
+	_world._sapling_planters.erase(node.entity_id)
+	var variant: StringName = node.get_variant()
+	var ground_pos: Vector3 = _ground_position(node.global_position)
+	var blocking_radius: float = node.get_blocking_radius()
+	_world._sync_natural_obstacle_node(node)
+	_push_units_out_of_obstacle(ground_pos.x, ground_pos.z, blocking_radius)
+	if planter_id > 0:
+		_world._emit_feedback(planter_id, TreePlantingRules.get_matured_feedback(variant), false)
+	_world.sapling_matured.emit(node.entity_id, ground_pos, variant)
+	EventBus.publish(&"sapling_matured", {
+		"node_id": node.entity_id, "owner_player_id": owner_id,
+		"planter_player_id": planter_id,
+		"variant": variant, "position": ground_pos,
+	})
+
+
+func handle_resource_node_depleted(node: ResourceNodeEntity, player_id: int = 0) -> void:
+	if node == null or not is_instance_valid(node):
+		return
+	if _world._entities.get(node.entity_id) != node:
+		return
+	if node.is_fellable():
+		# Trees only ever leave the world by being felled into a log pile.
+		handle_tree_felled(node)
+		return
+	if node.can_regrow() and node.begin_regrow():
+		# Berry bushes survive picking: the entity stays and regrows later.
+		node.set_selected(false)
+		_world._sync_natural_obstacle_node(node)
+		var bush_pos: Vector3 = _ground_position(node.global_position)
+		_world.berry_bush_depleted.emit(node.entity_id, bush_pos)
+		EventBus.publish(&"berry_bush_depleted", {
+			"node_id": node.entity_id,
+			"position": bush_pos,
+		})
+		if player_id != 0:
+			_world._emit_feedback(player_id, HarvestState.BERRY_DEPLETED_FEEDBACK, false)
+		return
+	node.set_selected(false)
+	_world._remove_natural_obstacle_node(node)
+	_world._sapling_planters.erase(node.entity_id)
+	_world._unregister_entity(node.entity_id, node)
+	_world.entity_removed.emit(node.entity_id)
+	node.queue_free()
+
+
+func _push_units_out_of_obstacle(x: float, z: float, obstacle_radius: float) -> void:
+	if obstacle_radius <= 0.0:
+		return
+	var minimum: float = obstacle_radius + SkirmishWorld.UNIT_BODY_RADIUS + 0.05
+	var minimum_sq: float = minimum * minimum
+	for unit: SkirmishUnitEntity in _world._unit_entities:
+		if not is_instance_valid(unit) or not unit.is_alive() or unit.is_naval():
+			continue
+		var dx: float = unit.global_position.x - x
+		var dz: float = unit.global_position.z - z
+		var distance_sq: float = dx * dx + dz * dz
+		if distance_sq >= minimum_sq:
+			continue
+		var distance: float = sqrt(distance_sq)
+		var dir_x: float = 1.0
+		var dir_z: float = 0.0
+		if distance > 0.0001:
+			dir_x = dx / distance
+			dir_z = dz / distance
+		var pushed := Vector3(x + dir_x * minimum, unit.global_position.y, z + dir_z * minimum)
+		pushed = _world._clamp_to_bounds(pushed, SkirmishWorld.MOVE_BOUNDS_INSET)
+		unit.global_position = Vector3(pushed.x, _world._ground_height_at(pushed.x, pushed.z), pushed.z)
+		var cleared: Array[Vector3] = []
+		unit.set_move_via(cleared)
+
+
+func handle_tree_felled(node: ResourceNodeEntity) -> ResourceNodeEntity:
+	if node == null or not is_instance_valid(node):
+		return null
+	if _world._entities.get(node.entity_id) != node or not node.is_fellable():
+		return null
+	var tree_id: int = node.entity_id
+	var ground_pos: Vector3 = _ground_position(node.global_position)
+	var variant: StringName = node.get_variant()
+	var wood_amount: int = maxi(node.get_yield_amount(), 0)
+	_world._last_felled_variant = variant
+	_world.tree_felled.emit(tree_id, ground_pos, variant)
+	node.set_selected(false)
+	_world._remove_natural_obstacle_node(node)
+	_world._unregister_entity(tree_id, node)
+	_world.entity_removed.emit(tree_id)
+	node.queue_free()
+	var log_pile: ResourceNodeEntity = null
+	if wood_amount > 0:
+		log_pile = _world._spawn_resource_node(&"logs", wood_amount, Vector2(ground_pos.x, ground_pos.z), variant)
+		# The falling tree becomes a wider log pile; never leave its chopper
+		# standing inside the new blocking footprint (1x1 tree -> logs radius).
+		_push_units_out_of_obstacle(
+			ground_pos.x, ground_pos.z, log_pile.get_blocking_radius() if log_pile != null else 0.0
+		)
+		for unit: SkirmishUnitEntity in _world._unit_entities:
+			if not is_instance_valid(unit):
+				continue
+			var task: StringName = unit.get_worker_task()
+			if task != SkirmishUnitEntity.TASK_GATHER and task != SkirmishUnitEntity.TASK_DELIVER:
+				continue
+			if unit.get_task_target_id() == tree_id:
+				unit.retarget_gather_node(log_pile.entity_id)
+	EventBus.publish(&"tree_felled", {
+		"node_id": tree_id,
+		"variant": variant,
+		"position": ground_pos,
+		"log_pile_id": log_pile.entity_id if log_pile != null else 0,
+		"wood_amount": wood_amount,
+	})
+	return log_pile
+
+
+func handle_game_killed(node: ResourceNodeEntity, by_combat: bool, killer_player_id: int = 0) -> bool:
+	if node == null or not is_instance_valid(node):
+		return false
+	if _world._entities.get(node.entity_id) != node:
+		return false
+	if not node.consume_kill_event():
+		return false
+	var kind: StringName = node.resource_kind
+	var ground_pos: Vector3 = _ground_position(node.global_position)
+	_clear_attackers_of(node.entity_id)
+	if kind == &"sheep":
+		# A sheep killed while linked to a carrier must free the worker's hands.
+		for carrier: SkirmishUnitEntity in _world._unit_entities:
+			if is_instance_valid(carrier) and carrier.get_carried_sheep_id() == node.entity_id:
+				carrier.clear_carried_sheep()
+	_world.animal_killed.emit(node.entity_id, kind, ground_pos, by_combat)
+	EventBus.publish(&"animal_killed", {
+		"node_id": node.entity_id,
+		"kind": kind,
+		"position": ground_pos,
+		"by_combat": by_combat,
+		"killer_player_id": killer_player_id,
+	})
+	if killer_player_id != 0:
+		_world._emit_feedback(killer_player_id, HarvestState.get_kill_feedback(kind, by_combat), false)
+	return true
+
+
+func report_harvest_strikes(
+	node: ResourceNodeEntity,
+	strikes: int,
+	source_position: Vector3 = Vector3.INF,
+	source_entity_id: int = 0
+) -> void:
+	if node == null or not is_instance_valid(node) or strikes <= 0:
+		return
+	if _world._entities.get(node.entity_id) != node:
+		return
+	if (
+		node.is_live_animal() and node.is_wild() and is_finite(source_position.x)
+		and is_finite(source_position.z)
+	):
+		node.note_threat(source_position, source_entity_id)
+	var strike_kind: StringName = HarvestState.get_strike_kind_for_kind(node.resource_kind)
+	if strike_kind == &"":
+		return
+	var ground_pos: Vector3 = _ground_position(node.global_position)
+	var hits: Vector2i = node.get_stage_hits()
+	_world.harvest_strike.emit(
+		node.entity_id, node.resource_kind, strike_kind, hits.x, hits.y, ground_pos
+	)
+	EventBus.publish(&"harvest_strike", {
+		"node_id": node.entity_id,
+		"kind": node.resource_kind,
+		"stage": node.get_stage(),
+		"strike_kind": strike_kind,
+		"hits_done": hits.x,
+		"hits_total": hits.y,
+		"position": ground_pos,
+	})
+
+
+func _on_berry_bush_regrown(node: ResourceNodeEntity) -> void:
+	if node == null or not is_instance_valid(node) or _world._entities.get(node.entity_id) != node:
+		return
+	_world._sync_natural_obstacle_node(node)
+	var ground_pos: Vector3 = _ground_position(node.global_position)
+	_world.berry_bush_regrown.emit(node.entity_id, ground_pos)
+	EventBus.publish(&"berry_bush_regrown", {
+		"node_id": node.entity_id,
+		"position": ground_pos,
+	})
+
+
+func _ground_position(position: Vector3) -> Vector3:
+	return Vector3(position.x, _world._ground_height_at(position.x, position.z), position.z)
+
+
+func handle_building_completed(building: BuildingEntity) -> void:
+	if building == null or not is_instance_valid(building) or not building.is_alive():
+		return
+	_world._invalidate_routes()
+	_world._visibility.mark_dirty()
+	var completion_owner: int = building.owner_player_id
+	var chain_builders: Array[SkirmishUnitEntity] = _world._collect_builders_of(building.entity_id)
+	_clear_builders_of(building.entity_id)
+	_world._push_units_out_of_completed_wall(building)
+	_world._continue_wall_chains(chain_builders, building.entity_id)
+	if building.definition != null and building.definition.is_bridge:
+		# Bridges belong to nobody once finished (neutral, but destructible).
+		building.owner_player_id = 0
+		building.set_selected(false)
+	_world._emit_population_changed(completion_owner)
+	if building.is_field():
+		if building.get_field_state() == null:
+			building.ensure_field_state(true)
+		var field_state: FieldState = building.get_field_state()
+		if field_state != null:
+			field_state.fill()
+			building.apply_field_visual(field_state.get_state())
+			_world._field_depletion_notified.erase(building.entity_id)
+	_world._invalidate_passive_income()
+	_world.building_completed.emit(building)
+	_world._emit_feedback(completion_owner, "%s completed." % building.get_display_name(), false)
+
+
+func _on_unit_died(unit: SkirmishUnitEntity) -> void:
+	if unit == null or _world._entities.get(unit.entity_id) != unit:
+		return
+	var death_owner_id: int = unit.owner_player_id
+	var death_position: Vector3 = unit.global_position
+	_world._clear_auto_attack(unit.entity_id)
+	_world._clear_command_layer(unit.entity_id)
+	_world._blocked_attack_time.erase(unit.entity_id)
+	_world._wall_chain_queues.erase(unit.entity_id)
+	_world._transport.on_unit_removed(unit.entity_id)
+	_world._detach_worker_from_repairs(unit.entity_id, &"worker_died")
+	_world._combat_resolver.remove_unit(unit.entity_id)
+	_world._drop_carried_sheep(unit)
+	if _world._conversion_service != null:
+		_world._conversion_service.notify_unit_removed(unit.entity_id)
+	_clear_attackers_of(unit.entity_id)
+	unit.set_selected(false)
+	var was_hero: bool = unit.has_meta(&"is_hero")
+	var dead_hero_id: StringName = &""
+	var dead_hero_owner: int = unit.owner_player_id
+	var dead_hero_name: String = unit.get_display_name()
+	if was_hero:
+		var raw_hero_id: Variant = unit.get_meta(&"hero_id", &"")
+		if raw_hero_id is StringName:
+			dead_hero_id = raw_hero_id as StringName
+		elif raw_hero_id is String:
+			dead_hero_id = StringName(raw_hero_id as String)
+		if _world.is_heroes_enabled():
+			# No free automatic respawn: the hero waits for a paid Town Center recall.
+			_world._fallen_heroes[dead_hero_owner] = dead_hero_id
+			if _world._hero_rpg_service != null:
+				_world._hero_rpg_service.drop_hero_relics(dead_hero_owner, _ground_position(death_position))
+			_world._emit_feedback(
+				dead_hero_owner,
+				"%s has fallen — recall at the Town Center." % dead_hero_name,
+				false
+			)
+	_world._unregister_entity(unit.entity_id, unit)
+	_world.entity_removed.emit(unit.entity_id)
+	_world._emit_population_changed(unit.owner_player_id)
+	_world._apply_death_morale_shock(death_owner_id, death_position, unit.entity_id, was_hero)
+	unit.queue_free()
+	if was_hero and _world._is_match_live():
+		_world.hero_died.emit(dead_hero_owner, dead_hero_id)
+	_world._refresh_eliminations_and_victory()
+
+
+func _on_building_died(building: BuildingEntity) -> void:
+	if building == null or _world._entities.get(building.entity_id) != building:
+		return
+	var building_owner_id: int = building.owner_player_id
+	var building_position: Vector3 = building.global_position
+	_world._invalidate_routes()
+	_world._wall_breach_states.erase(building.entity_id)
+	_world._gate_states.erase(building.entity_id)
+	_world._gate_progress.erase(building.entity_id)
+	_clear_attackers_of(building.entity_id)
+	_world._stop_repair_crew_of(building.entity_id, true)
+	_world._building_placement_costs.erase(building.entity_id)
+	_world._upgrade_paid_costs.erase(building.entity_id)
+	_world._production_service.clear(building.entity_id)
+	_world._on_garrison_host_destroyed(building.entity_id)
+	if _world._rally_points.has(building.entity_id):
+		_world._rally_points.erase(building.entity_id)
+		_world.rally_point_changed.emit(building.entity_id, Vector3.INF)
+	_world._tower_cooldowns.erase(building.entity_id)
+	_world._field_depletion_notified.erase(building.entity_id)
+	building.cancel_upgrade()
+	building.set_selected(false)
+	_world._unregister_entity(building.entity_id, building)
+	_world.entity_removed.emit(building.entity_id)
+	if building.owner_player_id > 0:
+		_world._emit_population_changed(building.owner_player_id)
+		_world._apply_death_morale_shock(building_owner_id, building_position, building.entity_id, false)
+	var was_town_center: bool = (
+		building.definition != null and building.definition.building_id == &"building.town_center"
+	)
+	var owner_id: int = building.owner_player_id
+	building.queue_free()
+	_world._refresh_eliminations_and_victory()
+	# Legacy no-roster 2-player matches keep the original town-center-destruction
+	# victory rule so existing 2p behavior stays identical. Roster/team worlds
+	# use strict last-team-with-entities elimination above.
+	if was_town_center and _world._roster == null and _world._is_match_live():
+		var legacy_winner: int = _world.get_opposing_player_id(owner_id)
+		if legacy_winner > 0:
+			_world._end_match(legacy_winner)
+
+
+func _clear_builders_of(building_entity_id: int) -> void:
+	for unit: SkirmishUnitEntity in _world._unit_entities.duplicate():
+		if not is_instance_valid(unit):
+			continue
+		if unit.get_worker_task() == SkirmishUnitEntity.TASK_BUILD and unit.get_task_target_id() == building_entity_id:
+			unit.order_stop()
+
+
+func _consume_worker_for_drill(worker: SkirmishUnitEntity) -> void:
+	# No death event: the Worker leaves the roster alive to become a soldier.
+	_world._clear_auto_attack(worker.entity_id)
+	_world._wall_chain_queues.erase(worker.entity_id)
+	_world._detach_worker_from_repairs(worker.entity_id, &"worker_consumed")
+	_world._blocked_attack_time.erase(worker.entity_id)
+	_world._combat_resolver.remove_unit(worker.entity_id)
+	if _world._conversion_service != null:
+		_world._conversion_service.notify_unit_removed(worker.entity_id)
+	_clear_attackers_of(worker.entity_id)
+	_world._drop_carried_sheep(worker)
+	worker.order_stop()
+	worker.set_selected(false)
+	_world._unregister_entity(worker.entity_id, worker)
+	_world._emit_population_changed(worker.owner_player_id)
+	_world.entity_removed.emit(worker.entity_id)
+	worker.queue_free()
+	_world._refresh_eliminations_and_victory()
+
+
+func _clear_attackers_of(target_entity_id: int) -> void:
+	for unit: SkirmishUnitEntity in _world._unit_entities.duplicate():
+		if not is_instance_valid(unit):
+			continue
+		if unit.get_worker_task() == SkirmishUnitEntity.TASK_ATTACK and unit.get_task_target_id() == target_entity_id:
+			unit.order_stop()
+
+
+func _on_conversion_started(priest_entity_id: int, target_entity_id: int, owner_player_id: int) -> void:
+	var priest: SkirmishUnitEntity = _world.get_unit_by_id(priest_entity_id)
+	var target: SkirmishUnitEntity = _world.get_unit_by_id(target_entity_id)
+	EventBus.publish(&"unit_conversion_started", {
+		"priest_entity_id": priest_entity_id,
+		"target_entity_id": target_entity_id,
+		"owner_player_id": owner_player_id,
+	})
+	_world.unit_conversion_started.emit(priest, target)
+	_world._emit_feedback(
+		owner_player_id, "Priest is converting %s." % _world._unit_display_name(target_entity_id), false
+	)
+
+
+func _on_conversion_completed(
+	target_entity_id: int, from_player_id: int, to_player_id: int, duration_seconds: float
+) -> void:
+	var unit: SkirmishUnitEntity = _world.get_unit_by_id(target_entity_id)
+	if unit == null:
+		return
+	_transfer_converted_owner(unit, to_player_id)
+	var unit_name: String = unit.get_display_name()
+	EventBus.publish(&"unit_converted", {
+		"entity_id": target_entity_id,
+		"from_player_id": from_player_id,
+		"to_player_id": to_player_id,
+		"duration_seconds": duration_seconds,
+		"world_position": unit.global_position,
+	})
+	_world.unit_converted.emit(unit, from_player_id, to_player_id, duration_seconds)
+	var seconds: int = int(roundf(duration_seconds))
+	_world._emit_feedback(to_player_id, "%s converted to your side for %ds!" % [unit_name, seconds], false)
+	_world._emit_feedback(from_player_id, "Your %s was converted by an enemy Priest!" % unit_name, true)
+
+
+func _on_conversion_reverted(target_entity_id: int, to_player_id: int) -> void:
+	var unit: SkirmishUnitEntity = _world.get_unit_by_id(target_entity_id)
+	if unit == null or not unit.is_alive():
+		return
+	var converter_id: int = unit.owner_player_id
+	_transfer_converted_owner(unit, to_player_id)
+	var unit_name: String = unit.get_display_name()
+	EventBus.publish(&"unit_conversion_reverted", {
+		"entity_id": target_entity_id,
+		"from_player_id": converter_id,
+		"to_player_id": to_player_id,
+		"world_position": unit.global_position,
+	})
+	_world.unit_conversion_reverted.emit(unit, to_player_id)
+	_world._emit_feedback(to_player_id, "%s returned to your command." % unit_name, false)
+	if converter_id != to_player_id:
+		_world._emit_feedback(converter_id, "%s broke free and returned to the enemy." % unit_name, true)
+
+
+func _on_conversion_cancelled(
+	priest_entity_id: int, target_entity_id: int, owner_player_id: int, reason: StringName
+) -> void:
+	EventBus.publish(&"unit_conversion_cancelled", {
+		"priest_entity_id": priest_entity_id,
+		"target_entity_id": target_entity_id,
+		"owner_player_id": owner_player_id,
+		"reason": reason,
+	})
+	_world.unit_conversion_cancelled.emit(priest_entity_id, target_entity_id, reason)
+	_world._emit_feedback(
+		owner_player_id,
+		_world._conversion_cancel_message(reason),
+		reason != ConversionRules.REASON_ORDER_CHANGED
+	)
+
+
+func _transfer_converted_owner(unit: SkirmishUnitEntity, new_owner_player_id: int) -> void:
+	var previous_owner: int = unit.owner_player_id
+	_world._clear_auto_attack(unit.entity_id)
+	_world._clear_command_layer(unit.entity_id)
+	_world._blocked_attack_time.erase(unit.entity_id)
+	_world._drop_carried_sheep(unit)
+	unit.set_owner_player_id(new_owner_player_id)
+	_clear_attackers_of(unit.entity_id)
+	if previous_owner != new_owner_player_id:
+		_world._invalidate_passive_income()
+		_world._visibility.mark_dirty()
+		_world._emit_population_changed(previous_owner)
+		_world._emit_population_changed(new_owner_player_id)
+		_world._refresh_eliminations_and_victory()

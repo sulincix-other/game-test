@@ -32,16 +32,41 @@ var _phase: float = 0.0
 var _tip_index: int = 0
 var _tip_timer: float = 0.0
 var _progress: float = -1.0
+var _shader_warmup: ShaderWarmupService = null
+var _first_frame_probed: bool = false
 
 
 func _ready() -> void:
 	layer = 100
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	_build_ui()
+	# Build the loading overlay lazily on first use so main-menu boot does not
+	# pay for loading-card UI/theme nodes. Non-headless startup applies the
+	# persisted (or platform-recommended) graphics preset early so render scale,
+	# MSAA, shadow atlas and shadow reach are sane before the first 3D frame.
+	if not GraphicsSettingsApplier.is_headless():
+		GameSettings.ensure_loaded()
+		GraphicsSettingsApplier.apply_startup_defaults()
+		_shader_warmup = ShaderWarmupService.new()
+		_shader_warmup.name = "ShaderWarmupService"
+		_shader_warmup.process_mode = Node.PROCESS_MODE_ALWAYS
+		add_child(_shader_warmup)
+		var quality: int = GameSettings.get_graphics_quality()
+		WebglDebugProbe.record({
+			"platform": "web" if OS.has_feature("web") else "native",
+			"quality": quality,
+			"qualityName": String(GameSettings.get_graphics_quality_name(quality)),
+			"renderScale": GraphicsSettingsApplier.get_render_scale(quality),
+			"msaa3d": int(GraphicsSettingsApplier.get_msaa_3d(quality)),
+			"shadowsEnabled": GraphicsSettingsApplier.are_shadows_enabled(quality),
+			"loadingOverlayLazy": true,
+		})
 	set_process(true)
 
 
 func _process(delta: float) -> void:
+	if not _first_frame_probed:
+		_first_frame_probed = true
+		WebglDebugProbe.mark("firstProcessFrameAtMs")
 	if not _loading or _overlay == null or not _overlay.visible:
 		return
 	_phase += maxf(delta, 0.0)
@@ -63,7 +88,18 @@ func is_loading() -> bool:
 ## Shows the loading overlay with the given title/subtitle and optional progress.
 func show_loading(title: String = "Preparing the Battlefield", subtitle: String = "", progress: float = -1.0) -> void:
 	_ensure_ui()
+	if _shader_warmup != null:
+		_shader_warmup.start()
+		var live_quality: int = GameSettings.get_graphics_quality()
+		WebglDebugProbe.record({
+			"quality": live_quality,
+			"qualityName": String(GameSettings.get_graphics_quality_name(live_quality)),
+			"renderScale": GraphicsSettingsApplier.get_render_scale(live_quality),
+			"msaa3d": int(GraphicsSettingsApplier.get_msaa_3d(live_quality)),
+			"shadowsEnabled": GraphicsSettingsApplier.are_shadows_enabled(live_quality),
+		})
 	_loading = true
+	WebglDebugProbe.mark("loadingStartAtMs", {"loadingTitle": title, "loadingSubtitle": subtitle})
 	_phase = 0.0
 	_tip_timer = 0.0
 	_progress = progress
@@ -92,10 +128,25 @@ func set_stage(status_text: String, progress: float = -1.0) -> void:
 		_status_label.text = status_text
 	if _progress_bar != null:
 		_progress_bar.set_progress(_progress, _phase)
+	if _shader_warmup != null and is_inside_tree():
+		var scene: Node = get_tree().current_scene
+		if scene != null and is_instance_valid(scene):
+			_shader_warmup.scan_scene(scene)
+	WebglDebugProbe.mark("lastStageAtMs", {"stageText": status_text, "stageProgress": progress})
+	WebglDebugProbe.push("loadingStages", {"stage": status_text, "progress": progress})
 
 
 ## Hides the loading overlay immediately (called when the new scene is ready).
 func finish_loading() -> void:
+	if _shader_warmup != null and is_inside_tree():
+		var scene: Node = get_tree().current_scene
+		if scene != null and is_instance_valid(scene):
+			_shader_warmup.scan_scene(scene)
+		var warmup_stats: Dictionary = _shader_warmup.get_stats()
+		_shader_warmup.finish()
+		warmup_stats["active"] = false
+		warmup_stats["dropped"] = warmup_stats.get("queued", 0)
+		WebglDebugProbe.mark("loadingFinishAtMs", {"loadingWarmup": warmup_stats})
 	_loading = false
 	if _overlay != null:
 		_overlay.visible = false

@@ -1,0 +1,432 @@
+class_name World3CombatService
+extends RefCounted
+## Extracted behavior module for [SkirmishWorld] (combat_service).
+## Owns no state; all authoritative state stays on the world facade.
+
+var _world: SkirmishWorld = null
+
+
+func configure(world: SkirmishWorld) -> void:
+	_world = world
+
+
+func _apply_damage_to_entity(target: Node3D, amount: float, source: Node3D = null) -> void:
+	if target == null or not is_instance_valid(target) or not is_finite(amount) or amount <= 0.0:
+		return
+	if target is BuildingEntity:
+		var defending_building: BuildingEntity = target as BuildingEntity
+		if defending_building.definition != null and SiegeRules.requires_siege_attacker(defending_building.definition):
+			var incoming_def: Variant = null
+			if source is SkirmishUnitEntity:
+				incoming_def = (source as SkirmishUnitEntity).definition
+			elif source is BuildingEntity:
+				incoming_def = (source as BuildingEntity).definition
+			if not SiegeRules.is_siege_attacker(incoming_def):
+				if source is SkirmishUnitEntity:
+					_world._emit_feedback((source as SkirmishUnitEntity).owner_player_id, SkirmishWorld.SIEGE_REQUIRED_MESSAGE, true)
+				return
+	var attacker_def: Variant = null
+	var attacker_id: int = 0
+	var attacker_owner: int = 0
+	if source is SkirmishUnitEntity:
+		var attacker_unit: SkirmishUnitEntity = source as SkirmishUnitEntity
+		attacker_def = attacker_unit.definition
+		attacker_id = attacker_unit.entity_id
+		attacker_owner = attacker_unit.owner_player_id
+	elif source is BuildingEntity:
+		var attacker_building: BuildingEntity = source as BuildingEntity
+		attacker_def = attacker_building.definition
+		attacker_id = attacker_building.entity_id
+		attacker_owner = attacker_building.owner_player_id
+	var final_amount: float = amount
+	if source is SkirmishUnitEntity:
+		# Formation damage modifier scales outgoing unit damage once per hit.
+		final_amount = FormationEffectsRules.apply_damage_multiplier(
+			final_amount, _world.get_unit_formation(attacker_id)
+		)
+	if source is SkirmishUnitEntity and attacker_def is UnitDefinition:
+		# Nation melee/ranged damage multipliers scale outgoing unit damage.
+		final_amount *= _world.get_nation_unit_damage_multiplier(attacker_owner, attacker_def as UnitDefinition)
+	if target is SkirmishUnitEntity and source is SkirmishUnitEntity:
+		var target_unit: SkirmishUnitEntity = target as SkirmishUnitEntity
+		var source_unit: SkirmishUnitEntity = source as SkirmishUnitEntity
+		if (
+			target_unit.definition != null and target_unit.definition.is_naval()
+			and source_unit.definition != null
+			and source_unit.definition.damage_multiplier_vs_naval > 1.0
+		):
+			final_amount *= source_unit.definition.damage_multiplier_vs_naval
+	if source is SkirmishUnitEntity and attacker_owner > 0:
+		final_amount *= _world._get_hero_command_aura_damage_multiplier(
+			attacker_owner, source as SkirmishUnitEntity
+		)
+	var target_def: Variant = null
+	var target_id: int = 0
+	var target_kind: StringName = &"entity"
+	if target is SkirmishUnitEntity:
+		var typed_target_unit: SkirmishUnitEntity = target as SkirmishUnitEntity
+		target_def = typed_target_unit.definition
+		target_id = typed_target_unit.entity_id
+		target_kind = &"unit"
+	elif target is BuildingEntity:
+		var typed_target_building: BuildingEntity = target as BuildingEntity
+		target_def = typed_target_building.definition
+		target_id = typed_target_building.entity_id
+		target_kind = &"building"
+	elif target is ResourceNodeEntity:
+		target_id = (target as ResourceNodeEntity).entity_id
+		target_kind = &"animal"
+	var context: Dictionary = {"attacker_id": attacker_id, "target_id": target_id}
+	if _world._combat_resolver.is_morale_enabled() and attacker_id > 0 and attacker_def is UnitDefinition:
+		var morale_multiplier: float = _world._combat_resolver.get_damage_multiplier(attacker_id)
+		if is_finite(morale_multiplier) and morale_multiplier > 0.0 and not is_equal_approx(morale_multiplier, 1.0):
+			context["bonus_multiplier"] = morale_multiplier
+	var resolution: Dictionary = _world._combat_resolver.resolve_damage(attacker_def, target_def, final_amount, context)
+	var applied_amount: float = float(resolution.get("damage", 0.0))
+	if target is SkirmishUnitEntity:
+		var target_unit_for_armor: SkirmishUnitEntity = target as SkirmishUnitEntity
+		if _world._hero_rpg_service != null and _world._hero_rpg_service.has_player(target_unit_for_armor.owner_player_id):
+			applied_amount = HeroRpgRules.apply_relic_armor(
+				applied_amount,
+				_world._hero_rpg_service.get_relic_bonus(target_unit_for_armor.owner_player_id, "armor_multiplier")
+			)
+		if target_unit_for_armor.get_hero_armor_bonus() > 0.0:
+			applied_amount = HeroRpgRules.apply_hero_armor_bonus(
+				applied_amount, target_unit_for_armor.get_hero_armor_bonus()
+			)
+		if target_unit_for_armor.has_method("get_mount_damage_taken_multiplier"):
+			var mount_vulnerability: float = float(
+				target_unit_for_armor.call("get_mount_damage_taken_multiplier")
+			)
+			if is_finite(mount_vulnerability) and mount_vulnerability > 0.0:
+				applied_amount *= mount_vulnerability
+		# Formation armor modifier scales incoming unit damage (< 1.0 reduces it).
+		applied_amount = FormationEffectsRules.apply_armor_multiplier(
+			applied_amount, _world.get_unit_formation(target_unit_for_armor.entity_id)
+		)
+	if applied_amount <= 0.0 or not is_finite(applied_amount):
+		return
+	if target is ResourceNodeEntity:
+		# Living game animals take combat damage; the killing hit turns them
+		# into a harvestable carcass and stops their attackers.
+		var animal: ResourceNodeEntity = target as ResourceNodeEntity
+		if source is Node3D and animal.is_live_animal():
+			animal.note_threat((source as Node3D).global_position, attacker_id)
+		var killed: bool = animal.apply_damage(applied_amount)
+		_emit_combat_hit(resolution, applied_amount, attacker_def, target_def, attacker_id, target_id, target_kind, 0, not killed)
+		if killed:
+			var killer_player_id: int = 0
+			if source is SkirmishUnitEntity:
+				killer_player_id = (source as SkirmishUnitEntity).owner_player_id
+			_world.handle_game_killed(animal, true, killer_player_id)
+		return
+	var state: UnitState = target.call("get_state") as UnitState
+	if state == null:
+		return
+	var target_owner: int = int(target.get("owner_player_id"))
+	var health_before: float = state.get_current_health()
+	var max_health: float = state.get_max_health()
+	if _world._combat_resolver.is_morale_enabled():
+		if attacker_id > 0:
+			_world._combat_resolver.mark_in_combat(attacker_id)
+		if target_kind == &"unit":
+			_world._combat_resolver.mark_in_combat(target_id)
+	var target_was_alive: bool = state.is_alive()
+	state.apply_damage(applied_amount)
+	var still_alive: bool = state.is_alive()
+	var health_after: float = state.get_current_health() if still_alive else 0.0
+	var hostile_hit: bool = (
+		attacker_owner > 0 and target_owner > 0 and attacker_owner != target_owner
+		and _world.is_hostile(attacker_owner, target_owner)
+	)
+	if hostile_hit and source is SkirmishUnitEntity:
+		_world._apply_hero_lifesteal(source as SkirmishUnitEntity, applied_amount)
+	if hostile_hit and target_was_alive and not still_alive:
+		_world._award_hero_kill_xp(attacker_owner, target_owner, target_kind)
+	_emit_combat_hit(resolution, applied_amount, attacker_def, target_def, attacker_id, target_id, target_kind, target_owner, still_alive)
+	if hostile_hit and target_kind == &"building" and still_alive:
+		_world._note_garrison_host_damage(target_id, _world._world_sim_time)
+	if hostile_hit and target_owner > 0 and (target_kind == &"unit" or target_kind == &"building"):
+		_world._maybe_emit_under_attack_alert(target_owner, target_id, target.global_position, target_kind)
+	if target_kind == &"building":
+		_update_wall_breach_state(target as BuildingEntity, attacker_def)
+	if (
+		_world._combat_resolver.is_morale_enabled() and target_kind == &"unit"
+		and still_alive and health_before > health_after
+	):
+		var shock: float = _world._combat_resolver.compute_damage_shock(health_before, health_after, max_health)
+		if not is_zero_approx(shock):
+			_apply_morale_delta_and_emit(target_id, shock, &"damage")
+
+
+func _emit_combat_hit(
+	resolution: Dictionary,
+	applied_damage: float,
+	attacker_def: Variant,
+	target_def: Variant,
+	attacker_id: int,
+	target_id: int,
+	target_kind: StringName,
+	target_owner: int,
+	target_alive: bool
+) -> void:
+	var payload: Dictionary = DamageMatrix.to_hit_payload(resolution)
+	payload["attacker_id"] = attacker_id
+	payload["target_id"] = target_id
+	payload["damage"] = applied_damage
+	payload["raw_damage"] = float(resolution.get("raw_damage", 0.0))
+	payload["total_multiplier"] = float(resolution.get("total_multiplier", 1.0))
+	payload["bonus_multiplier"] = float(resolution.get("bonus_multiplier", 1.0))
+	payload["wall_multiplier"] = float(resolution.get("wall_multiplier", 1.0))
+	payload["siege_keyword"] = StringName(resolution.get("siege_keyword", &"none"))
+	payload["target_kind"] = target_kind
+	payload["target_owner_player_id"] = target_owner
+	payload["target_alive"] = target_alive
+	payload["attacker_def_id"] = CounterRules.get_definition_id(attacker_def)
+	payload["target_def_id"] = CounterRules.get_definition_id(target_def)
+	_world.combat_hit_resolved.emit(payload)
+	EventBus.publish(&"combat_hit", payload)
+
+
+func is_ford_at(x: float, z: float) -> bool:
+	return AmphibiousRules.is_ford_position(_world.get_map_definition(), x, z)
+
+
+func _is_unit_in_ford(unit: SkirmishUnitEntity) -> bool:
+	if unit == null or unit.definition == null or unit.definition.is_naval():
+		return false
+	return is_ford_at(unit.global_position.x, unit.global_position.z)
+
+
+func _get_retreat_point_for(player_id: int) -> Vector3:
+	var fallback: BuildingEntity = null
+	for building: BuildingEntity in _world.get_buildings(player_id):
+		if not is_instance_valid(building) or not building.is_alive() or not building.is_constructed():
+			continue
+		if building.definition != null and building.definition.building_id == &"building.town_center":
+			return building.global_position
+		if fallback == null:
+			fallback = building
+	if fallback != null:
+		return fallback.global_position
+	if _world._map == null:
+		return Vector3.INF
+	return _world._spawn_position_for_player(player_id)
+
+
+func _tick_routed_unit(unit: SkirmishUnitEntity, delta: float) -> void:
+	var retreat: Vector3 = _get_retreat_point_for(unit.owner_player_id)
+	if not is_finite(retreat.x) or not is_finite(retreat.z):
+		unit.order_stop()
+		return
+	if _world._planar_distance_xz(unit.global_position, retreat) <= SkirmishWorld.ARRIVAL_DISTANCE:
+		unit.order_stop()
+		return
+	if unit.get_task() != SkirmishUnitEntity.TASK_MOVE or unit.get_move_target().distance_squared_to(retreat) > 0.01:
+		unit.order_move(retreat)
+	var speed: float = _world._combat_resolver.get_move_speed_multiplier(unit.entity_id)
+	unit.advance_towards(retreat, SkirmishWorld.ARRIVAL_DISTANCE, delta * speed)
+	_world.snap_unit_to_ground(unit)
+
+
+func _on_unit_routed(unit_id: int) -> void:
+	var unit: SkirmishUnitEntity = _world.get_unit_by_id(unit_id)
+	if unit == null or not unit.is_alive():
+		return
+	_world._clear_auto_attack(unit_id)
+	unit.order_stop()
+
+
+func _on_unit_recovered(unit_id: int) -> void:
+	var unit: SkirmishUnitEntity = _world.get_unit_by_id(unit_id)
+	if unit == null or not unit.is_alive():
+		return
+	if unit.get_task() != SkirmishUnitEntity.TASK_MOVE:
+		return
+	var retreat: Vector3 = _get_retreat_point_for(unit.owner_player_id)
+	if is_finite(retreat.x) and unit.get_move_target().distance_squared_to(retreat) <= 0.05:
+		unit.order_stop()
+
+
+func _tick_combat_morale(delta: float) -> void:
+	if not _world._combat_resolver.is_morale_enabled():
+		return
+	var transitions: Array[Dictionary] = _world._combat_resolver.tick(delta)
+	for transition: Dictionary in transitions:
+		var changed: bool = bool(transition.get("changed", false))
+		var routed: bool = bool(transition.get("became_routed", false))
+		var recovered: bool = bool(transition.get("recovered", false))
+		if not changed and not routed and not recovered:
+			continue
+		var unit_id: int = int(transition.get("unit_id", 0))
+		var unit: SkirmishUnitEntity = _world.get_unit_by_id(unit_id)
+		transition["owner_player_id"] = unit.owner_player_id if unit != null else 0
+		_emit_morale_transition(transition)
+
+
+func _emit_morale_transition(transition: Dictionary) -> void:
+	var payload: Dictionary = transition.duplicate()
+	var unit_id: int = int(payload.get("unit_id", 0))
+	payload["entity_id"] = unit_id
+	payload["morale"] = float(payload.get("morale", MoraleRules.DEFAULT_MORALE))
+	payload["state"] = payload.get("state", MoraleRules.STATE_STEADY)
+	payload["recovered"] = bool(payload.get("recovered", false))
+	_world.unit_morale_changed.emit(payload)
+	EventBus.publish(&"morale_changed", payload)
+	if bool(payload.get("became_routed", false)) or bool(payload.get("recovered", false)):
+		EventBus.publish(&"unit_routed", payload)
+	if bool(payload.get("became_routed", false)):
+		_on_unit_routed(unit_id)
+	elif bool(payload.get("recovered", false)):
+		_on_unit_recovered(unit_id)
+
+
+func _apply_morale_delta_and_emit(unit_id: int, delta: float, reason: StringName) -> Dictionary:
+	if not _world._combat_resolver.is_morale_enabled():
+		return {"ok": false, "unit_id": unit_id, "reason": &"morale_disabled"}
+	var transition: Dictionary = _world._combat_resolver.apply_morale_delta(unit_id, delta, reason)
+	if not bool(transition.get("ok", false)):
+		return transition
+	var unit: SkirmishUnitEntity = _world.get_unit_by_id(unit_id)
+	transition["owner_player_id"] = unit.owner_player_id if unit != null else 0
+	_emit_morale_transition(transition)
+	return transition
+
+
+func _apply_death_morale_shock(
+	owner_player_id: int, world_position: Vector3, dead_entity_id: int, is_hero: bool
+) -> void:
+	if not _world._combat_resolver.is_morale_enabled():
+		return
+	var delta: float = MoraleRules.get_event_delta(&"leader_died" if is_hero else &"ally_died")
+	if is_zero_approx(delta):
+		return
+	for ally: SkirmishUnitEntity in _world._unit_entities.duplicate():
+		if not is_instance_valid(ally) or ally.entity_id == dead_entity_id or not ally.is_alive():
+			continue
+		if ally.owner_player_id != owner_player_id:
+			continue
+		if _world._planar_distance_xz(ally.global_position, world_position) > SkirmishCombatResolver.MORALE_SHOCK_RADIUS:
+			continue
+		_apply_morale_delta_and_emit(ally.entity_id, delta, &"death_shock")
+
+
+func _update_wall_breach_state(building: BuildingEntity, attacker_def: Variant = null) -> void:
+	if building == null or not is_instance_valid(building):
+		return
+	if _world._entities.get(building.entity_id) != building or not building.is_alive():
+		return
+	var definition: BuildingDefinition = building.definition
+	if definition == null or not definition.blocks_movement:
+		return
+	if _world._wall_breach_states.has(building.entity_id):
+		return
+	var breach: Dictionary = SiegeRules.get_breach_state(definition, building.get_health(), building.get_max_health())
+	if not bool(breach.get("is_breached", false)):
+		return
+	_world._wall_breach_states[building.entity_id] = true
+	_world._invalidate_routes()
+	building.set_meta(&"wall_breached", true)
+	building.set_meta(&"wall_breach_visual", &"breached")
+	if building.has_method("get_damage_visual"):
+		var visual: Variant = building.call("get_damage_visual")
+		if visual != null and visual.has_method("advance"):
+			visual.call("advance", 0.0)
+	var payload: Dictionary = breach.duplicate()
+	payload["entity_id"] = building.entity_id
+	payload["owner_player_id"] = building.owner_player_id
+	payload["building_id"] = definition.building_id
+	payload["position"] = building.global_position
+	payload["health"] = building.get_health()
+	payload["max_health"] = building.get_max_health()
+	payload["siege_keyword"] = SiegeRules.get_siege_keyword(attacker_def)
+	payload["attacker_def_id"] = CounterRules.get_definition_id(attacker_def)
+	_world.wall_breached.emit(payload)
+	EventBus.publish(&"wall_breached", payload)
+	_world._emit_feedback(building.owner_player_id, "%s breached!" % building.get_display_name(), true)
+	for hostile_id: int in _world.get_hostile_player_ids(building.owner_player_id):
+		_world._emit_feedback(hostile_id, "Enemy %s breached!" % building.get_display_name(), false)
+
+
+func _resolve_counter_subject(subject: Variant) -> Variant:
+	if subject is StringName or subject is String:
+		var content_id: StringName = StringName(subject)
+		var unit_definition: UnitDefinition = _world.get_unit_definition(content_id)
+		if unit_definition != null:
+			return unit_definition
+		var building_definition: BuildingDefinition = _world.get_building_definition(content_id)
+		if building_definition != null:
+			return building_definition
+		return subject
+	if subject is int or subject is float:
+		var entity: Node3D = _world.get_entity_by_id(int(subject))
+		if entity == null:
+			return subject
+		var entity_definition: Variant = entity.get("definition")
+		return entity_definition if entity_definition != null else subject
+	return subject
+
+
+func get_counter_hint(
+	attacker_def: Variant, target_def: Variant, context: Dictionary = {}
+) -> Dictionary:
+	return CounterRules.get_counter_hint(
+		_resolve_counter_subject(attacker_def),
+		_resolve_counter_subject(target_def),
+		context
+	)
+
+
+func get_counter_hint_for_entities(
+	attacker_entity_id: int, target_entity_id: int, context: Dictionary = {}
+) -> Dictionary:
+	var attacker: Node3D = _world.get_entity_by_id(attacker_entity_id)
+	var target: Node3D = _world.get_entity_by_id(target_entity_id)
+	if attacker == null or target == null:
+		return {
+			"attacker_id": attacker_entity_id,
+			"target_id": target_entity_id,
+			"attacker_def_id": &"",
+			"target_def_id": &"",
+			"multiplier": 1.0,
+			"matrix_multiplier": 1.0,
+			"tag_multiplier": 1.0,
+			"advantage": &"even",
+			"matched_tags": [] as Array[StringName],
+			"damage_type": DamageMatrix.DEFAULT_DAMAGE_TYPE,
+			"armor_type": DamageMatrix.DEFAULT_ARMOR_TYPE,
+			"text": "",
+		}
+	var typed_context: Dictionary = context.duplicate()
+	if not typed_context.has("attacker_id"):
+		typed_context["attacker_id"] = attacker_entity_id
+	if not typed_context.has("target_id"):
+		typed_context["target_id"] = target_entity_id
+	return CounterRules.get_counter_hint(
+		attacker.get("definition"), target.get("definition"), typed_context
+	)
+
+
+func get_counter_hints_for_target(
+	target_def: Variant, candidate_defs: Array = [], context: Dictionary = {}
+) -> Array[Dictionary]:
+	var resolved_target: Variant = _resolve_counter_subject(target_def)
+	var candidates: Array = candidate_defs
+	if candidates.is_empty():
+		var registry_defs: Array[UnitDefinition] = []
+		for raw_id: Variant in _world._unit_definitions.keys():
+			var definition: UnitDefinition = _world._unit_definitions[raw_id] as UnitDefinition
+			if definition != null:
+				registry_defs.append(definition)
+		registry_defs.sort_custom(func(a: UnitDefinition, b: UnitDefinition) -> bool:
+			return String(CounterRules.get_definition_id(a)) < String(CounterRules.get_definition_id(b))
+		)
+		for definition: UnitDefinition in registry_defs:
+			candidates.append(definition)
+	return CounterRules.get_counter_units(resolved_target, candidates, context)
+
+
+func get_counter_advice_for_target(
+	target_type: Variant, candidate_defs: Array = [], context: Dictionary = {}
+) -> Array[Dictionary]:
+	return get_counter_hints_for_target(target_type, candidate_defs, context)

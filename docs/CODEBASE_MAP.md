@@ -1,7 +1,7 @@
 # Wars of Zurna — Codebase Map (variables, scripts, scenes, data)
 
 > Auto-generated from the live filesystem by `tools/generate_codebase_map.py`; do not edit by hand. Regenerate after structural changes.
-> Generated: 2026-12-29 | Revision: `568a8f7-rev82` | Scope: live tree scan (560 `.gd`, 18 `.tscn`, 218 `.tres`).
+> Generated: 2026-12-29 | Revision: `891aa86-rev83` | Scope: live tree scan (583 `.gd`, 18 `.tscn`, 218 `.tres`).
 > Structural inventory only; runtime wiring, rules and limitations live in `docs/TECHNICAL_DESIGN.md`, `docs/GAME_DESIGN.md`, `docs/integration/*.md` and `docs/KNOWN_LIMITATIONS.md`.
 > Reproducible refresh: `python3 tools/generate_codebase_map.py --date YYYY-MM-DD --revision REV`; verify with `--check`.
 
@@ -15,12 +15,12 @@
 | `.github/` | 3 | 0 | 0 | 0 | 0 | 0 |
 | `assets/` | 271 | 0 | 0 | 0 | 0 | 0 |
 | `data/` | 218 | 0 | 0 | 218 | 0 | 0 |
-| `docs/` | 272 | 0 | 0 | 0 | 0 | 0 |
+| `docs/` | 273 | 0 | 0 | 0 | 0 | 0 |
 | `scenes/` | 18 | 0 | 18 | 0 | 0 | 0 |
-| `scripts/` | 533 | 529 | 0 | 0 | 0 | 207,087 |
-| `tests/` | 15 | 15 | 0 | 0 | 11 | 2,850 |
-| `tools/` | 28 | 16 | 0 | 0 | 0 | 5,981 |
-| **Total** | 1,363 | 560 | 18 | 218 | 11 | 215,918 |
+| `scripts/` | 556 | 552 | 0 | 0 | 0 | 208,392 |
+| `tests/` | 15 | 15 | 0 | 0 | 11 | 2,849 |
+| `tools/` | 29 | 16 | 0 | 0 | 0 | 5,981 |
+| **Total** | 1,388 | 583 | 18 | 218 | 11 | 217,222 |
 
 ## 2. Scenes (`.tscn`) inventory
 
@@ -47,7 +47,7 @@
 
 ## 3. Scripts by layer (line counts, `class_name`)
 
-> 529 scripts in `scripts/`, 207,087 lines, 500 with `class_name` (`—` = none). Paths are relative to each layer directory and sorted by feature folder.
+> 552 scripts in `scripts/`, 208,392 lines, 514 with `class_name` (`—` = none). Paths are relative to each layer directory and sorted by feature folder.
 
 ### `scripts/ai/` — 19 scripts, 8,123 lines
 - `ai2_asset_maintenance.gd` 144L — · `ai2_controller_state.gd` 299L — · `ai2_cost_rules.gd` 72L — · `ai2_decision_scheduler.gd` 131L — · `ai2_query_cache.gd` 188L —
@@ -57,13 +57,13 @@
   `ai_tactics_rules.gd` 323L `AiTacticsRules` · `counter_production.gd` 750L `CounterProduction` · `skirmish_ai_controller.gd` 992L `SkirmishAiController`
   `strategic_planner.gd` 726L `StrategicPlanner` · `threat_assessor.gd` 490L `ThreatAssessor`
 
-### `scripts/application/` — 30 scripts, 23,300 lines
+### `scripts/application/` — 42 scripts, 24,963 lines
 - `services/ability_service.gd` 900L `AbilityService` · `services/age_service.gd` 381L `AgeService` · `services/conversion_service.gd` 360L `ConversionService`
   `services/hero_ranged_attack_service.gd` 555L `HeroRangedAttackService` · `services/hero_rpg_service.gd` 785L `HeroRpgService`
   `services/hero_skill_service.gd` 999L `HeroSkillService` · `services/skirmish_combat_resolver.gd` 239L `SkirmishCombatResolver`
   `services/skirmish_content_registry.gd` 924L `SkirmishContentRegistry` · `services/skirmish_hero_rpg_service.gd` 703L `SkirmishHeroRpgService`
   `services/skirmish_production_service.gd` 230L `SkirmishProductionService` · `services/skirmish_tech_bonuses.gd` 225L `SkirmishTechBonuses`
-  `services/skirmish_worker_service.gd` 773L `SkirmishWorkerService` · `services/skirmish_world.gd` 10068L `SkirmishWorld` · `services/stance_controller.gd` 273L `StanceController`
+  `services/skirmish_worker_service.gd` 773L `SkirmishWorkerService` · `services/skirmish_world.gd` 5685L `SkirmishWorld` · `services/stance_controller.gd` 273L `StanceController`
   `services/tactics_service.gd` 520L `TacticsService` · `services/technology_service.gd` 302L `TechnologyService` · `services/territory_service.gd` 426L `TerritoryService`
   `services/visibility_service.gd` 318L `VisibilityService` · `services/worker_gather_telemetry.gd` 52L `WorkerGatherTelemetry`
   `services/worker_retarget_rules.gd` 116L `WorkerRetargetRules` · `services/world/skirmish_auto_attack_runtime.gd` 238L `SkirmishAutoAttackRuntime`
@@ -71,6 +71,12 @@
   `services/world/skirmish_placement_service.gd` 526L `SkirmishPlacementService` · `services/world/skirmish_transport_service.gd` 554L `SkirmishTransportService`
   `services/world/skirmish_unit_spacing.gd` 206L `SkirmishUnitSpacing` · `services/world/skirmish_visibility_runtime.gd` 101L `SkirmishVisibilityRuntime`
   `services/world/skirmish_wildlife_service.gd` 660L `SkirmishWildlifeService` · `services/world/skirmish_world_navigation.gd` 623L `SkirmishWorldNavigation`
+  `services/world/world3_build_production_service.gd` 748L `World3BuildProductionService` · `services/world/world3_combat_service.gd` 432L `World3CombatService`
+  `services/world/world3_command_service.gd` 649L `World3CommandService` · `services/world/world3_economy_service.gd` 430L `World3EconomyService`
+  `services/world/world3_entity_hooks_service.gd` 513L `World3EntityHooksService` · `services/world/world3_hero_service.gd` 715L `World3HeroService`
+  `services/world/world3_lifecycle_service.gd` 659L `World3LifecycleService` · `services/world/world3_match_service.gd` 288L `World3MatchService`
+  `services/world/world3_nation_tech_service.gd` 583L `World3NationTechService` · `services/world/world3_query_service.gd` 153L `World3QueryService`
+  `services/world/world3_tick_service.gd` 355L `World3TickService` · `services/world/world3_worker_orders_service.gd` 521L `World3WorkerOrdersService`
   `services/world_sim_service.gd` 334L `WorldSimService`
 
 ### `scripts/core/` — 2 scripts, 148 lines
@@ -120,9 +126,9 @@
   `skirmish/skirmish_selection_indicator.gd` 155L `SkirmishSelectionIndicator` · `skirmish/skirmish_unit_entity.gd` 952L `SkirmishUnitEntity`
   `test_valley_map.gd` 967L `TestValleyMap`
 
-### `scripts/infrastructure/` — 8 scripts, 2,416 lines
+### `scripts/infrastructure/` — 8 scripts, 2,461 lines
 - `accessibility_palette.gd` 339L `AccessibilityPalette` · `audio_settings_applier.gd` 82L `AudioSettingsApplier` · `build_info.gd` 112L `BuildInfo`
-  `game_settings.gd` 580L `GameSettings` · `graphics_settings_applier.gd` 220L `GraphicsSettingsApplier` · `key_binding_service.gd` 546L `KeyBindingService`
+  `game_settings.gd` 605L `GameSettings` · `graphics_settings_applier.gd` 240L `GraphicsSettingsApplier` · `key_binding_service.gd` 546L `KeyBindingService`
   `map_type_catalog.gd` 163L `MapTypeCatalog` · `match_setup_state.gd` 374L `MatchSetupState`
 
 ### `scripts/networking/` — 34 scripts, 14,393 lines
@@ -143,7 +149,7 @@
   `skirmish/skirmish_wire_decode.gd` 838L `SkirmishWireDecode` · `skirmish/skirmish_wire_details.gd` 584L `SkirmishWireDetails`
   `skirmish/skirmish_wire_relics.gd` 160L `SkirmishWireRelics`
 
-### `scripts/presentation/` — 326 scripts, 123,969 lines
+### `scripts/presentation/` — 337 scripts, 123,566 lines
 - `animation/battlefield_vfx_controller.gd` 704L `BattlefieldVfxController` · `animation/combat_animation_feedback.gd` 67L `CombatAnimationFeedback`
   `animation/fish_shoal_animator.gd` 286L `FishShoalAnimator` · `animation/fish_shoal_tracker.gd` 272L `FishShoalTracker`
   `animation/procedural_animation_binder.gd` 511L `ProceduralAnimationBinder` · `animation/procedural_animator.gd` 999L `ProceduralAnimator`
@@ -226,25 +232,28 @@
   `menus/server_browser.gd` 768L `ServerBrowser` · `menus/server_browser_filter_bar.gd` 152L `ServerBrowserFilterBar`
   `menus/server_browser_lobby_actions.gd` 254L `ServerBrowserLobbyActions` · `menus/server_browser_room_row.gd` 55L `ServerBrowserRoomRow`
   `menus/skirmish_lobby.gd` 996L `SkirmishLobby` · `performance/hero_view_scene_profile.gd` 275L `HeroViewSceneProfile`
-  `performance/scenery_detail_lod.gd` 185L `SceneryDetailLod` · `performance/static_model_batcher.gd` 476L `StaticModelBatcher`
-  `performance/unit_model_batcher.gd` 115L `UnitModelBatcher` · `performance/visibility_culling_controller.gd` 997L `VisibilityCullingController`
-  `performance/visibility_culling_ranges.gd` 33L `VisibilityCullingRanges` · `selection/world_picker.gd` 115L `WorldPicker`
+  `performance/scenery_detail_lod.gd` 185L `SceneryDetailLod` · `performance/shader_warmup_service.gd` 342L `ShaderWarmupService`
+  `performance/static_model_batcher.gd` 476L `StaticModelBatcher` · `performance/unit_model_batcher.gd` 115L `UnitModelBatcher`
+  `performance/visibility_culling_controller.gd` 997L `VisibilityCullingController` · `performance/visibility_culling_ranges.gd` 33L `VisibilityCullingRanges`
+  `performance/webgl_debug_probe.gd` 61L `WebglDebugProbe` · `selection/world_picker.gd` 115L `WorldPicker`
   `skirmish/behind_building_marker_layer.gd` 797L `BehindBuildingMarkerLayer` · `skirmish/behind_building_marker_math.gd` 99L `BehindBuildingMarkerMath`
   `skirmish/garrison_alarm_input.gd` 69L `GarrisonAlarmInput` · `skirmish/garrison_aura_visual_layer.gd` 383L `GarrisonAuraVisualLayer`
   `skirmish/guided_tutorial_panel.gd` 530L `GuidedTutorialPanel` · `skirmish/health_bar_rules.gd` 422L `HealthBarRules`
   `skirmish/hero_camera_occlusion_math.gd` 43L `HeroCameraOcclusionMath` · `skirmish/hero_mode_overlay.gd` 987L `HeroModeOverlay`
-  `skirmish/hero_third_person_controller.gd` 999L `HeroThirdPersonController` · `skirmish/hud_chat_panel.gd` 293L — · `skirmish/hud_command_layer.gd` 160L —
-  `skirmish/hud_definition_glue.gd` 255L — · `skirmish/hud_definition_rules.gd` 138L `HudDefinitionRules` · `skirmish/hud_hero_view.gd` 196L —
-  `skirmish/hud_icon_actions.gd` 210L `HudIconActions` · `skirmish/hud_icon_buildings.gd` 491L `HudIconBuildings` · `skirmish/hud_icon_catalog.gd` 169L `HudIconCatalog`
-  `skirmish/hud_icon_draw.gd` 174L `HudIconDraw` · `skirmish/hud_icon_loader.gd` 63L `HudIconLoader` · `skirmish/hud_icon_naval.gd` 194L `HudIconNaval`
-  `skirmish/hud_icon_progression.gd` 208L `HudIconProgression` · `skirmish/hud_icon_resources.gd` 212L `HudIconResources` · `skirmish/hud_icon_units.gd` 316L `HudIconUnits`
-  `skirmish/hud_icon_units_expansion.gd` 285L `HudIconUnitsExpansion` · `skirmish/hud_input_guard.gd` 102L `HudInputGuard`
-  `skirmish/hud_inspect_targets.gd` 250L `HudInspectTargets` · `skirmish/hud_menu_building_view.gd` 729L — · `skirmish/hud_menu_handlers.gd` 175L —
-  `skirmish/hud_menu_state.gd` 435L — · `skirmish/hud_menu_views.gd` 732L — · `skirmish/hud_onboarding_hint.gd` 243L `HudOnboardingHint` · `skirmish/hud_overlays.gd` 195L —
-  `skirmish/hud_resource_insights.gd` 314L `HudResourceInsights` · `skirmish/hud_resource_view.gd` 172L — · `skirmish/hud_result_overlay.gd` 181L —
-  `skirmish/hud_selection_view.gd` 110L — · `skirmish/hud_upgrade_state.gd` 277L — · `skirmish/income_aura_visual_layer.gd` 572L `IncomeAuraVisualLayer`
-  `skirmish/match2_hud_sync.gd` 248L — · `skirmish/match2_menu_flow.gd` 335L — · `skirmish/match2_presentation_bindings.gd` 307L — · `skirmish/match2_scene_setup.gd` 276L —
-  `skirmish/match2_tutorial.gd` 279L — · `skirmish/match2_ui_intents.gd` 418L — · `skirmish/match2_world_signals.gd` 384L —
+  `skirmish/hero_third_person_controller.gd` 999L `HeroThirdPersonController` · `skirmish/hud3_commands.gd` 356L — · `skirmish/hud3_input.gd` 146L —
+  `skirmish/hud3_layout.gd` 157L — · `skirmish/hud3_queries.gd` 71L — · `skirmish/hud3_setup.gd` 95L — · `skirmish/hud3_state_updates.gd` 253L —
+  `skirmish/hud3_visibility.gd` 74L — · `skirmish/hud_chat_panel.gd` 293L — · `skirmish/hud_command_layer.gd` 160L — · `skirmish/hud_definition_glue.gd` 255L —
+  `skirmish/hud_definition_rules.gd` 138L `HudDefinitionRules` · `skirmish/hud_hero_view.gd` 196L — · `skirmish/hud_icon_actions.gd` 210L `HudIconActions`
+  `skirmish/hud_icon_buildings.gd` 491L `HudIconBuildings` · `skirmish/hud_icon_catalog.gd` 169L `HudIconCatalog` · `skirmish/hud_icon_draw.gd` 174L `HudIconDraw`
+  `skirmish/hud_icon_loader.gd` 63L `HudIconLoader` · `skirmish/hud_icon_naval.gd` 194L `HudIconNaval` · `skirmish/hud_icon_progression.gd` 208L `HudIconProgression`
+  `skirmish/hud_icon_resources.gd` 212L `HudIconResources` · `skirmish/hud_icon_units.gd` 316L `HudIconUnits` · `skirmish/hud_icon_units_expansion.gd` 285L `HudIconUnitsExpansion`
+  `skirmish/hud_input_guard.gd` 102L `HudInputGuard` · `skirmish/hud_inspect_targets.gd` 250L `HudInspectTargets` · `skirmish/hud_menu_building_view.gd` 729L —
+  `skirmish/hud_menu_handlers.gd` 175L — · `skirmish/hud_menu_state.gd` 435L — · `skirmish/hud_menu_views.gd` 732L — · `skirmish/hud_onboarding_hint.gd` 243L `HudOnboardingHint`
+  `skirmish/hud_overlays.gd` 195L — · `skirmish/hud_resource_insights.gd` 314L `HudResourceInsights` · `skirmish/hud_resource_view.gd` 172L —
+  `skirmish/hud_result_overlay.gd` 181L — · `skirmish/hud_selection_view.gd` 110L — · `skirmish/hud_upgrade_state.gd` 277L —
+  `skirmish/income_aura_visual_layer.gd` 572L `IncomeAuraVisualLayer` · `skirmish/match2_hud_sync.gd` 248L — · `skirmish/match2_menu_flow.gd` 335L —
+  `skirmish/match2_presentation_bindings.gd` 307L — · `skirmish/match2_scene_setup.gd` 276L — · `skirmish/match2_tutorial.gd` 279L — · `skirmish/match2_ui_intents.gd` 418L —
+  `skirmish/match2_world_signals.gd` 384L — · `skirmish/match3_lifecycle.gd` 217L — · `skirmish/match3_presentation_proxies.gd` 118L —
   `skirmish/match_order_presenter.gd` 215L `MatchOrderPresenter` · `skirmish/match_presentation_queries.gd` 47L `MatchPresentationQueries`
   `skirmish/match_progression_presenter.gd` 326L `MatchProgressionPresenter` · `skirmish/match_result_model.gd` 392L `MatchResultModel`
   `skirmish/match_result_panel.gd` 260L `MatchResultPanel` · `skirmish/match_selection_presenter.gd` 932L `MatchSelectionPresenter`
@@ -258,10 +267,10 @@
   `skirmish/skirmish_command_input.gd` 99L `SkirmishCommandInput` · `skirmish/skirmish_command_menu.gd` 812L `SkirmishCommandMenu`
   `skirmish/skirmish_command_menu_styles.gd` 143L `SkirmishCommandMenuStyles` · `skirmish/skirmish_command_menu_tiles.gd` 781L `SkirmishCommandMenuTiles`
   `skirmish/skirmish_command_section.gd` 528L `SkirmishCommandSectionPanel` · `skirmish/skirmish_cursor_controller.gd` 647L `SkirmishCursorController`
-  `skirmish/skirmish_cursor_rules.gd` 295L `SkirmishCursorRules` · `skirmish/skirmish_hud.gd` 3106L `SkirmishHud` · `skirmish/skirmish_hud_decor.gd` 115L `SkirmishHudDecor`
+  `skirmish/skirmish_cursor_rules.gd` 295L `SkirmishCursorRules` · `skirmish/skirmish_hud.gd` 1150L `SkirmishHud` · `skirmish/skirmish_hud_decor.gd` 115L `SkirmishHudDecor`
   `skirmish/skirmish_hud_format.gd` 732L `SkirmishHudFormat` · `skirmish/skirmish_hud_icons.gd` 54L `SkirmishHudIcons`
   `skirmish/skirmish_input_controller.gd` 980L `SkirmishInputController` · `skirmish/skirmish_inspect_live_fields.gd` 215L `SkirmishInspectLiveFields`
-  `skirmish/skirmish_livestock_input.gd` 86L `SkirmishLivestockInput` · `skirmish/skirmish_match.gd` 1323L `SkirmishMatch`
+  `skirmish/skirmish_livestock_input.gd` 86L `SkirmishLivestockInput` · `skirmish/skirmish_match.gd` 935L `SkirmishMatch`
   `skirmish/skirmish_match_result_adapter.gd` 124L `SkirmishMatchResultAdapter` · `skirmish/skirmish_minimap.gd` 999L `SkirmishMinimap`
   `skirmish/skirmish_order_requests.gd` 200L `SkirmishOrderRequests` · `skirmish/skirmish_order_router.gd` 87L `SkirmishOrderRouter`
   `skirmish/skirmish_picking.gd` 193L `SkirmishPicking` · `skirmish/skirmish_rally_marker.gd` 140L `SkirmishRallyMarker` · `skirmish/skirmish_selection.gd` 304L `SkirmishSelection`
@@ -275,7 +284,7 @@
   `ui/inspect_character_guide.gd` 974L `InspectCharacterGuide` · `ui/inspect_content_builder.gd` 995L `InspectContentBuilder`
   `ui/inspect_content_format.gd` 519L `InspectContentFormat` · `ui/inspect_guide_format.gd` 550L `InspectGuideFormat` · `ui/inspect_hero_rpg_pages.gd` 349L `InspectHeroRpgPages`
   `ui/inspect_overlay.gd` 866L `InspectOverlay` · `ui/inspect_transport_info.gd` 73L `InspectTransportInfo` · `ui/key_binding_capture.gd` 278L `KeyBindingCapture`
-  `ui/key_binding_controls.gd` 364L `KeyBindingControls` · `ui/loading_screen.gd` 422L — · `ui/onboarding_hints.gd` 159L `OnboardingHints` · `ui/pause_menu.gd` 492L `PauseMenu`
+  `ui/key_binding_controls.gd` 364L `KeyBindingControls` · `ui/loading_screen.gd` 473L — · `ui/onboarding_hints.gd` 159L `OnboardingHints` · `ui/pause_menu.gd` 492L `PauseMenu`
   `ui/settings_accessibility_controls.gd` 103L `SettingsAccessibilityControls` · `ui/settings_overlay.gd` 951L `SettingsOverlay` · `ui/text_focus_guard.gd` 32L `TextFocusGuard`
   `ui/wars_of_zurna_theme.gd` 594L `WarsOfZurnaTheme` · `ui_providers/combat_log_provider.gd` 521L `CombatLogProvider`
   `ui_providers/counter_hint_provider.gd` 501L `CounterHintProvider` · `ui_providers/minimap_threat_provider.gd` 421L `MinimapThreatProvider`
@@ -380,11 +389,11 @@
 
 ## 5. Tests inventory (`tests/**`)
 
-> 11 test suites (11 unit, 0 integration, 0 other), 2,445 lines, 60 `func test_*` cases; plus 4 framework/runner scripts.
+> 11 test suites (11 unit, 0 integration, 0 other), 2,444 lines, 60 `func test_*` cases; plus 4 framework/runner scripts.
 
 ### Test suites
 
-- `tests/unit/test_code_hygiene.gd` — 173 L, 4 tests
+- `tests/unit/test_code_hygiene.gd` — 172 L, 4 tests
 - `tests/unit/test_combat_rules.gd` — 88 L, 3 tests
 - `tests/unit/test_command_layer_codec.gd` — 118 L, 4 tests
 - `tests/unit/test_counter_rules.gd` — 117 L, 7 tests
@@ -406,7 +415,7 @@
 
 ## 6. Tools inventory (`tools/**`)
 
-> 28 files (16 `.gd`, 1 `.py`, 11 `.sh`).
+> 29 files (16 `.gd`, 2 `.py`, 11 `.sh`).
 
 - `tools/balance_match_simulator.gd` — 963 L, `BalanceMatchSimulator` · `tools/balance_simulator.gd` — 622 L, `BalanceSimulator` · `tools/bench_100v100_x11.gd` — 537 L
   `tools/bench_lib.gd` — 349 L · `tools/building_scene_benchmark.gd` — 188 L · `tools/capture_screenshots.gd` — 133 L · `tools/check_perf_regression.gd` — 45 L
@@ -415,11 +424,11 @@
   `tools/generate_codebase_map.py` — 494 L · `tools/prerender_hud_icons.gd` — 67 L · `tools/release_manifest.sh` — 130 L · `tools/release_smoke.sh` — 272 L
   `tools/run_balance_loop.gd` — 184 L · `tools/run_content_validation.gd` — 18 L · `tools/run_fast_checks.sh` — 96 L · `tools/run_perf_benchmarks.gd` — 801 L
   `tools/start_dedicated_server.sh` — 37 L · `tools/validate_content.gd` — 13 L · `tools/validators/folder_rules.gd` — 683 L · `tools/validators/reachability.gd` — 278 L
-  `tools/verify_audio_integrity.gd` — 123 L
+  `tools/verify_audio_integrity.gd` — 123 L · `tools/webgl_bench.py` — 1265 L
 
 ## 7. Docs inventory (`docs/**`)
 
-> 272 files in 5 folders.
+> 273 files in 5 folders.
 
 | Folder | Files | Extensions |
 |---|---:|---|
@@ -427,7 +436,7 @@
 | `docs/adr/` | 6 | `.md` 6 |
 | `docs/images/readme/` | 9 | `(none)` 1, `.webp` 8 |
 | `docs/integration/` | 157 | `.md` 156, `.patch` 1 |
-| `docs/performance/` | 6 | `.json` 4, `.md` 2 |
+| `docs/performance/` | 7 | `.json` 4, `.md` 3 |
 
 ### `docs/` (94 files)
 
@@ -489,10 +498,10 @@ web_android_crossplay.md · wild_animals.md · wild_animals_animation.md · work
 world_polish_2026_12_28.md · world_rules_wave.md · world_sim.md
 ```
 
-### `docs/performance/` (6 files)
+### `docs/performance/` (7 files)
 
 ```text
-bench_100v100_baseline_fast.json · bench_100v100_rev80.md · bench_100v100_x11.md · bench_fast_rev77.json · bench_fast_rev80.json · bench_latest.json
+bench_100v100_baseline_fast.json · bench_100v100_rev80.md · bench_100v100_x11.md · bench_fast_rev77.json · bench_fast_rev80.json · bench_latest.json · webgl_report.md
 ```
 
-<!-- summary: 529 scripts/207087 lines/500 class_names; 18 scenes; 218 resources; 11 suites/15 test .gd; 28 tool files; 272 docs -->
+<!-- summary: 552 scripts/208392 lines/514 class_names; 18 scenes; 218 resources; 11 suites/15 test .gd; 29 tool files; 273 docs -->
