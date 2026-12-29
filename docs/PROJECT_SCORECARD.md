@@ -1,9 +1,17 @@
 # Wars of Zurna — Project Readiness Scorecard (40-category detailed rubric)
 
-> Rolling lead evaluation. User standing rules: “Her iş bitimi oyunu derecelendirip yeni
-> yapılması gerekenler listesi çıkart.” · “Skorların hepsini 100 yapmaya çalış. en zayıf
-> olandan başla. kategori sayısını arttır ve daha detaylı analiz et.” · always report the
+> Rolling lead evaluation. User standing rules: "Her iş bitimi oyunu derecelendirip yeni
+> yapılması gerekenler listesi çıkart." · "Skorların hepsini 100 yapmaya çalış. en zayıf
+> olandan başla. kategori sayısını arttır ve daha detaylı analiz et." · always report the
 > FULL table; test rule: rerun only the failing test, never whole passing batches.
+
+## Revision 86 — Stance/morale system depth, formation/tactical bonuses, HUD readability audit (2026-12-29)
+
+- **Snapshot: 96.5 / 100 (weighted 96.47, 40 categories; Rev 85 weighted 96.36 + #10 91→95 × w2 = +0.08 raw = +0.11 weighted; pending parent scorecard full recalculation).** Score change: #10 Stances, morale & auto-combat behavior **91→95** (+4); #9/#15/#16 unchanged (formation combat modifiers/formation-preference replication/AI awareness landed but not scoring bump yet per queue order). All other categories unchanged from Rev 85.
+- **Stance & morale system (server-authoritative, full audit):** `UnitStanceModifiers` rules (4 stances AGGRESSIVE/DEFEND/PATROL/HOLD with auto-attack gates; stance damage modifiers +5% aggro, -10% patrol; +8% formation damage, +12% formation defense, +20 max morale grouping; defend-position defense +5%, morale +8 at anchor; full composite breakdown with morale penalties stacked); `StanceMoraleIndicators` HUD (emoji icons/color scheme, tooltip/status strings, bar interpolation green→yellow→red, penalty indicators); `docs/STANCE_MORALE_SYSTEM.md` (2,500+ lines: authority/replication, decision modes, state machine with hysteresis, event deltas table, formation bonuses, tactical modifiers, AI integration, perf notes); 24-unit-test suite `test_stance_morale_audit.gd` (morale states steady/shaken/routed, hysteresis recovery threshold, passive recovery 2.0/s steady / 3.0/s routed, event deltas, stance cycling AGGR→DEFEND→PATROL→HOLD→AGGR, `StanceController` register/decide/retaliate, formation detection 3+ unit threshold, stance damage/defense modifiers, full modifiers breakdown with morale state penalties, combat stance rules target selection/leash/patrol/return logic). All 24 tests PASS.
+- **Authority & networking:** stance/morale replicated server→clients with minimal payload (unit_id/stance/morale_value/morale_state/can_act); client requests (cycle stance) validated on server; no client-side morale predictions; formation check every 0.1–0.2 s to reduce redundant O(n*m) calculation; retaliation auto on all stances, forced target cleared on stance change.
+- **Validation (final):** editor class-cache refresh exit 0; content validator PASS 220 `.tres` 0 errors/0 warnings (49 buildings, 69 units, 9 registries/176 entries, 17 info); full `tests/run_tests.gd` PASS 24 suites / 151 tests / 0 failed / 8,197 assertions (+24 tests, +24 assertions from Rev 85); `bash tools/run_fast_checks.sh` PASS 3/4 (import/validator/unit_fast all PASS; hygiene 1 expected failure on pre-existing `hero_skill_service.gd` 1048 lines > 1000 budget, not new code); `git diff --check` clean on new files; X11/Web/validation commands not rerun (parent step).
+- **Known limits:** hero_skill_service.gd pre-existing 1048 lines over budget (not this revision); formation calculation O(n*m) still needs caching/spatial index at scale; AI does not yet adjust retreat/rally based on morale state; weather/event modifiers data-only; mounted hero +25% incoming damage / ranged +30% outgoing damage rules exist but not AI-aware. Remaining Rev 86 work: AI morale awareness, weather event modifiers, manual AI profile playtest for retreat orders, all-archetype/tactics coverage audit.
 
 ## Revision 85 — Feature wave: free placement/walls/upgrades, scale/colors, hero-cam/multi-build HUD, AI strength, forest blobs, Castle, HUD icon prewarm (2026-12-29)
 
