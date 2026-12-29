@@ -83,7 +83,7 @@ static func _unit_actions_section(
 static func _append_worker_actions(
 	rows: Array[Dictionary], chips: Array[String], definition: UnitDefinition
 ) -> void:
-	var carry_key: String = InspectGuideFormat.action_key(&"carry_sheep", "Ctrl")
+	var carry_key: String = InspectGuideFormat.action_key(&"carry_sheep", "C")
 	var stop_key: String = InspectGuideFormat.action_key(&"stop", "X")
 	if definition.is_naval():
 		rows.append(InspectGuideFormat.row(
@@ -122,8 +122,8 @@ static func _append_worker_actions(
 		"Tends a completed Field until depleted. A depleted Field replants itself for wood after its renew timer once paid."
 	))
 	rows.append(InspectGuideFormat.row(
-		"Carry sheep", "Hold %s + right-click a live sheep" % carry_key,
-		"Picks up the sheep and carries it at reduced speed. Stop or any new order drops it."
+		"Carry sheep", "Press %s (or the Worker tab tile), then left-click a live sheep" % carry_key,
+		"Picks up the sheep and carries it at reduced speed; move the Worker and it sets the sheep down on arrival. Stop or any other order drops it. Sheep themselves cannot be ordered."
 	))
 	rows.append(InspectGuideFormat.row(
 		"Help build", "Right-click an own unfinished foundation",

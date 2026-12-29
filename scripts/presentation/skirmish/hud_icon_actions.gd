@@ -2,7 +2,12 @@ class_name HudIconActions
 extends "res://scripts/presentation/skirmish/hud_icon_draw.gd"
 ## Action and hero-ability glyphs.
 
+const WORKER_ACTIONS: Script = preload("res://scripts/presentation/skirmish/hud_icon_worker_actions.gd")
+
+
 static func _draw_action(img: Image, key: String) -> void:
+	if WORKER_ACTIONS.draw_action(img, key):
+		return
 	match key:
 		"action.build":
 			_line(img, Vector2(12, 39), Vector2(33, 16), WOOD, 4.5)
@@ -16,13 +21,6 @@ static func _draw_action(img: Image, key: String) -> void:
 			_rect(img, 18, 24, 12, 6, DARK)
 			_rect(img, 35, 8, 4, 12, GOLD)
 			_rect(img, 31, 12, 12, 4, GOLD)
-		"action.drill":
-			_poly(img, PackedVector2Array([
-				Vector2(20, 34), Vector2(20, 12), Vector2(24, 5), Vector2(28, 12), Vector2(28, 34),
-			]), CREAM)
-			_rect(img, 14, 34, 20, 4, GOLD)
-			_rect(img, 22, 38, 4, 6, WOOD)
-			_poly(img, PackedVector2Array([Vector2(36, 16), Vector2(42, 26), Vector2(36, 36), Vector2(31, 36), Vector2(37, 26), Vector2(31, 16)]), RED)
 		"action.specialize":
 			_poly(img, PackedVector2Array([
 				Vector2(24, 4), Vector2(29, 17), Vector2(43, 18), Vector2(32, 27), Vector2(36, 41),
@@ -95,26 +93,6 @@ static func _draw_action(img: Image, key: String) -> void:
 			_rect(img, 26, 19, 3, 6, DARK)
 			_rect(img, 16, 31, 16, 4, GOLD)
 			_poly(img, PackedVector2Array([Vector2(24, 2), Vector2(30, 10), Vector2(18, 10)]), RED)
-		"action.plant":
-			# Hand-planted sapling in a soil mound with fresh green leaves.
-			_rect(img, 8, 39, 32, 5, WOOD)
-			_rect(img, 11, 37, 26, 3, FOREST)
-			_rect(img, 22, 20, 4, 19, STEEL)
-			_poly(img, PackedVector2Array([Vector2(22, 29), Vector2(10, 25), Vector2(8, 16), Vector2(18, 18), Vector2(24, 25)]), FOREST)
-			_poly(img, PackedVector2Array([Vector2(26, 25), Vector2(33, 14), Vector2(42, 13), Vector2(40, 22), Vector2(28, 29)]), FOREST)
-			_poly(img, PackedVector2Array([Vector2(24, 17), Vector2(19, 9), Vector2(25, 6), Vector2(30, 12), Vector2(28, 19)]), YELLOW)
-			_line(img, Vector2(24, 27), Vector2(17, 19), FOREST, 2.0)
-			_line(img, Vector2(24, 24), Vector2(36, 18), GOLD, 2.0)
-		"action.demolish":
-			# Hammer breaking a bridge/ditch plank: steel head, wood handle, split boards.
-			_line(img, Vector2(10, 34), Vector2(30, 14), WOOD, 4.5)
-			_poly(img, PackedVector2Array([
-				Vector2(26, 6), Vector2(42, 12), Vector2(37, 22), Vector2(22, 16),
-			]), STEEL)
-			_rect(img, 6, 38, 16, 4, WOOD)
-			_rect(img, 26, 38, 16, 4, WOOD)
-			_line(img, Vector2(22, 25), Vector2(20, 36), RED, 2.5)
-			_line(img, Vector2(27, 27), Vector2(29, 36), RED, 2.5)
 		"ability.warhorse":
 			# Horse head silhouette with rein and gold mane.
 			_poly(img, PackedVector2Array([Vector2(13, 42), Vector2(16, 24), Vector2(24, 12), Vector2(26, 4), Vector2(32, 8), Vector2(36, 18), Vector2(31, 27), Vector2(25, 27), Vector2(25, 42)]), WOOD)

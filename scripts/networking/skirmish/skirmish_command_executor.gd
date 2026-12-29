@@ -127,10 +127,6 @@ static func execute(world: SkirmishWorld, slot: int, action: StringName, params:
 			return world.request_work_field(
 				slot, params["worker_ids"] as Array[int], int(params["building_entity_id"])
 			)
-		&"move_livestock":
-			return world.request_move_livestock(slot, params["sheep_ids"] as Array[int], params["destination"] as Vector3)
-		&"stop_livestock":
-			return world.request_stop_livestock(slot, params["sheep_ids"] as Array[int])
 		&"carry_sheep":
 			return world.request_carry_sheep(slot, params["worker_ids"] as Array[int], int(params["sheep_entity_id"]))
 		&"embark":

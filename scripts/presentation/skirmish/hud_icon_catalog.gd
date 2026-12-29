@@ -60,7 +60,8 @@ const KNOWN_KEYS: Array[StringName] = [
 	&"action.build", &"action.train", &"action.drill", &"action.specialize",
 	&"action.focus", &"action.stop", &"action.research", &"action.upgrade",
 	&"action.upgrade_gate", &"action.upgrade_tower", &"action.recall_hero", &"action.hero",
-	&"action.plant", &"action.demolish",
+	&"action.plant", &"action.demolish", &"action.carry_sheep", &"action.repair",
+	&"action.worker_menu",
 	# Hero skills (HeroSkillRules ids).
 	&"ability.warhorse", &"ability.mend_allies", &"ability.call_retinue",
 	&"ability.dawn_benediction", &"ability.sandstorm", &"ability.iron_oath",
@@ -69,7 +70,9 @@ const KNOWN_KEYS: Array[StringName] = [
 	&"action.next", &"action.close", &"action.lock", &"action.chat", &"action.menu",
 	# Worker specializations and stances.
 	&"specialization.worker.farmer", &"specialization.worker.miner",
-	&"specialization.worker.builder",
+	&"specialization.worker.builder", &"specialization.worker.lumberjack",
+	&"specialization.worker.fisherman", &"specialization.worker.trader",
+	&"specialization.worker.scholar",
 	&"stance.aggressive", &"stance.defend", &"stance.patrol",
 	# Ages, worker role ids and progression (see data/ages, data/worker_specializations).
 	&"age.outpost", &"age.feudal", &"age.castle", &"age.imperial",
@@ -100,6 +103,14 @@ const KNOWN_KEYS: Array[StringName] = [
 	&"building.reinforced_gate", &"building.great_gate",
 ]
 
+## Worker-menu glyphs that must stay crisp 2D pictograms: they never resolve to
+## a 3D prop thumbnail (a generic emblem or a look-alike worker model would hide
+## their meaning). `specialization.*` keys are always glyph-only too.
+const GLYPH_ONLY_KEYS: Array[StringName] = [
+	&"action.plant", &"action.demolish", &"action.carry_sheep", &"action.repair",
+	&"action.worker_menu", &"action.drill",
+]
+
 const TECH_ORDER: Array[String] = [
 	"tech.agriculture", "tech.bronze_weapons", "tech.fletching", "tech.husbandry",
 	"tech.masonry", "tech.toolmaking", "tech.iron_weapons", "tech.bodkin_arrow",
@@ -117,6 +128,11 @@ static func is_known_key(key: StringName) -> bool:
 	if _has_suffix(text, PREFIX_TECH) or _has_suffix(text, PREFIX_AGE) or _has_suffix(text, PREFIX_WORKER):
 		return true
 	return _known_keys().has(key)
+
+
+## True when [param key] must always render as its 2D procedural glyph.
+static func is_glyph_only(key: StringName) -> bool:
+	return GLYPH_ONLY_KEYS.has(key) or String(key).begins_with(PREFIX_SPECIALIZATION)
 
 
 ## Classifies [param key] by its stable prefix so the renderer dispatches once

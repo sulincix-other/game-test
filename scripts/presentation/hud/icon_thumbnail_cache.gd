@@ -40,7 +40,7 @@ const PROP_FRAME_FILL: float = 0.90
 ## [code]{"kind", "key", "category"}[/code] or empty when the key is unsupported.
 ## Building keys resolve through [param definition] when supplied.
 static func resolve_icon_spec(icon_key: StringName, definition: Variant = null) -> Dictionary:
-	if icon_key == &"":
+	if icon_key == &"" or HudIconCatalog.is_glyph_only(icon_key):
 		return {}
 	if String(icon_key).begins_with("building."):
 		var model_key: StringName = BuildingThumbnailCache.resolve_model_key(icon_key, definition)

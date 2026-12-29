@@ -116,26 +116,20 @@ func _tick_upgrades(delta: float) -> void:
 				int((pair_raw as Dictionary).get("neighbor_id", 0))
 			)
 			if paired == null or not is_instance_valid(paired) or not paired.is_alive():
-				var refund_raw: Variant = _world._upgrade_paid_costs.get(building.entity_id)
-				var refund: Dictionary = (
-					_world._cost_snapshot(refund_raw as Dictionary)
-					if refund_raw is Dictionary and not (refund_raw as Dictionary).is_empty()
-					else _world._cost_snapshot(BuildingUpgradeRules.get_upgrade_cost(
-						source_def, target, target.building_id
-					))
-				)
-				_world._upgrade_paid_costs.erase(building.entity_id)
-				_world._wall_gate_pairs.erase(building.entity_id)
-				building.cancel_upgrade()
-				var refund_inventory: ResourceInventory = _world._economies.get(building.owner_player_id) as ResourceInventory
-				if refund_inventory != null and not refund.is_empty():
-					refund_inventory.refund_cost(refund)
-				_world._emit_feedback(
-					building.owner_player_id,
-					"Wall gate upgrade canceled: paired wall is gone.",
-					true
+				_cancel_upgrade_with_refund(
+					building, source_def, target, "Wall gate upgrade canceled: paired wall is gone."
 				)
 				continue
+		var footprint_changed: bool = (
+			not (pair_raw is Dictionary) and source_def != null
+			and not target.footprint.is_equal_approx(source_def.footprint)
+		)
+		if footprint_changed and _world._world3_build_production.validate_upgrade_footprint(building, target) != &"":
+			_cancel_upgrade_with_refund(
+				building, source_def, target,
+				"%s upgrade canceled: the larger footprint is blocked." % target.display_name
+			)
+			continue
 		var target_stats: Dictionary = _world._resolve_building_stats_for(building.owner_player_id, target)
 		if not building.complete_upgrade(target_stats):
 			continue
@@ -143,6 +137,8 @@ func _tick_upgrades(delta: float) -> void:
 			_world._wall_gate_upgrade.complete_wall_gate_pair(
 				building, pair_raw as Dictionary
 			)
+		elif footprint_changed:
+			_reanchor_converted_building(building)
 		_world._invalidate_passive_income()
 		_world._upgrade_paid_costs.erase(building.entity_id)
 		# A breached wall that converts into a fresh gate/tower/next tier is
@@ -160,6 +156,38 @@ func _tick_upgrades(delta: float) -> void:
 		_world._emit_feedback(building.owner_player_id, "%s completed." % building.get_display_name(), false)
 		if not _world._is_match_live():
 			return
+
+
+## Cancels an in-progress upgrade and refunds exactly what was charged.
+func _cancel_upgrade_with_refund(
+	building: BuildingEntity, source_def: BuildingDefinition, target: BuildingDefinition, message: String
+) -> void:
+	var refund_raw: Variant = _world._upgrade_paid_costs.get(building.entity_id)
+	var refund: Dictionary = (
+		_world._cost_snapshot(refund_raw as Dictionary)
+		if refund_raw is Dictionary and not (refund_raw as Dictionary).is_empty()
+		else _world._cost_snapshot(BuildingUpgradeRules.get_upgrade_cost(
+			source_def, target, target.building_id
+		))
+	)
+	_world._upgrade_paid_costs.erase(building.entity_id)
+	_world._wall_gate_pairs.erase(building.entity_id)
+	building.cancel_upgrade()
+	var refund_inventory: ResourceInventory = _world._economies.get(building.owner_player_id) as ResourceInventory
+	if refund_inventory != null and not refund.is_empty():
+		refund_inventory.refund_cost(refund)
+	_world._emit_feedback(building.owner_player_id, message, true)
+
+
+## Re-seats a converted building whose footprint changed on the terrain.
+func _reanchor_converted_building(building: BuildingEntity) -> void:
+	var position: Vector3 = building.global_position
+	var yaw: float = building.get_yaw()
+	var anchor_y: float = _world._building_anchor_y(building.definition, position, yaw)
+	building.foundation_skirt_depth = _world._foundation_skirt_depth_for(
+		building.definition, position, yaw, anchor_y
+	)
+	building.position = Vector3(building.position.x, anchor_y, building.position.z)
 
 
 func _tick_income(delta: float) -> void:

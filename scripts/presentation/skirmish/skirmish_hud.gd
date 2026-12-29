@@ -915,7 +915,6 @@ func _build_sectioned_view(context: StringName, view: Dictionary) -> Dictionary:
 func _tab_ids(tabs: Array[Dictionary]) -> Array[StringName]: return _menu_views()._tab_ids(tabs)
 func _fill_worker_view(view: Dictionary) -> Dictionary: return _menu_views()._fill_worker_view(view)
 func _make_plant_sapling_tile() -> Dictionary: return _menu_views()._make_plant_sapling_tile()
-func _fill_plant_tab(view: Dictionary) -> Dictionary: return _menu_views()._fill_plant_tab(view)
 func press_plant_sapling_button() -> bool:
 	return _commands().press_plant_sapling_button()
 func _make_demolish_tile() -> Dictionary: return _menu_views()._make_demolish_tile()

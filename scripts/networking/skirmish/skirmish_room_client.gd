@@ -272,14 +272,6 @@ func request_work_field(worker_ids: Array, building_entity_id: int) -> int:
 	return send_action(&"work_field", {"worker_ids": worker_ids, "building_entity_id": building_entity_id})
 
 
-func request_move_livestock(sheep_ids: Array, destination: Vector3) -> int:
-	return send_action(&"move_livestock", {"sheep_ids": sheep_ids, "destination": destination})
-
-
-func request_stop_livestock(sheep_ids: Array) -> int:
-	return send_action(&"stop_livestock", {"sheep_ids": sheep_ids})
-
-
 func request_carry_sheep(worker_ids: Array, sheep_entity_id: int) -> int:
 	return send_action(&"carry_sheep", {"worker_ids": worker_ids, "sheep_entity_id": sheep_entity_id})
 

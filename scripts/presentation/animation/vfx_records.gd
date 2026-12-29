@@ -29,6 +29,8 @@ class EffectRecord:
 	var to: Vector3 = Vector3.ZERO
 	var spawn_impact: bool = false
 	var impact_color: Color = Color.WHITE
+	## Lobbed-arc peak height above the straight from->to line (0 = direct).
+	var arc_height: float = 0.0
 
 
 class TowerInfo:
@@ -57,6 +59,8 @@ class TrackedEntity:
 	# Cached immutable content traits (definitions do not change during a match).
 	var is_worker: bool = false
 	var is_ranged: bool = false
+	## Projectile visual profile (arrow/bolt/cannonball/stone/fireball/magic).
+	var projectile_profile: StringName = &""
 	var is_healer: bool = false
 	var is_campfire: bool = false
 	var is_healing_building: bool = false

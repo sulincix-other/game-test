@@ -43,74 +43,22 @@ func requires_unit_list(_delta: float) -> bool:
 	return not _carried_carriers.is_empty()
 
 
-## Orders owned live sheep to walk to [param target]. Server-authoritative:
-## rejects non-owned (neutral/enemy), dead or carried sheep with feedback.
-## Returns true when at least one sheep received a drive order.
-func request_move_livestock(player_id: int, sheep_ids: Array[int], target: Vector3) -> bool:
-	if not _world._is_match_live():
-		return false
-	if not is_finite(target.x) or not is_finite(target.z):
-		return false
-	if not _world.get_bounds().has_point(Vector2(target.x, target.z)):
-		_world._emit_feedback(player_id, "Move destination is outside the battlefield.", true)
-		return false
-	if sheep_ids.is_empty():
-		return false
-	var sheep_list: Array[ResourceNodeEntity] = []
-	for sheep_id: int in sheep_ids:
-		var sheep: ResourceNodeEntity = _world.get_resource_node_by_id(sheep_id)
-		if (
-			sheep == null or sheep.resource_kind != &"sheep" or not sheep.is_alive()
-			or sheep.get_stage() != ResourceNodeEntity.STAGE_ALIVE or sheep.is_carried()
-		):
-			return false
-		if sheep.get_owner_player_id() != player_id:
-			_world._emit_feedback(player_id, "You can only move sheep your nation owns.", true)
-			return false
-		if not sheep_list.has(sheep):
-			sheep_list.append(sheep)
-	if sheep_list.is_empty():
-		return false
-	var resolved: Vector3 = _world._clamp_to_bounds(target, SkirmishWorld.RESOURCE_BOUNDS_INSET)
-	resolved = _world.resolve_land_move_destination(resolved, 0.35)
-	var offsets: Array[Vector3] = _world._formation_offsets(
-		sheep_list.size(), LivestockRules.MOVE_TARGET_SPACING
-	)
-	for index: int in range(sheep_list.size()):
-		var sheep: ResourceNodeEntity = sheep_list[index]
-		var slot: Vector3 = _world._clamp_to_bounds(resolved + offsets[index], SkirmishWorld.RESOURCE_BOUNDS_INSET)
-		slot = _world.resolve_land_move_destination(slot, 0.35)
-		slot.y = _world._ground_height_at(slot.x, slot.z)
-		if not sheep.set_livestock_move_target(slot):
-			continue
-		_livestock_stall_time.erase(sheep.entity_id)
-	return true
+## Livestock cannot be herded by hand: sheep only move by grazing or when a
+## Worker carries them ([method request_carry_sheep]). Always rejects so no
+## client (local, AI or network) can drive sheep directly.
+const LIVESTOCK_ORDER_REJECTED: String = "Sheep cannot be ordered directly — select a Worker and use Carry Sheep (C)."
 
 
-## Stops owned sheep drive orders in place (they resume grazing at their
-## current spot). Returns true when at least one sheep stopped.
+func request_move_livestock(player_id: int, sheep_ids: Array[int], _target: Vector3) -> bool:
+	if _world._is_match_live() and not sheep_ids.is_empty():
+		_world._emit_feedback(player_id, LIVESTOCK_ORDER_REJECTED, true)
+	return false
+
+
 func request_stop_livestock(player_id: int, sheep_ids: Array[int]) -> bool:
-	if not _world._is_match_live() or sheep_ids.is_empty():
-		return false
-	var sheep_list: Array[ResourceNodeEntity] = []
-	for sheep_id: int in sheep_ids:
-		var sheep: ResourceNodeEntity = _world.get_resource_node_by_id(sheep_id)
-		if (
-			sheep == null or sheep.resource_kind != &"sheep" or not sheep.is_alive()
-			or sheep.get_stage() != ResourceNodeEntity.STAGE_ALIVE or sheep.is_carried()
-		):
-			continue
-		if sheep.get_owner_player_id() != player_id:
-			_world._emit_feedback(player_id, "You can only move sheep your nation owns.", true)
-			return false
-		sheep_list.append(sheep)
-	if sheep_list.is_empty():
-		return false
-	for sheep: ResourceNodeEntity in sheep_list:
-		sheep.clear_livestock_move_target()
-		sheep.set_home_position(sheep.global_position)
-		_livestock_stall_time.erase(sheep.entity_id)
-	return true
+	if _world._is_match_live() and not sheep_ids.is_empty():
+		_world._emit_feedback(player_id, LIVESTOCK_ORDER_REJECTED, true)
+	return false
 
 
 ## True when the sheep currently has an active player drive order.

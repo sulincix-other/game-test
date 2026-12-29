@@ -440,7 +440,7 @@ func _fill_resource_hover(
 	var live_sheep: bool = false
 	if resource_kind == &"sheep" and not carried and entity.has_method("is_live_animal"):
 		live_sheep = bool(entity.call("is_live_animal"))
-	# Without request_carry_sheep the input router falls back to gather (basket).
+	# Read only by the Carry Sheep target mode (plain hover = slaughter cursor).
 	context.hover_resource_live_sheep = live_sheep and _world_has(&"request_carry_sheep")
 
 

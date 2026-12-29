@@ -24,6 +24,7 @@ vision_range = 14.0
 buildable = false
 tier_level = 3
 upgrades_to = &""
+upgrade_options = Array[StringName]([&"building.command_post"])
 role_summary = "Elite Barracks (Tier III): adds Man-at-Arms and Halberdier to every lower-tier melee infantry."
 prerequisite_buildings = Array[StringName]([])
 tags = Array[StringName]([&"building"])

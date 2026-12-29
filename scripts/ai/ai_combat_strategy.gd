@@ -4,6 +4,8 @@ extends RefCounted
 ## Operates only on controller state/world queries and intent-only world
 ## requests; all decisions remain deterministic and server-authoritative.
 
+const ProfilerScript = preload("res://scripts/ai/ai_decision_profiler.gd")
+
 var _ai: SkirmishAiController = null
 
 
@@ -12,6 +14,8 @@ func _init(ai: SkirmishAiController) -> void:
 
 
 func _run_attack_step() -> void:
+	var prof: ProfilerScript = _ai._profiler as ProfilerScript
+	var t: int = prof.mark() if prof != null else 0
 	var fighters: Array[int] = []
 	var hero_ids: Array[int] = []
 	var ships: Array[int] = []
@@ -34,6 +38,8 @@ func _run_attack_step() -> void:
 	if plan.is_empty():
 		_ai._refresh_strategic_plan()
 		plan = _ai._last_plan
+	if prof != null:
+		t = prof.lap(&"attack.classify", t)
 	var home_position: Vector3 = _ai._get_own_town_center_position()
 	var threat_level: float = float(plan.get("threat_level", _ai.get_assessed_threat_level()))
 	var defend_threshold: float = _ai._profile.defend_threat_threshold if _ai._profile != null else 0.5
@@ -73,6 +79,8 @@ func _run_attack_step() -> void:
 					_ai._order_hero_regroup(hero_id, fighters)
 		else:
 			_ai._assign_hero_defense(hero_ids)
+	if prof != null:
+		t = prof.lap(&"attack.hero", t)
 	# Ocean/island maps: hold land attacks until a squad has actually landed on
 	# the enemy island; the crossing step embarks and ferries them via transport.
 	if _ai._naval_crossing_needed and not _ai._has_landed_attackers():
@@ -97,8 +105,12 @@ func _run_attack_step() -> void:
 		_ai._home_defending
 	)
 	_ai._home_defending = home_defend_active
+	if prof != null:
+		t = prof.lap(&"attack.hotspot", t)
 	if home_defend_active:
 		_execute_home_defense(fighters, home_position, hotspot)
+		if prof != null:
+			t = prof.lap(&"attack.home_defense", t)
 		_handle_attack_ships(ships)
 		return
 	# Reset wave-failure memory once the previous target is gone (destroyed).
@@ -139,6 +151,8 @@ func _run_attack_step() -> void:
 	var attacked_this_step: bool = false
 	if commit_fighters:
 		var target: Node3D = _pick_attack_target()
+		if prof != null:
+			t = prof.lap(&"attack.pick_target", t)
 		if target == null and _ai._assault_engaged:
 			# Target became unreachable/cooled down: regroup instead of
 			# reissuing the same failed attack order every cycle.
@@ -219,7 +233,7 @@ func _run_attack_step() -> void:
 						else:
 							far_ids.append(entity_id)
 					if not near_ids.is_empty():
-						_ai._world.request_attack(_ai._player_id, near_ids, target_id)
+						_request_attack(near_ids, target_id)
 					if not far_ids.is_empty():
 						_move_ids_toward(far_ids, target.global_position, 0)
 				else:
@@ -235,14 +249,20 @@ func _run_attack_step() -> void:
 							continue
 						fresh_ids.append(entity_id)
 					if not fresh_ids.is_empty():
-						_ai._world.request_attack(_ai._player_id, fresh_ids, target_id)
+						_request_attack(fresh_ids, target_id)
 				_ai._attack_last_target_id = target_id
 				_ai._attack_last_target_health = target_health
 				_ai._attack_last_centroid = centroid
 				_ai._assault_wave_fighters = maxi(_ai._assault_wave_fighters, attack_group.size())
+		if prof != null:
+			t = prof.lap(&"attack.orders", t)
 	_handle_attack_ships(ships)
+	if prof != null:
+		t = prof.lap(&"attack.ships", t)
 	if not attacked_this_step:
 		_try_contest_capture_site(fighters, home_position, threat_level)
+		if prof != null:
+			prof.lap(&"attack.contest_site", t)
 
 
 ## True when the tracked attack target was removed/destroyed and the squad is
@@ -282,7 +302,7 @@ func _handle_attack_ships(ships: Array[int]) -> void:
 			return
 	var naval_target: Node3D = _pick_naval_attack_target()
 	if naval_target != null:
-		_ai._world.request_attack(_ai._player_id, ships, int(naval_target.get("entity_id")))
+		_request_attack(ships, int(naval_target.get("entity_id")))
 
 
 func _current_army_value() -> float:
@@ -321,7 +341,7 @@ func _execute_retreat(
 			and _ai._planar_distance(unit.get_move_target(), retreat_point) <= 1.5
 		):
 			continue
-		_ai._world.request_move(_ai._player_id, [entity_id], retreat_point)
+		_request_move([entity_id], retreat_point, "retreat")
 
 
 func _pick_home_defend_hotspot(home_position: Vector3) -> Dictionary:
@@ -395,7 +415,7 @@ func _execute_home_defense(
 				continue
 			attack_ids.append(entity_id)
 		if not attack_ids.is_empty():
-			_ai._world.request_attack(_ai._player_id, attack_ids, target.entity_id)
+			_request_attack(attack_ids, target.entity_id)
 			return
 	for entity_id: int in fighter_ids:
 		var fighter: SkirmishUnitEntity = _ai._world.get_unit_by_id(entity_id)
@@ -408,7 +428,7 @@ func _execute_home_defense(
 			and _ai._planar_distance(fighter.get_move_target(), defend_point) <= 1.5
 		):
 			continue
-		_ai._world.request_move(_ai._player_id, [entity_id], defend_point)
+		_request_move([entity_id], defend_point, "defend")
 
 
 func _pick_home_defense_target(hotspot: Dictionary) -> SkirmishUnitEntity:
@@ -525,7 +545,7 @@ func _try_contest_capture_site(
 				unit.get_task() == SkirmishUnitEntity.TASK_MOVE
 				and _ai._planar_distance(unit.get_move_target(), position) > 1.5
 			):
-				_ai._world.request_move(_ai._player_id, [entity_id], position)
+				_request_move([entity_id], position, "site_reanchor")
 			continue
 		if (
 			unit.get_task() == SkirmishUnitEntity.TASK_ATTACK
@@ -537,7 +557,7 @@ func _try_contest_capture_site(
 			and _ai._planar_distance(unit.get_move_target(), position) <= 1.5
 		):
 			continue
-		_ai._world.request_move(_ai._player_id, [entity_id], position)
+		_request_move([entity_id], position, "site")
 	if squad.is_empty():
 		return
 	_request_combat_stance(squad, CombatStance.DEFEND)
@@ -555,7 +575,15 @@ func _try_contest_capture_site(
 			continue
 		attack_ids.append(entity_id)
 	if not attack_ids.is_empty():
-		_ai._world.request_attack(_ai._player_id, attack_ids, target_id)
+		_request_attack(attack_ids, target_id)
+
+
+func _request_move(ids: Array[int], position: Vector3, tag: String = "") -> void:
+	_ai._order_gate().request_move(ids, position, tag)
+
+
+func _request_attack(ids: Array[int], target_id: int) -> void:
+	_ai._order_gate().request_attack(ids, target_id)
 
 
 func _request_combat_stance(unit_ids: Array[int], stance: StringName) -> bool:
@@ -670,7 +698,7 @@ func _move_ids_toward(ids: Array[int], target_position: Vector3, attack_target_i
 			continue
 		move_ids.append(entity_id)
 	if not move_ids.is_empty():
-		_ai._world.request_move(_ai._player_id, move_ids, target_position)
+		_request_move(move_ids, target_position, "approach")
 
 
 func _is_target_observable(entity: Node3D) -> bool:

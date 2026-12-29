@@ -25,6 +25,14 @@ func get_mesh(shape: StringName) -> Mesh:
 			var bolt_box := BoxMesh.new()
 			bolt_box.size = Vector3(0.95, 0.09, 0.09)
 			mesh = bolt_box
+		&"cannonball":
+			mesh = _sphere_mesh(0.20, 10, 6)
+		&"stone":
+			mesh = _sphere_mesh(0.25, 9, 5)
+		&"fireball":
+			mesh = _sphere_mesh(0.16, 8, 5)
+		&"orb":
+			mesh = _sphere_mesh(0.11, 8, 5)
 		&"chip":
 			var chip_box := BoxMesh.new()
 			chip_box.size = Vector3(0.075, 0.075, 0.075)
@@ -51,6 +59,15 @@ func get_mesh(shape: StringName) -> Mesh:
 			mesh = fallback
 	_meshes[shape] = mesh
 	return mesh
+
+
+static func _sphere_mesh(radius: float, radial_segments: int, rings: int) -> SphereMesh:
+	var sphere := SphereMesh.new()
+	sphere.radius = radius
+	sphere.height = radius * 2.0
+	sphere.radial_segments = radial_segments
+	sphere.rings = rings
+	return sphere
 
 
 func get_material(color: Color, billboard: bool, shape: StringName = &"") -> Material:

@@ -95,3 +95,20 @@ Run-to-run noise is ~5–10% with the adaptive quality governor and concurrent a
 
 - 1000v1000 is 125.6 ms avg / 8.5 FPS (16.67 ms target): still ~7.5× over budget. Honest breakdown of the remaining frame: world tick ~25 ms p50 with 70 ms p95 spikes (AI first-decision probe hit 155–218 ms at sim time >2 s; visibility fog refresh spikes 6.7–34 ms; spacing ~7.6 ms, auto-attack ~3.1, attack_loop ~3.1); animation ~17–20 ms (attack wrist aim solves ~10 µs/unit dominate; cache-cold solve cost); unit MultiMesh ~9–12 ms (per-domain `global_transform` reads and per-entry instance transforms; merging team/palette categories into single vertex-colored Meshes/domains would cut entries/draw calls); health bars ~4 ms, VFX ~3–4 ms, markers ~6 ms, culling ~4–7 ms (when due), HUD/engine residual ~15–18 ms process-span beyond scripted nodes; render/swap ~7.4 ms; periodic minimap refresh ~10.7 ms at 1 Hz and post-run CPU probe AI waves remain spiky.
 - Next best slices: attack wrist solver shared/precomputed cache or goal-directed fast math, collapse MultiMesh team/palette categories (fewer domains/entries and surfaces), AI decision incremental/amortized scan, visibility fog grid rasterization, HUD canvas item reduction, 4000-unit tick budget.
+
+## AI decision spike wave (no version bump)
+
+Probe: `tools/bench_ai_decisions.gd` (headless real skirmish, fixed 30 Hz world ticks, opt-in measurement-only `scripts/ai/ai_decision_profiler.gd`; env `AI_BENCH_PLAYERS/SECONDS/SEED/HUMAN/MASS/LEGACY/ROUTE_PROBE`). 600 simulated seconds, all-AI FFA, seed 4242, three probes run in parallel (shared CPU) for both before and after.
+
+Root cause: AI intents issued synchronous world route planning in bursts on the decision tick. One cross-map land route (`find_unit_route`) costs ~8 ms avg and up to ~120 ms on 4–8 player maps (route probe: resolve 0.007 ms vs route 8.0 ms avg / 24 ms max); contest-site/retreat/regroup orders re-planned many units at once (1000v1000 retreat: 1465 routes in one tick = 5.4 s). The decision tick also stacked threat evaluation, economy, construction and the attack step on one frame.
+
+Changes: `scripts/ai/ai_order_gate.gd` (route budget 1 unit route per AI tick, deterministic FIFO queue with latest-order-wins, same-order skip, attack/stop supersede); pipelined decision phases on live ticks (threat → core economy/hero/drill → optional spending → attack, one per tick; coarse test steps keep same-call order); threat evaluation reused within the decision cycle (no per-tick re-evaluation from hero/attack code); failed placement scans retried at most every 5 s sim time.
+
+| Scenario | Per-AI-tick max (ms) before → after | p99 | avg |
+|---|---|---|---|
+| 2p duel | 71.6 → 23.5 | 17.3 → 7.7 | 2.15 → 1.31 |
+| 4p four | 134.0 → 78.7 | 48.3 → 16.8 | 4.35 → 2.25 |
+| 8p eight | 182.0 → 118.3 | 52.8 → 21.0 | 6.58 → 3.25 |
+| 1000v1000 duel, 25 s (legacy switch vs new) | 5509 → 161 | 5509 → 113 | 110 → 19.3 |
+
+Remaining max spikes are single world route plans (navigation-owned: 8p single `request_move` up to 117 ms) and the 1000v1000 threat assessment (~44 ms avg). Determinism: same seed => identical state hash across reruns (probe + `test_ai_decision_budget`).

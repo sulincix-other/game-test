@@ -612,10 +612,10 @@ static func mirror_wall_gate_descriptors(mirror: Variant) -> Array[Dictionary]:
 	return descriptors
 
 
-## Mirrored two-wall gate pair validation matching the server rule: collinear
-## flush same-tier own completed neighbor (+X preferred, then -X), plus a wall
-## segment remaining on BOTH outer ends (line endpoints can never be gates).
-## Terrain/clearance/reservation stay server-authoritative.
+## Mirrored two-wall gate pair validation matching the server rule
+## ([method WallLinePlanner.collect_gate_pair_candidates]): collinear
+## flush/overlapping same-tier own completed neighbor; interior pairs first,
+## then line-end pairs. Terrain/clearance/reservation stay server-authoritative.
 static func validate_mirror_wall_gate_pair(
 	mirror: Variant, player_id: int, selected_pos: Vector3, selected_yaw: float,
 	selected_footprint: Vector2, selected_def_id: StringName
@@ -634,60 +634,42 @@ static func validate_mirror_wall_gate_pair(
 		selected_pos, yaw, selected_footprint
 	)
 	var descriptors: Array[Dictionary] = mirror_wall_gate_descriptors(mirror)
-	var first_reason: StringName = &""
-	for side: float in [1.0, -1.0]:
-		var neighbor_desc: Dictionary = WallLinePlanner.find_collinear_wall_neighbor(
-			selected_desc, descriptors, side
-		)
-		if neighbor_desc.is_empty():
-			continue
-		var neighbor_id: int = int(neighbor_desc.get("entity_id", 0))
-		var neighbor_entry: Variant = obj.call("get_entity", neighbor_id)
-		var entry: Dictionary = neighbor_entry as Dictionary if neighbor_entry is Dictionary else {}
-		var side_reason: StringName = &""
-		if entry.is_empty() or StringName(String(entry.get("kind", &""))) != &"building":
-			side_reason = &"wall_neighbor_missing"
-		elif int(entry.get("owner", 0)) != player_id:
-			side_reason = &"wall_pair_not_owned"
-		elif StringName(String(entry.get("def_id", &""))) != selected_def_id:
-			side_reason = &"wall_pair_not_same_tier"
-		elif not _mirror_entry_constructed(entry):
-			side_reason = &"wall_pair_incomplete"
-		elif bool(entry.get("upgrading", false)) \
-				or StringName(String(entry.get("upgrade_target_id", &""))) != &"":
-			side_reason = &"wall_pair_busy"
-		if side_reason != &"":
-			if first_reason == &"":
-				first_reason = side_reason
-			continue
-		var outer_away: Dictionary = WallLinePlanner.find_collinear_wall_neighbor(
-			selected_desc, descriptors, -side
-		)
-		var outer_beyond: Dictionary = WallLinePlanner.find_collinear_wall_neighbor(
-			neighbor_desc, descriptors, side
-		)
-		if outer_away.is_empty() or outer_beyond.is_empty():
-			if first_reason == &"":
-				first_reason = &"wall_endpoint"
-			continue
-		var neighbor_pos := Vector3(
-			float(entry.get("x", 0.0)), float(entry.get("y", 0.0)), float(entry.get("z", 0.0))
-		)
+	var picked: Dictionary = WallLinePlanner.collect_gate_pair_candidates(
+		selected_desc, descriptors,
+		func(neighbor_desc: Dictionary) -> StringName:
+			return _mirror_neighbor_reason(
+				obj, player_id, selected_def_id, int(neighbor_desc.get("entity_id", 0))
+			)
+	)
+	var candidates: Array = picked.get("candidates", []) as Array
+	if not candidates.is_empty():
+		var best: Dictionary = candidates[0] as Dictionary
 		return {
-			"ok": true, "reason": &"ok", "neighbor_id": neighbor_id,
-			"center": Vector3(
-				(selected_pos.x + neighbor_pos.x) * 0.5, selected_pos.y,
-				(selected_pos.z + neighbor_pos.z) * 0.5
-			),
-			"yaw": yaw,
+			"ok": true, "reason": &"ok",
+			"neighbor_id": int((best["neighbor"] as Dictionary).get("entity_id", 0)),
+			"center": best["center"] as Vector3, "yaw": yaw,
 		}
-	if first_reason == &"":
-		var geometric: Dictionary = WallLinePlanner.find_wall_gate_pair(
-			selected_pos, yaw, selected_footprint, [] as Array[Dictionary], descriptors
-		)
-		first_reason = geometric.get("reason", &"wall_neighbor_missing") as StringName
-	failure["reason"] = first_reason
+	var first_reason: StringName = picked.get("first_reason", &"") as StringName
+	failure["reason"] = first_reason if first_reason != &"" else &"wall_neighbor_missing"
 	return failure
+
+
+static func _mirror_neighbor_reason(
+	obj: Object, player_id: int, selected_def_id: StringName, neighbor_id: int
+) -> StringName:
+	var neighbor_entry: Variant = obj.call("get_entity", neighbor_id)
+	var entry: Dictionary = neighbor_entry as Dictionary if neighbor_entry is Dictionary else {}
+	if entry.is_empty() or StringName(String(entry.get("kind", &""))) != &"building":
+		return &"wall_neighbor_missing"
+	if int(entry.get("owner", 0)) != player_id:
+		return &"wall_pair_not_owned"
+	if StringName(String(entry.get("def_id", &""))) != selected_def_id:
+		return &"wall_pair_not_same_tier"
+	if not _mirror_entry_constructed(entry):
+		return &"wall_pair_incomplete"
+	if bool(entry.get("upgrading", false)) or StringName(String(entry.get("upgrade_target_id", &""))) != &"":
+		return &"wall_pair_busy"
+	return &""
 
 
 static func _mirror_entry_constructed(entry: Dictionary) -> bool:

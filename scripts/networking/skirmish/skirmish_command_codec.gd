@@ -44,8 +44,6 @@ const ACTION_FIELDS: Dictionary = {
 	&"clear_rally": ["building_ids"],
 	&"assign_build": ["worker_ids", "building_entity_id"],
 	&"work_field": ["worker_ids", "building_entity_id"],
-	&"move_livestock": ["sheep_ids", "destination"],
-	&"stop_livestock": ["sheep_ids"],
 	&"carry_sheep": ["worker_ids", "sheep_entity_id"],
 	&"embark": ["ship_entity_id", "unit_entity_id"],
 	&"land": ["ship_entity_id", "target_position"],
@@ -203,10 +201,6 @@ static func _fill_fields(action: StringName, fields: Dictionary, out: Dictionary
 			return _put_ids(fields, out, "building_ids")
 		&"assign_build", &"work_field":
 			return _put_ids(fields, out, "worker_ids") and _put_id(fields, out, "building_entity_id")
-		&"move_livestock":
-			return _put_ids(fields, out, "sheep_ids") and _put_vector(fields, out, "destination", MAX_COORD)
-		&"stop_livestock":
-			return _put_ids(fields, out, "sheep_ids")
 		&"carry_sheep":
 			return _put_ids(fields, out, "worker_ids") and _put_id(fields, out, "sheep_entity_id")
 		&"embark":

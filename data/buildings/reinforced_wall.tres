@@ -20,13 +20,13 @@ attack_damage = 0.0
 attack_range = 0.0
 attack_interval = 1.0
 heal_per_second = 0.0
-buildable = true
+buildable = false
 blocks_movement = true
-upgrades_to = &"building.reinforced_gate"
+upgrades_to = &"building.great_wall"
 vision_range = 6.0
-role_summary = "Reinforced wall that converts into a Reinforced Gate or Guard Tower."
-prerequisite_buildings = Array[StringName]([&"building.stone_wall"])
-upgrade_options = Array[StringName]([&"building.guard_tower"])
+role_summary = "Stone Wall upgrade (Castle Age): upgrades to a Great Wall or converts into a Reinforced Gate or Guard Tower."
+prerequisite_buildings = Array[StringName]([])
+upgrade_options = Array[StringName]([&"building.reinforced_gate", &"building.guard_tower"])
 upgrade_cost_overrides = {
 &"building.reinforced_gate": {
 "wood": 9,

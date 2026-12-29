@@ -4,6 +4,8 @@ extends RefCounted
 ## controller state/world queries and intent-only world requests; all decisions
 ## remain deterministic and server-authoritative.
 
+const ProfilerScript = preload("res://scripts/ai/ai_decision_profiler.gd")
+
 var _ai: SkirmishAiController = null
 
 
@@ -170,63 +172,120 @@ func _is_fortification_definition(definition: BuildingDefinition) -> bool:
 func _refresh_strategic_plan() -> void:
 	if _ai._world == null or _ai._planner == null or _ai._profile == null:
 		return
-	_evaluate_home_threat()
-	_ai._last_plan = _ai._planner.plan_tick(_build_planner_state())
+	var prof: ProfilerScript = _ai._profiler as ProfilerScript
+	var t: int = prof.mark() if prof != null else 0
+	if _ai._threat_prefetched:
+		_ai._threat_prefetched = false
+	else:
+		_evaluate_home_threat()
+	if prof == null:
+		_ai._last_plan = _ai._planner.plan_tick(_build_planner_state())
+		return
+	t = prof.lap(&"plan.threat", t)
+	var state: Dictionary = _build_planner_state()
+	t = prof.lap(&"plan.state", t)
+	_ai._last_plan = _ai._planner.plan_tick(state)
+	prof.lap(&"plan.planner", t)
 
 
+## Full decision economy step (core then optional spending in one call).
+## The live scheduler runs the two halves on consecutive ticks instead.
 func _run_economy_step() -> void:
+	if _run_economy_core():
+		_run_economy_optional()
+
+
+## Core half: plan refresh, workers, rebuild/repair, age, specialization and
+## early Worker training. Returns true when the optional spending half should
+## run (Town Center alive, no dock rush / crossing transport hold).
+func _run_economy_core() -> bool:
+	var prof: ProfilerScript = _ai._profiler as ProfilerScript
+	var t: int = prof.mark() if prof != null else 0
 	_refresh_strategic_plan()
+	t = _lap(prof, &"refresh_strategic_plan", t)
 	_ai._update_naval_crossing_target()
 	_ai._run_naval_crossing_step()
+	t = _lap(prof, &"naval_crossing", t)
 	_ai._assign_idle_workers()
+	t = _lap(prof, &"assign_idle_workers", t)
 	_ai._assign_idle_boats()
 	_ai._assign_builders_to_unfinished()
+	t = _lap(prof, &"assign_boats_builders", t)
 	_ai._try_rebuild_town_center()
 	_ai._try_concede_if_hopeless()
 	_ai._try_repair_damaged_building()
 	_ai._try_cancel_unsafe_assets()
+	t = _lap(prof, &"rebuild_repair_cancel", t)
 	# Without a Town Center (and before a rebuild site exists) pause every optional
 	# spend so resources accumulate for the rebuild instead of leaking into
 	# ships/units/research.
 	if _ai._get_own_town_center() == null:
-		return
+		return false
 	_ai._try_age_progression()
+	t = _lap(prof, &"try_age_progression", t)
 	_ai._assign_worker_specializations()
-	if _ai._try_start_dock_if_feudal():
-		return
+	t = _lap(prof, &"assign_worker_specializations", t)
+	var dock_rush: bool = _ai._try_start_dock_if_feudal()
+	t = _lap(prof, &"try_start_dock_if_feudal", t)
+	if dock_rush:
+		return false
 	# Extra Workers are queued before construction spends the wood pile so the
 	# economy reaches its 5-6 Worker target before optional buildings.
 	_ai._try_train_workers_early()
+	t = _lap(prof, &"try_train_workers_early", t)
 	# Ocean/island maps with the enemy HQ on another island: hold optional
 	# spending until a transport ship is queued/alive at the constructed Dock.
 	if _ai._naval_crossing_needed and _ai._ensure_crossing_transport():
+		return false
+	return true
+
+
+## Optional half: construction, research, upgrades, training and
+## fortifications. Re-checks the Town Center guard because it may run on the
+## tick after the core half.
+func _run_economy_optional() -> void:
+	if _ai._get_own_town_center() == null:
 		return
+	var prof: ProfilerScript = _ai._profiler as ProfilerScript
+	var t: int = prof.mark() if prof != null else 0
 	# Construction stays active while banking for an age advance: age costs are
 	# food/gold while core structures are wood/stone, so blocking building here
 	# deadlocked the military/age chain. Optional plan entries still preserve
 	# the next age's cost reserve through _can_spend_preserving_age.
 	_ai._try_start_construction()
+	t = _lap(prof, &"try_start_construction", t)
 	_ai._try_build_early_farms()
+	t = _lap(prof, &"try_build_early_farms", t)
 	_ai._try_build_aura_field()
-	if _ai._needs_first_ship():
+	t = _lap(prof, &"try_build_aura_field", t)
+	if _ai._needs_first_ship() or _ai._is_saving_for_merchant_cog():
 		_ai._try_train_ships()
-		return
-	if _ai._is_saving_for_merchant_cog():
-		_ai._try_train_ships()
+		_lap(prof, &"try_train_ships", t)
 		return
 	var saving_required: bool = _is_saving_for_required_building()
+	t = _lap(prof, &"is_saving_for_required_building", t)
 	# Research runs every decision; _try_research itself protects the pending
 	# required building and the age bank per-resource instead of a coarse gate.
 	_ai._try_research()
+	t = _lap(prof, &"try_research", t)
 	if not saving_required:
 		_ai._try_upgrade_production_buildings()
+		_ai._construction_planner._try_conversion_upgrades()
+		t = _lap(prof, &"production_upgrades_conversions", t)
 	# Units/workers keep training while banking for a required building: its
 	# internal holding logic stops extra fighters once a small guard exists.
 	_ai._try_train_units()
+	t = _lap(prof, &"try_train_units", t)
 	if not saving_required:
 		_ai._try_train_ships()
 		_ai._try_fortifications()
+		t = _lap(prof, &"ships_fortifications", t)
 		_ai._try_upgrade_economy_buildings()
+		t = _lap(prof, &"try_upgrade_economy_buildings", t)
+
+
+static func _lap(prof: ProfilerScript, phase: StringName, since: int) -> int:
+	return prof.lap(phase, since) if prof != null else since
 
 
 ## Holds optional spending while the first missing age-required building

@@ -4,6 +4,7 @@ extends Node
 ## constant while staying under the maintainability size budget.
 
 const ArmyCompositionScript = preload("res://scripts/ai/ai_army_composition.gd")
+const OrderGateScript = preload("res://scripts/ai/ai_order_gate.gd")
 
 const INITIAL_DELAY_SECONDS: float = 2.0
 const DECISION_INTERVAL_SECONDS: float = 1.0
@@ -94,8 +95,6 @@ const BUILD_PLAN_DATA: Array[Dictionary] = [
 	# race so Feudal Workers/army/Farm are not starved.
 	{"id": &"building.workshop", "count": 1},
 	{"id": &"building.dock", "count": 1},
-	{"id": &"building.siege_foundry", "count": 1},
-	{"id": &"building.command_post", "count": 1},
 	# Optional Castle Age stronghold (skipped safely when the definition or
 	# unlock is absent on legacy content sets).
 	{"id": &"building.castle", "count": 1},
@@ -106,7 +105,6 @@ const BUILD_PLAN_DATA: Array[Dictionary] = [
 	# never starve it. Construction starts at most one site per decision cycle,
 	# which bounds new building types started per cycle well below two.
 	{"id": &"building.hunting_lodge", "count": 1},
-	{"id": &"building.grand_armory", "count": 1},
 	{"id": &"building.monastery", "count": 1},
 	# Late optional forward rest fire (prerequisite Town Center): cheap healing
 	# and vision post only started after the core economy/military plan.
@@ -120,7 +118,19 @@ const STONE_STOCK_GOAL: int = 150
 const MAX_SHIPS: int = 4
 ## Deterministic economy upgrade preference (target age and cost validated by world).
 const ECONOMY_UPGRADE_SOURCES: Array[StringName] = [
-	&"building.farm", &"building.market", &"building.dock", &"building.reinforced_wall",
+	&"building.farm", &"building.market", &"building.dock", &"building.stone_wall",
+	&"building.reinforced_wall",
+]
+## Upgrade-only conversions (buildable = false targets reached in place from a
+## completed source-family building); see AiConstructionPlanner._try_conversion_upgrades.
+const CONVERSION_UPGRADE_PLAN: Array[Dictionary] = [
+	{"source": &"building.barracks", "target": &"building.command_post"},
+	{"source": &"building.workshop", "target": &"building.siege_foundry"},
+	# Earlier entries of the same source win: Ironvale converts its first
+	# Blacksmith into Forgehold, then a second Blacksmith into Grand Armory;
+	# other nations (Forgehold nation-locked) convert the first into Grand Armory.
+	{"source": &"building.blacksmith", "target": &"building.forgehold"},
+	{"source": &"building.blacksmith", "target": &"building.grand_armory"},
 ]
 const MAX_NEW_BUILDING_TYPES_PER_CYCLE: int = 2
 ## Base ids of the tiered production buildings (Tier I -> Veteran -> Elite).
@@ -132,8 +142,7 @@ const PRODUCTION_TIER_BASE_IDS: Array[StringName] = [
 ]
 ## Roster wave 2 structures (bounded per decision cycle in construction).
 const NEW_BUILDING_IDS: Array[StringName] = [
-	&"building.farm", &"building.field", &"building.hunting_lodge", &"building.grand_armory",
-	&"building.monastery",
+	&"building.farm", &"building.field", &"building.hunting_lodge", &"building.monastery",
 ]
 ## Passive-food Farms the AI starts as soon as they unlock (Feudal), before
 ## banking for food-priced age advances. AoE2-style farm economy: one farm in
@@ -330,6 +339,26 @@ var _attack_target_since: float = 0.0
 var _assault_wave_fighters: int = 0
 ## Age order for which the one optional saving-age research was already taken.
 var _saving_research_age_order: int = -1
+## Optional measurement-only decision profiler (ai_decision_profiler.gd);
+## null in gameplay. Never influences decisions.
+var _profiler: RefCounted = null
+## Decision pipeline flags: deferred optional-spending half / attack step.
+var _decision_core_pending: bool = false
+var _economy_optional_pending: bool = false
+var _attack_pending: bool = false
+## True when the pipelined threat phase already evaluated home threat for the
+## pending decision core (consumed by the next strategic plan refresh).
+var _threat_prefetched: bool = false
+## Route-cost gate for move intents (lazy, see _order_gate()).
+var _order_gate_instance: OrderGateScript = null
+
+
+## Shared move-intent gate that skips re-planning an order a unit is still
+## executing (see ai_order_gate.gd).
+func _order_gate() -> OrderGateScript:
+	if _order_gate_instance == null:
+		_order_gate_instance = OrderGateScript.new(self as SkirmishAiController)
+	return _order_gate_instance
 
 
 # --- Seeded planning / production variety -----------------------------------

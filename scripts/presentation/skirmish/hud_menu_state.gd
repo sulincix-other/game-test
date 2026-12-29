@@ -225,7 +225,7 @@ func menu_world_probe(context: StringName) -> String:
 					&"get_research_cancel_preview", [_host._local_player_id, research_active_tech]
 				)))
 			if _host._world_has_upgrade_options() and entity_id > 0:
-				parts.append("uopts=%s" % str(_host._world_call(&"get_upgrade_options", [entity_id, 1])))
+				parts.append("uopts=%s" % str(_host._world_call(&"get_upgrade_options", [entity_id, _host._local_player_id])))
 				if _host._upgrade_upgrading:
 					parts.append("ucancel=%s" % str(_host._world_call(
 						&"get_upgrade_cancel_preview", [_host._local_player_id, entity_id]
@@ -529,8 +529,7 @@ func building_tabs(info: Dictionary) -> Array[Dictionary]:
 func worker_tabs() -> Array[Dictionary]:
 	var tabs: Array[Dictionary] = [
 		make_tab(&"build", &"action.build", "Build"),
-		make_tab(&"worker", &"action.specialize", "Worker"),
-		make_tab(&"plant", &"action.plant", "Plant"),
+		make_tab(&"worker", &"action.worker_menu", "Worker"),
 	]
 	if _host._controls_visible:
 		tabs.append(make_tab(&"controls", &"action.help", "Controls"))

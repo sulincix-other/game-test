@@ -125,10 +125,20 @@ func _add_part(
 	return part
 
 
-func spawn_projectile(from_pos: Vector3, to_pos: Vector3, seed_id: int) -> VfxRecords.EffectRecord:
+func spawn_projectile(
+	from_pos: Vector3, to_pos: Vector3, seed_id: int, profile: StringName = &"arrow"
+) -> VfxRecords.EffectRecord:
+	var spec: Dictionary = VfxConstants.get_projectile_profile(profile)
 	return spawn_flight(
-		VfxConstants.KIND_PROJECTILE, &"arrow", VfxConstants.COLOR_ARROW, VfxConstants.COLOR_ARROW,
-		from_pos, to_pos, seed_id
+		VfxConstants.KIND_PROJECTILE,
+		spec.get("shape", &"arrow") as StringName,
+		spec.get("color", VfxConstants.COLOR_ARROW) as Color,
+		spec.get("impact_color", VfxConstants.COLOR_ARROW) as Color,
+		from_pos, to_pos, seed_id,
+		float(spec.get("min_duration", VfxConstants.ARROW_MIN_DURATION)),
+		float(spec.get("max_duration", VfxConstants.ARROW_MAX_DURATION)),
+		float(spec.get("speed", 0.006)),
+		float(spec.get("arc_height", 0.0))
 	)
 
 
@@ -141,17 +151,22 @@ func spawn_tower_shot(from_pos: Vector3, to_pos: Vector3, seed_id: int) -> VfxRe
 
 func spawn_flight(
 	kind: StringName, shape: StringName, color: Color, impact_color: Color,
-	from_pos: Vector3, to_pos: Vector3, _seed_id: int
+	from_pos: Vector3, to_pos: Vector3, _seed_id: int,
+	min_duration: float = VfxConstants.ARROW_MIN_DURATION,
+	max_duration: float = VfxConstants.ARROW_MAX_DURATION,
+	speed: float = 0.006,
+	arc_height: float = 0.0
 ) -> VfxRecords.EffectRecord:
 	var distance: float = from_pos.distance_to(to_pos)
 	var duration: float = clampf(
-		0.11 + distance * 0.006, VfxConstants.ARROW_MIN_DURATION, VfxConstants.ARROW_MAX_DURATION
+		min_duration + distance * speed, min_duration, max_duration
 	)
 	var effect: VfxRecords.EffectRecord = _begin_effect(kind, &"flight", duration)
 	effect.from = from_pos
 	effect.to = to_pos
 	effect.spawn_impact = true
 	effect.impact_color = impact_color
+	effect.arc_height = arc_height
 	var direction: Vector3 = to_pos - from_pos
 	if direction.length_squared() < 0.000001:
 		direction = Vector3(0.0, 0.0, 1.0)

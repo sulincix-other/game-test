@@ -217,8 +217,8 @@ static func get_controls_groups() -> Array[Dictionary]:
 				_action_row("Select idle worker", [&"select_idle_worker"], "Cycle through your idle Workers."),
 				_action_row("Select all army", [&"select_all_army"], "Select every fighting unit you own."),
 				_action_row(
-					"Carry sheep (modifier)", [&"carry_sheep"],
-					"Hold this modifier and right-click a live sheep to pick it up and carry it instead of slaughtering it. Plain right-click slaughters the sheep."
+					"Carry sheep", [&"carry_sheep"],
+					"With Workers selected, press this key and left-click a live sheep: the nearest Worker picks it up and carries it. Plain right-click slaughters the sheep; sheep themselves cannot be ordered."
 				),
 				_action_row("Control groups 1 to 5", [&"group_1", &"group_2", &"group_3", &"group_4", &"group_5"],
 					"Assign and recall control groups for fast selection."),

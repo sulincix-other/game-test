@@ -152,9 +152,9 @@ func find_unit_route(
 	if domain == &"land" and bool(route.get("no_path", false)) and not _wall_portals.is_empty():
 		var via: Dictionary = WallPassageRules.find_stitched_route(planner, _wall_portals, from, to, radius)
 		if not via.is_empty():
-			return via
-	if domain == &"land" and _ditch.has_blockers():
-		route = _ditch.relax_route_waypoints(route, radius, Callable(self, "is_position_blocked_for_unit").bind(radius, &"land"), from)
+			route = via
+	if domain == &"land" and not _all_blocker_obbs.is_empty():
+		route = SkirmishLandRouteRelaxation.relax_route_waypoints(route, _all_blocker_obbs, radius, Callable(self, "is_position_blocked_for_unit").bind(radius, &"land"), from)
 	return route
 
 ## Exact positive certificate for RoutePlanner.find_path's straight-line clear

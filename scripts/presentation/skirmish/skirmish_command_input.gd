@@ -1,6 +1,7 @@
 class_name SkirmishCommandInput
 extends RefCounted
-## One-shot attack-move / patrol cursor mode state and order dispatch helper.
+## One-shot attack-move / patrol / worker target cursor mode state and order
+## dispatch helper.
 ## Pure state: the controller owns picking and SkirmishWorld owns validation.
 
 const MODE_NONE: StringName = &""
@@ -8,12 +9,16 @@ const MODE_ATTACK_MOVE: StringName = &"attack_move"
 const MODE_PATROL: StringName = &"patrol"
 const MODE_PLANT_SAPLING: StringName = &"plant_sapling"
 const MODE_DEMOLISH: StringName = &"demolish"
-const MODES: Array[StringName] = [MODE_ATTACK_MOVE, MODE_PATROL, MODE_PLANT_SAPLING, MODE_DEMOLISH]
+const MODE_CARRY_SHEEP: StringName = &"carry_sheep"
+const MODES: Array[StringName] = [MODE_ATTACK_MOVE, MODE_PATROL, MODE_PLANT_SAPLING, MODE_DEMOLISH, MODE_CARRY_SHEEP]
+## Modes whose left-click targets an entity (resolved by the input router), not ground.
+const ENTITY_TARGET_MODES: Array[StringName] = [MODE_DEMOLISH, MODE_CARRY_SHEEP]
 const MODE_COLORS: Dictionary = {
 	MODE_ATTACK_MOVE: Color(0.95, 0.42, 0.30, 1.0),
 	MODE_PATROL: Color(0.36, 0.72, 0.95, 1.0),
 	MODE_PLANT_SAPLING: Color(0.56, 0.86, 0.48, 1.0),
 	MODE_DEMOLISH: Color(0.92, 0.66, 0.34, 1.0),
+	MODE_CARRY_SHEEP: Color(0.96, 0.93, 0.80, 1.0),
 }
 
 var _mode: StringName = MODE_NONE
@@ -58,6 +63,8 @@ static func hint_for(mode: StringName) -> String:
 			]
 		MODE_DEMOLISH:
 			return "Dismantle: left-click a neutral wooden bridge or ditch to send Workers (Delete) — right-click / Esc cancels"
+		MODE_CARRY_SHEEP:
+			return "Carry sheep: left-click a live sheep — a Worker picks it up; move him to set it down — right-click / Esc cancels"
 	return ""
 
 
@@ -80,6 +87,8 @@ func issue(
 		return {"ok": false, "message": "Select your own units first.", "is_error": true, "mode": mode, "queued": queued}
 	if mode == MODE_DEMOLISH:
 		return {"ok": false, "message": "Click a neutral bridge or ditch to dismantle.", "is_error": true, "mode": mode, "queued": false}
+	if mode == MODE_CARRY_SHEEP:
+		return {"ok": false, "message": "Click a live sheep to carry it.", "is_error": true, "mode": mode, "queued": false}
 	if mode == MODE_PLANT_SAPLING:
 		if not world.has_method("request_plant_sapling"):
 			return {"ok": false, "message": "Skirmish world is not ready.", "is_error": true, "mode": mode, "queued": false}

@@ -22,6 +22,9 @@ const WALL_SNAP_RADIUS_FACTOR: float = 0.8
 ## Max center offset / lateral drift tolerated when recognizing collinear
 ## flush wall neighbors for gate pairing and outer-end support checks.
 const WALL_JOIN_POSITION_TOLERANCE: float = 0.15
+## Minimum center distance (fraction of the flush distance) for an overlapping
+## collinear segment to count as the adjacent neighbor (rejects stacked walls).
+const WALL_JOIN_MIN_ALONG_FACTOR: float = 0.4
 ## Min |dot| between local +X axes for two walls to count as collinear.
 const WALL_JOIN_AXIS_ALIGN_DOT: float = 0.996
 ## OBB overlap growth used to detect any touching wall (corner/T/angled).
@@ -454,9 +457,13 @@ static func find_wall_snap(
 
 ## Returns the descriptor of the nearest collinear, flush wall neighbor of
 ## [param selected_descriptor] on [param side] (+1 = local +X / ahead, -1 =
-## local -X / behind), or {} when none matches within join tolerance. Handles
-## mixed widths by comparing footprint local-X half extents; parallel axes
-## within [constant WALL_JOIN_AXIS_ALIGN_DOT] are accepted. Pure geometry.
+## local -X / behind), or {} when none matches. A neighbor is flush or
+## overlapping: its center lies between [constant WALL_JOIN_MIN_ALONG_FACTOR]
+## of the flush distance and the flush distance plus join tolerance (dragged
+## lines space segments evenly below the footprint width); the nearest one
+## along the axis wins. Handles mixed widths via footprint local-X half
+## extents; parallel axes within [constant WALL_JOIN_AXIS_ALIGN_DOT] are
+## accepted. Pure geometry.
 static func find_collinear_wall_neighbor(
 	selected_descriptor: Dictionary, candidate_descriptors: Array, side: float
 ) -> Dictionary:
@@ -494,28 +501,83 @@ static func find_collinear_wall_neighbor(
 		if along <= 0.0:
 			continue
 		var expected: float = selected_half_x + absf(candidate_footprint.x) * 0.5
-		var along_error: float = absf(along - expected)
-		if along_error > WALL_JOIN_POSITION_TOLERANCE + 0.0001:
+		# Dragged free-angle lines space segments evenly at <= the footprint
+		# width, so neighbors may overlap (closer than flush) but never leave a
+		# gap beyond the join tolerance; the nearest segment along the axis wins.
+		if along > expected + WALL_JOIN_POSITION_TOLERANCE + 0.0001:
+			continue
+		if along < expected * WALL_JOIN_MIN_ALONG_FACTOR:
 			continue
 		if lateral > WALL_JOIN_POSITION_TOLERANCE + 0.0001:
 			continue
-		var error: float = along_error + lateral
+		var error: float = along + lateral
 		if error < best_error:
 			best_error = error
 			best = candidate
 	return best
 
 
+## Ordered wall->gate pair candidates around [param selected_descriptor].
+## [param descriptors] are all alive wall/gate descriptors (any owner/state);
+## [param neighbor_reason] is called with each geometric collinear neighbor
+## descriptor and returns &"" when it is an eligible absorbed neighbor, else a
+## rejection reason. Any line of >= 2 adjacent walls can host a gate: pairs
+## keeping a wall on both outer ends (interior of the line) are listed first,
+## then line-end pairs; within a group local +X precedes -X. Returns
+## {candidates: Array[{neighbor: Dictionary, center: Vector3, interior: bool}],
+## first_reason: StringName}. Pure geometry shared by server and HUD mirror.
+static func collect_gate_pair_candidates(
+	selected_descriptor: Dictionary, descriptors: Array, neighbor_reason: Callable
+) -> Dictionary:
+	var interior: Array[Dictionary] = []
+	var end_pairs: Array[Dictionary] = []
+	var first_reason: StringName = &""
+	var selected_position: Vector3 = _descriptor_position(selected_descriptor)
+	for side: float in [1.0, -1.0]:
+		var neighbor: Dictionary = find_collinear_wall_neighbor(selected_descriptor, descriptors, side)
+		if neighbor.is_empty():
+			continue
+		var reason: StringName = neighbor_reason.call(neighbor) as StringName
+		if reason != &"":
+			if first_reason == &"":
+				first_reason = reason
+			continue
+		var neighbor_pos: Vector3 = _descriptor_position(neighbor)
+		var is_interior: bool = (
+			not find_collinear_wall_neighbor(selected_descriptor, descriptors, -side).is_empty()
+			and not find_collinear_wall_neighbor(neighbor, descriptors, side).is_empty()
+		)
+		var candidate: Dictionary = {
+			"neighbor": neighbor, "interior": is_interior,
+			"center": Vector3(
+				(selected_position.x + neighbor_pos.x) * 0.5, selected_position.y,
+				(selected_position.z + neighbor_pos.z) * 0.5
+			),
+		}
+		if is_interior:
+			interior.append(candidate)
+		else:
+			end_pairs.append(candidate)
+	var candidates: Array[Dictionary] = []
+	candidates.append_array(interior)
+	candidates.append_array(end_pairs)
+	if candidates.is_empty() and first_reason == &"":
+		first_reason = (
+			&"wall_pair_not_collinear" if _has_touching_wall(selected_descriptor, descriptors)
+			else &"wall_neighbor_missing"
+		)
+	return {"candidates": candidates, "first_reason": first_reason}
+
+
 ## Pure geometry for upgrading a wall into a two-wall gate. [param
 ## neighbor_descriptors] must contain only walls eligible as the absorbed
 ## neighbor (caller validates alive/completed/owner/tier); [param
-## support_descriptors] are all alive wall/gate descriptors used to verify a
-## remaining wall segment on BOTH outer ends so line endpoints can never
-## become gates. Priority: local +X (ahead/right) neighbor first, then local
-## -X; a valid pair needs an outer support wall beyond both occupied segments.
-## Returns {ok: bool, reason: StringName, neighbor: Dictionary, center: Vector3,
-## yaw: float}. Reasons: &"wall_endpoint", &"wall_pair_not_collinear",
-## &"wall_neighbor_missing" or &"ok".
+## support_descriptors] are all alive wall/gate descriptors. Any two adjacent
+## collinear walls may pair (line ends included, so 2- and 3-wall lines can
+## hold a gate); interior pairs keeping a wall on both outer ends are
+## preferred, then local +X before -X. Returns {ok: bool, reason: StringName,
+## neighbor: Dictionary, center: Vector3, yaw: float}. Reasons:
+## &"wall_pair_not_collinear", &"wall_neighbor_missing" or &"ok".
 static func find_wall_gate_pair(
 	selected_position: Vector3,
 	selected_yaw: float,
@@ -526,39 +588,25 @@ static func find_wall_gate_pair(
 	var selected: Dictionary = make_wall_snap_descriptor(
 		selected_position, selected_yaw, selected_footprint
 	)
-	var endpoint_found: bool = false
-	for side: float in [1.0, -1.0]:
-		var neighbor: Dictionary = find_collinear_wall_neighbor(
-			selected, neighbor_descriptors, side
-		)
-		if neighbor.is_empty():
-			continue
-		var outer_away: Dictionary = find_collinear_wall_neighbor(
-			selected, support_descriptors, -side
-		)
-		var outer_beyond: Dictionary = find_collinear_wall_neighbor(
-			neighbor, support_descriptors, side
-		)
-		if outer_away.is_empty() or outer_beyond.is_empty():
-			endpoint_found = true
-			continue
-		var neighbor_pos: Vector3 = _descriptor_position(neighbor)
-		var center := Vector3(
-			(selected_position.x + neighbor_pos.x) * 0.5,
-			selected_position.y,
-			(selected_position.z + neighbor_pos.z) * 0.5
-		)
+	var eligible: Array = neighbor_descriptors
+	var all_descriptors: Array = support_descriptors.duplicate()
+	for raw: Variant in neighbor_descriptors:
+		if not all_descriptors.has(raw):
+			all_descriptors.append(raw)
+	var picked: Dictionary = collect_gate_pair_candidates(
+		selected, all_descriptors,
+		func(neighbor: Dictionary) -> StringName:
+			return &"" if eligible.has(neighbor) else &"wall_neighbor_missing"
+	)
+	var candidates: Array = picked["candidates"] as Array
+	if not candidates.is_empty():
+		var best: Dictionary = candidates[0] as Dictionary
 		return {
 			"ok": true,
 			"reason": &"ok",
-			"neighbor": neighbor,
-			"center": center,
+			"neighbor": best["neighbor"],
+			"center": best["center"],
 			"yaw": normalize_free_yaw(selected_yaw),
-		}
-	if endpoint_found:
-		return {
-			"ok": false, "reason": &"wall_endpoint", "neighbor": {},
-			"center": selected_position, "yaw": normalize_free_yaw(selected_yaw),
 		}
 	if _has_touching_wall(selected, support_descriptors):
 		return {

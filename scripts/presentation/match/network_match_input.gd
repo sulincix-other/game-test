@@ -376,8 +376,6 @@ func handle_command_mode_click(position: Vector3, queued: bool = false) -> int:
 	return issue_patrol(_clamp_point(position), queued)
 
 func issue_stop() -> int:
-	if not _livestock_selection.is_empty() and _own_unit_ids().is_empty():
-		return _send(NetworkMatchIntents.build_stop_livestock(_livestock_selection))
 	return _send(NetworkMatchIntents.build_stop(_selection))
 
 func issue_attack(target_id: int, queued: bool = false) -> int:
@@ -438,6 +436,14 @@ func issue_demolish(building_entity_id: int, worker_ids: Array = []) -> int:
 		feedback.emit("Select your own Worker first.", true)
 		return 0
 	return _send(NetworkMatchIntents.build_demolish(workers, building_entity_id))
+
+
+func issue_carry_sheep(sheep_entity_id: int) -> int:
+	var workers: Array[int] = _own_worker_ids()
+	if workers.is_empty():
+		feedback.emit("Select your own Worker first.", true)
+		return 0
+	return _send(NetworkMatchIntents.build_carry_sheep(workers, sheep_entity_id))
 
 
 func issue_set_rally(position: Vector3) -> int:
@@ -531,6 +537,8 @@ func handle_right_click_target(target: Dictionary, queued: bool = false) -> int:
 		_mirror, _selection, _livestock_selection, target, queued
 	)
 	if intent.is_empty():
+		if _selection.is_empty() and not _livestock_selection.is_empty():
+			feedback.emit("Sheep cannot be ordered — select a Worker and use Carry Sheep (C).", true)
 		return 0
 	var request_id: int = _send(intent)
 	if request_id > 0:
@@ -769,8 +777,8 @@ func _handle_mouse_button(event: InputEventMouseButton) -> void:
 				get_viewport().set_input_as_handled()
 				return
 			if _command_mode.is_active():
-				if _command_mode.get_mode() == SkirmishCommandInput.MODE_DEMOLISH:
-					_handle_demolish_mode_click(event.position)
+				if SkirmishCommandInput.ENTITY_TARGET_MODES.has(_command_mode.get_mode()):
+					NetworkMatchTargetModes.handle_click(self, _command_mode.get_mode(), event.position)
 				else:
 					handle_command_mode_click(
 						_pick_ground_position(event.position), event.shift_pressed or Input.is_action_pressed("queue_order")
@@ -846,19 +854,6 @@ func _box_select(rect: Rect2, additive: bool) -> void:
 			clear_selection()
 		return
 	select_ids(chosen, additive)
-
-
-func _handle_demolish_mode_click(screen_pos: Vector2) -> void:
-	_command_mode.cancel()
-	var picked: Dictionary = _presenter.pick_attack_target_at_screen(screen_pos, _camera)
-	var picked_type: String = String(picked.get("type", "none"))
-	var picked_id: int = int(picked.get("id", 0))
-	var entry: Dictionary = _mirror.get_entity(picked_id) if picked_type == "entity" and picked_id > 0 else {}
-	if not NetworkMatchIntents.is_demolishable_entry(entry):
-		feedback.emit("Select a neutral bridge or ditch.", true)
-		return
-	if issue_demolish(picked_id) > 0:
-		feedback.emit("Dismantling %s." % NetworkMatchMirror.display_name_for_entity(entry), false)
 
 
 func _handle_right_click(screen_pos: Vector2, queued: bool = false) -> void:
@@ -959,8 +954,8 @@ func _handle_key(event: InputEventKey) -> void:
 		begin_command_mode(SkirmishCommandInput.MODE_PATROL)
 		get_viewport().set_input_as_handled()
 		return
-	if keycode == KEY_DELETE:
-		begin_command_mode(SkirmishCommandInput.MODE_DEMOLISH)
+	if keycode == KEY_DELETE or event.is_action_pressed("carry_sheep"):
+		begin_command_mode(SkirmishCommandInput.MODE_DEMOLISH if keycode == KEY_DELETE else SkirmishCommandInput.MODE_CARRY_SHEEP)
 		get_viewport().set_input_as_handled()
 		return
 	if keycode == KEY_S or keycode == KEY_X:

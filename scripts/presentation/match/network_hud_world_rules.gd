@@ -460,15 +460,15 @@ func _completed_building_ids(player_id: int) -> Array[StringName]:
 		var building: NetworkHudEntity = raw as NetworkHudEntity
 		if building == null or not building.is_constructed():
 			continue
-		var building_id: StringName = building.get_definition_id()
-		if building_id != &"" and not ids.has(building_id):
-			ids.append(building_id)
+		for family_id: StringName in SkirmishContentRegistry.get_building_family_ids(building.get_definition_id()):
+			if not ids.has(family_id):
+				ids.append(family_id)
 	return ids
 
 func _owned_completed_building(player_id: int, building_id: StringName) -> NetworkHudEntity:
 	for raw: Variant in get_buildings(player_id):
 		var building: NetworkHudEntity = raw as NetworkHudEntity
-		if building != null and building.is_constructed() and building.get_definition_id() == building_id:
+		if building != null and building.is_constructed() and SkirmishContentRegistry.get_building_family_ids(building_id).has(building.get_definition_id()):
 			return building
 	return null
 
@@ -714,6 +714,8 @@ func can_upgrade_building_to(
 	var target: BuildingDefinition = get_building_definition(wanted)
 	if target == null:
 		return {"ok": false, "reason": &"invalid_option", "target_id": wanted}
+	if _foreign_nation_item(player_id, target.building_id):
+		return {"ok": false, "reason": &"nation_locked", "target_id": wanted}
 	if not is_building_unlocked(player_id, target.building_id):
 		return {"ok": false, "reason": &"age_locked", "target_id": wanted}
 	var pair_extra: Dictionary = {}
@@ -749,7 +751,7 @@ func get_upgrade_options(building_entity_id: int, player_id: int = 0) -> Array[D
 	var viewer: int = player_id if player_id > 0 else building.owner_player_id
 	for target_id: StringName in (building.definition as BuildingDefinition).get_upgrade_target_ids():
 		var target: BuildingDefinition = get_building_definition(target_id)
-		if target == null:
+		if target == null or _foreign_nation_item(viewer, target_id):
 			continue
 		var validation: Dictionary = can_upgrade_building_to(viewer, building_entity_id, target_id, true)
 		var available: bool = bool(validation.get("ok", false))
@@ -763,27 +765,22 @@ func get_upgrade_options(building_entity_id: int, player_id: int = 0) -> Array[D
 		})
 	return result
 
+func _foreign_nation_item(player_id: int, item_id: StringName) -> bool:
+	var owner_nation: NationDefinition = NationRegistry.get_item_owner_nation(item_id)
+	return owner_nation != null and owner_nation.nation_id != get_player_nation_id(player_id)
+
 func _upgrade_error_message(reason: StringName) -> String:
 	match reason:
-		&"match_over":
-			return "The match is over."
-		&"not_owner":
-			return "Select your own building."
-		&"not_constructed":
-			return "That building is still under construction."
-		&"no_upgrade":
-			return "That building cannot be upgraded."
-		&"age_locked":
-			return "Requires a later age."
-		&"not_enough_resources":
-			return "Not enough resources to upgrade."
-		&"invalid_option":
-			return "That upgrade is not available for this building."
-		&"already_upgrading":
-			return "An upgrade is already in progress."
-		&"repair_in_progress":
-			return "A repair crew is working on this building."
-		&"wall_endpoint", &"wall_neighbor_missing", &"wall_pair_not_collinear", &"wall_pair_not_owned", \
+		&"match_over": return "The match is over."
+		&"not_owner": return "Select your own building."
+		&"not_constructed": return "That building is still under construction."
+		&"no_upgrade": return "That building cannot be upgraded."
+		&"age_locked": return "Requires a later age."
+		&"not_enough_resources": return "Not enough resources to upgrade."
+		&"invalid_option": return "That upgrade is not available for this building."
+		&"already_upgrading": return "An upgrade is already in progress."
+		&"repair_in_progress": return "A repair crew is working on this building."
+		&"wall_endpoint", &"wall_neighbor_missing", &"nation_locked", &"upgrade_blocked", &"wall_pair_not_collinear", &"wall_pair_not_owned", \
 				&"wall_pair_not_same_tier", &"wall_pair_incomplete", &"wall_pair_busy":
 			return SkirmishHudFormat.describe_reason(reason)
 	return "Cannot upgrade that building."

@@ -115,14 +115,14 @@ static func get_hints(is_multiplayer: bool = false) -> Array[String]:
 		return _get_multiplayer_hints()
 	var help_key: String = HelpContentBuilder.get_action_keys_text(&"toggle_help", "F1")
 	var log_key: String = HelpContentBuilder.get_action_keys_text(&"toggle_combat_log", "L")
-	var carry_key: String = HelpContentBuilder.get_action_keys_text(&"carry_sheep", "Ctrl")
+	var carry_key: String = HelpContentBuilder.get_action_keys_text(&"carry_sheep", "C")
 	var hero_key: String = HelpContentBuilder.get_action_keys_text(&"toggle_hero_mode", "T")
 	var skill_span: String = _hero_skill_span()
 	var command_key: String = HelpContentBuilder.get_action_keys_text(&"command", "RMB")
 	var hints: Array[String] = [
 		"%s — move / gather · Town Center trains Workers" % command_key,
 		"%s — hero · %s — skills · recall at Town Center" % [hero_key, skill_span],
-		"%s — sheep · hold %s — carry · trees / rocks block" % [command_key, carry_key],
+		"%s — slaughter sheep · %s — carry sheep · trees / rocks block" % [command_key, carry_key],
 		"%s — combat log · %s — Help" % [log_key, help_key],
 	]
 	return hints
@@ -145,14 +145,14 @@ static func get_hint_glyph(index: int) -> StringName:
 static func _get_multiplayer_hints() -> Array[String]:
 	var help_key: String = HelpContentBuilder.get_action_keys_text(&"toggle_help", "F1")
 	var log_key: String = HelpContentBuilder.get_action_keys_text(&"toggle_combat_log", "L")
-	var carry_key: String = HelpContentBuilder.get_action_keys_text(&"carry_sheep", "Ctrl")
+	var carry_key: String = HelpContentBuilder.get_action_keys_text(&"carry_sheep", "C")
 	var hero_key: String = HelpContentBuilder.get_action_keys_text(&"toggle_hero_mode", "T")
 	var skill_span: String = _hero_skill_span()
 	var command_key: String = HelpContentBuilder.get_action_keys_text(&"command", "RMB")
 	var hints: Array[String] = [
 		"Online — server runs the match · %s move / gather · TC trains Workers" % command_key,
 		"%s hero · %s skills · /t team chat" % [hero_key, skill_span],
-		"%s sheep · hold %s carry" % [command_key, carry_key],
+		"%s slaughter sheep · %s carry" % [command_key, carry_key],
 		"Pause does not stop online · Surrender · Main Menu leaves room",
 		"%s log · %s Help · result: Rematch / Menu" % [log_key, help_key],
 	]

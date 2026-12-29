@@ -617,9 +617,16 @@ func can_upgrade_building_to(
 	var target: BuildingDefinition = _world.get_building_definition(wanted)
 	if target == null:
 		return {"ok": false, "reason": &"invalid_option"}
+	var nation_reason: StringName = _world._nation_lock_reason(player_id, target.building_id)
+	if nation_reason != &"":
+		return {"ok": false, "reason": nation_reason, "target_id": wanted}
 	if not _world.is_building_unlocked(player_id, target.building_id):
 		return {"ok": false, "reason": &"age_locked", "target_id": wanted}
 	var pair_extra: Dictionary = {}
+	if not target.is_gate:
+		var footprint_reason: StringName = validate_upgrade_footprint(building, target)
+		if footprint_reason != &"":
+			return {"ok": false, "reason": footprint_reason, "target_id": wanted}
 	if target.is_gate and WallLinePlanner.is_wall(building.definition):
 		var pair: Dictionary = _world._wall_gate_upgrade.validate_wall_gate_pair(player_id, building, target)
 		if not bool(pair.get("ok", false)):
@@ -644,6 +651,41 @@ func can_upgrade_building_to(
 	return ok_result
 
 
+## In-place conversion that grows the footprint (Barracks 2.2 -> Command Post
+## 3.3, Blacksmith -> Forgehold) must fit at the same center/yaw: bounds,
+## terrain and clearance from other buildings and blocking resource nodes.
+## Units inside are pushed out on completion. Returns &"" when it fits.
+func validate_upgrade_footprint(building: BuildingEntity, target: BuildingDefinition) -> StringName:
+	if building == null or building.definition == null or target == null:
+		return &""
+	var source_fp: Vector2 = building.definition.footprint
+	if target.footprint.x <= source_fp.x + 0.001 and target.footprint.y <= source_fp.y + 0.001:
+		return &""
+	var position: Vector3 = building.global_position
+	var yaw: float = building.get_yaw()
+	var obb: Dictionary = _world._definition_obb(target, position, yaw)
+	if not _world._placement_service.placement_within_bounds(obb):
+		return &"out_of_bounds"
+	var terrain_reason: StringName = _world._placement_service.validate_building_terrain(target, position, yaw)
+	if terrain_reason != &"":
+		return terrain_reason
+	for other: BuildingEntity in _world._building_entities:
+		if not is_instance_valid(other) or other == building or not other.is_alive() or other.definition == null:
+			continue
+		if other.definition.is_bridge or other.definition.is_ditch:
+			continue
+		if FootprintCollision.obb_overlap(obb, _world.get_building_obb(other), SkirmishWorld.PLACEMENT_GAP):
+			return &"upgrade_blocked"
+	for node: ResourceNodeEntity in _world._resource_node_entities:
+		if not is_instance_valid(node) or not node.is_alive() or node.is_carried() or not node.blocks_land_movement():
+			continue
+		if FootprintCollision.circle_overlap(
+			obb, Vector2(node.position.x, node.position.z), node.get_selection_radius(), 0.0
+		):
+			return &"upgrade_blocked"
+	return &""
+
+
 func can_upgrade_building(player_id: int, building_entity_id: int) -> Dictionary:
 	return can_upgrade_building_to(player_id, building_entity_id, &"")
 
@@ -657,7 +699,8 @@ func get_upgrade_options(building_entity_id: int, player_id: int = 0) -> Array[D
 	var target_ids: Array[StringName] = building.definition.get_upgrade_target_ids()
 	for target_id: StringName in target_ids:
 		var target: BuildingDefinition = _world.get_building_definition(target_id)
-		if target == null:
+		# Other nations' unique conversions (Forgehold) are never offered.
+		if target == null or _world._nation_lock_reason(viewer, target_id) != &"":
 			continue
 		var validation: Dictionary = can_upgrade_building_to(viewer, building_entity_id, target_id, true)
 		var available: bool = bool(validation.get("ok", false))

@@ -13,7 +13,9 @@ func test_allowlist_contains_command_layer_actions() -> void:
 	var actions: Array = SkirmishCommandCodec.action_names()
 	for action: StringName in [&"attack_move", &"patrol", &"cancel_queued_order", &"clear_order_queue", &"plant_sapling", &"demolish"]:
 		assert_true(actions.has(action), "codec allowlists %s" % String(action))
-	assert_eq(actions.size(), 40, "33 previous actions + 5 cancel/repair lifecycle actions + plant_sapling + demolish")
+	assert_eq(actions.size(), 38, "33 previous + 5 lifecycle + plant_sapling + demolish - move/stop_livestock (sheep cannot be ordered)")
+	for removed: StringName in [&"move_livestock", &"stop_livestock"]:
+		assert_false(actions.has(removed), "codec no longer allowlists %s" % String(removed))
 	var demolish: Dictionary = SkirmishCommandCodec.sanitize(_req({
 		"action": "demolish", "worker_ids": [7, 8], "building_entity_id": 42,
 	}))

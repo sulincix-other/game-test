@@ -23,6 +23,17 @@ heal_per_second = 0.0
 vision_range = 10.0
 tier_level = 1
 upgrades_to = &"building.barracks_veteran"
+upgrade_options = Array[StringName]([&"building.command_post"])
+upgrade_cost_overrides = {
+&"building.command_post": {
+"wood": 270,
+"stone": 105,
+"gold": 50
+}
+}
+upgrade_time_overrides = {
+&"building.command_post": 56.0
+}
 role_summary = "Core melee infantry trainer (Tier I: Militia, Spearman, Axeman) and host of infantry research."
 prerequisite_buildings = Array[StringName]([&"building.town_center"])
 tags = Array[StringName]([&"building"])

@@ -22,11 +22,11 @@ attack_interval = 1.0
 heal_per_second = 0.0
 buildable = true
 blocks_movement = true
-upgrades_to = &"building.stone_gate"
+upgrades_to = &"building.reinforced_wall"
 vision_range = 6.0
-role_summary = "Stone wall that converts into a Stone Gate or Watchtower."
+role_summary = "Base stone wall: upgrades to a Reinforced Wall or converts into a Stone Gate or Watchtower."
 prerequisite_buildings = Array[StringName]([&"building.wooden_wall"])
-upgrade_options = Array[StringName]([&"building.watchtower"])
+upgrade_options = Array[StringName]([&"building.stone_gate", &"building.watchtower"])
 upgrade_cost_overrides = {
 &"building.stone_gate": {
 "wood": 8,

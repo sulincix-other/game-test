@@ -1,11 +1,11 @@
 extends RefCounted
 ## Pure presentation-side selection helpers for [SkirmishInputController]
 ## (line-budget split): own entity queries, additive click eligibility and box
-## candidate gathering over own units + live sheep + own buildings.
+## candidate gathering over own units + own buildings. Sheep are never part of
+## a commandable selection (livestock cannot be ordered; Workers carry them).
 
 const ENTITY_KIND_UNIT: StringName = &"unit"
 const ENTITY_KIND_BUILDING: StringName = &"building"
-const ENTITY_KIND_RESOURCE: StringName = &"resource_node"
 
 
 ## Own units from the world API with a selectables fallback; delegates unit
@@ -28,7 +28,7 @@ static func own_buildings(world: Variant, selectables: Array, local_player_id: i
 
 
 ## True when a Shift+click on [param entity] may add/remove it from a
-## commandable local selection: own unit, own building or own live sheep.
+## commandable local selection: own unit or own building (never livestock).
 static func is_commandable_click(entity: Variant, local_player_id: int) -> bool:
 	if not _is_valid_object(entity):
 		return false
@@ -37,14 +37,10 @@ static func is_commandable_click(entity: Variant, local_player_id: int) -> bool:
 	if not entity.has_method("get_entity_kind"):
 		return false
 	var kind: StringName = StringName(entity.call("get_entity_kind"))
-	if kind == ENTITY_KIND_UNIT or kind == ENTITY_KIND_BUILDING:
-		return true
-	if kind == ENTITY_KIND_RESOURCE:
-		return SkirmishLivestockInput.is_live_sheep(entity)
-	return false
+	return kind == ENTITY_KIND_UNIT or kind == ENTITY_KIND_BUILDING
 
 
-## Box-selection candidates for a drag rectangle: own units/sheep take priority,
+## Box-selection candidates for a drag rectangle: own units take priority,
 ## own buildings are included when no own unit is in the box or when additive.
 static func box_entities(
 	world: Variant, selectables: Array, local_player_id: int, rect: Rect2,
@@ -52,11 +48,6 @@ static func box_entities(
 ) -> Array:
 	var boxed_units: Array = SkirmishPicking.units_in_screen_rect(
 		rect, own_units(world, selectables, local_player_id), camera, visible_check
-	)
-	boxed_units.append_array(
-		SkirmishLivestockInput.owned_sheep_in_screen_rect(
-			world, local_player_id, rect, camera, visible_check
-		)
 	)
 	var boxed_buildings: Array = SkirmishPicking.buildings_in_screen_rect(
 		rect, own_buildings(world, selectables, local_player_id), camera, visible_check

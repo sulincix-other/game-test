@@ -8,7 +8,9 @@ const BUILD_ORDER_CORE: Array[StringName] = [&"building.resource_camp", &"buildi
 const ROLE_NEED_BUILDINGS: Dictionary = {
 	&"ranged": [&"building.archery_range"],
 	&"cavalry": [&"building.stable"],
-	&"siege": [&"building.workshop", &"building.siege_foundry"],
+	# Siege Foundry is reached by converting a Workshop (upgrade-only), see
+	# CONVERSION_UPGRADE_PLAN / _try_conversion_upgrades.
+	&"siege": [&"building.workshop"],
 	&"support": [&"building.healing_shrine", &"building.monastery"],
 }
 
@@ -301,7 +303,7 @@ func _try_start_construction() -> void:
 		if building_id == _ai.NATION_UNIQUE_PLAN_ANCHOR and _wants_nation_unique_building():
 			if _try_start_building(builder, _nation_unique_building_id()):
 				return
-		var target_count: int = int(entry["count"])
+		var target_count: int = _plan_target_count(entry)
 		if _ai._count_own_buildings(building_id) >= target_count:
 			continue
 		if _ai._world.get_building_definition(building_id) == null:
@@ -420,6 +422,7 @@ func _try_start_building(
 		_ai._action_memory.clear_rejected_placements(resolved_id)
 		_ai._invalidate_world_cache()
 		_ai._placement_cache.clear()
+		_ai._placement_planner._failed_until.clear()
 	else:
 		var reason: String = String(result.get("reason", ""))
 		_ai._action_memory.record_failure(memory_key, _ai._elapsed, reason)
@@ -530,6 +533,122 @@ func _try_upgrade_economy_buildings() -> bool:
 				return true
 			_ai._action_memory.record_failure(key, _ai._elapsed, String(result.get("reason", "")))
 	return false
+
+
+## Converts one completed own source-family building in place into an
+## upgrade-only target (Barracks -> Command Post, Workshop -> Siege Foundry,
+## Blacksmith -> Forgehold) per [constant CONVERSION_UPGRADE_PLAN] once the
+## target is unlocked, unlocks a currently trainable unit, is affordable while
+## preserving the age bank and the world validates it. Prefers converting a
+## second copy (highest entity id) so a base producer remains; converts the
+## only copy when no second exists. At most one world validation and one
+## request per decision (bounded cost); one conversion per target id.
+func _try_conversion_upgrades() -> bool:
+	var pending_sources: Array[StringName] = []
+	for entry: Dictionary in _ai.CONVERSION_UPGRADE_PLAN:
+		var target_id: StringName = entry["target"] as StringName
+		var source_id: StringName = entry["source"] as StringName
+		if _count_exact_own_buildings(target_id) > 0:
+			continue
+		var target_def: BuildingDefinition = _ai._world.get_building_definition(target_id)
+		if target_def == null or not _ai._world.is_building_unlocked(_ai._player_id, target_id):
+			continue
+		# An earlier still-wanted conversion of the same source keeps priority.
+		if pending_sources.has(source_id):
+			continue
+		pending_sources.append(source_id)
+		var building: BuildingEntity = _pick_conversion_source(source_id, target_id)
+		if building == null:
+			continue
+		if not target_def.trains.is_empty() and not _upgrade_unlocks_trainable_unit(building.definition, target_def):
+			continue
+		var cost: Dictionary = BuildingUpgradeRules.get_upgrade_cost(building.definition, target_def, target_id)
+		if not _ai._can_spend_preserving_age(cost):
+			continue
+		var key: String = "convert:%d:%s" % [building.entity_id, String(target_id)]
+		if _ai._action_memory.is_blocked(key, _ai._elapsed):
+			continue
+		var check: Dictionary = _ai._world.can_upgrade_building_to(_ai._player_id, building.entity_id, target_id)
+		if not bool(check.get("ok", false)):
+			_ai._action_memory.record_failure(key, _ai._elapsed, String(check.get("reason", "")))
+			return false
+		var result: Dictionary = _ai._world.request_upgrade_building(_ai._player_id, building.entity_id, target_id)
+		if bool(result.get("ok", false)):
+			_ai._action_memory.record_success(key)
+			_ai._invalidate_world_cache()
+			return true
+		_ai._action_memory.record_failure(key, _ai._elapsed, String(result.get("reason", "")))
+		return false
+	return false
+
+
+## Own buildings of exactly [param building_id], including in-progress
+## upgrades toward it (family counts would include the conversion source).
+## Plan count, raised by one per completed/in-progress conversion that
+## consumed a source copy while a later conversion of the same source is still
+## wanted and unlocked (Ironvale: Blacksmith -> Forgehold, then a second
+## Blacksmith for Grand Armory). Family counts include converted copies.
+func _plan_target_count(entry: Dictionary) -> int:
+	var building_id: StringName = entry["id"] as StringName
+	var count: int = int(entry["count"])
+	var consumed: int = 0
+	var still_wanted: bool = false
+	for conversion: Dictionary in _ai.CONVERSION_UPGRADE_PLAN:
+		if conversion["source"] as StringName != building_id:
+			continue
+		var target_id: StringName = conversion["target"] as StringName
+		if _count_exact_own_buildings(target_id) > 0:
+			consumed += 1
+		elif _ai._world.is_building_unlocked(_ai._player_id, target_id):
+			still_wanted = true
+	return count + consumed if still_wanted else count
+
+
+func _count_exact_own_buildings(building_id: StringName) -> int:
+	var count: int = 0
+	for building: BuildingEntity in _ai._own_buildings():
+		if building.definition != null and building.definition.building_id == building_id:
+			count += 1
+		elif building.is_upgrading() and building.get_upgrade_target_id() == building_id:
+			count += 1
+	return count
+
+
+## Completed, not-upgrading own source-family building whose definition
+## offers [param target_id]. With two or more copies the lowest-id (primary)
+## producer is kept and the remaining copy with the shortest queue (ties:
+## highest id) converts; a single copy converts itself.
+func _pick_conversion_source(source_id: StringName, target_id: StringName) -> BuildingEntity:
+	var family: Array[StringName] = SkirmishContentRegistry.get_building_family_ids(source_id)
+	if family.is_empty():
+		family = [source_id] as Array[StringName]
+	var candidates: Array[BuildingEntity] = []
+	for building: BuildingEntity in _ai._own_buildings():
+		if (
+			building == null or not building.is_alive() or not building.is_constructed()
+			or building.is_upgrading() or building.definition == null
+			or building.definition.building_id == target_id
+			or not family.has(building.definition.building_id)
+		):
+			continue
+		if building.definition.get_upgrade_target_ids().has(target_id):
+			candidates.append(building)
+	if candidates.size() <= 1:
+		return candidates[0] if not candidates.is_empty() else null
+	var primary: BuildingEntity = candidates[0]
+	for building: BuildingEntity in candidates:
+		if building.entity_id < primary.entity_id:
+			primary = building
+	var best: BuildingEntity = null
+	var best_queue: int = 0
+	for building: BuildingEntity in candidates:
+		if building == primary:
+			continue
+		var queue: int = _ai._queue_length(building) if not building.definition.trains.is_empty() else 0
+		if best == null or queue < best_queue or (queue == best_queue and building.entity_id > best.entity_id):
+			best = building
+			best_queue = queue
+	return best
 
 
 func _is_tiered_production_building(building_id: StringName) -> bool:
@@ -655,6 +774,10 @@ func _wants_nation_unique_building() -> bool:
 	var unique_id: StringName = _nation_unique_building_id()
 	if unique_id == &"" or _ai._count_own_buildings(unique_id) >= 1:
 		return false
+	# Upgrade-only uniques (Forgehold) arrive through _try_conversion_upgrades.
+	var unique_def: BuildingDefinition = _ai._world.get_building_definition(unique_id)
+	if unique_def == null or not unique_def.buildable:
+		return false
 	if not _ai._world.is_building_unlocked(_ai._player_id, unique_id):
 		return false
 	# Only claim the unique slot when its prerequisites are already done; never
@@ -671,7 +794,7 @@ func _next_planned_building_id() -> StringName:
 		var building_id: StringName = entry["id"] as StringName
 		if building_id == _ai.NATION_UNIQUE_PLAN_ANCHOR and _wants_nation_unique_building():
 			return _resolve_prerequisite_building(_nation_unique_building_id())
-		if _ai._count_own_buildings(building_id) >= int(entry["count"]):
+		if _ai._count_own_buildings(building_id) >= _plan_target_count(entry):
 			continue
 		if _ai._world.get_building_definition(building_id) == null:
 			continue

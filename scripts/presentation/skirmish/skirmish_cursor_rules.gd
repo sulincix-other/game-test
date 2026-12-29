@@ -135,6 +135,8 @@ static func resolve(context: CursorContext) -> StringName:
 		return CURSOR_BUILD if context.build_valid else CURSOR_INVALID
 	if context.command_mode == &"demolish":
 		return CURSOR_DEMOLISH if context.hover_demolishable else CURSOR_INVALID
+	if context.command_mode == &"carry_sheep":
+		return CURSOR_CARRY if _is_carry_target(context) else CURSOR_INVALID
 	if context.own_unit_count > 0:
 		return _resolve_unit_command(context)
 	if context.own_building_count > 0 and context.rally_ready:
@@ -216,6 +218,10 @@ static func resolve_hint(context: CursorContext, cursor_id: StringName) -> Strin
 		if cursor_id == CURSOR_DEMOLISH:
 			return "Dismantle: left-click to send Workers — right-click / Esc cancels"
 		return "Dismantle: click a completed neutral bridge or ditch — right-click / Esc cancels"
+	if context != null and context.command_mode == &"carry_sheep":
+		if cursor_id == CURSOR_CARRY:
+			return "Carry sheep: left-click to send a Worker — right-click / Esc cancels"
+		return "Carry sheep: click a live sheep — right-click / Esc cancels"
 	if cursor_id == CURSOR_DEMOLISH:
 		return "Right-click to dismantle with Workers"
 	if cursor_id == CURSOR_EMBARK:
@@ -272,11 +278,18 @@ static func _resolve_unit_command(context: CursorContext) -> StringName:
 static func _resolve_resource_hover(context: CursorContext) -> StringName:
 	if context.own_worker_count <= 0 or not context.hover_visible:
 		return CURSOR_DEFAULT
-	if context.hover_resource_live_sheep:
-		return CURSOR_CARRY
+	# Live sheep: right-click slaughters (food cursor); carrying is the
+	# explicit Carry Sheep target mode.
 	if not context.hover_resource_gatherable:
 		return CURSOR_DEFAULT
 	return resource_cursor_for_kind(context.hover_resource_kind)
+
+
+static func _is_carry_target(context: CursorContext) -> bool:
+	return (
+		context.own_worker_count > 0 and context.hover_kind == KIND_RESOURCE_NODE
+		and context.hover_visible and context.hover_resource_live_sheep
+	)
 
 
 static func _resolve_building_hover(context: CursorContext) -> StringName:

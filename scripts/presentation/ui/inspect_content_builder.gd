@@ -571,7 +571,8 @@ static func _build_building(building_id: StringName, target: Dictionary) -> Dict
 	if not upgrade_targets.is_empty():
 		build_rows.append(_row("Upgrades to", ", ".join(upgrade_targets)))
 	if not definition.buildable:
-		build_rows.append(_row("Buildable", "No — upgrade-only structure."))
+		build_rows.append(_row("Buildable", "No — upgrade-only structure.", "Workers cannot build it; upgrade from: %s." % (
+			InspectContentFormat.join_or_none(InspectBuildingTierInfo.upgrade_source_names(definition.building_id)))))
 	sections.append(_section("construction", "CONSTRUCTION & ATTRIBUTES", build_rows))
 	var function_rows: Array[Dictionary] = _building_function_rows(definition, target)
 	if not function_rows.is_empty():

@@ -24,6 +24,17 @@ vision_range = 12.0
 buildable = false
 tier_level = 2
 upgrades_to = &"building.barracks_elite"
+upgrade_options = Array[StringName]([&"building.command_post"])
+upgrade_cost_overrides = {
+&"building.command_post": {
+"wood": 200,
+"stone": 80,
+"gold": 50
+}
+}
+upgrade_time_overrides = {
+&"building.command_post": 42.0
+}
 role_summary = "Veteran Barracks (Tier II): adds Swordsman, Pikeman and Berserker to Tier I melee infantry."
 prerequisite_buildings = Array[StringName]([])
 tags = Array[StringName]([&"building"])

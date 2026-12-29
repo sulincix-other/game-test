@@ -165,22 +165,64 @@ static func is_worker(entity: Node) -> bool:
 	return definition != null and StringName(str(definition.get("role"))) == &"worker"
 
 
-static func is_ranged_unit(entity: Node) -> bool:
+## Projectile visual profile for a unit's ranged attack (arrow/bolt/cannonball/
+## stone/fireball/magic), or &"" when the unit has no ranged projectile attack
+## (melee, worker, ram, transport). Presentation-only: reads the definition.
+static func projectile_profile_for_entity(entity: Node) -> StringName:
 	if entity == null or not is_instance_valid(entity):
-		return false
+		return &""
 	var definition: Resource = read_definition(entity)
 	if definition != null:
-		if StringName(str(definition.get("role"))) == &"ranged":
-			return true
 		var unit_id: StringName = definition_id(definition)
-		if VfxConstants.RANGED_UNIT_IDS.has(unit_id):
-			return true
+		if VfxConstants.UNIT_PROJECTILE_PROFILES.has(unit_id):
+			return VfxConstants.UNIT_PROJECTILE_PROFILES[unit_id] as StringName
+		if not _definition_can_shoot(definition):
+			return &""
+		return _fallback_projectile_profile(definition, unit_id)
 	if entity.has_method("get_display_name"):
 		var label: String = String(entity.call("get_display_name")).to_lower()
-		for keyword: String in ["archer", "crossbow", "skirmisher", "longbow", "ballista"]:
-			if label.contains(keyword):
-				return true
-	return false
+		for entry: Array in [
+			["bombard", &"cannonball"], ["cannon", &"cannonball"],
+			["catapult", &"stone"], ["trebuchet", &"stone"],
+			["ballista", &"bolt"], ["scorpion", &"bolt"],
+			["archer", &"arrow"], ["crossbow", &"arrow"],
+			["skirmisher", &"arrow"], ["longbow", &"arrow"],
+		]:
+			if label.contains(String(entry[0])):
+				return entry[1] as StringName
+	return &""
+
+
+static func is_ranged_unit(entity: Node) -> bool:
+	return projectile_profile_for_entity(entity) != &""
+
+
+static func _definition_can_shoot(definition: Resource) -> bool:
+	var raw_damage: Variant = definition.get("attack_damage")
+	if not (raw_damage is float or raw_damage is int) or float(raw_damage) <= 0.0:
+		return false
+	var role: StringName = StringName(str(definition.get("role")))
+	if role == &"worker":
+		return false
+	if role == &"ranged":
+		return true
+	var raw_range: Variant = definition.get("attack_range")
+	var attack_range: float = float(raw_range) if raw_range is float or raw_range is int else 0.0
+	return attack_range >= VfxConstants.RANGED_MIN_ATTACK_RANGE
+
+
+static func _fallback_projectile_profile(definition: Resource, unit_id: StringName) -> StringName:
+	if VfxConstants.RANGED_UNIT_IDS.has(unit_id):
+		return &"arrow"
+	var damage_type: StringName = StringName(str(definition.get("damage_type")))
+	if damage_type == &"fire":
+		return &"fireball"
+	if damage_type == &"magic":
+		return &"magic"
+	var role: StringName = StringName(str(definition.get("role")))
+	if role == &"support":
+		return &"magic"
+	return &"arrow"
 
 
 static func is_healer_unit(entity: Node) -> bool:

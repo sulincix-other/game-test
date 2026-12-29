@@ -4,6 +4,7 @@ extends RefCounted
 ## only; reads host HUD state and world read-only queries through _host.
 
 const MULTI_BUILDING_VIEW: GDScript = preload("res://scripts/presentation/skirmish/hud_multi_building_view.gd")
+const WORKER_ACTIONS_VIEW: GDScript = preload("res://scripts/presentation/skirmish/hud_worker_actions_view.gd")
 
 const COMBAT_LOG_CATEGORY_COLORS: Dictionary = {
 	&"combat": Color(0.95, 0.62, 0.45, 1.0),
@@ -26,6 +27,7 @@ const COMBAT_LOG_CATEGORY_ICONS: Dictionary = {
 const CONTROLS_HELP_ROWS: Array[Dictionary] = [
 	{"key": "LMB", "icon": &"action.focus", "text": "Select / command", "tooltip": "Left-click: select a unit, building or resource node. Right-click: move, attack, or dismantle neutral bridges/ditches with Workers."},
 	{"key": "Del", "icon": &"action.demolish", "text": "Dismantle", "tooltip": "With Workers selected: target a completed neutral wooden bridge or ditch to dismantle it."},
+	{"key": "C", "icon": &"action.carry_sheep", "text": "Carry sheep", "tooltip": "With Workers selected: left-click a live sheep and the nearest Worker carries it. Right-click a sheep to slaughter it; sheep cannot be ordered directly."},
 	{"key": "Shift", "icon": &"action.train", "text": "Add / queue", "tooltip": "Shift+click or Shift+drag adds to the selection and queues orders."},
 	{"key": "A", "icon": &"action.stop", "text": "Attack-move", "tooltip": "Attack-move: advance and engage enemies on the way."},
 	{"key": "S", "icon": &"action.stop", "text": "Stop", "tooltip": "Stop the current order."},
@@ -211,64 +213,18 @@ func _fill_worker_view(view: Dictionary) -> Dictionary:
 	view["active_tab"] = tab
 	if tab == &"worker":
 		return _fill_worker_tab(view)
-	if tab == &"plant":
-		return _fill_plant_tab(view)
 	if tab == &"controls":
 		return _fill_controls_view(view)
 	return _fill_build_tab(view)
 
-func _make_plant_sapling_tile() -> Dictionary:
-	var cost: Dictionary = TreePlantingRules.get_cost()
-	var can_afford: bool = _host._can_afford(cost)
-	var state_text: String = "%d food  ·  grows in %s" % [TreePlantingRules.FOOD_COST, TreePlantingRules.format_grow_time()]
-	if not can_afford:
-		state_text = _host._not_enough_text(cost)
-	return {
-		"id": "order:plant_sapling", "action": &"order_mode", "icon_key": &"action.plant",
-		"name": "Plant Sapling", "meta": {"mode": &"plant_sapling"}, "cost": cost,
-		"state": "normal", "dim": not can_afford, "disabled": false, "badge": "",
-		"tooltip": SkirmishHudFormat.format_tile_tooltip(
-			"Plant Sapling", cost,
-			"Send a selected Worker to plant a neutral, walk-through sapling that grows into a harvestable tree after %s. Left-click valid ground; right-click/Esc cancels." % TreePlantingRules.format_grow_time(),
-			state_text
-		),
-		"state_text": state_text,
-		"hint": "Worker walks to site · neutral tree in %s" % TreePlantingRules.format_grow_time(),
-	}
+func _worker_actions() -> RefCounted:
+	return WORKER_ACTIONS_VIEW.new(_host)
 
-func _fill_plant_tab(view: Dictionary) -> Dictionary:
-	var tile: Dictionary = _make_plant_sapling_tile()
-	if not _host._can_afford(TreePlantingRules.get_cost()):
-		view["mode"] = "grid"
-		view["tiles"] = [tile]
-		view["list_key"] = "%s|plant|blocked" % str(view.get("context_key", ""))
-		view["detail"] = {
-			"title": "Plant", "cost": TreePlantingRules.get_cost(),
-			"state": _host._not_enough_text(TreePlantingRules.get_cost()),
-			"hint": "Saplings are walk-through and need %s to grow." % TreePlantingRules.format_grow_time(),
-		}
-		view["status"] = {
-			"icon_key": &"action.plant", "progress": -1.0,
-			"text": "Not enough food to plant a sapling",
-			"tooltip": TreePlantingRules.get_not_enough_feedback(),
-		}
-		return view
-	view["mode"] = "grid"
-	view["tiles"] = [tile]
-	view["list_key"] = "%s|plant|ready" % str(view.get("context_key", ""))
-	view["detail"] = {
-		"title": "Plant Sapling", "cost": TreePlantingRules.get_cost(),
-		"state": "Click ground to send a Worker — grows in %s" % TreePlantingRules.format_grow_time(),
-		"hint": "Worker walks to the spot; the sapling is neutral; mature trees block movement and give wood",
-	}
-	view["status"] = {
-		"icon_key": &"action.plant", "progress": -1.0,
-		"text": "Send a Worker to plant a neutral sapling (%d food, %s to grow)" % [TreePlantingRules.FOOD_COST, TreePlantingRules.format_grow_time()],
-		"tooltip": "Sends the nearest selected Worker to the spot. On arrival %d food is spent, a neutral walk-through sapling grows into a standing tree after %s." % [
-			TreePlantingRules.FOOD_COST, TreePlantingRules.format_grow_time()
-		],
-	}
-	return view
+func _make_plant_sapling_tile() -> Dictionary:
+	return _worker_actions().make_plant_sapling_tile()
+
+func _make_carry_sheep_tile() -> Dictionary:
+	return _worker_actions().make_carry_sheep_tile()
 
 func _fill_build_tab(view: Dictionary) -> Dictionary:
 	var tiles: Array[Dictionary] = []
@@ -305,176 +261,11 @@ func _fill_build_tab(view: Dictionary) -> Dictionary:
 	return view
 
 func _make_demolish_tile() -> Dictionary:
-	var has_targets: bool = _host._bool_world_call(&"has_demolishable_buildings", [], false)
-	var summary_raw: Variant = _host._world_call(&"get_demolish_summary", [_host._local_player_id])
-	var summary: Dictionary = summary_raw as Dictionary if summary_raw is Dictionary else {}
-	var active: bool = bool(summary.get("active", false))
-	var progress: float = float(summary.get("progress", -1.0))
-	var state_text: String = ""
-	if active:
-		var target_name: String = str(summary.get("name", "Bridge or ditch")).strip_edges()
-		if target_name.is_empty():
-			target_name = "Bridge or ditch"
-		if progress >= 0.0:
-			state_text = "Dismantling %s — %d%%" % [
-				target_name, int(round(clampf(progress, 0.0, 1.0) * 100.0)),
-			]
-		else:
-			state_text = "Dismantling %s…" % target_name
-	elif not has_targets:
-		state_text = "No bridge or ditch to dismantle"
-	else:
-		state_text = "Click a bridge or ditch"
-	var enabled: bool = has_targets or active
-	var tooltip: String = (
-		"Dismantle\nSend selected Workers to take apart a completed neutral wooden bridge or ditch."
-		+ " Left-click the target; right-click / Esc cancels. (Delete)"
-	)
-	if not enabled:
-		tooltip = "Dismantle\nNo completed neutral bridge or ditch exists on the map yet."
-	return {
-		"id": "order:demolish", "action": &"order_mode", "icon_key": &"action.demolish",
-		"name": "Dismantle", "meta": {"mode": &"demolish"}, "cost": {},
-		"state": "active" if active else "normal", "dim": not enabled, "disabled": not enabled,
-		"badge": "", "tooltip": tooltip, "state_text": state_text,
-		"hint": "Workers walk to the edge and dismantle it",
-	}
+	return _worker_actions().make_demolish_tile()
 
-
+## Merged Worker tab (field actions, repair, specializations, drill).
 func _fill_worker_tab(view: Dictionary) -> Dictionary:
-	var tiles: Array[Dictionary] = []
-	var tile_ids: Array[String] = []
-	var demolish_tile: Dictionary = {}
-	for option: Dictionary in _host._spec_options:
-		var spec_id: StringName = StringName(str(option.get("spec_id", &"")))
-		if spec_id == &"":
-			continue
-		var display_name: String = str(option.get("display_name", String(spec_id))).strip_edges()
-		var description: String = str(option.get("description", "")).strip_edges()
-		var bonus: String = str(option.get("bonus_summary", "")).strip_edges()
-		var drawback: String = str(option.get("drawback_summary", "")).strip_edges()
-		var terms: String = SkirmishHudFormat.format_specialization_terms(bonus, drawback)
-		var icon_key: StringName = spec_id if SkirmishHudIcons.is_known_key(spec_id) else StringName("specialization.%s" % String(spec_id))
-		var raw_cost: Variant = option.get("cost", {})
-		var cost: Dictionary = raw_cost as Dictionary if raw_cost is Dictionary else {}
-		var block: String = "" if _host._can_afford(cost) else _host._not_enough_text(cost)
-		var state_text: String = block if not block.is_empty() else (terms if not terms.is_empty() else "Click to specialize")
-		var tooltip_state: String = state_text if block.is_empty() else ("%s\n%s" % [terms, block] if not terms.is_empty() else block)
-		var tile_id: String = "spec:%s" % String(spec_id)
-		tile_ids.append(tile_id)
-		tiles.append({
-			"id": tile_id, "action": &"specialize", "icon_key": icon_key, "name": display_name,
-			"meta": {"specialization_id": spec_id},
-			"cost": cost, "state": "normal", "dim": not block.is_empty(), "disabled": false,
-			"tooltip": SkirmishHudFormat.format_tile_tooltip(display_name, cost, description, tooltip_state),
-			"state_text": state_text, "hint": terms if not block.is_empty() else "",
-		})
-	for option: Dictionary in _host._drill_options:
-		var building_entity_id: int = int(option.get("building_entity_id", 0))
-		var unit_id: StringName = StringName(str(option.get("unit_id", &"")))
-		if building_entity_id <= 0 or unit_id == &"":
-			continue
-		var unit_name: String = str(option.get("unit_name", String(unit_id))).strip_edges()
-		var building_name: String = str(option.get("building_name", str(option.get("building_id", "")))).strip_edges()
-		var raw_cost: Variant = option.get("cost", {})
-		var cost: Dictionary = raw_cost as Dictionary if raw_cost is Dictionary else {}
-		var block: String = ""
-		if not _host._bool_world_call(&"is_unit_unlocked", [1, unit_id], true):
-			block = _host._unlock_block_text(unit_id)
-		elif not _host._can_afford(cost):
-			block = _host._not_enough_text(cost)
-		var state_text: String = block if not block.is_empty() else "Drill at %s (%.1fs)" % [building_name, float(option.get("time", 0.0))]
-		var tile_id: String = "drill:%d:%s" % [building_entity_id, String(unit_id)]
-		tile_ids.append(tile_id)
-		tiles.append({
-			"id": tile_id, "action": &"drill", "icon_key": unit_id, "name": unit_name,
-			"meta": {"unit_id": unit_id, "building_id": building_entity_id, "building_entity_id": building_entity_id, "building_definition_id": StringName(str(option.get("building_id", &"")))},
-			"cost": cost, "state": "normal", "dim": not block.is_empty(), "disabled": false,
-			"tooltip": SkirmishHudFormat.format_tile_tooltip(unit_name, cost, "Drill at %s" % building_name, state_text),
-			"state_text": state_text, "hint": "",
-		})
-	if (
-		_host._has_world_method(&"get_repair_info")
-		and bool(_host._selection_ctx.get("has_own_worker", false))
-	):
-		for repair_entity_id: int in _host._definition_glue().owned_constructed_building_ids():
-			var repair_raw: Variant = _host._world_call(&"get_repair_info", [repair_entity_id, _host._local_player_id])
-			if not (repair_raw is Dictionary):
-				continue
-			var repair_info: Dictionary = repair_raw as Dictionary
-			var repair_health: float = float(repair_info.get("health", 0.0))
-			var repair_max: float = float(repair_info.get("max_health", 0.0))
-			if not RepairRules.is_damaged(repair_health, repair_max):
-				continue
-			var repair_name: String = str(repair_info.get("name", "Building")).strip_edges()
-			if repair_name.is_empty():
-				repair_name = "Building"
-			var repair_building_id: StringName = StringName(str(repair_info.get("building_id", &"")))
-			var raw_repair_cost: Variant = repair_info.get("cost", {})
-			var repair_cost: Dictionary = _host._normalize_cost_entries(raw_repair_cost as Dictionary) if raw_repair_cost is Dictionary else {}
-			var repair_reason: StringName = StringName(str(repair_info.get("reason", &"")))
-			var repair_ok: bool = bool(repair_info.get("ok", false))
-			var repair_block: String = ""
-			if repair_reason == &"repair_in_progress":
-				repair_block = "Repairing — %d HP left" % int(ceilf(float(repair_info.get("remaining_hp", 0.0))))
-			elif not repair_ok:
-				repair_block = _host._lifecycle_block_text(repair_reason)
-			elif not _host._can_afford(repair_cost):
-				repair_block = _host._not_enough_text(repair_cost)
-			var repair_missing: int = int(ceilf(float(repair_info.get("missing_health", 0.0))))
-			var repair_state_text: String = repair_block
-			if repair_state_text.is_empty():
-				repair_state_text = "Repair %d HP — %s" % [repair_missing, SkirmishHudFormat.format_cost(repair_cost)]
-			var repair_tile_id: String = "repair:%d" % repair_entity_id
-			tile_ids.append(repair_tile_id)
-			tiles.append({
-				"id": repair_tile_id, "action": &"repair",
-				"icon_key": repair_building_id if repair_building_id != &"" else &"action.build",
-				"name": "Repair %s" % repair_name,
-				"meta": {"building_entity_id": repair_entity_id, "building_id": repair_building_id},
-				"cost": repair_cost, "state": "normal", "dim": not repair_block.is_empty(),
-				"disabled": false,
-				"tooltip": SkirmishHudFormat.format_tile_tooltip(
-					"Repair %s" % repair_name, repair_cost,
-					"Restores up to %d HP over time using the selected Workers' build power." % repair_missing,
-					repair_state_text
-				),
-				"state_text": repair_state_text, "hint": "",
-			})
-	if _host._has_world_method(&"get_demolishable_building_ids"):
-		demolish_tile = _make_demolish_tile()
-		tiles.append(demolish_tile)
-		tile_ids.append(str(demolish_tile.get("id", "")))
-	view["mode"] = "grid"
-	view["tiles"] = tiles
-	view["list_key"] = "%s|worker|%s" % [str(view.get("context_key", "")), ",".join(tile_ids)]
-	view["detail"] = {
-		"title": "Worker", "cost": {},
-		"state": "Specialize or worker conversion" if not tiles.is_empty() else "No worker actions",
-		"hint": "Workers only convert into worker types",
-	}
-	var demolish_active: bool = (
-		not demolish_tile.is_empty()
-		and StringName(str((demolish_tile.get("meta", {}) as Dictionary).get("mode", &""))) == &"demolish"
-		and str(demolish_tile.get("state", "")) == "active"
-	)
-	if demolish_active:
-		var summary_raw: Variant = _host._world_call(&"get_demolish_summary", [_host._local_player_id])
-		var summary: Dictionary = summary_raw as Dictionary if summary_raw is Dictionary else {}
-		var progress: float = float(summary.get("progress", -1.0))
-		view["status"] = {
-			"icon_key": &"action.demolish",
-			"progress": clampf(progress, 0.0, 1.0) if progress >= 0.0 else -1.0,
-			"text": str(demolish_tile.get("state_text", "Dismantling…")),
-			"tooltip": str(demolish_tile.get("tooltip", "")),
-		}
-	else:
-		view["status"] = {
-			"icon_key": &"action.specialize", "progress": -1.0,
-			"text": "Specialize / worker conversion" if not tiles.is_empty() else "No worker actions yet",
-			"tooltip": "Specialize this Worker or convert it into a worker type (never a soldier).",
-		}
-	return view
+	return _worker_actions().fill_worker_tab(view)
 
 func _string_ids(ids: Array) -> Array[String]:
 	var out: Array[String] = []

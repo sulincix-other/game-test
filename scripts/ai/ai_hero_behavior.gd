@@ -172,7 +172,7 @@ func _assign_hero_defense(hero_ids: Array[int] = []) -> void:
 			if hero.get_task() == SkirmishUnitEntity.TASK_ATTACK and hero.get_task_target_id() == target_id:
 				continue
 			var attack_ids: Array[int] = [hero_id]
-			if _ai._world.request_attack(_ai._player_id, attack_ids, target_id):
+			if _ai._order_gate().request_attack(attack_ids, target_id):
 				continue
 		var distance_to_post: float = _ai._planar_distance(hero.global_position, post)
 		if distance_to_post > _ai.HERO_DEFENSE_HOLD_RADIUS:
@@ -182,11 +182,11 @@ func _assign_hero_defense(hero_ids: Array[int] = []) -> void:
 			):
 				continue
 			var move_ids: Array[int] = [hero_id]
-			_ai._world.request_move(_ai._player_id, move_ids, post)
+			_ai._order_gate().request_move(move_ids, post, "hero_post")
 		elif hero.get_task() == SkirmishUnitEntity.TASK_ATTACK:
 			# No live incursion inside the perimeter: drop any stale chase.
 			var stop_ids: Array[int] = [hero_id]
-			_ai._world.request_stop(_ai._player_id, stop_ids)
+			_ai._order_gate().request_stop(stop_ids)
 
 
 func _update_hero_behavior() -> void:
@@ -251,7 +251,7 @@ func _try_ai_hero_relic_pickup(hero_ids: Array[int]) -> bool:
 		if hero.get_task() == SkirmishUnitEntity.TASK_MOVE \
 				and _ai._planar_distance(hero.get_move_target(), best_position) <= 1.0:
 			return true
-		_ai._world.request_move(_ai._player_id, [hero_id], best_position)
+		_ai._order_gate().request_move([hero_id] as Array[int], best_position, "hero_relic")
 		return true
 	return false
 
@@ -305,4 +305,4 @@ func _order_hero_regroup(hero_id: int, army_ids: Array[int]) -> void:
 		if centroid.is_finite() and centroid != Vector3.ZERO:
 			destination = centroid
 	var move_ids: Array[int] = [hero_id]
-	_ai._world.request_move(_ai._player_id, move_ids, destination)
+	_ai._order_gate().request_move(move_ids, destination, "hero_regroup")

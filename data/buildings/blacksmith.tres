@@ -21,6 +21,17 @@ attack_range = 0.0
 attack_interval = 1.0
 heal_per_second = 0.0
 vision_range = 9.0
+upgrade_options = Array[StringName]([&"building.forgehold", &"building.grand_armory"])
+upgrade_cost_overrides = {
+&"building.grand_armory": {
+"wood": 90,
+"stone": 20,
+"gold": 20
+}
+}
+upgrade_time_overrides = {
+&"building.grand_armory": 20.0
+}
 role_summary = "Weapon and armor forge research host required to advance to the Castle Age."
 prerequisite_buildings = Array[StringName]([&"building.resource_camp"])
 tags = Array[StringName]([&"building"])

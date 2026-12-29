@@ -4,6 +4,8 @@ extends RefCounted
 ## Operates only on controller state/world queries and intent-only world
 ## requests; all decisions remain deterministic and server-authoritative.
 
+const ProfilerScript = preload("res://scripts/ai/ai_decision_profiler.gd")
+
 var _ai: SkirmishAiController = null
 ## Resource spatial hash for exact pre-rejection before full placement checks.
 const _RESOURCE_CELL_SIZE: float = 4.0
@@ -12,6 +14,9 @@ var _resource_grid: Dictionary = {}
 var _resource_x: PackedFloat32Array = PackedFloat32Array()
 var _resource_z: PackedFloat32Array = PackedFloat32Array()
 var _resource_radius: PackedFloat32Array = PackedFloat32Array()
+## building_id -> simulated time before which a failed search is not retried.
+const FAILED_RETRY_SECONDS: float = 5.0
+var _failed_until: Dictionary = {}
 
 
 func _init(ai: SkirmishAiController) -> void:
@@ -26,7 +31,17 @@ func _find_placement(building_id: StringName) -> Vector3:
 		if _cached_placement_is_valid(building_id, cached):
 			return cached
 		_ai._placement_cache.erase(building_id)
+	# Impossible spots are re-probed only every FAILED_RETRY_SECONDS of
+	# simulated time (a failed ring scan is the most expensive search).
+	if float(_failed_until.get(building_id, -1.0)) > _ai._elapsed:
+		return Vector3(INF, 0.0, 0.0)
+	var prof: ProfilerScript = _ai._profiler as ProfilerScript
+	var t: int = prof.mark() if prof != null else 0
 	var found: Vector3 = _find_placement_uncached(building_id)
+	if not is_finite(found.x):
+		_failed_until[building_id] = _ai._elapsed + FAILED_RETRY_SECONDS
+	if prof != null:
+		prof.lap(&"placement.found" if is_finite(found.x) else &"placement.failed", t)
 	# Cache valid spots across decisions; impossible spots are re-probed so
 	# later map/resource changes can open space. Failed request_build retries
 	# erase stale finite entries.

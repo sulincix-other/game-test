@@ -348,7 +348,8 @@ func _track_entity(entity: Node3D, entity_id: int) -> void:
 		record.death_puffed = true
 	if kind == &"unit":
 		record.is_worker = VfxEntityReaders.is_worker(entity)
-		record.is_ranged = VfxEntityReaders.is_ranged_unit(entity)
+		record.projectile_profile = VfxEntityReaders.projectile_profile_for_entity(entity)
+		record.is_ranged = record.projectile_profile != &""
 		record.is_healer = VfxEntityReaders.is_healer_unit(entity)
 	else:
 		record.is_campfire = VfxEntityReaders.is_campfire(entity)
@@ -583,9 +584,10 @@ func _tick_unit(record: VfxRecords.TrackedEntity, entity: Node3D, pos: Vector3, 
 				)
 				var target: Node3D = _resolve_target_entity(target_id)
 				if target != null and is_instance_valid(target) and VfxEntityReaders.is_alive(target):
-					var from_pos: Vector3 = pos + Vector3(0.0, 1.0, 0.0)
+					var muzzle_height: float = VfxConstants.projectile_muzzle_height(record.projectile_profile)
+					var from_pos: Vector3 = pos + Vector3(0.0, muzzle_height, 0.0)
 					var to_pos: Vector3 = target.global_position + Vector3(0.0, 0.8, 0.0)
-					_spawn_projectile(from_pos, to_pos, record.entity_id)
+					_spawn_projectile(from_pos, to_pos, record.entity_id, record.projectile_profile)
 		record.last_cooldown = cooldown_now
 
 	if task == &"gather" and record.is_worker:
@@ -697,7 +699,10 @@ func _update_flight(effect: VfxRecords.EffectRecord, t: float) -> void:
 		return
 	var node: MeshInstance3D = effect.parts[0].node
 	if node != null and is_instance_valid(node):
-		node.position = effect.from.lerp(effect.to, t)
+		var flight_pos: Vector3 = effect.from.lerp(effect.to, t)
+		if effect.arc_height > 0.0:
+			flight_pos.y += 4.0 * effect.arc_height * t * (1.0 - t)
+		node.position = flight_pos
 		node.transparency = 0.0
 	if t >= 1.0:
 		if effect.spawn_impact:
@@ -782,8 +787,10 @@ func _register_effect(effect: VfxRecords.EffectRecord) -> void:
 
 # --- Effect spawn wrappers ----------------------------------------------------
 
-func _spawn_projectile(from_pos: Vector3, to_pos: Vector3, seed_id: int) -> void:
-	_register_effect(_spawner.spawn_projectile(from_pos, to_pos, seed_id))
+func _spawn_projectile(
+	from_pos: Vector3, to_pos: Vector3, seed_id: int, profile: StringName = &"arrow"
+) -> void:
+	_register_effect(_spawner.spawn_projectile(from_pos, to_pos, seed_id, profile))
 
 
 func _spawn_tower_shot(from_pos: Vector3, to_pos: Vector3, seed_id: int) -> void:

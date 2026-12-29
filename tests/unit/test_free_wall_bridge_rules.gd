@@ -438,12 +438,26 @@ func test_wall_gate_pair_geometry_four_wall_line() -> void:
 	)
 	assert_true(bool(pair_b["ok"]), "interior wall B has valid gate pair")
 	assert_true((pair_b["center"] as Vector3).is_equal_approx(Vector3(1.1, 0.0, 0.0)), "gate centered between B and C")
-	# Pair (A,B) at line start is rejected as endpoint.
+	# Pair (A,B) at the line start is allowed (2-/3-wall lines can hold gates).
 	var pair_a: Dictionary = WallLinePlanner.find_wall_gate_pair(
 		Vector3(-2.2, 0.0, 0.0), 0.0, Vector2(2.2, 2.2), [support[1]], support
 	)
-	assert_false(bool(pair_a["ok"]), "line endpoint A cannot become gate")
-	assert_eq(pair_a["reason"], &"wall_endpoint", "endpoint reason")
+	assert_true(bool(pair_a["ok"]), "line end pair A+B may become a gate")
+	assert_true((pair_a["center"] as Vector3).is_equal_approx(Vector3(-1.1, 0.0, 0.0)), "end gate centered between A and B")
+	# Interior pair wins over an end pair when both neighbors are eligible.
+	var pair_both: Dictionary = WallLinePlanner.find_wall_gate_pair(
+		Vector3(0.0, 0.0, 0.0), 0.0, Vector2(2.2, 2.2), [support[0], support[2]], support
+	)
+	assert_true((pair_both["center"] as Vector3).is_equal_approx(Vector3(1.1, 0.0, 0.0)), "interior pair preferred")
+	# Evenly spaced overlapping drag segments (1.65 m) still pair with the
+	# nearest neighbor, never skipping one.
+	var overlap: Array = []
+	for index: int in range(4):
+		overlap.append(WallLinePlanner.make_wall_snap_descriptor(Vector3(1.65 * index, 0.0, 0.0), 0.0, Vector2(2.2, 2.2)))
+	var near: Dictionary = WallLinePlanner.find_collinear_wall_neighbor(overlap[1], overlap, 1.0)
+	assert_true((near["position"] as Vector3).is_equal_approx(Vector3(3.3, 0.0, 0.0)), "overlapping neighbor is the adjacent segment")
+	var stacked: Array = [WallLinePlanner.make_wall_snap_descriptor(Vector3(0.3, 0.0, 0.0), 0.0, Vector2(2.2, 2.2))]
+	assert_true(WallLinePlanner.find_collinear_wall_neighbor(support[1], stacked, 1.0).is_empty(), "stacked wall is not a neighbor")
 	# Corner/T perpendicular wall touching is rejected as non-collinear.
 	var corner_support: Array = [
 		support[1],

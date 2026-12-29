@@ -1,8 +1,8 @@
 class_name WallGateUpgradeService
 extends RefCounted
 ## Authoritative wall->gate two-segment pair rules for [SkirmishWorld]:
-## validates the adjacent same-tier collinear neighbor pair plus remaining
-## outer wall supports (line endpoints can never become gates), previews the
+## validates the adjacent same-tier collinear (flush or overlapping) neighbor
+## pair (any line of >= 2 walls; interior pairs preferred), previews the
 ## merged 4.4x2.2 gate center/cost, completes the merged upgrade by moving the
 ## selected entity and cleanly absorbing the neighbor, and cleans pending
 ## pair state when participants die/despawn. Owns no state; pair state lives
@@ -43,9 +43,9 @@ func is_reserved_as_gate_neighbor(entity_id: int) -> bool:
 
 
 ## Validates the two-wall gate conversion pair around [param building]:
-## collinear flush same-tier own completed neighbor (+X/ahead preferred, then
-## -X), plus a remaining wall segment on BOTH outer ends (line endpoints can
-## never become gates), plus merged gate footprint bounds/terrain/clearance.
+## collinear flush/overlapping same-tier own completed neighbor (pairs keeping
+## a wall on both outer ends first, then line-end pairs; +X before -X), plus
+## merged gate footprint bounds/terrain/clearance.
 ## Returns {ok, reason, neighbor_id, center, yaw}.
 func validate_wall_gate_pair(
 	player_id: int, building: BuildingEntity, target_def: BuildingDefinition
@@ -67,72 +67,49 @@ func validate_wall_gate_pair(
 		if other.definition == null or not WallLinePlanner.is_wall(other.definition):
 			continue
 		wall_descriptors.append(_wall_snap_descriptor_for(other))
-	var first_reason: StringName = &""
-	for side: float in [1.0, -1.0]:
-		var neighbor_desc: Dictionary = WallLinePlanner.find_collinear_wall_neighbor(
-			selected_desc, wall_descriptors, side
-		)
-		if neighbor_desc.is_empty():
-			continue
-		var neighbor_id: int = int(neighbor_desc.get("entity_id", 0))
-		var neighbor: BuildingEntity = _world.get_building_by_id(neighbor_id)
-		var side_reason: StringName = &""
-		if neighbor == null or not is_instance_valid(neighbor) or not neighbor.is_alive():
-			side_reason = &"wall_neighbor_missing"
-		elif neighbor.owner_player_id != player_id:
-			side_reason = &"wall_pair_not_owned"
-		elif neighbor.definition == null or neighbor.definition.building_id != building.definition.building_id:
-			side_reason = &"wall_pair_not_same_tier"
-		elif not neighbor.is_constructed():
-			side_reason = &"wall_pair_incomplete"
-		elif neighbor.is_upgrading() or _world._wall_gate_pairs.has(neighbor.entity_id) or is_reserved_as_gate_neighbor(neighbor.entity_id):
-			side_reason = &"wall_pair_busy"
-		if side_reason != &"":
-			if first_reason == &"":
-				first_reason = side_reason
-			continue
-		# Both outer ends must keep a wall segment: gate never occupies a line end.
-		var outer_away: Dictionary = WallLinePlanner.find_collinear_wall_neighbor(
-			selected_desc, wall_descriptors, -side
-		)
-		var outer_beyond: Dictionary = WallLinePlanner.find_collinear_wall_neighbor(
-			neighbor_desc, wall_descriptors, side
-		)
-		if outer_away.is_empty() or outer_beyond.is_empty():
-			if first_reason == &"":
-				first_reason = &"wall_endpoint"
-			continue
-		var neighbor_pos: Vector3 = neighbor.global_position
-		var center := Vector3(
-			(selected_pos.x + neighbor_pos.x) * 0.5,
-			selected_pos.y,
-			(selected_pos.z + neighbor_pos.z) * 0.5
-		)
+	var picked: Dictionary = WallLinePlanner.collect_gate_pair_candidates(
+		selected_desc, wall_descriptors,
+		func(neighbor_desc: Dictionary) -> StringName:
+			return _neighbor_reason(player_id, building, int(neighbor_desc.get("entity_id", 0)))
+	)
+	var first_reason: StringName = picked.get("first_reason", &"") as StringName
+	for raw_candidate: Variant in picked.get("candidates", []) as Array:
+		var candidate: Dictionary = raw_candidate as Dictionary
+		var neighbor_desc: Dictionary = candidate["neighbor"] as Dictionary
+		var center: Vector3 = candidate["center"] as Vector3
 		var footprint_reason: StringName = _world._placement_service.validate_gate_pair_footprint(
 			target_def, center, selected_yaw
 		)
 		if footprint_reason != &"":
-			if first_reason == &"":
-				first_reason = footprint_reason
+			first_reason = footprint_reason
 			continue
 		return {
-			"ok": true, "reason": &"ok", "neighbor_id": neighbor.entity_id,
+			"ok": true, "reason": &"ok", "neighbor_id": int(neighbor_desc.get("entity_id", 0)),
 			"center": center, "yaw": selected_yaw,
 		}
-	if first_reason == &"":
-		var geometric: Dictionary = WallLinePlanner.find_wall_gate_pair(
-			selected_pos, selected_yaw, building.definition.footprint,
-			[] as Array[Dictionary], wall_descriptors
-		)
-		first_reason = geometric.get("reason", &"wall_neighbor_missing") as StringName
-	failure["reason"] = first_reason
+	failure["reason"] = first_reason if first_reason != &"" else &"wall_neighbor_missing"
 	return failure
+
+
+func _neighbor_reason(player_id: int, building: BuildingEntity, neighbor_id: int) -> StringName:
+	var neighbor: BuildingEntity = _world.get_building_by_id(neighbor_id)
+	if neighbor == null or not is_instance_valid(neighbor) or not neighbor.is_alive():
+		return &"wall_neighbor_missing"
+	if neighbor.owner_player_id != player_id:
+		return &"wall_pair_not_owned"
+	if neighbor.definition == null or neighbor.definition.building_id != building.definition.building_id:
+		return &"wall_pair_not_same_tier"
+	if not neighbor.is_constructed():
+		return &"wall_pair_incomplete"
+	if neighbor.is_upgrading() or _world._wall_gate_pairs.has(neighbor.entity_id) or is_reserved_as_gate_neighbor(neighbor.entity_id):
+		return &"wall_pair_busy"
+	return &""
 
 
 ## Detailed preview for the wall->gate conversion on [param building_entity_id]:
 ## returns {ok, reason, building_id, target_id, neighbor_id, center, yaw,
 ## cost, time_seconds}. HUD/UX can call this to disable/hide the gate option
-## at wall-line endpoints or without a valid adjacent pair.
+## without a valid adjacent pair.
 func get_wall_gate_upgrade_preview(
 	player_id: int, building_entity_id: int, check_affordability: bool = true
 ) -> Dictionary:

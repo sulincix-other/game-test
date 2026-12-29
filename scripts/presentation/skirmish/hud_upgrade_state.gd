@@ -189,7 +189,7 @@ func _resolve_upgrade_entries(info: Dictionary) -> Array[Dictionary]:
 
 func _fetch_world_upgrade_options(entity_id: int) -> Array[Dictionary]:
 	var entries: Array[Dictionary] = []
-	var raw_options: Variant = _host._world_call(&"get_upgrade_options", [entity_id, 1])
+	var raw_options: Variant = _host._world_call(&"get_upgrade_options", [entity_id, _host._local_player_id])
 	if not (raw_options is Array):
 		return entries
 	for raw: Variant in raw_options as Array:

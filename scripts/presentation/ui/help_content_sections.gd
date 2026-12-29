@@ -112,7 +112,7 @@ static func _section_controls() -> Dictionary:
 static func _section_economy() -> Dictionary:
 	var section: Dictionary = HelpContentBuilder._make_section(&"economy")
 	var cards: Array[Dictionary] = section["cards"] as Array[Dictionary]
-	var carry_keys: String = HelpContentBuilder.get_action_keys_text(&"carry_sheep", "Ctrl")
+	var carry_keys: String = HelpContentBuilder.get_action_keys_text(&"carry_sheep", "C")
 
 	var resource_rows: Array[Dictionary] = [
 		HelpContentBuilder._row("Wood", [], "1×1 trees & wood stacks",
@@ -135,8 +135,8 @@ static func _section_economy() -> Dictionary:
 			"Select Workers and right-click a tree, wood stack, stone node, gold node, berry bush, animal or carcass. Workers deliver to a completed Town Center or Resource Camp."),
 		HelpContentBuilder._row("Trees & wood stacks", [], "1×1 tiles, block movement",
 			"Each tree occupies one 1×1 tile (%s m) and cannot be walked through. Compact wood stacks sit on their own 1×1 tile cells and block too. Felled trees leave a log pile that keeps blocking until harvested." % tile_text),
-		HelpContentBuilder._row("Planting saplings", [], "Plant tab · %s" % HelpContentBuilder.format_cost(TreePlantingRules.get_cost()),
-			"Select a Worker, open the Plant tab and click valid open ground; the nearest selected Worker walks there and spends %s on arrival. The sapling is neutral and walk-through, grows for %s (%d s), then becomes a harvestable tree any player can chop. Stop or retask the Worker to cancel free; the per-player cap is %d active saplings." % [
+		HelpContentBuilder._row("Planting saplings", [], "Worker tab · %s" % HelpContentBuilder.format_cost(TreePlantingRules.get_cost()),
+			"Select a Worker, open the Worker tab, press Plant Sapling and click valid open ground; the nearest selected Worker walks there and spends %s on arrival. The sapling is neutral and walk-through, grows for %s (%d s), then becomes a harvestable tree any player can chop. Stop or retask the Worker to cancel free; the per-player cap is %d active saplings." % [
 				HelpContentBuilder.format_cost(TreePlantingRules.get_cost()),
 				TreePlantingRules.format_duration(TreePlantingRules.GROW_SECONDS),
 				int(TreePlantingRules.GROW_SECONDS),
@@ -144,8 +144,8 @@ static func _section_economy() -> Dictionary:
 			]),
 		HelpContentBuilder._row("Sheep: slaughter", [], "Plain right-click",
 			"Plain right-click on a live sheep orders Workers to slaughter it; the carcass then yields food."),
-		HelpContentBuilder._row("Sheep: carry", HelpContentBuilder.get_action_keys(&"carry_sheep"), "Hold %s + right-click" % carry_keys,
-			"Hold %s and right-click a live sheep to carry it instead of slaughtering it. The worker picks the sheep up and carries it at reduced speed; stop or retask the worker to drop it." % carry_keys),
+		HelpContentBuilder._row("Sheep: carry", HelpContentBuilder.get_action_keys(&"carry_sheep"), "%s, then left-click a sheep" % carry_keys,
+			"Select Workers, press %s (or the Carry Sheep tile in the Worker tab) and left-click a live sheep. The nearest Worker picks it up and carries it at reduced speed; move him and he sets the sheep down on arrival, or stop/retask him to drop it. Sheep cannot be ordered directly." % carry_keys),
 		HelpContentBuilder._row("Deer: graze and bolt", [], "Wild herd animal",
 			"Deer graze and wander around their home. A land unit approaching or a hit startles them: they freeze briefly, then bolt away, and nearby deer in the herd startle too. A bolting deer settles at a new home. Hunt them with soldiers or Workers for food."),
 		HelpContentBuilder._row("Boar: enrage and charge", [], "Wild animal, can be lured",

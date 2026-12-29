@@ -40,8 +40,6 @@ const BUILDING_ORDER: Array[StringName] = [
 	&"building.stone_wall",
 	&"building.market",
 	&"building.tavern",
-	&"building.siege_foundry",
-	&"building.command_post",
 	&"building.university",
 	&"building.castle",
 	&"building.dock",
@@ -503,6 +501,12 @@ static func describe_reason(reason: StringName) -> String:
 			return "That building is already upgrading."
 		&"no_upgrade":
 			return "That building has no upgrade."
+		&"upgrade_blocked":
+			return "Needs more room to upgrade."
+		&"nation_locked":
+			return "Not available to your nation."
+		&"not_buildable":
+			return "Upgrade-only: upgrade a lower building instead."
 		&"wall_endpoint":
 			return "Wall line endpoints cannot become a gate."
 		&"wall_pair_not_collinear":

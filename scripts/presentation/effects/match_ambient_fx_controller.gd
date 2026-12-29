@@ -341,7 +341,7 @@ func _connect_world_signal(signal_name: StringName, callback: Callable) -> void:
 		_world_connections.append([sig, callback])
 
 
-func _on_building_signal(_arg: Variant = null, _arg2: Variant = null) -> void:
+func _on_building_signal(_arg: Variant = null, _arg2: Variant = null, _arg3: Variant = null) -> void:
 	_reconcile_elapsed = 999.0
 	_workers_dirty = true
 

@@ -5388,14 +5388,14 @@ func _clear_all_garrisons(reason: StringName) -> void:
 	_garrison._clear_all_garrisons(reason)
 
 
-## Orders owned sheep to walk toward [param target]; wild sheep become owned.
+## Always rejected: sheep cannot be herded by hand (Workers carry them).
 func request_move_livestock(
 	player_id: int, sheep_ids: Array[int], target: Vector3
 ) -> bool:
 	return _wildlife.request_move_livestock(player_id, sheep_ids, target)
 
 
-## Stops active drive orders on owned sheep.
+## Always rejected: sheep cannot be ordered directly.
 func request_stop_livestock(player_id: int, sheep_ids: Array[int]) -> bool:
 	return _wildlife.request_stop_livestock(player_id, sheep_ids)
 

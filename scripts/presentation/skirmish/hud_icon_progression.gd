@@ -4,33 +4,12 @@ extends "res://scripts/presentation/skirmish/hud_icon_draw.gd"
 ## deterministic technology emblems.
 
 const CATALOG: Script = preload("res://scripts/presentation/skirmish/hud_icon_catalog.gd")
+const WORKER_ACTIONS: Script = preload("res://scripts/presentation/skirmish/hud_icon_worker_actions.gd")
 
 
 static func _draw_specialization(img: Image, key: String) -> void:
-	match key:
-		"specialization.worker.farmer":
-			for index: int in range(3):
-				var x: int = 14 + index * 10
-				_line(img, Vector2(24, 42), Vector2(x, 12), GOLD, 3.0)
-				_disc(img, x, 11, 4.5, YELLOW)
-			_rect(img, 15, 34, 18, 5, FOREST)
-		"specialization.worker.miner":
-			_line(img, Vector2(12, 40), Vector2(32, 14), WOOD, 4.5)
-			_line(img, Vector2(22, 12), Vector2(41, 18), STEEL, 5.0)
-			_poly(img, PackedVector2Array([
-				Vector2(8, 40), Vector2(16, 32), Vector2(24, 38), Vector2(20, 44), Vector2(10, 44),
-			]), STONE)
-			_disc(img, 35, 36, 5.0, GOLD)
-		"specialization.worker.builder":
-			_line(img, Vector2(13, 38), Vector2(32, 14), WOOD, 4.5)
-			_poly(img, PackedVector2Array([
-				Vector2(25, 8), Vector2(42, 13), Vector2(38, 23), Vector2(22, 17),
-			]), STEEL)
-			_rect(img, 8, 36, 13, 7, RED)
-			_rect(img, 23, 36, 13, 7, STONE)
-			_rect(img, 15, 30, 13, 6, GOLD)
-		_:
-			_draw_generic(img)
+	WORKER_ACTIONS.draw_specialization(img, key)
+
 
 static func _draw_stance(img: Image, key: String) -> void:
 	match key:

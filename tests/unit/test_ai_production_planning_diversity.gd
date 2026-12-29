@@ -118,12 +118,44 @@ func test_enemy_roster_weights_pattern_adaptation() -> void:
 	assert_true(changed, "observed enemy roles change seeded pattern choice")
 
 
+func test_build_plan_excludes_upgrade_only_conversions() -> void:
+	var targets: Array[StringName] = []
+	for entry: Dictionary in SkirmishAiController.CONVERSION_UPGRADE_PLAN:
+		targets.append(entry["target"] as StringName)
+	for expected: StringName in [
+		&"building.command_post", &"building.siege_foundry", &"building.forgehold",
+		&"building.grand_armory",
+	]:
+		assert_true(targets.has(expected), "%s reached by conversion" % expected)
+	assert_true(
+		targets.find(&"building.forgehold") < targets.find(&"building.grand_armory"),
+		"Forgehold conversion precedes Grand Armory for the Blacksmith"
+	)
+	var plan_ids: Array[StringName] = []
+	for entry: Dictionary in SkirmishAiController.BUILD_PLAN:
+		plan_ids.append(entry["id"] as StringName)
+	for entry: Dictionary in SkirmishAiController.CONVERSION_UPGRADE_PLAN:
+		var target_id: StringName = entry["target"] as StringName
+		assert_false(plan_ids.has(target_id), "%s is not a direct build entry" % target_id)
+		assert_false(SkirmishAiController.NEW_BUILDING_IDS.has(target_id), "%s not a wave-2 build" % target_id)
+		var target_def: BuildingDefinition = SkirmishContentRegistry.get_building_definition(target_id)
+		assert_not_null(target_def, "%s definition exists" % target_id)
+		if target_def != null:
+			assert_false(target_def.buildable, "%s is upgrade-only" % target_id)
+		var source_def: BuildingDefinition = SkirmishContentRegistry.get_building_definition(
+			entry["source"] as StringName
+		)
+		assert_not_null(source_def, "conversion source exists")
+		if source_def != null:
+			assert_true(source_def.get_upgrade_target_ids().has(target_id), "source offers %s" % target_id)
+
+
 func _plan_ids() -> Array[StringName]:
 	return [
 		&"building.resource_camp", &"building.barracks", &"building.blacksmith",
 		&"building.farm", &"building.field", &"building.market",
 		&"building.archery_range", &"building.stable", &"building.workshop",
-		&"building.siege_foundry", &"building.command_post", &"building.castle",
+		&"building.castle",
 		&"building.healing_shrine", &"building.dock", &"building.campfire",
 	]
 
@@ -167,7 +199,8 @@ func test_seeded_build_order_varies_and_adapts() -> void:
 		55, &"ai_profile.aggressive_rusher", siege_roles, false, plan_ids
 	)
 	assert_true(siege_order.find(&"building.workshop") <= 3, "siege pattern boosts Workshop")
-	assert_true(siege_order.find(&"building.siege_foundry") <= 4, "siege pattern boosts Siege Foundry")
+	# Siege Foundry is upgrade-only (Workshop conversion), never a plan entry.
+	assert_false(siege_order.has(&"building.siege_foundry"), "no direct Siege Foundry build")
 	var water_order: Array[StringName] = AiConstructionPlanner.ordered_build_plan_ids(
 		55, &"ai_profile.aggressive_rusher", roles, true, plan_ids
 	)

@@ -10,15 +10,19 @@ extends RefCounted
 ## from the live entity list (never the stale spacing grid) for event pushes,
 ## and through a fresh blocker spatial cell map for the per-tick safety net.
 
-const OVERLAP_MARGIN: float = SkirmishWorld.UNIT_BODY_RADIUS + 0.05
+## Solid land blockers (buildings, wall/gate lines, construction sites, bridge
+## sites and ditches) all block movement at the exact unit body radius (no
+## extra cushion). The push-out detector must use that same radius: otherwise
+## units legally routed alongside a building or ditch edge (0.38..0.43 m) get
+## teleported out and have their route waypoints cleared every tick, causing
+## edge/corner jitter/stall. Small exit/move-via cushion only applies after a
+## real overlap recovery (never as a trigger).
+const OVERLAP_MARGIN: float = SkirmishWorld.UNIT_BODY_RADIUS
 const EXIT_MARGIN: float = OVERLAP_MARGIN + 0.01
+const MOVE_VIA_MARGIN: float = SkirmishWorld.UNIT_BODY_RADIUS + 0.001
 const BROAD_REACH: float = EXIT_MARGIN + 0.02
-## Ditches block movement at the exact unit body radius (no extra cushion), so
-## the push-out detector must use the same radius: otherwise units legally
-## routed alongside a ditch edge (0.38..0.43 m) get teleported out and have
-## their route waypoints cleared every tick, causing edge/corner jitter/stall.
 const DITCH_OVERLAP_MARGIN: float = SkirmishWorld.UNIT_BODY_RADIUS
-const DITCH_MOVE_VIA_MARGIN: float = SkirmishWorld.UNIT_BODY_RADIUS + 0.01
+const DITCH_MOVE_VIA_MARGIN: float = MOVE_VIA_MARGIN
 const SOLID_CELL_SIZE: float = 8.0
 const PUSH_ITERATIONS: int = 4
 const PERIMETER_SPACING: float = 0.6
@@ -515,7 +519,7 @@ func _clear_stale_move_via_after_push(
 		var segment_margin: float = (
 			DITCH_MOVE_VIA_MARGIN
 			if building.definition != null and building.definition.is_ditch
-			else OVERLAP_MARGIN + 0.03
+			else MOVE_VIA_MARGIN
 		)
 		if FootprintCollision.segment_intersects(
 			obbs[index] as Dictionary, start, target, segment_margin

@@ -2,7 +2,10 @@ class_name SkirmishLivestockInput
 extends RefCounted
 ## Static sheep/ livestock input helpers shared by [SkirmishInputController].
 ## Thin presentation-side dispatch only: all validation and state changes stay
-## in the server-authoritative world contract.
+## in the server-authoritative world contract. Sheep are never ordered
+## directly; Workers carry them through the Carry Sheep target mode.
+
+const NO_SHEEP_ORDERS_TEXT: String = "Sheep cannot be ordered — select a Worker and use Carry Sheep (C)."
 
 
 static func is_live_sheep(target: Variant) -> bool:
@@ -17,11 +20,6 @@ static func is_live_sheep(target: Variant) -> bool:
 	return false
 
 
-## True while the carry-sheep modifier (Ctrl by default) is held.
-static func is_carry_modifier_pressed() -> bool:
-	return InputMap.has_action("carry_sheep") and Input.is_action_pressed("carry_sheep")
-
-
 static func has_world_method(world: Object, method_name: StringName) -> bool:
 	return world != null and is_instance_valid(world) and world.has_method(method_name)
 
@@ -34,12 +32,32 @@ static func request_carry_sheep(
 	return bool(world.call("request_carry_sheep", player_id, worker_ids, sheep_entity_id))
 
 
-static func request_move_livestock(
-	world: Object, player_id: int, sheep_ids: Array[int], destination: Vector3
-) -> bool:
-	if not has_world_method(world, &"request_move_livestock"):
+## Left-click handler for the Carry Sheep target mode: picks a visible live
+## sheep under the cursor and asks the world to send the nearest selected own
+## Worker to pick it up. Returns true when the world accepted the order.
+static func request_carry_mode_click(controller: Object, screen_position: Vector2) -> bool:
+	var player_id: int = int(controller.get("_local_player_id"))
+	var selection: Variant = controller.get("_selection")
+	var worker_ids: Array[int] = []
+	if selection != null:
+		for raw_id: Variant in selection.call("get_owned_worker_ids", player_id) as Array:
+			worker_ids.append(int(raw_id))
+	if worker_ids.is_empty():
+		controller.emit_signal(&"feedback", "Select your own Worker first.", true)
 		return false
-	return bool(world.call("request_move_livestock", player_id, sheep_ids, destination))
+	var world: Object = controller.get("_world") as Object
+	var target: Variant = SkirmishPicking.pick_command_target(
+		controller.get("_camera") as Camera3D, screen_position, world,
+		controller.call("_get_selectables") as Array, Callable(controller, "_is_entity_visible")
+	)
+	if not is_live_sheep(target) or (target as Object).has_method("is_carried") and bool((target as Object).call("is_carried")):
+		controller.emit_signal(&"feedback", "Click a live sheep to carry it.", true)
+		return false
+	var ok: bool = request_carry_sheep(world, player_id, worker_ids, int((target as Object).get("entity_id")))
+	controller.emit_signal(
+		&"feedback", "Worker sent to carry the sheep." if ok else "That sheep cannot be carried.", not ok
+	)
+	return ok
 
 
 ## Fog-aware command target check shared by picking/selection/cursor/livestock
@@ -67,20 +85,3 @@ static func is_target_visible(world: Object, player_id: int, target: Variant) ->
 			if explored is bool and bool(explored):
 				return true
 	return false if raw is bool else true
-
-
-## Own sheep entities (from the world's owned-sheep list) inside a screen rect.
-static func owned_sheep_in_screen_rect(
-	world: Object, player_id: int, rect: Rect2, camera: Camera3D, visible_check: Callable
-) -> Array:
-	if not has_world_method(world, &"get_owned_sheep_ids") or not has_world_method(world, &"get_entity_by_id"):
-		return []
-	var raw_ids: Variant = world.call("get_owned_sheep_ids", player_id)
-	if not (raw_ids is Array):
-		return []
-	var entities: Array = []
-	for raw_id: Variant in raw_ids as Array:
-		var entity: Variant = world.call("get_entity_by_id", int(raw_id))
-		if entity is Node3D and is_instance_valid(entity):
-			entities.append(entity)
-	return SkirmishPicking.units_in_screen_rect(rect, entities, camera, visible_check)

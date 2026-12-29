@@ -1,6 +1,40 @@
 # Changelog — Wars of Zurna
 
-All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the Semantic Versioning policy in `docs/RELEASE.md` §2. Latest product release: **[1.4.0]** (build label `release`, tag `v1.4.0`; prior releases [1.3.0], [1.2.2], [1.2.1], [1.2.0], [1.1.0] and [1.0.0] historical). Entries summarize verified wave commits; exact per-file details are in `git log` and `docs/integration/*.md`. Release docs are synced at scorecard Rev 92 — snapshot **96.8/100** (weighted 96.78). Historical pre-1.0.0 wave sections are kept below as an audit trail.
+All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the Semantic Versioning policy in `docs/RELEASE.md` §2. Latest product release: **[1.4.0]** (build label `release`, tag `v1.4.0`; prior releases [1.3.0], [1.2.2], [1.2.1], [1.2.0], [1.1.0] and [1.0.0] historical). Entries summarize verified wave commits; exact per-file details are in `git log` and `docs/integration/*.md`. Release docs are synced at scorecard Rev 94 — snapshot **96.9/100** (weighted 96.91); `[Unreleased]` holds the post-1.4.0 Rev 94 wave (planned 1.5.0). Historical pre-1.0.0 wave sections are kept below as an audit trail.
+
+## [Unreleased] — 2026-12-30 (post-1.4.0 Rev 94 wave; planned 1.5.0)
+
+### Added
+
+- **Upgrade-only building conversions / lineage tiers:** Barracks (any tier) → **Command Post** (Castle; trains all Elite Barracks units + 7 command units; cost = remaining tier path: from Barracks 270w/105s/50g 56 s, Veteran 200/80/50 42 s, Elite 100/25/25; HP 900); Workshop → **Siege Foundry**; Blacksmith → **Forgehold** (Ironvale only, Feudal) and Blacksmith → **Grand Armory** (Castle, all nations, 90w/20s/20g 20 s vs fresh 110/25/20 24 s; trains Foot Knight/Legionnaire); Stone Wall → Reinforced Wall (Castle) → Great Wall (Imperial), each keeping gate/tower options. Reject reasons `upgrade_blocked`/`nation_locked`/`not_buildable`; inspect "upgrade from" line.
+- **AI building conversions:** `CONVERSION_UPGRADE_PLAN` (Barracks→Command Post, Workshop→Siege Foundry, Blacksmith→Forgehold, Blacksmith→Grand Armory; Ironvale builds Forgehold first then converts a second Blacksmith to Grand Armory).
+- **AI order gate + profiling:** `scripts/ai/ai_order_gate.gd`, opt-in `scripts/ai/ai_decision_profiler.gd`, probe `tools/bench_ai_decisions.gd`.
+- **Land route relaxation:** `skirmish_land_route_relaxation.gd` relaxes route waypoints around all solid land blocker OBBs (buildings/walls/gates/sites/ditches), preserving bridge decks, final target and narrow corridors.
+- **Projectile profiles:** dark cast-iron cannonball, stone, bolt, fireball, magic and arrow profiles with muzzle height + lob arc (pooled).
+- **Worker tab + sheep carry action:** merged Worker tab (`hud_worker_actions_view.gd`, `hud_icon_worker_actions.gd`, 12 new procedural icons, pager) and rebindable `carry_sheep` input action (default C, target mode via `network_match_target_modes.gd` online).
+- Tests: `test_wall_gate_conversion_world` (5), `test_building_upgrade_paths` (7), `test_building_edge_navigation` (9), `test_cannon_models`, `test_cannon_models_vfx`, `test_ai_decision_budget`, `test_ai_conversion_upgrades`, `test_worker_menu_merge` (5), `test_sheep_carry_command` (5).
+
+### Changed
+
+- **Workers build only base tiers;** everything reached by an upgrade is upgrade-only (Watchtower stays a buildable base tower). `get_building_family_ids` follows every upgrade option so converted buildings keep prerequisites/age requirements/research hosting. HUD build bar no longer lists Command Post/Siege Foundry; HUD upgrade options use the viewing player (not hard-coded player 1); network mirror hides other nations' upgrades.
+- **Wall→gate rule:** any two adjacent completed same-tier collinear owned walls merge into a 4.4×2.2 gate (touch/overlap OK, stacked <40% ignored, interior pairs preferred); shared `WallLinePlanner.collect_gate_pair_candidates` for server and network mirror.
+- **AI decisions split across ticks** (threat → core economy/hero/drill → optional spending → attack), ≤1 unit route plan per AI per live tick (FIFO with per-unit replace, same-move dedupe, attack/stop cancel queued moves), failed placement search retried at most every 5 s game time. Per-AI tick (600 game-s) max 2p 71.6→23.5 ms, 4p 134.0→78.7, 8p 182.0→118.3 (p99 52.8→21.0, avg 6.58→3.25); 1000v1000 order handling 5509→161 ms. Deterministic (same seed → same state hash). Trade-off: a 20-unit retreat is fully ordered over ~0.7 s.
+- **Sheep controls:** C then left-click a sheep → nearest selected Worker carries it; right-click a sheep slaughters (local and online); sheep can no longer be moved/stopped directly or box-selected/Shift-added into armies. Network allowlist removes `move_livestock`/`stop_livestock` → **38 actions**.
+- **Worker + Plant tabs merged** into one Worker tab: Plant Sapling → Carry Sheep → Dismantle (always shown; server validates target) → Repair → 7 specializations → Drill.
+- `BUILD_PLAN` no longer places siege_foundry/command_post/grand_armory directly.
+
+### Fixed
+
+- Wall→gate conversion failed on 2–3 wall lines (`wall_endpoint`) and on evenly spaced dragged lines (≤2.2 m spacing).
+- Units/workers stuck on building edges: push-out margin 0.43 m vs 0.38 m movement radius caused per-tick teleports + route wipes; now exact 0.38 m overlap (exit 0.39, move-via 0.381). Rotated house corner route completes at tick 49 (was stuck ~2.9 m short); wall route tick 66.
+- Cannon/artillery projectiles invisible: bombard, cannon galleon, mangonel, trebuchet, scorpion, ballista galleon and fire thrower now spawn projectiles (previously `VfxEntityReaders.is_ranged_unit()` covered only role ranged + 5 ids and the spawner hard-coded an arrow mesh).
+- Footprint-growing conversions (2.2→3.3 m) validated at request and completion (`upgrade_blocked`, cancel + refund mid-upgrade, reseat + push-out).
+- Sheep carry controls (Ctrl+RMB clashed with `force_gather`; carry cursor but RMB slaughtered; online behavior inverted).
+- `match_ambient_fx_controller._on_building_signal` signal arity error (`building_upgraded`, 4+ players).
+
+### Verification
+
+- Targeted new suites PASS; content validator 0 errors / 0 warnings; code hygiene 4/4; full suite **79 suites / 703 tests / 703 passed / 0 failed / 18,724 assertions PASS**; `docs/CODEBASE_MAP.md` regenerated (`0124853-rev94`).
 
 ## [1.4.0] — 2026-12-29 (build label `release`; tag `v1.4.0`)
 

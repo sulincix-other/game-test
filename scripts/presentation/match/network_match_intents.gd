@@ -251,14 +251,6 @@ static func build_work_field(worker_ids: Array, building_entity_id: int) -> Dict
 	}}
 
 
-static func build_move_livestock(sheep_ids: Array, destination: Vector3) -> Dictionary:
-	return {"action": &"move_livestock", "params": {"sheep_ids": _ids(sheep_ids), "destination": destination}}
-
-
-static func build_stop_livestock(sheep_ids: Array) -> Dictionary:
-	return {"action": &"stop_livestock", "params": {"sheep_ids": _ids(sheep_ids)}}
-
-
 static func build_carry_sheep(worker_ids: Array, sheep_entity_id: int) -> Dictionary:
 	return {"action": &"carry_sheep", "params": {
 		"worker_ids": _ids(worker_ids), "sheep_entity_id": sheep_entity_id,
@@ -327,11 +319,11 @@ static func build_garrison_alarm(building_ids: Array = [], force: int = -1) -> D
 # --- Contextual right-click ----------------------------------------------------
 
 ## Maps a right-click target onto the best matching command intent.
-## [param selected_ids] are selected mirrored entity ids; [param selected_livestock]
-## are selected livestock resource ids (sheep). Returns `{action, params, label}`
+## [param selected_ids] are selected mirrored entity ids; selected livestock
+## (sheep) ids are accepted for API parity but never ordered. Returns `{action, params, label}`
 ## or `{}` when nothing applies.
 static func context_right_click(
-	mirror: NetworkMatchMirror, selected_ids: Array, selected_livestock: Array, target: Dictionary,
+	mirror: NetworkMatchMirror, selected_ids: Array, _selected_livestock: Array, target: Dictionary,
 	queued: bool = false
 ) -> Dictionary:
 	var units: Array = []
@@ -402,11 +394,8 @@ static func context_right_click(
 	if target_type == TARGET_RESOURCE:
 		var node_id: int = int(target.get("id", 0))
 		var resource_kind: StringName = target.get("resource_kind", &"") as StringName
-		if resource_kind == &"sheep" and not workers.is_empty():
-			return {
-				"action": &"carry_sheep", "params": {"worker_ids": workers, "sheep_entity_id": node_id},
-				"label": "Carry sheep",
-			}
+		# Plain right-click on a live sheep slaughters it (gather); carrying is
+		# the explicit Carry Sheep target mode (build_carry_sheep).
 		if not workers.is_empty():
 			return {
 				"action": &"gather", "params": {"worker_ids": workers, "node_entity_id": node_id},
@@ -421,9 +410,7 @@ static func context_right_click(
 		return {}
 	if target_type == TARGET_GROUND:
 		var destination: Vector3 = target.get("position", Vector3.ZERO) as Vector3
-		var sheep: Array = _ids(selected_livestock)
-		if not sheep.is_empty():
-			return {"action": &"move_livestock", "params": {"sheep_ids": sheep, "destination": destination}, "label": "Move livestock"}
+		# Selected livestock never receives orders (sheep cannot be herded).
 		if not units.is_empty():
 			var move_params: Dictionary = {"entity_ids": units, "destination": destination}
 			if queued:

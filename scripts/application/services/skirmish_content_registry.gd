@@ -635,7 +635,18 @@ static func get_building_tier_errors(definitions: Dictionary = {}) -> PackedStri
 			var target_def: BuildingDefinition = buildings.get(target_id) as BuildingDefinition
 			if target_def == null:
 				continue
-			if definition.tier_level <= BuildingDefinition.MIN_TIER_LEVEL and target_def.tier_level <= BuildingDefinition.MIN_TIER_LEVEL:
+			if target_def.tier_level <= BuildingDefinition.MIN_TIER_LEVEL:
+				# Conversion edge (gate, tower, Command Post, Siege Foundry...):
+				# model/footprint may change but no trained unit may be lost.
+				if definition.tier_level > BuildingDefinition.MIN_TIER_LEVEL and target_def.buildable:
+					errors.append("%s tier %d may only convert into upgrade-only structures, not %s." % [
+						id_text, definition.tier_level, String(target_id),
+					])
+				for unit_id: StringName in definition.trains:
+					if not target_def.trains.has(unit_id):
+						errors.append("%s conversion %s must keep training %s." % [
+							id_text, String(target_id), String(unit_id),
+						])
 				continue
 			if (
 				definition.tier_level <= BuildingDefinition.MIN_TIER_LEVEL
@@ -673,10 +684,14 @@ static func _trains_extend(lower: Array[StringName], higher: Array[StringName]) 
 	return true
 
 
-## Building ids in the same in-place primary upgrade line as [param building_id]:
-## itself plus every ancestor/descendant connected through [member
-## BuildingDefinition.upgrades_to]. Used so an upgraded tier keeps satisfying
-## requirements phrased against its base building (e.g. age/tech prerequisites).
+## Building ids in the same in-place upgrade lineage as [param building_id]:
+## itself plus every ancestor and descendant connected through any upgrade
+## option ([member BuildingDefinition.upgrades_to] and [member
+## BuildingDefinition.upgrade_options]) whose target is upgrade-only. Used so
+## an upgraded/converted building keeps satisfying requirements phrased against
+## its source (e.g. Forgehold still counts as a Blacksmith for age/tech checks).
+## Edges into directly buildable targets (Stone Wall -> Watchtower) are not
+## lineage: a standalone Watchtower never counts as a Stone Wall.
 static func get_building_family_ids(building_id: StringName, definitions: Dictionary = {}) -> Array[StringName]:
 	var use_cache: bool = definitions.is_empty()
 	if use_cache and _building_family_cache.has(building_id):
@@ -694,36 +709,36 @@ static func get_building_family_ids(building_id: StringName, definitions: Dictio
 static func _compute_building_family_ids(
 	building_id: StringName, buildings: Dictionary
 ) -> Array[StringName]:
-	var family: Array[StringName] = []
+	var children: Dictionary = {}
 	var parents: Dictionary = {}
 	for raw_id: Variant in buildings.keys():
 		var definition: BuildingDefinition = buildings[raw_id] as BuildingDefinition
 		if definition == null:
 			continue
-		if not String(definition.upgrades_to).strip_edges().is_empty():
-			parents[definition.building_id] = definition.upgrades_to
-	family.append(building_id)
-	var changed: bool = true
-	while changed:
-		changed = false
-		for raw_id: Variant in buildings.keys():
-			var definition: BuildingDefinition = buildings[raw_id] as BuildingDefinition
-			if definition == null:
+		for target_id: StringName in definition.get_upgrade_target_ids():
+			var target_def: BuildingDefinition = buildings.get(target_id) as BuildingDefinition
+			if target_def == null or target_def.buildable:
 				continue
-			var candidate: StringName = definition.building_id
-			if family.has(candidate):
-				continue
-			var parent_id: StringName = StringName(parents.get(candidate, &""))
-			if parent_id != &"" and family.has(parent_id):
-				family.append(candidate)
-				changed = true
-				continue
-			for member: StringName in family:
-				if StringName(parents.get(member, &"")) == candidate:
-					family.append(candidate)
-					changed = true
-					break
+			(children.get_or_add(definition.building_id, [] as Array[StringName]) as Array[StringName]).append(target_id)
+			(parents.get_or_add(target_id, [] as Array[StringName]) as Array[StringName]).append(definition.building_id)
+	var family: Array[StringName] = [building_id]
+	_append_lineage(building_id, parents, family)
+	_append_lineage(building_id, children, family)
 	return family
+
+
+static func _append_lineage(start_id: StringName, edges: Dictionary, family: Array[StringName]) -> void:
+	var queue: Array[StringName] = [start_id]
+	var visited: Dictionary = {start_id: true}
+	while not queue.is_empty():
+		var current: StringName = queue.pop_front()
+		for next_id: StringName in edges.get(current, [] as Array[StringName]) as Array[StringName]:
+			if visited.has(next_id):
+				continue
+			visited[next_id] = true
+			queue.append(next_id)
+			if not family.has(next_id):
+				family.append(next_id)
 
 
 static func validate_building_tree() -> PackedStringArray:

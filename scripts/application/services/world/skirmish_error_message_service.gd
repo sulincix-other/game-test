@@ -188,10 +188,16 @@ func _upgrade_error_message(reason: StringName, target_id: StringName = &"") -> 
 			return "Not enough resources to upgrade."
 		&"invalid_option":
 			return "That upgrade is not available for this building."
+		&"nation_locked":
+			return "That upgrade is not available to your nation."
+		&"upgrade_blocked":
+			return "The upgraded building needs more room; clear nearby buildings or resources."
+		&"out_of_bounds", &"invalid_terrain", &"mountain", &"steep_slope":
+			return "The upgraded building does not fit here: %s" % _placement_error_message(reason, target_id)
 		&"wall_endpoint":
 			return "A wall line endpoint cannot become a gate; a wall must remain on both sides."
 		&"wall_neighbor_missing":
-			return "A gate needs two adjacent walls in a straight line."
+			return "A gate needs two adjacent completed walls of the same type in a straight line."
 		&"wall_pair_not_collinear":
 			return "The adjacent wall is not collinear; gates need two walls in a straight line."
 		&"wall_pair_not_owned":

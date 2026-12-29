@@ -21,6 +21,7 @@ attack_range = 0.0
 attack_interval = 1.0
 heal_per_second = 0.0
 vision_range = 10.0
+upgrade_options = Array[StringName]([&"building.siege_foundry"])
 role_summary = "Siege workshop for light siege engines, engineering research and the Imperial Age requirement."
 prerequisite_buildings = Array[StringName]([&"building.resource_camp", &"building.barracks"])
 tags = Array[StringName]([&"building"])

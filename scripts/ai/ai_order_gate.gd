@@ -1,0 +1,265 @@
+extends RefCounted
+## Route-cost gate for AI unit intents.
+##
+## Every AI move order makes the world plan a full route per unit (reachable
+## destination resolution + A*), and partial/no-path searches are the most
+## expensive of all. Profiling showed AI decision spikes were dominated by
+## these synchronous route plans (contest/retreat/regroup moves issued in one
+## burst on the same tick). The gate:
+## - skips re-planning a move the unit is still executing (same requested
+##   destination and unchanged world-resolved target), and
+## - caps route-planning unit orders per AI tick ([constant ROUTE_BUDGET_PER_TICK]);
+##   overflow is queued (latest order per unit wins) and drained in FIFO order
+##   on the following AI ticks, so one decision never plans dozens of routes
+##   in a single frame.
+## Fully deterministic: budgets are unit counts, never wall-clock; queue order
+## is insertion order. Intent-only: every order still goes through the public
+## world request API with full server validation.
+
+const ProfilerScript = preload("res://scripts/ai/ai_decision_profiler.gd")
+## Same tolerance the callers use for "already ordered there".
+const SAME_DESTINATION_TOLERANCE: float = 1.5
+## Resolved move target equality tolerance (world writes it once per order).
+const RESOLVED_TARGET_EPSILON: float = 0.05
+## Unit routes the AI may request per AI tick before queueing (one cross-map
+## land route costs ~8 ms avg / up to ~120 ms on 4-8 player maps, see
+## docs/performance/post_1_3_0_optimization.md), i.e. 30 routes/s per AI.
+const ROUTE_BUDGET_PER_TICK: int = 1
+## Group moves larger than this are split into deterministic id-ordered
+## chunks (each chunk keeps its own formation slots) issued on later ticks.
+const MAX_GROUP_CHUNK: int = 1
+## Hard cap on queued unit orders (oldest are dropped; callers re-issue).
+const MAX_PENDING_UNITS: int = 256
+
+var _ai: SkirmishAiController = null
+## A/B switch for probes (tools/bench_ai_decisions.gd AI_BENCH_LEGACY=1): when
+## false, moves go straight to the world and decisions are not pipelined.
+var enabled: bool = true
+## unit entity_id -> PackedFloat32Array [dest_x, dest_z, target_x, target_z]
+var _move_memo: Dictionary = {}
+var _budget_remaining: int = ROUTE_BUDGET_PER_TICK
+## Budgeting only applies inside a live pipelined AI tick (begin_tick ..
+## end_tick); direct calls (tests, coarse steps) issue immediately.
+var _budget_active: bool = false
+## Insertion-ordered pending moves: Array of {"ids": Array[int], "dest": Vector3}.
+var _pending: Array[Dictionary] = []
+## entity_id -> serial of the pending entry that owns the unit's latest order.
+var _pending_units: Dictionary = {}
+## entity_id -> queued destination (same-destination re-requests keep their slot).
+var _pending_dest: Dictionary = {}
+var _serial: int = 0
+## Deterministic work counters (tests/probes): routes requested this tick and
+## the max seen since reset.
+var routes_this_tick: int = 0
+var max_routes_per_tick: int = 0
+var deferred_total: int = 0
+
+
+func _init(ai: SkirmishAiController) -> void:
+	_ai = ai
+
+
+func reset() -> void:
+	_move_memo.clear()
+	_pending.clear()
+	_pending_units.clear()
+	_pending_dest.clear()
+	_budget_remaining = ROUTE_BUDGET_PER_TICK
+	_budget_active = false
+	routes_this_tick = 0
+	max_routes_per_tick = 0
+	deferred_total = 0
+
+
+## Called once at the start of every live AI tick: refills the route budget
+## and drains queued moves (FIFO) within it.
+func begin_tick() -> void:
+	_budget_active = true
+	_budget_remaining = ROUTE_BUDGET_PER_TICK
+	routes_this_tick = 0
+	if _pending.is_empty():
+		return
+	while not _pending.is_empty() and _budget_remaining > 0:
+		var entry: Dictionary = _pending.pop_front()
+		var ids: Array[int] = []
+		for entity_id: int in entry["ids"] as Array[int]:
+			if int(_pending_units.get(entity_id, -1)) == int(entry["serial"]):
+				_pending_units.erase(entity_id)
+				_pending_dest.erase(entity_id)
+				ids.append(entity_id)
+		if ids.is_empty():
+			continue
+		var live: Array[int] = []
+		for entity_id: int in ids:
+			var unit: SkirmishUnitEntity = _ai._world.get_unit_by_id(entity_id)
+			if unit != null and unit.is_alive():
+				live.append(entity_id)
+		if not live.is_empty():
+			_issue_move(live, entry["dest"] as Vector3, String(entry.get("tag", "")))
+
+
+## Ends the budgeted window; later direct calls issue immediately.
+func end_tick() -> void:
+	_budget_active = false
+
+
+func pending_unit_count() -> int:
+	return _pending_units.size()
+
+
+## Requests a move for [param ids] toward [param destination]. Units already
+## executing the identical order are skipped; when this tick's route budget is
+## spent the order is queued for the next AI tick. Returns true when the order
+## was issued or queued.
+func request_move(ids: Array[int], destination: Vector3, tag: String = "") -> bool:
+	if _ai._world == null or ids.is_empty():
+		return false
+	if not enabled:
+		return _issue_move(ids, destination, tag)
+	if not _budget_active:
+		_cancel_pending(ids)
+		return _issue_move(ids, destination, tag)
+	var issue: Array[int] = []
+	var already_queued: bool = false
+	for entity_id: int in ids:
+		if _is_queued_same_move(entity_id, destination):
+			already_queued = true
+		elif not _is_executing_same_move(entity_id, destination):
+			issue.append(entity_id)
+	if issue.is_empty():
+		return already_queued
+	_cancel_pending(issue)
+	var result: bool = true
+	var index: int = 0
+	var queueing: bool = not _pending.is_empty()
+	while index < issue.size():
+		var chunk: Array[int] = issue.slice(index, index + MAX_GROUP_CHUNK)
+		index += MAX_GROUP_CHUNK
+		if not queueing and (
+			_budget_remaining >= chunk.size() or _budget_remaining == ROUTE_BUDGET_PER_TICK
+		):
+			result = _issue_move(chunk, destination, tag) and result
+		else:
+			queueing = true
+			_enqueue(chunk, destination, tag)
+	return result
+
+
+## Attack intents pass straight through (attack routes are planned lazily by
+## the world tick) but supersede any queued move for the same units.
+func request_attack(ids: Array[int], target_id: int) -> bool:
+	if _ai._world == null or ids.is_empty():
+		return false
+	_cancel_pending(ids)
+	for entity_id: int in ids:
+		_move_memo.erase(entity_id)
+	var prof: ProfilerScript = _ai._profiler as ProfilerScript
+	var t: int = prof.mark() if prof != null else 0
+	var ok: bool = _ai._world.request_attack(_ai._player_id, ids, target_id)
+	if prof != null:
+		prof.lap(&"world.request_attack", t)
+	return ok
+
+
+## Stop intents supersede queued moves for the same units.
+func request_stop(ids: Array[int]) -> bool:
+	if _ai._world == null or ids.is_empty():
+		return false
+	_cancel_pending(ids)
+	for entity_id: int in ids:
+		_move_memo.erase(entity_id)
+	return bool(_ai._world.request_stop(_ai._player_id, ids))
+
+
+## Drops memo/queue entries of units that no longer exist (bounded memory).
+func prune() -> void:
+	if _ai._world == null:
+		return
+	var stale: Array[int] = []
+	for raw_id: Variant in _move_memo.keys():
+		var unit: SkirmishUnitEntity = _ai._world.get_unit_by_id(int(raw_id))
+		if unit == null or not unit.is_alive():
+			stale.append(int(raw_id))
+	for entity_id: int in stale:
+		_move_memo.erase(entity_id)
+
+
+
+func _enqueue(ids: Array[int], destination: Vector3, tag: String) -> void:
+	_serial += 1
+	var queued: Array[int] = ids.duplicate()
+	for entity_id: int in queued:
+		_pending_units[entity_id] = _serial
+		_pending_dest[entity_id] = destination
+	_pending.append({"ids": queued, "dest": destination, "tag": tag, "serial": _serial})
+	deferred_total += queued.size()
+	while _pending_units.size() > MAX_PENDING_UNITS and not _pending.is_empty():
+		var dropped: Dictionary = _pending.pop_front()
+		for entity_id: int in dropped["ids"] as Array[int]:
+			if int(_pending_units.get(entity_id, -1)) == int(dropped["serial"]):
+				_pending_units.erase(entity_id)
+				_pending_dest.erase(entity_id)
+
+
+func _cancel_pending(ids: Array[int]) -> void:
+	if _pending_units.is_empty():
+		return
+	for entity_id: int in ids:
+		_pending_units.erase(entity_id)
+		_pending_dest.erase(entity_id)
+
+
+func _is_queued_same_move(entity_id: int, destination: Vector3) -> bool:
+	var raw: Variant = _pending_dest.get(entity_id)
+	if raw == null:
+		return false
+	var queued: Vector3 = raw as Vector3
+	var dx: float = queued.x - destination.x
+	var dz: float = queued.z - destination.z
+	return dx * dx + dz * dz <= SAME_DESTINATION_TOLERANCE * SAME_DESTINATION_TOLERANCE
+
+
+func _issue_move(ids: Array[int], destination: Vector3, tag: String) -> bool:
+	_budget_remaining -= ids.size()
+	routes_this_tick += ids.size()
+	max_routes_per_tick = maxi(max_routes_per_tick, routes_this_tick)
+	var prof: ProfilerScript = _ai._profiler as ProfilerScript
+	var t: int = prof.mark() if prof != null else 0
+	var ok: bool = _ai._world.request_move(_ai._player_id, ids, destination)
+	if prof != null:
+		var ms: float = float(Time.get_ticks_usec() - t) / 1000.0
+		prof.record(&"world.request_move", ms)
+		if not tag.is_empty():
+			prof.record(StringName("world.request_move.%s" % tag), ms)
+	if ok:
+		_remember(ids, destination)
+	return ok
+
+
+func _is_executing_same_move(entity_id: int, destination: Vector3) -> bool:
+	var raw: Variant = _move_memo.get(entity_id)
+	if raw == null:
+		return false
+	var memo: PackedFloat32Array = raw as PackedFloat32Array
+	var unit: SkirmishUnitEntity = _ai._world.get_unit_by_id(entity_id)
+	if unit == null or not unit.is_alive() or unit.get_task() != SkirmishUnitEntity.TASK_MOVE:
+		return false
+	var dx: float = memo[0] - destination.x
+	var dz: float = memo[1] - destination.z
+	if dx * dx + dz * dz > SAME_DESTINATION_TOLERANCE * SAME_DESTINATION_TOLERANCE:
+		return false
+	var target: Vector3 = unit.get_move_target()
+	return (
+		absf(target.x - memo[2]) <= RESOLVED_TARGET_EPSILON
+		and absf(target.z - memo[3]) <= RESOLVED_TARGET_EPSILON
+	)
+
+
+func _remember(ids: Array[int], destination: Vector3) -> void:
+	for entity_id: int in ids:
+		var unit: SkirmishUnitEntity = _ai._world.get_unit_by_id(entity_id)
+		if unit == null or unit.get_task() != SkirmishUnitEntity.TASK_MOVE:
+			_move_memo.erase(entity_id)
+			continue
+		var target: Vector3 = unit.get_move_target()
+		_move_memo[entity_id] = PackedFloat32Array([destination.x, destination.z, target.x, target.z])

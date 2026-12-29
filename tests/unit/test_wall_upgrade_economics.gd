@@ -486,8 +486,8 @@ func test_wall_tower_overrides_reuse_foundation_and_chain() -> void:
 		assert_not_null(target_def)
 		if source_def == null or target_def == null:
 			continue
-		assert_true(source_def.upgrade_cost_overrides.is_empty(), "%s has no cost override" % String(pair[0]))
-		assert_true(source_def.upgrade_time_overrides.is_empty(), "%s has no time override" % String(pair[0]))
+		assert_false(source_def.upgrade_cost_overrides.has(target_def.building_id), "%s has no tier cost override" % String(pair[0]))
+		assert_false(source_def.upgrade_time_overrides.has(target_def.building_id), "%s has no tier time override" % String(pair[0]))
 		assert_eq(
 			BuildingUpgradeRules.get_upgrade_cost(source_def, target_def, target_def.building_id),
 			target_def.get_cost(), "%s upgrade cost unchanged" % String(pair[0])

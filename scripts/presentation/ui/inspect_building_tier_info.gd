@@ -16,8 +16,9 @@ static func roman(tier: int) -> String:
 	return str(tier)
 
 
-## All definitions in [param definition]'s primary upgrade family sorted by
-## tier (base -> Veteran -> Elite); non-tiered buildings return themselves.
+## All definitions in [param definition]'s tier chain (same model, e.g. base
+## -> Veteran -> Elite) sorted by tier; conversions such as Command Post are
+## excluded; non-tiered buildings return themselves.
 static func family_definitions(definition: BuildingDefinition) -> Array[BuildingDefinition]:
 	var result: Array[BuildingDefinition] = []
 	if definition == null:
@@ -27,7 +28,7 @@ static func family_definitions(definition: BuildingDefinition) -> Array[Building
 		family_ids.append(definition.building_id)
 	for raw_id: StringName in family_ids:
 		var member: BuildingDefinition = SkirmishContentRegistry.get_building_definition(raw_id)
-		if member != null and not result.has(member):
+		if member != null and member.model_key == definition.model_key and not result.has(member):
 			result.append(member)
 	result.sort_custom(func(a: BuildingDefinition, b: BuildingDefinition) -> bool:
 		if a.tier_level != b.tier_level:
@@ -48,20 +49,27 @@ static func is_tiered(definition: BuildingDefinition) -> bool:
 	return false
 
 
-## Technologies hosted by the definition itself, or by any member of its tier
-## family for tiered production buildings.
+## Technologies hosted by the definition itself or any member of its upgrade
+## lineage (tiers and conversions, e.g. Forgehold hosts Blacksmith research).
 static func research_names(building_id: StringName) -> Array[String]:
 	var names: Array[String] = []
-	var definition: BuildingDefinition = SkirmishContentRegistry.get_building_definition(building_id)
-	var host_ids: Array[StringName] = []
-	if is_tiered(definition):
-		host_ids = SkirmishContentRegistry.get_building_family_ids(building_id)
+	var host_ids: Array[StringName] = SkirmishContentRegistry.get_building_family_ids(building_id)
 	if host_ids.is_empty():
 		host_ids.append(building_id)
 	for tech_id: StringName in SkirmishContentRegistry.get_technology_ids():
 		var tech: TechnologyDefinition = SkirmishContentRegistry.get_technology_definition(tech_id)
 		if tech != null and host_ids.has(tech.required_building):
 			names.append(InspectContentFormat.tech_name(tech_id))
+	return names
+
+
+## Display names of every building that upgrades/converts into [param building_id].
+static func upgrade_source_names(building_id: StringName) -> Array[String]:
+	var names: Array[String] = []
+	for source_id: StringName in SkirmishContentRegistry.get_building_ids():
+		var source: BuildingDefinition = SkirmishContentRegistry.get_building_definition(source_id)
+		if source != null and source.get_upgrade_target_ids().has(building_id):
+			names.append(InspectContentFormat.building_name(source_id))
 	return names
 
 

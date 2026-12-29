@@ -183,6 +183,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		begin_command_mode(SkirmishCommandInput.MODE_DEMOLISH)
 		_consume_event()
 		return
+	if event.is_action_pressed("carry_sheep"):
+		begin_command_mode(SkirmishCommandInput.MODE_CARRY_SHEEP)
+		_consume_event()
+		return
 	if event.is_action_pressed("stop"):
 		handle_stop()
 		_consume_event()
@@ -453,6 +457,9 @@ func handle_command_mode_click(screen_position: Vector2, queued: bool = false) -
 	if _command_input.get_mode() == SkirmishCommandInput.MODE_DEMOLISH:
 		_command_input.cancel()
 		return SkirmishOrderRequests.request_demolish_mode_click(self, screen_position)
+	if _command_input.get_mode() == SkirmishCommandInput.MODE_CARRY_SHEEP:
+		_command_input.cancel()
+		return SkirmishLivestockInput.request_carry_mode_click(self, screen_position)
 	var ids: Array[int] = _selection.get_owned_unit_ids(_local_player_id)
 	var destination: Dictionary = _pick_ground(screen_position)
 	if not bool(destination.get("hit", false)):
@@ -486,14 +493,13 @@ func handle_command(screen_position: Vector2, queued: bool = false) -> void:
 	if _selection == null:
 		return
 	var own_units: Array = _selection.get_owned_units(_local_player_id)
-	var own_sheep: Array = (
-		_selection.get_owned_sheep(_local_player_id)
-		if _selection.has_method("get_owned_sheep") else []
-	)
 	var unit_ids: Array[int] = SkirmishSelection.collect_entity_ids(own_units)
-	var sheep_ids: Array[int] = SkirmishSelection.collect_entity_ids(own_sheep)
-	if own_units.is_empty() and sheep_ids.is_empty():
+	if own_units.is_empty():
 		if SkirmishOrderRequests.try_command_building_rally(self, screen_position):
+			return
+		# Selected sheep are informational only: livestock cannot be herded.
+		if not _selection.get_owned_sheep_ids(_local_player_id).is_empty():
+			feedback.emit(SkirmishLivestockInput.NO_SHEEP_ORDERS_TEXT, true)
 			return
 		feedback.emit("Select your own units first.", true)
 		return
@@ -510,16 +516,9 @@ func handle_command(screen_position: Vector2, queued: bool = false) -> void:
 		return
 	if target != null:
 		if target_kind == &"resource_node" and not worker_ids.is_empty():
-			if SkirmishLivestockInput.is_live_sheep(target):
-				# Plain right-click slaughters a live sheep; the carry modifier
-				# (carry_sheep, Ctrl by default) picks it up instead.
-				if SkirmishLivestockInput.is_carry_modifier_pressed() and _world_has("request_carry_sheep"):
-					if SkirmishLivestockInput.request_carry_sheep(_world, _local_player_id, worker_ids, int(target.entity_id)):
-						feedback.emit("Workers sent to carry the sheep.", false)
-				else:
-					SkirmishOrderRequests.request_gather(self, worker_ids, target)
-			else:
-				SkirmishOrderRequests.request_gather(self, worker_ids, target)
+			# Right-click on a live sheep slaughters it; carrying is the explicit
+			# Carry Sheep target mode (carry_sheep action, C by default).
+			SkirmishOrderRequests.request_gather(self, worker_ids, target)
 			return
 		if not own_units.is_empty() and target_owner != 0 and target_owner != _local_player_id:
 			# Own Priests convert an enemy land unit; other selected units still attack.
@@ -571,18 +570,9 @@ func handle_command(screen_position: Vector2, queued: bool = false) -> void:
 	else:
 		feedback.emit("Cannot move there.", true)
 		return
-	if not unit_ids.is_empty():
-		SkirmishOrderRequests.request_move(self, unit_ids, move_position, queued)
-	if not sheep_ids.is_empty():
-		if not _world_has("request_move_livestock"):
-			if unit_ids.is_empty():
-				feedback.emit("Skirmish world is not ready.", true)
-		elif SkirmishLivestockInput.request_move_livestock(_world, _local_player_id, sheep_ids, move_position):
-			if unit_ids.is_empty():
-				feedback.emit("Moving sheep.", false)
+	SkirmishOrderRequests.request_move(self, unit_ids, move_position, queued)
 
 
-## X: stops the selected own units and/or livestock drive orders.
 ## V: cycles the combat stance of the selected own units through the
 ## authoritative world API (request_cycle_stance, or set_stance fallback).
 ## Reports clearly when the current world does not expose stance support.
@@ -619,19 +609,16 @@ func handle_cycle_stance() -> bool:
 	feedback.emit("Stances are not available in this match.", true)
 	return false
 
+## X: stops the selected own units (selected sheep cannot be ordered).
 func handle_stop() -> void:
 	if not _commands_enabled or _selection == null:
 		return
 	var unit_ids: Array[int] = _selection.get_owned_unit_ids(_local_player_id)
-	var sheep_ids: Array[int] = _selection.get_owned_sheep_ids(_local_player_id)
-	if unit_ids.is_empty() and sheep_ids.is_empty():
-		feedback.emit("Select your own units first.", true)
+	if unit_ids.is_empty():
+		var sheep_only: bool = not _selection.get_owned_sheep_ids(_local_player_id).is_empty()
+		feedback.emit(SkirmishLivestockInput.NO_SHEEP_ORDERS_TEXT if sheep_only else "Select your own units first.", true)
 		return
-	var stopped: bool = false
-	if not unit_ids.is_empty() and _world_has("request_stop"):
-		stopped = bool(_world.call("request_stop", _local_player_id, unit_ids)) or stopped
-	if not sheep_ids.is_empty() and _world_has("request_stop_livestock"):
-		stopped = bool(_world.call("request_stop_livestock", _local_player_id, sheep_ids)) or stopped
+	var stopped: bool = _world_has("request_stop") and bool(_world.call("request_stop", _local_player_id, unit_ids))
 	if not stopped:
 		feedback.emit("Cannot stop those units.", true)
 		return
