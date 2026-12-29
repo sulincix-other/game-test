@@ -7,6 +7,7 @@ class AttackRouteState:
 	var version: int = -1
 	var target_pos: Vector3 = Vector3.ZERO
 	var next_plan_time: float = 0.0
+	var direct_chase: bool = false
 
 ## Authoritative local skirmish simulation facade (Age of Empires-style).
 ##
@@ -4804,12 +4805,28 @@ func _ensure_attack_route(unit: SkirmishUnitEntity, target: Node3D, reach: float
 			state.target_id == target.entity_id
 			and state.version == _navigation.blocker_version()
 		)
-		if same_target and state.target_pos.distance_to(target_pos) > 0.7:
-			same_target = false
-		if same_target and unit.has_move_via():
+		if same_target and state.direct_chase:
+			# Direct open-field chase: no pathfinding until a movement step is
+			# actually blocked (or the target changes), avoiding per-chase A*.
+			if not unit.was_step_blocked():
+				if state.target_pos.distance_to(target_pos) > 0.7:
+					state.target_pos = target_pos
+				return
+		elif same_target:
+			if state.target_pos.distance_to(target_pos) > 0.7:
+				same_target = false
+			if same_target and unit.has_move_via():
+				return
+			if same_target and _world_sim_time < state.next_plan_time:
+				return
+		elif state.direct_chase and not unit.was_step_blocked():
+			_set_direct_attack_state(unit_id, target, target_pos)
 			return
-		if same_target and _world_sim_time < state.next_plan_time:
-			return
+	else:
+		# First tick on a new target: walk straight and only pay for route
+		# planning if terrain/buildings actually block the approach.
+		_set_direct_attack_state(unit_id, target, target_pos)
+		return
 	var from2 := Vector2(unit.global_position.x, unit.global_position.z)
 	var approach: Vector2 = _attack_approach_point(unit, target, reach)
 	# Ships chase on the naval route graph; land-routing a ship target would
@@ -4836,8 +4853,21 @@ func _ensure_attack_route(unit: SkirmishUnitEntity, target: Node3D, reach: float
 	new_state.target_id = target.entity_id
 	new_state.version = _navigation.blocker_version()
 	new_state.target_pos = target_pos
+	new_state.direct_chase = typed.is_empty() and not unit.was_step_blocked()
 	new_state.next_plan_time = _world_sim_time + ATTACK_ROUTE_REPLAN_INTERVAL + jitter
 	_attack_route_targets[unit_id] = new_state
+
+
+func _set_direct_attack_state(
+	unit_id: int, target: Node3D, target_pos: Vector3
+) -> void:
+	var state := AttackRouteState.new()
+	state.target_id = target.entity_id
+	state.version = _navigation.blocker_version()
+	state.target_pos = target_pos
+	state.direct_chase = true
+	state.next_plan_time = _world_sim_time + ATTACK_ROUTE_REPLAN_INTERVAL
+	_attack_route_targets[unit_id] = state
 
 
 ## Reachable point outside a blocking target's footprint on the side facing
@@ -5568,13 +5598,19 @@ func _snap_unit_to_ground_at(unit: SkirmishUnitEntity, pos: Vector3) -> void:
 			water_y = _cached_water_level if _map != null else 0.0
 		unit.global_position = Vector3(clamped_x, water_y, clamped_z)
 	else:
-		var deck_y: float = _navigation.get_bridge_deck_y_at(clamped_x, clamped_z)
-		var ground_y: float = deck_y
+		var ground_y: float = NAN
+		var navigation: SkirmishWorldNavigation = _navigation
+		var has_deck_check: bool = not navigation._bridge_blocker_cache.is_empty()
+		if not has_deck_check and navigation._wall_blocker_cache_version != navigation._route_blocker_version:
+			navigation.ensure_building_blocker_caches()
+			has_deck_check = not navigation._bridge_blocker_cache.is_empty()
+		if has_deck_check:
+			ground_y = navigation.get_bridge_deck_y_at(clamped_x, clamped_z)
 		if not is_finite(ground_y):
 			var definition: MapDefinition = _cached_map_definition if _map != null else null
 			ground_y = 0.0
 			if definition != null:
-				ground_y = _terrain_height_cache.sample(clamped_x, clamped_z)
+				ground_y = _terrain_height_cache.sample_clamped(clamped_x, clamped_z)
 				if is_nan(ground_y):
 					var half: Vector2 = definition.ground_size * 0.5
 					ground_y = TerrainShape.height_at(

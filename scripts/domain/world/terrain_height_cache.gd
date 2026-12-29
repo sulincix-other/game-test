@@ -118,6 +118,64 @@ func sample(x: float, z: float) -> float:
 	return top + (bottom - top) * fz
 
 
+## Bilinear cached ground height for a point already clamped inside the
+## configured bounds (callers in hot snap paths skip the validity/bounds
+## checks of [method sample]). Returns NAN when the cache is inactive.
+func sample_clamped(x: float, z: float) -> float:
+	if not _valid:
+		return NAN
+	var local_x: float = (x - _origin.x) / SAMPLE_SPACING
+	var local_z: float = (z - _origin.y) / SAMPLE_SPACING
+	var gx: int = int(floor(local_x))
+	var gz: int = int(floor(local_z))
+	if gx < 0:
+		gx = 0
+	elif gx > _cols - 2:
+		gx = _cols - 2
+	if gz < 0:
+		gz = 0
+	elif gz > _rows - 2:
+		gz = _rows - 2
+	var fx: float = local_x - float(gx)
+	var fz: float = local_z - float(gz)
+	var heights: PackedFloat32Array = _heights
+	var cols: int = _cols
+	var index: int = gx + gz * cols
+	var h00: float = heights[index]
+	if is_nan(h00):
+		h00 = TerrainShape.height_at(
+			_definition, _origin.x + float(gx) * SAMPLE_SPACING,
+			_origin.y + float(gz) * SAMPLE_SPACING
+		)
+		heights[index] = h00
+	var h10: float = heights[index + 1]
+	if is_nan(h10):
+		h10 = TerrainShape.height_at(
+			_definition, _origin.x + float(gx + 1) * SAMPLE_SPACING,
+			_origin.y + float(gz) * SAMPLE_SPACING
+		)
+		heights[index + 1] = h10
+	var lower: int = index + cols
+	var h01: float = heights[lower]
+	if is_nan(h01):
+		h01 = TerrainShape.height_at(
+			_definition, _origin.x + float(gx) * SAMPLE_SPACING,
+			_origin.y + float(gz + 1) * SAMPLE_SPACING
+		)
+		heights[lower] = h01
+	var h11: float = heights[lower + 1]
+	if is_nan(h11):
+		h11 = TerrainShape.height_at(
+			_definition, _origin.x + float(gx + 1) * SAMPLE_SPACING,
+			_origin.y + float(gz + 1) * SAMPLE_SPACING
+		)
+		heights[lower + 1] = h11
+	_heights = heights
+	var top: float = h00 + (h10 - h00) * fx
+	var bottom: float = h01 + (h11 - h01) * fx
+	return top + (bottom - top) * fz
+
+
 ## Number of allocated cache vertices (0 when inactive).
 func get_vertex_capacity() -> int:
 	return _cols * _rows

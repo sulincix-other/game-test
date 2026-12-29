@@ -2,6 +2,22 @@
 
 All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the Semantic Versioning policy in `docs/RELEASE.md` §2. Latest product release: **[1.3.0]** (build label `release`, tag `v1.3.0`; prior releases [1.2.2], [1.2.1], [1.2.0], [1.1.0] and [1.0.0] historical). Entries summarize verified wave commits; exact per-file details are in `git log` and `docs/integration/*.md`. Release docs are synced at scorecard Rev 89 — snapshot **96.6/100** (weighted 96.56). Historical pre-1.0.0 wave sections are kept below as an audit trail.
 
+## [Unreleased after 1.3.0]
+
+### Added
+
+- `tools/bench_1000v1000_x11.gd` parameterized 1000-vs-1000/2000-vs-2000 GUI benchmark with expanded CPU probes.
+- `HardwareCapabilityDetector` automatic low-end classification, stronger Low preset (60% render scale, 1024 shadow atlas, no shadows/MSAA/glow/fog), `AdaptiveQualityGovernor` presentation-only adaptive battle levels, `SkirmishHoverPickCache` + picking broadphase, cached camera/quality scene application.
+- New focused helper modules/tests (`procedural_animator_poses.gd`, `skirmish_worker_animation_sync.gd`, `visibility_culling_queries.gd`, `test_graphics_settings_low_end.gd` 9 tests, `test_input_picking_performance.gd` 6 tests); `docs/performance/post_1_3_0_optimization.md`.
+
+### Changed
+
+- Post-release 1000v1000/low-end optimization wave (Rev 90; no version bump): 500v500 X11 GUI 144.6→102.2 ms avg (7.43→11.04 FPS); 1000v1000 (2008 units) 267.7→176.3 ms avg (3.85→5.80 FPS, 1,560→1,301 draw calls, 4.35M→2.25M primitives); headless 2000-unit `world.advance` 33.56→26.07 ms avg, 4000-unit 121→70.8 ms; contact shadow 21.7→3.0 ms, culling 20.2→6.4 ms, cursor/picking 18.3→1.5 ms, animation 27.2→19.8 ms, multimesh 11.1→8.1 ms, minimap refresh 17.1→10.5 ms at 2000 units. Full 3D models/limb poses preserved. 60 FPS target still open.
+
+### Verification
+
+- Full `tests/run_tests.gd`: **54 suites / 556 tests / 556 passed / 11,223 assertions PASS**; content validator 220 `.tres` 0 errors/0 warnings; hygiene 4/4; editor class-cache import exit 0; `git diff --check` clean; 500v500/1000v1000 X11 screenshots inspected. Hosted v1.3.0 release/CI/Pages/Windows smoke verified on `bab7e75`.
+
 ## [1.3.0] — 2026-12-29 (build label `release`; tag `v1.3.0`)
 
 Minor release packaging the large-battle performance/rendering/HUD/consistency wave. Full 3D unit models and limb/pose animations are preserved throughout (no 2D/billboard/static-impostor/animation-disabling shortcuts).

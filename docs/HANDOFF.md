@@ -1,11 +1,20 @@
-# AGENTS.md Devir Teslim — Sonraki Ajan İçin Görev Listesi (Rev 89, 1.3.0)
+# AGENTS.md Devir Teslim — Sonraki Ajan İçin Görev Listesi (Rev 90, post-1.3.0 optimization)
 
-**Son commit:** 1.3.0 release commit (this commit; version bump triggers hosted `release.yml` v1.3.0 + Pages auto-release; v1.2.2 prior stable).
-**Skorcard:** Rev 89 — snapshot **96.6 / 100**, weighted **96.56** (40 kategori; 40-row table `docs/PROJECT_SCORECARD.md` "Score at Rev 89").
-**Çalışma ağacı:** 1.3.0 release commit + untracked `*.uid` editor sidecar'ları (stage etme). Ayrıntılı release notları `docs/RELEASE_NOTES_1.3.0.md`.
+**Son commit:** 1.3.0 release commit `bab7e75` (hosted release/CI/Pages/Windows smoke verified) + follow-up optimization wave (Rev 90, no version bump).
+**Skorcard:** Rev 90 — snapshot **96.6 / 100**, weighted **96.56** (40 kategori; 40-row table `docs/PROJECT_SCORECARD.md` "Score at Rev 90").
+**Çalışma ağacı:** Rev 90 optimization commit + untracked `*.uid` editor sidecar'lar (stage etme). Release notları `docs/RELEASE_NOTES_1.3.0.md`; performans raporu `docs/performance/post_1_3_0_optimization.md`.
 **Ortam:** Godot `/home/a/test/Godot_v4.8-stable_linux.x86_64`; `gh` CLI yok; git remote `origin master` (SSH). Kullanıcı Türkçe konuşur, commit + push ve tam 40 satırlık skorcard tablosu bekler; release sonrası optimizasyona devam ister.
 
 > Önce `AGENTS.md` §0.2 hızlı çalışma protokolünü oku. Testlerde yalnızca hedefli suite/`TEST_FILTER` çalıştır; en sonda validator + hijyen çalıştır. Görsel performans işlerinde **strict kural:** 3D modeller ve uzuv/poz animasyonları korunacak — 2D/billboard/static-impostor veya animasyon kapatma yasak.
+
+## Rev 90 — post-1.3.0 1000v1000/low-end optimization (tamamlandı)
+
+- **Rendered X11:** 500v500 144.6→**102.2 ms (11.04 FPS)**; 1000v1000 (2000 units) 267.7→**176.3 ms (5.80 FPS)**; draw calls 1301, primitives 2.25M, world_advance 46.6 avg/40.5 p50; 2000v2000 diagnostic baseline 477 ms/2.1 FPS retained. **60 FPS hâlâ açık.**
+- **Simülasyon:** headless 2000-unit world.advance 33.56→26.07 ms avg (p95 32.99), 4000-unit 121→70.8 ms (388 ms attack-route spike giderildi); 999-line navigation; spacing contiguous cells, 0.5 m tri-state land-clear cache, dense auto-attack cells, direct chase + blocked-only A*.
+- **3D/HUD/efekt:** animation 27.2→19.8 ms @2000, multimesh 11.1→8.1 ms, contact shadow 21.7→3.0 ms, culling 20.2→6.4 ms, cursor/picking 18.3→1.5 ms, health 4.3 ms, VFX 4.8 ms, minimap refresh 17.1→10.5 ms; full 3D/limb animasyon korunuyor.
+- **Low-end:** `HardwareCapabilityDetector` (Web/mobile/software/weak GPU/≤2 core/<4GiB), Low preset 0.6 render scale/1024 atlas/no shadows/MSAA/glow/fog, `AdaptiveQualityGovernor` level 1–2 (nonessential presentation only; >45 FPS'te geri yükselir; manuel seçim kazanır), hover pick cache (100 ms), camera/quality caches.
+- **Validation:** full suite **54 suites / 556 tests / 11,223 assertions PASS**; validator 220 `.tres` 0/0; hygiene 4/4; editor import exit 0; `git diff --check` clean. Yeni testler `test_graphics_settings_low_end.gd` (9) + `test_input_picking_performance.gd` (6).
+- **Not:** post-release optimization commit'i version bump etmez; hosted v1.3.0 (`bab7e75`) yayında. Kalan işler: 60 FPS hedefi, 4000+ ölçekleme, AI 2 s spike, render submission/primitive batching, worst-hardware software renderer doğrulaması, bekleyen ditch worker/enemy healthbar/AI site hold işleri.
 
 ## 1.3.0 wave (tamamlandı, release commit)
 

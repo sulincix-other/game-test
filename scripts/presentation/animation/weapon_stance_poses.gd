@@ -144,13 +144,13 @@ static func apply_ready_stance(
 	animator._root_pos_offset.y += -0.022 + 0.006 * breathe - 0.012 * running
 	animator._root_rot_offset.x += 0.035 + 0.03 * running
 	animator._root_rot_offset.z += 0.008 * breathe
-	var offsets: Dictionary = animator._limb_offsets
-	offsets[&"leg_l"] = (offsets.get(&"leg_l", Vector3.ZERO) as Vector3) + Vector3(-0.10, 0.0, -0.04)
-	offsets[&"leg_r"] = (offsets.get(&"leg_r", Vector3.ZERO) as Vector3) + Vector3(0.08, 0.0, 0.04)
-	offsets[&"head"] = (offsets.get(&"head", Vector3.ZERO) as Vector3) + Vector3(-0.035, 0.0, 0.0)
+	var offsets: Array[Vector3] = animator._off
+	offsets[ProceduralAnimator.SLOT_LEG_L] = offsets[ProceduralAnimator.SLOT_LEG_L] + Vector3(-0.10, 0.0, -0.04)
+	offsets[ProceduralAnimator.SLOT_LEG_R] = offsets[ProceduralAnimator.SLOT_LEG_R] + Vector3(0.08, 0.0, 0.04)
+	offsets[ProceduralAnimator.SLOT_HEAD] = offsets[ProceduralAnimator.SLOT_HEAD] + Vector3(-0.035, 0.0, 0.0)
 	if not animator._stance_two_handed:
-		offsets[&"arm_r"] = animator._stance_arm_r
-		offsets[&"arm_l"] = animator._stance_arm_l
+		offsets[ProceduralAnimator.SLOT_ARM_R] = animator._stance_arm_r
+		offsets[ProceduralAnimator.SLOT_ARM_L] = animator._stance_arm_l
 	if animator._stance_request_r:
 		animator._weapon_aim_r = animator._stance_aim_r
 		animator._weapon_aim_r_requested = true
@@ -180,15 +180,15 @@ static func _prepare_stance(animator: ProceduralAnimator) -> void:
 	var aim_l: Vector3 = pose["aim_l"] as Vector3
 	var offhand: StringName = animator._offhand_kind
 	if not two_handed and kind != &"bow" and kind != &"unarmed" and offhand != &"banner":
-		if aim_r.length_squared() > 0.0001 and animator._limbs.has(&"wrist_r"):
+		if aim_r.length_squared() > 0.0001 and (animator._limb_mask & 8192) != 0:
 			animator._stance_aim_r = aim_r.normalized()
 			animator._stance_request_r = true
 	if not two_handed and (
 		kind == &"bow" or kind == &"dual_axe" or (kind == &"dagger" and offhand == &"none")
 	):
-		if aim_l.length_squared() > 0.0001 and animator._limbs.has(&"wrist_l"):
+		if aim_l.length_squared() > 0.0001 and (animator._limb_mask & 4096) != 0:
 			animator._stance_aim_l = aim_l.normalized()
 			animator._stance_request_l = true
-	elif offhand == &"shield" and animator._limbs.has(&"wrist_l"):
+	elif offhand == &"shield" and (animator._limb_mask & 4096) != 0:
 		animator._stance_aim_l = Vector3(0.0, 1.0, 0.0)
 		animator._stance_request_l = true

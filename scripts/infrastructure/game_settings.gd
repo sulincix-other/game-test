@@ -232,20 +232,25 @@ static func ensure_loaded(path: String = SETTINGS_PATH) -> void:
 	KeyBindingService.ensure_loaded()
 
 
-## Recommended first-run graphics preset for platform capabilities: Web and
-## mobile builds default to Low (0.75 render scale, no MSAA/shadows/glow/fog);
-## desktop keeps Medium. Used only when settings.cfg has no saved
-## graphics_quality choice, so a manual Low/Medium/High selection always wins.
+## Recommended first-run graphics preset for platform + hardware capabilities:
+## Web/mobile builds and low-end desktops (software/virtual/weak GPU, <=2 CPU
+## cores or <4 GiB RAM, see [HardwareCapabilityDetector]) default to Low
+## (60% render scale, no MSAA/shadows/glow/fog); other desktops keep Medium.
+## Used only when settings.cfg has no saved graphics_quality choice, so a
+## manual Low/Medium/High selection always wins and persists.
 static func get_recommended_graphics_quality() -> int:
 	return compute_recommended_graphics_quality(
 		OS.has_feature("web"),
-		OS.has_feature("mobile") or OS.has_feature("android") or OS.has_feature("ios")
+		OS.has_feature("mobile") or OS.has_feature("android") or OS.has_feature("ios"),
+		HardwareCapabilityDetector.detect_low_end_hardware()
 	)
 
 
-## Pure platform-capability policy used by [method get_recommended_graphics_quality].
-static func compute_recommended_graphics_quality(is_web: bool, is_mobile: bool) -> int:
-	if is_web or is_mobile:
+## Pure platform/hardware policy used by [method get_recommended_graphics_quality].
+static func compute_recommended_graphics_quality(
+	is_web: bool, is_mobile: bool, low_end_hardware: bool = false
+) -> int:
+	if is_web or is_mobile or low_end_hardware:
 		return GRAPHICS_QUALITY_WEB_DEFAULT
 	return GRAPHICS_QUALITY_DEFAULT
 

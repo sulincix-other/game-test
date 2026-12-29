@@ -61,6 +61,8 @@ var _world: Node3D = null
 var _tracked: Dictionary = {}          # int entity_id -> VfxRecords.TrackedEntity
 var _tracked_order_dirty: bool = true
 var _tracked_ids: Array[int] = []
+var _sorted_records: Array[VfxRecords.TrackedEntity] = []
+var _building_records: Array[VfxRecords.TrackedEntity] = []
 var _world_connections: Array = []     # [Signal, Callable]
 var _effects: Array[VfxRecords.EffectRecord] = []
 var _spawned_counts: Dictionary = {}   # StringName -> int
@@ -150,6 +152,8 @@ func detach() -> void:
 	_tracked.clear()
 	_tracked_order_dirty = true
 	_tracked_ids.clear()
+	_sorted_records.clear()
+	_building_records.clear()
 	clear_effects()
 	_spawned_counts.clear()
 	_tower_scratch.clear()
@@ -226,6 +230,8 @@ func _reconcile_world() -> void:
 		_world_connections.clear()
 		_tracked.clear()
 		_tracked_order_dirty = true
+		_sorted_records.clear()
+		_building_records.clear()
 		return
 	if _world == null:
 		return
@@ -289,6 +295,21 @@ func _sorted_tracked_ids() -> Array[int]:
 		_tracked_ids.sort()
 		_tracked_order_dirty = false
 	return _tracked_ids
+
+
+func _ensure_sorted_records() -> void:
+	if not _tracked_order_dirty:
+		return
+	_sorted_tracked_ids()
+	_sorted_records.clear()
+	_building_records.clear()
+	for entity_id: int in _tracked_ids:
+		var record: VfxRecords.TrackedEntity = _tracked.get(entity_id) as VfxRecords.TrackedEntity
+		if record == null:
+			continue
+		_sorted_records.append(record)
+		if record.kind == &"building":
+			_building_records.append(record)
 
 
 func _track_entity(entity: Node3D, entity_id: int) -> void:
@@ -381,37 +402,36 @@ func _on_entity_removed(entity_id: int) -> void:
 
 
 func _tick_tracked(step: float) -> void:
-	var ids: Array[int] = _sorted_tracked_ids()
+	_ensure_sorted_records()
 	var tower_count: int = 0
-	for entity_id: int in ids:
-		var record: VfxRecords.TrackedEntity = _tracked.get(entity_id) as VfxRecords.TrackedEntity
-		if record != null and record.kind == &"building" and is_instance_valid(record.entity):
-			if VfxEntityReaders.is_alive(record.entity) and VfxEntityReaders.is_constructed(record.entity) and record.is_tower:
+	for record: VfxRecords.TrackedEntity in _building_records:
+		if record.entity != null and is_instance_valid(record.entity) and record.is_tower:
+			if VfxEntityReaders.is_alive(record.entity) and VfxEntityReaders.is_constructed(record.entity):
 				var tower: VfxRecords.TowerInfo = null
 				if tower_count < _tower_scratch.size():
 					tower = _tower_scratch[tower_count]
 				else:
 					tower = VfxRecords.TowerInfo.new()
 					_tower_scratch.append(tower)
-				tower.pos = VfxEntityReaders.entity_position(record.entity)
+				tower.pos = record.entity.global_position
 				tower.owner = VfxEntityReaders.read_owner(record.entity)
 				tower.range = record.tower_range
 				tower_count += 1
 	if _tower_scratch.size() > tower_count:
 		_tower_scratch.resize(tower_count)
-	var stagger_units: bool = ids.size() > 64
-	for entity_id: int in ids:
-		var record: VfxRecords.TrackedEntity = _tracked.get(entity_id) as VfxRecords.TrackedEntity
+	var stagger_units: bool = _tracked.size() > 64
+	for record: VfxRecords.TrackedEntity in _sorted_records:
 		if record == null:
 			continue
-		if stagger_units and record.kind == &"unit" and ((entity_id + _scan_frame) & 1) != 0:
+		if stagger_units and record.kind == &"unit" and ((record.entity_id + _scan_frame) & 1) != 0:
 			continue
-		if not is_instance_valid(record.entity):
-			_erase_tracked(entity_id)
+		var entity: Node3D = record.entity
+		if not is_instance_valid(entity):
+			_erase_tracked(record.entity_id)
 			if not record.death_puffed:
 				record.death_puffed = true
 				if _is_anchor_visible(record.last_pos, 2.0):
-					_spawn_death_puff(record.last_pos, entity_id)
+					_spawn_death_puff(record.last_pos, record.entity_id)
 			continue
 		_tick_entity(record, step, _tower_scratch)
 
@@ -464,7 +484,7 @@ func _record_anchor_visible(record: VfxRecords.TrackedEntity, pos: Vector3, radi
 
 func _tick_entity(record: VfxRecords.TrackedEntity, step: float, towers: Array[VfxRecords.TowerInfo]) -> void:
 	var entity: Node3D = record.entity
-	var pos: Vector3 = VfxEntityReaders.entity_position(entity)
+	var pos: Vector3 = entity.global_position
 	if not _record_anchor_visible(record, pos, 2.0 if record.kind == &"unit" else 3.5):
 		record.was_hidden = true
 		_sync_hidden_baseline(record, entity, pos)
@@ -513,16 +533,28 @@ func _sync_hidden_baseline(record: VfxRecords.TrackedEntity, entity: Node3D, pos
 
 
 func _tick_unit(record: VfxRecords.TrackedEntity, entity: Node3D, pos: Vector3, step: float) -> void:
-	var task: StringName = _record_task(record, entity)
-	if record.has_cooldown:
-		var cooldown_now: float = _record_cooldown(record, entity)
+	var task: StringName = &""
+	if record.task_callable.is_valid():
+		var raw_task: Variant = record.task_callable.call()
+		if raw_task is StringName:
+			task = raw_task as StringName
+		elif raw_task is String:
+			task = StringName(raw_task)
+	else:
+		task = VfxEntityReaders.read_task(entity)
+	if record.has_cooldown and (task == &"attack" or record.last_cooldown > 0.0):
+		var cooldown_now: float = record.last_cooldown
+		if record.cooldown_callable.is_valid():
+			var raw_cd: Variant = record.cooldown_callable.call()
+			if raw_cd is float or raw_cd is int:
+				cooldown_now = float(raw_cd)
 		if task == &"attack" and cooldown_now > record.last_cooldown + COOLDOWN_JUMP_EPSILON:
 			if record.is_ranged:
 				var target_id: int = VfxEntityReaders.read_int(entity, &"get_task_target_id", 0)
 				var target: Node3D = _resolve_target_entity(target_id)
 				if target != null and is_instance_valid(target) and VfxEntityReaders.is_alive(target):
 					var from_pos: Vector3 = pos + Vector3(0.0, 1.0, 0.0)
-					var to_pos: Vector3 = VfxEntityReaders.entity_position(target) + Vector3(0.0, 0.8, 0.0)
+					var to_pos: Vector3 = target.global_position + Vector3(0.0, 0.8, 0.0)
 					_spawn_projectile(from_pos, to_pos, record.entity_id)
 		record.last_cooldown = cooldown_now
 

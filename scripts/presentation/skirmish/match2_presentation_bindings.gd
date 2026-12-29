@@ -118,30 +118,8 @@ func configure_visibility_culling() -> void:
 	var map: TestValleyMap = _match._map as TestValleyMap
 	culler.configure(camera, world, map)
 	if world != null and world.has_method("is_entity_visible_to") and world.has_method("is_position_visible_to"):
-		var viewer_id: int = int(_match.LOCAL_PLAYER_ID)
-		var match_node: Node3D = _match
-		culler.set_visibility_filter(
-			func(entity: Node3D) -> bool:
-				if world.has_method("is_fog_enabled") and not bool(world.call("is_fog_enabled")):
-					return true
-				# Fog entity rule (AoE2-like): own/allied/visible entities show;
-				# hostile units & live animals need current vision; neutral static
-				# resources stay drawn once EXPLORED (hidden only while UNEXPLORED).
-				if (
-					match_node._fog_presenter != null and is_instance_valid(match_node._fog_presenter)
-					and match_node._fog_presenter.is_active()
-				):
-					return not match_node._fog_presenter.is_entity_hidden_by_fog(entity)
-				return not FogVisibilityPresenter.is_entity_hidden_by_fog_rule(
-					world, viewer_id, entity
-				),
-			func(position: Vector3) -> bool:
-				if world.has_method("is_fog_enabled") and not bool(world.call("is_fog_enabled")):
-					return true
-				# Position filter stays "currently VISIBLE": animations and VFX
-				# anchored in explored cells must not leak unseen enemy activity.
-				return bool(world.call("is_position_visible_to", viewer_id, position))
-		)
+		var filters: Array = _make_visibility_filters(world, _match, int(_match.LOCAL_PLAYER_ID))
+		culler.set_visibility_filter(filters[0] as Callable, filters[1] as Callable)
 	else:
 		culler.set_visibility_filter()
 	var animations: SkirmishAnimationController = _match._animations as SkirmishAnimationController
@@ -305,3 +283,127 @@ func detach_on_exit() -> void:
 		_match._audio_cues.detach()
 	if _match._cursor_controller != null and is_instance_valid(_match._cursor_controller):
 		_match._cursor_controller.restore_default_cursor()
+
+
+## Builds fast per-frame-cached fog visibility filters for the culling
+## controller. Equivalent to FogVisibilityPresenter's rules, but hoists the
+## world method lookups and resolves the viewer FogGrid once per frame so the
+## per-entity filter does a single grid cell query instead of several world
+## calls. Falls back to the world query callables when no grid is available.
+func _make_visibility_filters(world: Node3D, match_node: Node3D, viewer_id: int) -> Array:
+	# State array slots (Array indexing is cheaper than Dictionary keys here).
+	# 0=frame 1=enabled 2=grid 3=allied 4=neutral 5=vis_pos 6=vis_result
+	# 7=grid_revision 8=neutral_known (explored is monotonic, enemy cache keyed by grid revision)
+	var state: Array = [-1, false, null, null, {}, {}, {}, -2, {}]
+	var fog_callable: Callable = Callable(world, &"is_fog_enabled") if world.has_method(&"is_fog_enabled") else Callable()
+	var pos_vis_callable: Callable = Callable(world, &"is_position_visible_to") if world.has_method(&"is_position_visible_to") else Callable()
+	var pos_exp_callable: Callable = Callable(world, &"is_position_explored_to") if world.has_method(&"is_position_explored_to") else Callable()
+	var ent_vis_callable: Callable = Callable(world, &"is_entity_visible_to") if world.has_method(&"is_entity_visible_to") else Callable()
+	var allied_callable: Callable = Callable(world, &"get_allied_player_ids") if world.has_method(&"get_allied_player_ids") else Callable()
+	var service_callable: Callable = Callable(world, &"get_visibility_service") if world.has_method(&"get_visibility_service") else Callable()
+	var refresh_state := func() -> void:
+		var frame: int = Engine.get_process_frames()
+		if int(state[0]) == frame:
+			return
+		state[0] = frame
+		var enabled: bool = true
+		if fog_callable.is_valid():
+			enabled = bool(fog_callable.call())
+		state[1] = enabled
+		var grid: Variant = null
+		if enabled:
+			var presenter: Variant = match_node.get("_fog_presenter")
+			if presenter != null and presenter is Node and is_instance_valid(presenter as Node):
+				grid = (presenter as Node).call(&"get_grid")
+			if grid == null and service_callable.is_valid():
+				var service: Variant = service_callable.call()
+				if service != null and service is Object and is_instance_valid(service as Object) and (service as Object).has_method(&"get_grid"):
+					grid = (service as Object).call(&"get_grid", viewer_id)
+		state[2] = grid if grid is FogGrid and (grid as FogGrid).is_configured() else null
+		var grid_rev: int = -1
+		if state[2] is FogGrid:
+			grid_rev = (state[2] as FogGrid).get_revision()
+		if grid_rev != int(state[7]):
+			state[7] = grid_rev
+			(state[5] as Dictionary).clear()
+			(state[6] as Dictionary).clear()
+		if allied_callable.is_valid():
+			var raw_allied: Variant = allied_callable.call(viewer_id)
+			state[3] = raw_allied if raw_allied is Array else null
+		else:
+			state[3] = null
+		if (state[5] as Dictionary).size() > 4096:
+			(state[5] as Dictionary).clear()
+			(state[6] as Dictionary).clear()
+		if (state[8] as Dictionary).size() > 8192:
+			(state[8] as Dictionary).clear()
+	var position_filter := func(position: Vector3) -> bool:
+		refresh_state.call()
+		if not bool(state[1]):
+			return true
+		var grid_now: Variant = state[2]
+		if grid_now is FogGrid:
+			return (grid_now as FogGrid).is_visible_at(position)
+		if pos_vis_callable.is_valid():
+			return bool(pos_vis_callable.call(viewer_id, position))
+		return true
+	var entity_filter := func(entity: Node3D) -> bool:
+		if not is_instance_valid(entity):
+			return true
+		var raw_owner: Variant = entity.get(&"owner_player_id")
+		var owner_id: int = int(raw_owner) if raw_owner is int or raw_owner is float else 0
+		if owner_id == viewer_id and owner_id > 0:
+			return true
+		var frame: int = Engine.get_process_frames()
+		if int(state[0]) != frame:
+			refresh_state.call()
+		if not bool(state[1]):
+			return true
+		if owner_id > 0:
+			var allied: Variant = state[3]
+			if allied is Array and allied.has(owner_id):
+				return true
+		var iid: int = entity.get_instance_id()
+		if owner_id > 0:
+			var pos: Vector3 = entity.global_position
+			var pos_cache: Dictionary = state[5]
+			var res_cache: Dictionary = state[6]
+			if pos_cache.get(iid) == pos:
+				return bool(res_cache.get(iid, false))
+			var grid_now: Variant = state[2]
+			var visible_now: bool = true
+			if grid_now is FogGrid:
+				visible_now = (grid_now as FogGrid).is_visible_at(pos)
+			elif ent_vis_callable.is_valid():
+				visible_now = bool(ent_vis_callable.call(viewer_id, entity))
+			pos_cache[iid] = pos
+			res_cache[iid] = visible_now
+			return visible_now
+		var neutral_map: Dictionary = state[4]
+		var neutral_flag: Variant = neutral_map.get(iid)
+		if neutral_flag == null:
+			neutral_flag = FogVisibilityPresenter.is_neutral_static_resource(entity)
+			if neutral_map.size() > 8192:
+				neutral_map.clear()
+			neutral_map[iid] = neutral_flag
+		var grid_now2: Variant = state[2]
+		if not bool(neutral_flag):
+			if grid_now2 is FogGrid:
+				return (grid_now2 as FogGrid).is_visible_at(entity.global_position)
+			if ent_vis_callable.is_valid():
+				return bool(ent_vis_callable.call(viewer_id, entity))
+			return true
+		var res_map: Dictionary = state[8]
+		var known_cache: Variant = res_map.get(iid)
+		if known_cache != null:
+			return bool(known_cache)
+		var known: bool = false
+		if grid_now2 is FogGrid:
+			known = (grid_now2 as FogGrid).is_explored_at(entity.global_position)
+		elif pos_vis_callable.is_valid() and bool(pos_vis_callable.call(viewer_id, entity.global_position)):
+			known = true
+		elif pos_exp_callable.is_valid():
+			known = bool(pos_exp_callable.call(viewer_id, entity.global_position))
+		res_map[iid] = known
+		return known
+	return [entity_filter, position_filter]

@@ -52,6 +52,11 @@ var _yaw: float = 0.0
 var _dragging: bool = false
 var _initialized: bool = false
 var _edge_pan_suppressed: bool = false
+var _camera_prepared: bool = false
+var _applied_valid: bool = false
+var _applied_focus: Vector3 = Vector3.ZERO
+var _applied_distance: float = NAN
+var _applied_yaw: float = NAN
 
 
 func _ready() -> void:
@@ -69,7 +74,8 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
-	_ensure_camera()
+	if _camera == null or not is_instance_valid(_camera) or not _camera_prepared:
+		_ensure_camera()
 	_ensure_initialized()
 
 	# Polled input bypasses GUI focus, so yield while a text field is focused
@@ -250,7 +256,13 @@ func rotate_by(radians: float) -> void:
 
 
 func _ensure_camera() -> void:
-	if _camera == null or not is_instance_valid(_camera):
+	if _camera != null and is_instance_valid(_camera):
+		if _camera_prepared:
+			return
+	else:
+		_camera = null
+		_camera_prepared = false
+		_applied_valid = false
 		for child: Node in get_children():
 			if child is Camera3D:
 				_camera = child as Camera3D
@@ -261,11 +273,14 @@ func _ensure_camera() -> void:
 		_camera.near = CAMERA_NEAR
 		_camera.far = CAMERA_FAR
 		add_child(_camera)
+	# Camera projection/far plane are prepared once per camera instance instead
+	# of re-writing properties every frame.
 	_camera.fov = CAMERA_FOV_DEGREES
 	# The rig can zoom out to 60 m and look across large maps; never let a legacy
 	# scene-authored far plane (150 m) clip terrain beyond the focus.
 	if _camera.far < CAMERA_FAR:
 		_camera.far = CAMERA_FAR
+	_camera_prepared = true
 
 
 func _initialize_from_exports() -> void:
@@ -284,6 +299,13 @@ func _ensure_initialized() -> void:
 
 
 func _apply_transform() -> void:
+	if (
+		_applied_valid
+		and _applied_focus.is_equal_approx(_focus_current)
+		and is_equal_approx(_applied_distance, _distance_current)
+		and is_equal_approx(_applied_yaw, _yaw)
+	):
+		return
 	position = _focus_current
 	rotation = Vector3(0.0, _yaw, 0.0)
 	if _camera == null or not is_instance_valid(_camera):
@@ -295,6 +317,10 @@ func _apply_transform() -> void:
 		_distance_current * cos(pitch)
 	)
 	_camera.rotation = Vector3(-pitch, 0.0, 0.0)
+	_applied_valid = true
+	_applied_focus = _focus_current
+	_applied_distance = _distance_current
+	_applied_yaw = _yaw
 
 
 func _clamp_focus(point: Vector3) -> Vector3:
@@ -333,6 +359,11 @@ func _apply_planar_pan(pan_input: Vector2, speed: float, delta: float) -> void:
 
 
 func _smooth_toward_targets(delta: float) -> void:
+	if (
+		_focus_current.is_equal_approx(_focus_target)
+		and is_equal_approx(_distance_current, _distance_target)
+	):
+		return
 	_focus_target = _clamp_focus(_focus_target)
 	_distance_target = _clamp_distance(_distance_target)
 	var blend: float = 1.0

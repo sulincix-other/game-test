@@ -7,6 +7,7 @@ extends RefCounted
 
 const ALPHA_EPSILON: float = 0.004
 const FALLBACK_ANCHOR_MIN: float = 0.0
+const MAX_DRAW_DISTANCE: float = 150.0
 
 
 static func draw_bars(canvas: Control, bars: Array, display_enabled: bool) -> void:
@@ -104,3 +105,96 @@ static func local_visual_top(root: Node3D) -> float:
 	if best <= -INF or not is_finite(best):
 		return 0.0
 	return maxf(best, FALLBACK_ANCHOR_MIN)
+
+
+static func build_bar_draw(
+	layer: WorldHealthBarLayer,
+	entry: WorldHealthBarLayer.Entry,
+	obs: HealthBarRules.Observation,
+	entity: Node3D,
+	camera: Camera3D,
+	viewport_size: Vector2
+) -> WorldHealthBarLayer.BarDraw:
+	var anchor_height: float = entry.anchor_height
+	var footprint: Vector2 = Vector2.ZERO
+	if obs.kind == HealthBarRules.KIND_BUILDING:
+		footprint = entry.footprint if entry.footprint.x > 0.0 and entry.footprint.y > 0.0 else layer._read_footprint(entity)
+		anchor_height = building_anchor_height(layer, entry, obs, entity, footprint)
+	var world_anchor: Vector3 = entity.global_position + Vector3(0.0, anchor_height, 0.0)
+	var camera_distance: float = camera.global_position.distance_to(world_anchor)
+	if camera_distance > MAX_DRAW_DISTANCE or camera.is_position_behind(world_anchor):
+		return null
+	var screen_point: Vector2 = camera.unproject_position(world_anchor)
+	if not HealthBarRules.is_point_visible(
+		screen_point, viewport_size, HealthBarRules.SCREEN_MARGIN
+	):
+		return null
+	var zoom: float = HealthBarRules.zoom_scale(camera_distance)
+	var width: float = 0.0
+	if obs.kind == HealthBarRules.KIND_BUILDING:
+		width = HealthBarRules.building_bar_width(footprint, zoom)
+	else:
+		width = HealthBarRules.unit_bar_width(obs.selection_radius, obs.is_hero, zoom)
+	var secondary_kind: StringName = HealthBarRules.secondary_kind(obs)
+	var emphasized: bool = (
+		obs.kind == HealthBarRules.KIND_UNIT and (obs.selected or obs.is_hero)
+	)
+	var height: float = HealthBarRules.bar_height(emphasized, secondary_kind != &"")
+	var draw: WorldHealthBarLayer.BarDraw = WorldHealthBarLayer.BarDraw.new()
+	if not layer._bar_pool.is_empty():
+		draw = layer._bar_pool.pop_back() as WorldHealthBarLayer.BarDraw
+	draw.entity_id = obs.entity_id
+	draw.kind = obs.kind
+	draw.rect = HealthBarRules.bar_rect(screen_point, width, height)
+	draw.anchor_screen = screen_point
+	draw.fill_ratio = HealthBarRules.health_fill_ratio(obs)
+	draw.fill_color = fill_color(obs)
+	draw.secondary_kind = secondary_kind
+	draw.secondary_progress = HealthBarRules.secondary_progress(obs)
+	draw.selected = obs.selected
+	draw.hostile = obs.hostile
+	draw.emphasized = emphasized
+	draw.needed = entry.needed
+	draw.alpha = entry.alpha
+	draw.priority = obs.priority
+	return draw
+
+
+static func fill_color(obs: HealthBarRules.Observation) -> Color:
+	if obs.hostile:
+		return WorldHealthBarLayer.COLOR_ENEMY
+	if obs.owner_player_id <= 0:
+		return WorldHealthBarLayer.COLOR_NEUTRAL
+	return WorldHealthBarLayer.COLOR_OWN
+
+
+static func building_anchor_height(
+	layer: WorldHealthBarLayer,
+	entry: WorldHealthBarLayer.Entry,
+	obs: HealthBarRules.Observation,
+	entity: Node3D,
+	footprint: Vector2
+) -> float:
+	var visual_root: Node3D = null
+	if entity.has_method("get_visual_root"):
+		visual_root = entity.call("get_visual_root") as Node3D
+	var root_id: int = 0
+	if visual_root != null and is_instance_valid(visual_root):
+		root_id = visual_root.get_instance_id()
+	var definition_key: int = 0
+	var definition: Variant = entity.get("definition")
+	if definition != null and definition is Resource:
+		definition_key = StringName(str((definition as Resource).get("model_key"))).hash()
+	var cache_key: int = root_id * 31 + definition_key * 7 + (1 if obs.constructed else 0)
+	var cached: Dictionary = layer._building_anchor_cache.get(entry.entity_id, {}) as Dictionary
+	if not cached.is_empty() and int(cached.get("key", -1)) == cache_key:
+		return float(cached.get("height", 0.0))
+	var height: float = HealthBarRules.building_fallback_anchor_height(footprint)
+	if visual_root != null and is_instance_valid(visual_root):
+		var top: float = local_visual_top(visual_root)
+		if top > 0.0:
+			height = HealthBarRules.clamp_building_anchor_height(
+				top + HealthBarRules.BUILDING_VISUAL_MARGIN
+			)
+	layer._building_anchor_cache[entry.entity_id] = {"key": cache_key, "height": height}
+	return height

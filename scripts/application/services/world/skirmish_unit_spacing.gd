@@ -3,11 +3,11 @@ extends RefCounted
 ## Per-tick unit spacing separation runtime for [SkirmishWorld].
 ##
 ## Deterministic pairwise separation for living land units and ships. Uses a
-## reusable flat spatial-grid array (no per-cell Dictionary lookups) so cost
-## scales with nearby neighbours, pushes symmetric halves apart on XZ, and
-## respects blockers/bounds so units never clip or tunnel. Cell buckets are
-## linked lists in ascending unit order and each unordered cell pair is
-## visited once via the positive half-neighbourhood.
+## reusable flat spatial grid with counting-sorted contiguous cell buckets so
+## cost scales with nearby neighbours, pushes symmetric halves apart on XZ,
+## and respects blockers/bounds so units never clip or tunnel. Cell buckets keep
+## ascending unit order and the positive half-neighbourhood visits each
+## unordered cell pair once, matching the original linked-list iteration order.
 
 const GRID_PADDING_CELLS: int = 3
 ## Ground re-snap threshold while spacing pushes accumulate (0.3 m squared).
@@ -21,16 +21,24 @@ var _naval_units: Array[SkirmishUnitEntity] = []
 var _pos_x: PackedFloat32Array = PackedFloat32Array()
 var _pos_z: PackedFloat32Array = PackedFloat32Array()
 var _radii: PackedFloat32Array = PackedFloat32Array()
-var _delta_x: PackedFloat32Array = PackedFloat32Array()
-var _delta_z: PackedFloat32Array = PackedFloat32Array()
 var _ids: PackedInt32Array = PackedInt32Array()
-var _next_indices: PackedInt32Array = PackedInt32Array()
+## Cell-sorted arrays (slot order): pair loops read these sequentially.
+var _sorted_x: PackedFloat32Array = PackedFloat32Array()
+var _sorted_z: PackedFloat32Array = PackedFloat32Array()
+var _sorted_radii: PackedFloat32Array = PackedFloat32Array()
+var _sorted_ids: PackedInt32Array = PackedInt32Array()
+var _sorted_delta_x: PackedFloat32Array = PackedFloat32Array()
+var _sorted_delta_z: PackedFloat32Array = PackedFloat32Array()
+var _sorted_orig: PackedInt32Array = PackedInt32Array()
+var _slot_of_orig: PackedInt32Array = PackedInt32Array()
+var _unit_cell_ids: PackedInt32Array = PackedInt32Array()
 var _unit_cell_indices: PackedInt32Array = PackedInt32Array()
 ## Flat cell index -> cell_id grid (-1 = empty). Reused across ticks.
 var _cell_id_grid: PackedInt32Array = PackedInt32Array()
 var _touched_cells: Array[int] = []
-var _cell_heads: PackedInt32Array = PackedInt32Array()
-var _cell_tails: PackedInt32Array = PackedInt32Array()
+var _cell_starts: PackedInt32Array = PackedInt32Array()
+var _cell_ends: PackedInt32Array = PackedInt32Array()
+var _cell_cursor: PackedInt32Array = PackedInt32Array()
 var _cell_indices_by_id: PackedInt32Array = PackedInt32Array()
 var _cell_count: int = 0
 var _grid_origin_x: float = 0.0
@@ -58,6 +66,10 @@ var _all_min_x: float = 0.0
 var _all_max_x: float = 0.0
 var _all_min_z: float = 0.0
 var _all_max_z: float = 0.0
+## Per-tick navigation handles for fast blocker validation (land default body).
+var _navigation: SkirmishWorldNavigation = null
+var _map_definition: MapDefinition = null
+var _land_clear_cache: SkirmishLandClearCache = null
 
 
 func configure(world: SkirmishWorld) -> void:
@@ -75,18 +87,37 @@ func reset() -> void:
 	_grid_cols = 0
 	_grid_rows = 0
 	_grid_cell_size = 0.0
-	_cell_heads = PackedInt32Array()
-	_cell_tails = PackedInt32Array()
+	_sorted_x = PackedFloat32Array()
+	_sorted_z = PackedFloat32Array()
+	_sorted_radii = PackedFloat32Array()
+	_sorted_ids = PackedInt32Array()
+	_sorted_delta_x = PackedFloat32Array()
+	_sorted_delta_z = PackedFloat32Array()
+	_sorted_orig = PackedInt32Array()
+	_slot_of_orig = PackedInt32Array()
+	_unit_cell_ids = PackedInt32Array()
+	_unit_cell_indices = PackedInt32Array()
+	_cell_starts = PackedInt32Array()
+	_cell_ends = PackedInt32Array()
+	_cell_cursor = PackedInt32Array()
 	_cell_indices_by_id = PackedInt32Array()
 	_cell_count = 0
 	_land_bounds_valid = false
 	_all_bounds_valid = false
+	_navigation = null
+	_map_definition = null
+	_land_clear_cache = null
 
 
 ## Splits living units by movement domain and resolves each domain in order.
 func resolve_unit_spacing(units: Array[SkirmishUnitEntity]) -> void:
 	if _world == null:
 		return
+	_navigation = _world._navigation
+	_map_definition = _world._cached_map_definition
+	if _navigation != null:
+		_navigation.ensure_building_blocker_caches()
+		_land_clear_cache = _navigation._land_clear_cache
 	_land_units.clear()
 	_naval_units.clear()
 	_land_bounds_valid = false
@@ -191,18 +222,30 @@ func _resolve_spacing_domain(domain: StringName, list: Array[SkirmishUnitEntity]
 	var pos_x: PackedFloat32Array = _pos_x
 	var pos_z: PackedFloat32Array = _pos_z
 	var radii: PackedFloat32Array = _radii
-	var delta_x: PackedFloat32Array = _delta_x
-	var delta_z: PackedFloat32Array = _delta_z
 	var ids: PackedInt32Array = _ids
-	var next_indices: PackedInt32Array = _next_indices
+	var unit_cell_ids: PackedInt32Array = _unit_cell_ids
+	var sorted_x: PackedFloat32Array = _sorted_x
+	var sorted_z: PackedFloat32Array = _sorted_z
+	var sorted_radii: PackedFloat32Array = _sorted_radii
+	var sorted_ids: PackedInt32Array = _sorted_ids
+	var sorted_delta_x: PackedFloat32Array = _sorted_delta_x
+	var sorted_delta_z: PackedFloat32Array = _sorted_delta_z
+	var sorted_orig: PackedInt32Array = _sorted_orig
+	var slot_of_orig: PackedInt32Array = _slot_of_orig
 	pos_x.resize(count)
 	pos_z.resize(count)
 	radii.resize(count)
-	delta_x.resize(count)
-	delta_z.resize(count)
 	ids.resize(count)
-	next_indices.resize(count)
+	unit_cell_ids.resize(count)
 	_unit_cell_indices.resize(count)
+	sorted_x.resize(count)
+	sorted_z.resize(count)
+	sorted_radii.resize(count)
+	sorted_ids.resize(count)
+	sorted_delta_x.resize(count)
+	sorted_delta_z.resize(count)
+	sorted_orig.resize(count)
+	slot_of_orig.resize(count)
 	var bounds: Rect2 = _world.get_bounds()
 	if bounds.size.x <= 0.0 or bounds.size.y <= 0.0:
 		bounds = FALLBACK_BOUNDS
@@ -246,7 +289,7 @@ func _resolve_spacing_domain(domain: StringName, list: Array[SkirmishUnitEntity]
 	_neighbour_offsets[3] = cols
 	var ids_ascending: bool = true
 	var previous_id: int = -2147483648
-	var head_limit: int = _cell_heads.size()
+	var head_limit: int = _cell_starts.size()
 	for index: int in range(count):
 		var unit: SkirmishUnitEntity = list[index]
 		var position: Vector3 = unit.global_position
@@ -282,8 +325,6 @@ func _resolve_spacing_domain(domain: StringName, list: Array[SkirmishUnitEntity]
 		if radius < 0.0:
 			radius = unit.get_spacing_body_radius()
 		radii[index] = radius
-		delta_x[index] = 0.0
-		delta_z[index] = 0.0
 		ids[index] = unit_id
 		if unit_id < previous_id:
 			ids_ascending = false
@@ -308,38 +349,69 @@ func _resolve_spacing_domain(domain: StringName, list: Array[SkirmishUnitEntity]
 			_touched_cells.append(cell_index)
 			if cell_id >= head_limit:
 				head_limit = cell_id + 64
-				_cell_heads.resize(head_limit)
-				_cell_tails.resize(head_limit)
+				_cell_starts.resize(head_limit)
+				_cell_ends.resize(head_limit)
+				_cell_cursor.resize(head_limit)
 				_cell_indices_by_id.resize(head_limit)
-			_cell_heads[cell_id] = index
-			_cell_tails[cell_id] = index
+			_cell_ends[cell_id] = 0
 			_cell_indices_by_id[cell_id] = cell_index
-		else:
-			next_indices[_cell_tails[cell_id]] = index
-			_cell_tails[cell_id] = index
-		next_indices[index] = -1
+		_cell_ends[cell_id] = _cell_ends[cell_id] + 1
+		unit_cell_ids[index] = cell_id
 	_cell_id_grid = grid
-	var cell_heads: PackedInt32Array = _cell_heads
-	var cell_indices: PackedInt32Array = _cell_indices_by_id
-	var gap: float = UnitSpacingRules.SEPARATION_GAP
+	# Prefix sum cell offsets, then scatter unit indices into contiguous buckets.
+	var cell_starts: PackedInt32Array = _cell_starts
+	var cell_ends: PackedInt32Array = _cell_ends
+	var cell_cursor: PackedInt32Array = _cell_cursor
+	var running: int = 0
 	var cell_count: int = _cell_count
 	for cell_id: int in range(cell_count):
-		var head: int = cell_heads[cell_id]
-		var i_index: int = head
-		while i_index >= 0:
-			var i_id: int = ids[i_index]
-			var i_x: float = pos_x[i_index]
-			var i_z: float = pos_z[i_index]
-			var i_radius: float = radii[i_index]
-			var i_accum_x: float = delta_x[i_index]
-			var i_accum_z: float = delta_z[i_index]
-			var j_index: int = next_indices[i_index]
-			while j_index >= 0:
-				var j_id: int = ids[j_index]
-				var ddx: float = pos_x[j_index] - i_x
-				var ddz: float = pos_z[j_index] - i_z
+		var cell_total: int = cell_ends[cell_id]
+		cell_starts[cell_id] = running
+		cell_ends[cell_id] = running + cell_total
+		cell_cursor[cell_id] = running
+		running += cell_total
+	for index: int in range(count):
+		var cell_id: int = unit_cell_ids[index]
+		var slot: int = cell_cursor[cell_id]
+		cell_cursor[cell_id] = slot + 1
+		sorted_x[slot] = pos_x[index]
+		sorted_z[slot] = pos_z[index]
+		sorted_radii[slot] = radii[index]
+		sorted_ids[slot] = ids[index]
+		sorted_delta_x[slot] = 0.0
+		sorted_delta_z[slot] = 0.0
+		sorted_orig[slot] = index
+		slot_of_orig[index] = slot
+	_sorted_x = sorted_x
+	_sorted_z = sorted_z
+	_sorted_radii = sorted_radii
+	_sorted_ids = sorted_ids
+	_sorted_delta_x = sorted_delta_x
+	_sorted_delta_z = sorted_delta_z
+	_sorted_orig = sorted_orig
+	_slot_of_orig = slot_of_orig
+	_cell_starts = cell_starts
+	_cell_ends = cell_ends
+	var cell_indices: PackedInt32Array = _cell_indices_by_id
+	var gap: float = UnitSpacingRules.SEPARATION_GAP
+	for cell_id: int in range(cell_count):
+		var start: int = cell_starts[cell_id]
+		var end: int = cell_ends[cell_id]
+		var i_pos: int = start
+		while i_pos < end:
+			var i_id: int = sorted_ids[i_pos]
+			var i_x: float = sorted_x[i_pos]
+			var i_z: float = sorted_z[i_pos]
+			var i_radius: float = sorted_radii[i_pos]
+			var i_accum_x: float = sorted_delta_x[i_pos]
+			var i_accum_z: float = sorted_delta_z[i_pos]
+			var j_pos: int = i_pos + 1
+			while j_pos < end:
+				var j_id: int = sorted_ids[j_pos]
+				var ddx: float = sorted_x[j_pos] - i_x
+				var ddz: float = sorted_z[j_pos] - i_z
 				var dsq: float = ddx * ddx + ddz * ddz
-				var min_dist: float = i_radius + radii[j_index] + gap
+				var min_dist: float = i_radius + sorted_radii[j_pos] + gap
 				if dsq < min_dist * min_dist:
 					var dist: float = sqrt(dsq)
 					var dir_x: float
@@ -360,34 +432,35 @@ func _resolve_spacing_domain(domain: StringName, list: Array[SkirmishUnitEntity]
 					var push_z: float = dir_z * scale
 					i_accum_x -= push_x
 					i_accum_z -= push_z
-					delta_x[j_index] = delta_x[j_index] + push_x
-					delta_z[j_index] = delta_z[j_index] + push_z
-				j_index = next_indices[j_index]
-			if i_accum_x != delta_x[i_index] or i_accum_z != delta_z[i_index]:
-				delta_x[i_index] = i_accum_x
-				delta_z[i_index] = i_accum_z
-			i_index = next_indices[i_index]
+					sorted_delta_x[j_pos] = sorted_delta_x[j_pos] + push_x
+					sorted_delta_z[j_pos] = sorted_delta_z[j_pos] + push_z
+				j_pos += 1
+			if i_accum_x != sorted_delta_x[i_pos] or i_accum_z != sorted_delta_z[i_pos]:
+				sorted_delta_x[i_pos] = i_accum_x
+				sorted_delta_z[i_pos] = i_accum_z
+			i_pos += 1
 		var base_index: int = cell_indices[cell_id]
 		for offset_index: int in range(4):
 			var neighbour_id: int = grid[base_index + _neighbour_offsets[offset_index]]
 			if neighbour_id < 0:
 				continue
-			var neighbour_head: int = cell_heads[neighbour_id]
-			var source_index: int = head
-			while source_index >= 0:
-				var s_id: int = ids[source_index]
-				var s_x: float = pos_x[source_index]
-				var s_z: float = pos_z[source_index]
-				var s_radius: float = radii[source_index]
-				var s_accum_x: float = delta_x[source_index]
-				var s_accum_z: float = delta_z[source_index]
-				var target_index: int = neighbour_head
-				while target_index >= 0:
-					var t_id: int = ids[target_index]
-					var ddx2: float = pos_x[target_index] - s_x
-					var ddz2: float = pos_z[target_index] - s_z
+			var neighbour_start: int = cell_starts[neighbour_id]
+			var neighbour_end: int = cell_ends[neighbour_id]
+			var source_pos: int = start
+			while source_pos < end:
+				var s_id: int = sorted_ids[source_pos]
+				var s_x: float = sorted_x[source_pos]
+				var s_z: float = sorted_z[source_pos]
+				var s_radius: float = sorted_radii[source_pos]
+				var s_accum_x: float = sorted_delta_x[source_pos]
+				var s_accum_z: float = sorted_delta_z[source_pos]
+				var target_pos: int = neighbour_start
+				while target_pos < neighbour_end:
+					var t_id: int = sorted_ids[target_pos]
+					var ddx2: float = sorted_x[target_pos] - s_x
+					var ddz2: float = sorted_z[target_pos] - s_z
 					var dsq2: float = ddx2 * ddx2 + ddz2 * ddz2
-					var min_dist2: float = s_radius + radii[target_index] + gap
+					var min_dist2: float = s_radius + sorted_radii[target_pos] + gap
 					if dsq2 < min_dist2 * min_dist2:
 						var dist2: float = sqrt(dsq2)
 						var dir_x2: float
@@ -408,24 +481,25 @@ func _resolve_spacing_domain(domain: StringName, list: Array[SkirmishUnitEntity]
 						var push_z2: float = dir_z2 * scale2
 						s_accum_x -= push_x2
 						s_accum_z -= push_z2
-						delta_x[target_index] = delta_x[target_index] + push_x2
-						delta_z[target_index] = delta_z[target_index] + push_z2
-					target_index = next_indices[target_index]
-				if s_accum_x != delta_x[source_index] or s_accum_z != delta_z[source_index]:
-					delta_x[source_index] = s_accum_x
-					delta_z[source_index] = s_accum_z
-				source_index = next_indices[source_index]
+						sorted_delta_x[target_pos] = sorted_delta_x[target_pos] + push_x2
+						sorted_delta_z[target_pos] = sorted_delta_z[target_pos] + push_z2
+					target_pos += 1
+				if s_accum_x != sorted_delta_x[source_pos] or s_accum_z != sorted_delta_z[source_pos]:
+					sorted_delta_x[source_pos] = s_accum_x
+					sorted_delta_z[source_pos] = s_accum_z
+				source_pos += 1
 	if domain != &"naval":
 		var large_threshold: float = UnitSpacingRules.LAND_DEFAULT_RADIUS + 0.0001
 		for large_index: int in range(count):
 			var large_radius: float = radii[large_index]
 			if large_radius <= large_threshold:
 				continue
-			var l_id: int = ids[large_index]
-			var l_x: float = pos_x[large_index]
-			var l_z: float = pos_z[large_index]
-			var l_accum_x: float = delta_x[large_index]
-			var l_accum_z: float = delta_z[large_index]
+			var large_slot: int = slot_of_orig[large_index]
+			var l_id: int = sorted_ids[large_slot]
+			var l_x: float = sorted_x[large_slot]
+			var l_z: float = sorted_z[large_slot]
+			var l_accum_x: float = sorted_delta_x[large_slot]
+			var l_accum_z: float = sorted_delta_z[large_slot]
 			var center_index: int = _unit_cell_indices[large_index]
 			for dz: int in range(-2, 3):
 				var row_offset: int = dz * cols
@@ -435,28 +509,33 @@ func _resolve_spacing_domain(domain: StringName, list: Array[SkirmishUnitEntity]
 					var cell_id2: int = grid[center_index + row_offset + dx]
 					if cell_id2 < 0:
 						continue
-					var other_index2: int = cell_heads[cell_id2]
-					while other_index2 >= 0:
-						var o_radius: float = radii[other_index2]
+					var other_end: int = cell_ends[cell_id2]
+					var other_pos: int = cell_starts[cell_id2]
+					while other_pos < other_end:
+						var other_slot: int = other_pos
+						other_pos += 1
+						var other_orig: int = sorted_orig[other_slot]
+						var o_radius: float = sorted_radii[other_slot]
 						var skip_pair: bool = false
-						if other_index2 == large_index:
+						if other_orig == large_index:
 							skip_pair = true
-						elif o_radius > large_threshold and other_index2 < large_index:
+						elif o_radius > large_threshold and other_orig < large_index:
 							skip_pair = true
 						if not skip_pair:
-							var ddx: float = pos_x[other_index2] - l_x
-							var ddz: float = pos_z[other_index2] - l_z
+							var ddx: float = sorted_x[other_slot] - l_x
+							var ddz: float = sorted_z[other_slot] - l_z
 							var dsq: float = ddx * ddx + ddz * ddz
 							var min_dist: float = large_radius + o_radius + gap
 							if dsq < min_dist * min_dist:
 								var dist: float = sqrt(dsq)
 								var dir_x: float
 								var dir_z: float
+								var other_id: int = sorted_ids[other_slot]
 								if dist <= 0.0001:
-									var fb: Vector2 = UnitSpacingRules.fallback_direction(l_id, ids[other_index2])
+									var fb: Vector2 = UnitSpacingRules.fallback_direction(l_id, other_id)
 									dir_x = fb.x
 									dir_z = fb.y
-									if l_id > ids[other_index2]:
+									if l_id > other_id:
 										dir_x = -dir_x
 										dir_z = -dir_z
 									dist = 0.0
@@ -468,35 +547,33 @@ func _resolve_spacing_domain(domain: StringName, list: Array[SkirmishUnitEntity]
 								var push_z: float = dir_z * scale
 								l_accum_x -= push_x
 								l_accum_z -= push_z
-								delta_x[other_index2] = delta_x[other_index2] + push_x
-								delta_z[other_index2] = delta_z[other_index2] + push_z
-						other_index2 = next_indices[other_index2]
-			if l_accum_x != delta_x[large_index] or l_accum_z != delta_z[large_index]:
-				delta_x[large_index] = l_accum_x
-				delta_z[large_index] = l_accum_z
+								sorted_delta_x[other_slot] = sorted_delta_x[other_slot] + push_x
+								sorted_delta_z[other_slot] = sorted_delta_z[other_slot] + push_z
+			if l_accum_x != sorted_delta_x[large_slot] or l_accum_z != sorted_delta_z[large_slot]:
+				sorted_delta_x[large_slot] = l_accum_x
+				sorted_delta_z[large_slot] = l_accum_z
 	var dirty_indices: Array[int] = _dirty_indices
 	dirty_indices.clear()
-	for index: int in range(count):
-		if (
-			delta_x[index] * delta_x[index] + delta_z[index] * delta_z[index]
-			> 0.0000001
-		):
-			dirty_indices.append(index)
+	for slot: int in range(count):
+		var slot_dx: float = sorted_delta_x[slot]
+		var slot_dz: float = sorted_delta_z[slot]
+		if slot_dx * slot_dx + slot_dz * slot_dz > 0.0000001:
+			dirty_indices.append(slot)
 	if not dirty_indices.is_empty():
 		if not ids_ascending:
 			for sort_index: int in range(1, dirty_indices.size()):
-				var current_index: int = dirty_indices[sort_index]
-				var current_id: int = ids[current_index]
+				var current_slot: int = dirty_indices[sort_index]
+				var current_id: int = sorted_ids[current_slot]
 				var cursor: int = sort_index - 1
-				while cursor >= 0 and ids[dirty_indices[cursor]] > current_id:
+				while cursor >= 0 and sorted_ids[dirty_indices[cursor]] > current_id:
 					dirty_indices[cursor + 1] = dirty_indices[cursor]
 					cursor -= 1
-				dirty_indices[cursor + 1] = current_index
-		for index: int in dirty_indices:
-			var unit: SkirmishUnitEntity = list[index]
+				dirty_indices[cursor + 1] = current_slot
+		for slot: int in dirty_indices:
+			var unit: SkirmishUnitEntity = list[sorted_orig[slot]]
 			if not is_instance_valid(unit) or not unit.is_alive():
 				continue
-			_apply_spacing_push(unit, delta_x[index], delta_z[index], domain)
+			_apply_spacing_push(unit, sorted_delta_x[slot], sorted_delta_z[slot], domain)
 
 
 ## Returns living land units whose current spacing-grid cell overlaps
@@ -522,8 +599,11 @@ func collect_land_units_in_rect(rect: Rect2) -> Array[SkirmishUnitEntity]:
 		if max_cz > _grid_rows - 2:
 			max_cz = _grid_rows - 2
 		var grid: PackedInt32Array = _cell_id_grid
-		var cell_heads: PackedInt32Array = _cell_heads
-		var next_indices: PackedInt32Array = _next_indices
+		var cell_starts: PackedInt32Array = _cell_starts
+		var cell_ends: PackedInt32Array = _cell_ends
+		var sorted_orig: PackedInt32Array = _sorted_orig
+		var sorted_x: PackedFloat32Array = _sorted_x
+		var sorted_z: PackedFloat32Array = _sorted_z
 		var cols: int = _grid_cols
 		for cell_z: int in range(min_cz, max_cz + 1):
 			var row_base: int = cell_z * cols
@@ -531,16 +611,18 @@ func collect_land_units_in_rect(rect: Rect2) -> Array[SkirmishUnitEntity]:
 				var cell_id: int = grid[row_base + cell_x]
 				if cell_id < 0:
 					continue
-				var index: int = cell_heads[cell_id]
-				while index >= 0:
-					var px: float = _pos_x[index]
-					var pz: float = _pos_z[index]
+				var index_pos: int = cell_starts[cell_id]
+				var index_end: int = cell_ends[cell_id]
+				while index_pos < index_end:
+					var slot: int = index_pos
+					index_pos += 1
+					var px: float = sorted_x[slot]
+					var pz: float = sorted_z[slot]
 					if (
 						px >= rect.position.x and px <= rect.end.x
 						and pz >= rect.position.y and pz <= rect.end.y
 					):
-						result.append(_land_units[index])
-					index = next_indices[index]
+						result.append(_land_units[sorted_orig[slot]])
 		return result
 	var fallback_units: Array[SkirmishUnitEntity] = _land_units
 	if fallback_units.is_empty() and _world != null:
@@ -562,9 +644,30 @@ func has_naval_units() -> bool:
 	return not _naval_units.is_empty()
 
 
+func _is_blocked_candidate(
+	navigation: SkirmishWorldNavigation, definition: MapDefinition,
+	clear_cache: SkirmishLandClearCache, x: float, z: float, domain: StringName
+) -> bool:
+	if domain != &"naval" and definition != null and clear_cache != null:
+		var cached_state: int = clear_cache.classify_land_point(navigation, definition, x, z)
+		if cached_state == 1:
+			return false
+		if cached_state == 2:
+			return true
+		return navigation._is_position_blocked_for_unit_exact(
+			definition, x, z, SkirmishWorld.UNIT_BODY_RADIUS, domain
+		)
+	return navigation.is_position_blocked_for_unit(
+		x, z, SkirmishWorld.UNIT_BODY_RADIUS, domain
+	)
+
+
 func _apply_spacing_push(
 	unit: SkirmishUnitEntity, push_x: float, push_z: float, domain: StringName
 ) -> void:
+	var navigation: SkirmishWorldNavigation = _navigation
+	var definition: MapDefinition = _map_definition
+	var clear_cache: SkirmishLandClearCache = _land_clear_cache
 	var base_pos: Vector3 = unit.global_position
 	var base_x: float = base_pos.x
 	var base_z: float = base_pos.z
@@ -576,8 +679,8 @@ func _apply_spacing_push(
 	var candidate_x: float = full_x
 	var candidate_z: float = full_z
 	var found: bool = false
-	if not _world._navigation.is_position_blocked_for_unit(
-		candidate_x, candidate_z, SkirmishWorld.UNIT_BODY_RADIUS, domain
+	if not _is_blocked_candidate(
+		navigation, definition, clear_cache, candidate_x, candidate_z, domain
 	):
 		found = true
 	else:
@@ -586,8 +689,8 @@ func _apply_spacing_push(
 		if _clamp_active:
 			split_x = clampf(split_x, _clamp_min_x, _clamp_max_x)
 			split_z = clampf(split_z, _clamp_min_z, _clamp_max_z)
-		if split_x != base_x and not _world._navigation.is_position_blocked_for_unit(
-			split_x, split_z, SkirmishWorld.UNIT_BODY_RADIUS, domain
+		if split_x != base_x and not _is_blocked_candidate(
+			navigation, definition, clear_cache, split_x, split_z, domain
 		):
 			candidate_x = split_x
 			candidate_z = split_z
@@ -598,8 +701,8 @@ func _apply_spacing_push(
 			if _clamp_active:
 				other_x = clampf(other_x, _clamp_min_x, _clamp_max_x)
 				other_z = clampf(other_z, _clamp_min_z, _clamp_max_z)
-			if other_z != base_z and not _world._navigation.is_position_blocked_for_unit(
-				other_x, other_z, SkirmishWorld.UNIT_BODY_RADIUS, domain
+			if other_z != base_z and not _is_blocked_candidate(
+				navigation, definition, clear_cache, other_x, other_z, domain
 			):
 				candidate_x = other_x
 				candidate_z = other_z

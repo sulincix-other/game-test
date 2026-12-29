@@ -62,6 +62,8 @@ class Tracker:
 	var _window_time: float = 0.0
 	var _host_3d: Node3D = null
 	var _speed_callable: Callable = Callable()
+	var _ref_speed: float = UnitGaitRules.REFERENCE_SPEED
+	var _speed_ticks: int = 0
 
 	## Clears history. Pass the host position so teleport-free tracking resumes.
 	func reset(host_position: Vector3 = Vector3.ZERO, has_position: bool = false) -> void:
@@ -83,7 +85,9 @@ class Tracker:
 		tick(pos, step, ref_speed, cycle, allow_motion and has_pos)
 
 	## Cached-host tick used by [ProceduralAnimator] in the per-frame hot loop:
-	## avoids per-tick get_parent/has_method/call lookups for host speed.
+	## avoids per-tick get_parent/has_method/call lookups for host speed and
+	## inlines the speed/stride integration. Reference speed is re-queried every
+	## 30 ticks (~0.5 s) so slow/haste modifiers stay responsive.
 	func tick_cached(step: float, quad: bool, allow_motion: bool) -> void:
 		phase_delta = 0.0
 		if step <= 0.0:
@@ -92,19 +96,55 @@ class Tracker:
 			return
 		var host_valid: bool = _host_3d != null and is_instance_valid(_host_3d)
 		var pos: Vector3 = _host_3d.global_position if host_valid else last_position
-		var ref_speed: float = UnitGaitRules.REFERENCE_SPEED
-		if _speed_callable.is_valid():
-			var value: Variant = _speed_callable.call()
-			if value is float or value is int:
-				var speed_value: float = float(value)
-				if is_finite(speed_value) and speed_value >= MIN_REFERENCE_SPEED:
-					ref_speed = speed_value
+		_speed_ticks += 1
+		if _speed_ticks >= 30:
+			_speed_ticks = 0
+			if _speed_callable.is_valid():
+				var value: Variant = _speed_callable.call()
+				if value is float or value is int:
+					var speed_value: float = float(value)
+					if is_finite(speed_value) and speed_value >= MIN_REFERENCE_SPEED:
+						_ref_speed = speed_value
+		var ref_speed: float = maxf(_ref_speed, MIN_REFERENCE_SPEED)
 		var cycle: float = UnitGaitRules.QUAD_STRIDE_CYCLE_METERS if quad else UnitGaitRules.HUMAN_STRIDE_CYCLE_METERS
-		tick(pos, step, ref_speed, cycle, allow_motion and host_valid)
+		var moved: float = 0.0
+		if has_last:
+			var dx: float = pos.x - last_position.x
+			var dz: float = pos.z - last_position.z
+			moved = sqrt(dx * dx + dz * dz)
+			var max_step: float = ref_speed * MAX_SPEED_RATIO * step
+			if moved > max_step:
+				moved = 0.0
+		last_position = pos
+		has_last = true
+		var motion_ok: bool = allow_motion and host_valid
+		if not motion_ok:
+			_window_distance = 0.0
+			_window_time = 0.0
+			var stop_alpha: float = 1.0 - exp(-step * STOP_SMOOTH_RATE)
+			speed = lerpf(speed, 0.0, clampf(stop_alpha, 0.0, 1.0))
+			if speed < STOP_EPSILON:
+				speed = 0.0
+			speed_ratio = clampf(speed / maxf(ref_speed, MIN_REFERENCE_SPEED), 0.0, MAX_SPEED_RATIO)
+			return
+		phase_delta = moved * TAU / cycle
+		_window_distance += moved
+		_window_time += step
+		if _window_time >= SPEED_WINDOW or step >= SPEED_WINDOW:
+			var window_speed: float = _window_distance / maxf(_window_time, 0.0001)
+			var alpha: float = 1.0 - exp(-_window_time * SPEED_SMOOTH_RATE)
+			speed = lerpf(speed, window_speed, clampf(alpha, 0.0, 1.0))
+			_window_distance = 0.0
+			_window_time = 0.0
+		if speed < STOP_EPSILON:
+			speed = 0.0
+		speed_ratio = clampf(speed / maxf(ref_speed, MIN_REFERENCE_SPEED), 0.0, MAX_SPEED_RATIO)
 
 	## Re-seeds the last position from [param host] so re-binding or resetting
 	## never produces a phantom stride kick.
 	func reset_host(host: Node) -> void:
+		_speed_ticks = 0
+		_ref_speed = UnitGaitRules.REFERENCE_SPEED
 		if host is Node3D and is_instance_valid(host):
 			_host_3d = host as Node3D
 			var speed_callable: Callable = Callable()
@@ -113,6 +153,12 @@ class Tracker:
 			elif host.has_method(&"get_effective_move_speed"):
 				speed_callable = Callable(host, &"get_effective_move_speed")
 			_speed_callable = speed_callable
+			if speed_callable.is_valid():
+				var value: Variant = speed_callable.call()
+				if value is float or value is int:
+					var speed_value: float = float(value)
+					if is_finite(speed_value) and speed_value >= MIN_REFERENCE_SPEED:
+						_ref_speed = speed_value
 			reset((host as Node3D).global_position, true)
 		else:
 			_host_3d = null
@@ -196,13 +242,13 @@ static func resolve_reference_speed(host: Node) -> float:
 
 ## Applies the displacement-driven walk pose for [param amplitude]. Does nothing
 ## for legless models so ships and siege engines never walk-bob.
-static func apply_move_pose(a: ProceduralAnimator, phase: float, amplitude: float, arm_factors: Vector2, limbs: Dictionary) -> void:
+static func apply_move_pose(a: ProceduralAnimator, phase: float, amplitude: float, arm_factors: Vector2) -> void:
 	if a == null or amplitude <= STOP_RENDER_EPSILON:
 		return
-	var quad: bool = limbs.has(&"quad_fl") or limbs.has(&"quad_fr") \
-		or limbs.has(&"quad_rl") or limbs.has(&"quad_rr")
-	var has_legs: bool = limbs.has(&"leg_l") or limbs.has(&"leg_r")
-	var has_rider: bool = limbs.has(&"rider_l") or limbs.has(&"rider_r")
+	var mask: int = a._limb_mask
+	var quad: bool = (mask & 960) != 0
+	var has_legs: bool = (mask & 12) != 0
+	var has_rider: bool = (mask & 3072) != 0
 	if not quad and not has_legs and not has_rider:
 		return
 	var s: float = sin(phase)
@@ -218,19 +264,15 @@ static func apply_move_pose(a: ProceduralAnimator, phase: float, amplitude: floa
 
 static func _apply_humanoid_pose(a: ProceduralAnimator, s: float, energy: float, arm_factors: Vector2) -> void:
 	_apply_root_move(a, Vector3(HUMAN_SIDE_SWAY * s * energy, HUMAN_BOB * absf(s) * energy, 0.0), Vector3(HUMAN_LEAN * energy, 0.0, HUMAN_ROLL * s * energy))
-	var offsets: Dictionary = a._limb_offsets
+	var offsets: Array[Vector3] = a._off
 	var legs: float = LEG_SWING * s * energy
-	_add_offset(offsets, &"leg_l", Vector3(legs, 0.0, 0.0))
-	_add_offset(offsets, &"leg_r", Vector3(-legs, 0.0, 0.0))
+	offsets[2] = offsets[2] + Vector3(legs, 0.0, 0.0)
+	offsets[3] = offsets[3] + Vector3(-legs, 0.0, 0.0)
 	var arms: float = ARM_SWING * s * energy
-	_add_offset(offsets, &"arm_l", Vector3(-arms * arm_factors.x, 0.0, 0.02 * s * energy))
-	_add_offset(offsets, &"arm_r", Vector3(arms * arm_factors.y, 0.0, -0.02 * s * energy))
-	_add_offset(offsets, &"head", Vector3(-0.02 * absf(s) * energy, 0.0, 0.0))
-	_add_offset(offsets, &"tool", Vector3(-TOOL_SWAY * s * energy, 0.0, 0.0))
-
-
-static func _add_offset(offsets: Dictionary, slot: StringName, delta: Vector3) -> void:
-	offsets[slot] = (offsets.get(slot, Vector3.ZERO) as Vector3) + delta
+	offsets[0] = offsets[0] + Vector3(-arms * arm_factors.x, 0.0, 0.02 * s * energy)
+	offsets[1] = offsets[1] + Vector3(arms * arm_factors.y, 0.0, -0.02 * s * energy)
+	offsets[5] = offsets[5] + Vector3(-0.02 * absf(s) * energy, 0.0, 0.0)
+	offsets[4] = offsets[4] + Vector3(-TOOL_SWAY * s * energy, 0.0, 0.0)
 
 
 static func _apply_root_move(a: ProceduralAnimator, pos_delta: Vector3, rot_delta: Vector3) -> void:
@@ -241,19 +283,19 @@ static func _apply_root_move(a: ProceduralAnimator, pos_delta: Vector3, rot_delt
 static func _apply_quad_pose(a: ProceduralAnimator, phase: float, s: float, energy: float, arm_factors: Vector2) -> void:
 	var leg: float = QUAD_SWING * s * energy
 	_apply_root_move(a, Vector3(0.0, QUAD_BOB * absf(s) * energy, 0.0), Vector3((QUAD_PITCH + QUAD_PITCH_SWAY * sin(phase * 2.0)) * energy, 0.0, QUAD_ROLL * s * energy))
-	var offsets: Dictionary = a._limb_offsets
-	_add_offset(offsets, &"quad_fl", Vector3(leg, 0.0, 0.0))
-	_add_offset(offsets, &"quad_rr", Vector3(leg, 0.0, 0.0))
-	_add_offset(offsets, &"quad_fr", Vector3(-leg, 0.0, 0.0))
-	_add_offset(offsets, &"quad_rl", Vector3(-leg, 0.0, 0.0))
+	var offsets: Array[Vector3] = a._off
+	offsets[6] = offsets[6] + Vector3(leg, 0.0, 0.0)
+	offsets[9] = offsets[9] + Vector3(leg, 0.0, 0.0)
+	offsets[7] = offsets[7] + Vector3(-leg, 0.0, 0.0)
+	offsets[8] = offsets[8] + Vector3(-leg, 0.0, 0.0)
 	var arm: float = ARM_SWING * s * energy * MOUNT_RIDER_ARM_SCALE
-	_add_offset(offsets, &"arm_l", Vector3(-arm * arm_factors.x, 0.0, 0.0))
-	_add_offset(offsets, &"arm_r", Vector3(arm * arm_factors.y, 0.0, 0.0))
-	_add_offset(offsets, &"tool", Vector3(-TOOL_SWAY * s * energy * MOUNT_RIDER_ARM_SCALE, 0.0, 0.0))
+	offsets[0] = offsets[0] + Vector3(-arm * arm_factors.x, 0.0, 0.0)
+	offsets[1] = offsets[1] + Vector3(arm * arm_factors.y, 0.0, 0.0)
+	offsets[4] = offsets[4] + Vector3(-TOOL_SWAY * s * energy * MOUNT_RIDER_ARM_SCALE, 0.0, 0.0)
 
 
 static func _apply_rider_grip(a: ProceduralAnimator, s: float, energy: float) -> void:
-	var offsets: Dictionary = a._limb_offsets
+	var offsets: Array[Vector3] = a._off
 	var swing: float = RIDER_SWING * s * energy
-	_add_offset(offsets, &"rider_l", Vector3(swing, 0.0, RIDER_GRIP_Z * energy))
-	_add_offset(offsets, &"rider_r", Vector3(-swing, 0.0, -RIDER_GRIP_Z * energy))
+	offsets[10] = offsets[10] + Vector3(swing, 0.0, RIDER_GRIP_Z * energy)
+	offsets[11] = offsets[11] + Vector3(-swing, 0.0, -RIDER_GRIP_Z * energy)

@@ -70,6 +70,8 @@ class _DomainRef:
 	extends RefCounted
 	var domain_root: Node3D = null
 	var entries: Array[_Entry] = []
+	var last_inst: Transform3D = Transform3D()
+	var has_last: bool = false
 
 
 class _Binding:
@@ -409,6 +411,10 @@ static func _tick() -> void:
 			# Node3D already composes entity/VisualRoot/model/pivot transforms
 			# in C++; its cached global matrix equals the manual chain product.
 			var inst: Transform3D = domain.domain_root.global_transform
+			if domain.has_last and domain.last_inst == inst:
+				continue
+			domain.last_inst = inst
+			domain.has_last = true
 			var bx: Vector3 = inst.basis.x
 			var by: Vector3 = inst.basis.y
 			var bz: Vector3 = inst.basis.z
@@ -448,6 +454,7 @@ static func _write_binding_hidden(binding: _Binding) -> void:
 	if binding.hidden_written:
 		return
 	for domain: _DomainRef in binding.domains:
+		domain.has_last = false
 		for entry: _Entry in domain.entries:
 			var group: _Group = entry.group
 			var slot: int = entry.slot

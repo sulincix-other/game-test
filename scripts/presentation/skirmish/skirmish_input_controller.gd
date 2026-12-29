@@ -34,6 +34,7 @@ var _selection_box_layer: CanvasLayer = null
 var _selection_box: Control = null
 var _last_click_entity: Variant = null
 var _last_click_time_ms: int = -100000
+var _hover_pick_cache: SkirmishHoverPickCache = SkirmishHoverPickCache.new()
 var _hotkeys: SkirmishSelectionHotkeys = SkirmishSelectionHotkeys.new()
 var _command_input: SkirmishCommandInput = SkirmishCommandInput.new()
 var _hold_rotate: PlacementHoldRotate = PlacementHoldRotate.new()
@@ -55,6 +56,7 @@ func configure(
 	_selection = selection
 	_build_placer = build_placer
 	_local_player_id = local_player_id
+	_hover_pick_cache.clear()
 	if _selection != null and _selection.has_method("set_visibility_context"):
 		_selection.call("set_visibility_context", _world, _local_player_id)
 	if _selection != null:
@@ -356,7 +358,7 @@ func handle_double_click(entity: Variant) -> void:
 
 
 func _handle_click_select(screen_position: Vector2, additive: bool, allow_double_click: bool) -> void:
-	var entity: Variant = pick_entity(screen_position)
+	var entity: Variant = pick_entity(screen_position, true)
 	if entity == null:
 		_last_click_entity = null
 		if not additive and _selection != null:
@@ -881,10 +883,11 @@ func get_entity_screen_point(entity: Variant) -> Vector2:
 	return SkirmishPicking.entity_screen_point(_camera, entity)
 
 
-## Returns the selectable entity nearest `screen_position` within a pixel
-## threshold derived from its selection radius, or null.
-func pick_entity(screen_position: Vector2) -> Variant:
-	return SkirmishPicking.pick_entity(_camera, screen_position, _get_selectables(), _is_entity_visible)
+## Returns the selectable entity nearest `screen_position` (fresh bypasses hover cache).
+func pick_entity(screen_position: Vector2, fresh: bool = false) -> Variant:
+	if fresh:
+		return SkirmishPicking.pick_entity(_camera, screen_position, _get_selectables(), _is_entity_visible)
+	return _hover_pick_cache.pick(_camera, screen_position, _get_selectables, _is_entity_visible)
 
 
 # --- Order helpers -----------------------------------------------------------
@@ -918,8 +921,7 @@ func _get_selectables() -> Array:
 	return []
 
 
-func _pick_ground(screen_position: Vector2) -> Dictionary:
-	return SkirmishPicking.pick_ground(_picker, _map, _camera, screen_position)
+func _pick_ground(screen_position: Vector2) -> Dictionary: return SkirmishPicking.pick_ground(_picker, _map, _camera, screen_position)
 
 
 func _screen_position_from_event(event: InputEvent) -> Vector2:

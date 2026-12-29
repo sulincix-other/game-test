@@ -3,10 +3,15 @@ extends Node3D
 ## Presentation-only grounding shadows: one MultiMesh of soft radial blobs
 ## drawn just above the terrain under units, buildings and trees so nothing
 ## reads as floating even outside the directional shadow cascade.
-## No physics, no gameplay state, no per-frame allocations beyond unit slots.
+## No physics, no gameplay state. Hot path writes a packed float buffer
+## (5 non-zero transform floats + colour per blob) and uploads it with a single
+## multimesh_set_buffer call; unit ground height uses the entity's snapped Y
+## (world keeps units on terrain) and culled VisualRoots are skipped.
 
 const SHADER_PATH: String = "res://scripts/presentation/effects/contact_shadow.gdshader"
-const MAX_INSTANCES: int = 3072
+const MAX_INSTANCES: int = 6144
+const CAPACITY_CHUNK: int = 256
+const STRIDE: int = 16
 const SHADOW_LIFT: float = 0.05
 const UNIT_RADIUS: float = 0.58
 const WORKER_RADIUS: float = 0.5
@@ -25,25 +30,28 @@ const ALPHA_BROADLEAF: float = 0.6
 const REFRESH_INTERVAL: float = 0.3
 const STATIC_REFRESH_INTERVAL: float = 0.5
 const DEFAULT_SHADOW_COLOR: Color = Color(0.04, 0.06, 0.12)
-const FLAT_X: Vector3 = Vector3(1.0, 0.0, 0.0)
-const FLAT_Y: Vector3 = Vector3(0.0, 0.0, -1.0)
-const FLAT_Z: Vector3 = Vector3(0.0, 1.0, 0.0)
 
 var _world: Node3D = null
 var _map: Node3D = null
 var _definition: MapDefinition = null
 var _mmi: MultiMeshInstance3D = null
 var _material: ShaderMaterial = null
+var _buffer: PackedFloat32Array = PackedFloat32Array()
+var _capacity: int = 0
 var _map_items: Array[Dictionary] = []
 var _building_items: Array[Dictionary] = []
 var _tree_items: Array[Dictionary] = []
 var _tree_order: Array[int] = []
 var _tree_item_cache: Dictionary = {}
 var _unit_nodes: Array[Node3D] = []
+var _unit_roots: Array[Node3D] = []
 var _unit_radii: PackedFloat32Array = PackedFloat32Array()
 var _unit_radius_cache: Dictionary = {}
+var _unit_root_cache: Dictionary = {}
+var _get_units_callables: Dictionary = {}
 var _active_players: Array[int] = [1, 2]
 var _static_count: int = 0
+var _unit_slots_ready: int = 0
 var _building_signature: int = -1
 var _tree_signature: int = -1
 var _refresh_elapsed: float = 0.0
@@ -55,6 +63,10 @@ func configure(world: Node3D, map: Node3D) -> void:
 	_map = map if map != null and is_instance_valid(map) else null
 	_definition = _map.get("definition") as MapDefinition if _map != null else null
 	_active_players = _read_active_players()
+	_get_units_callables.clear()
+	if _world != null and _world.has_method("get_units"):
+		for player_id: int in _active_players:
+			_get_units_callables[player_id] = Callable(_world, &"get_units").bind(player_id)
 	_ensure_multimesh()
 	_map_items.clear()
 	_building_items.clear()
@@ -64,11 +76,14 @@ func configure(world: Node3D, map: Node3D) -> void:
 	_building_signature = -1
 	_tree_signature = -1
 	_static_count = 0
+	_unit_slots_ready = 0
 	_refresh_elapsed = 0.0
 	_static_elapsed = 0.0
 	_unit_nodes.clear()
+	_unit_roots.clear()
 	_unit_radii.clear()
 	_unit_radius_cache.clear()
+	_unit_root_cache.clear()
 	_mmi.multimesh.visible_instance_count = 0
 	_scan_map_trees()
 	_refresh_all()
@@ -116,7 +131,7 @@ func _ensure_multimesh() -> void:
 	multimesh.transform_format = MultiMesh.TRANSFORM_3D
 	multimesh.use_colors = true
 	multimesh.mesh = quad
-	multimesh.instance_count = MAX_INSTANCES
+	multimesh.instance_count = 0
 	multimesh.visible_instance_count = 0
 	_material = ShaderMaterial.new()
 	var shader: Shader = load(SHADER_PATH) as Shader
@@ -130,6 +145,22 @@ func _ensure_multimesh() -> void:
 	_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_mmi.custom_aabb = AABB(Vector3(-220.0, -30.0, -220.0), Vector3(440.0, 80.0, 440.0))
 	add_child(_mmi)
+
+
+func _ensure_capacity(needed: int) -> void:
+	var clamped: int = mini(needed, MAX_INSTANCES)
+	if clamped <= _capacity:
+		return
+	var new_capacity: int = mini(
+		MAX_INSTANCES,
+		maxi(CAPACITY_CHUNK, ((clamped + CAPACITY_CHUNK - 1) / CAPACITY_CHUNK) * CAPACITY_CHUNK)
+	)
+	_capacity = new_capacity
+	_buffer.resize(new_capacity * STRIDE)
+	_buffer.fill(0.0)
+	_mmi.multimesh.instance_count = new_capacity
+	_mmi.multimesh.visible_instance_count = 0
+	_unit_slots_ready = 0
 
 
 func _process(delta: float) -> void:
@@ -150,7 +181,11 @@ func _process(delta: float) -> void:
 		_refresh_units()
 	var static_before: int = _static_count
 	_sync_static_write(static_start)
-	if units_due or _static_count != static_before: _write_units()
+	if static_before != _static_count:
+		_unit_slots_ready = 0
+	if units_due or _static_count != static_before:
+		_write_units()
+	_flush()
 
 
 func _refresh_all() -> void:
@@ -160,6 +195,13 @@ func _refresh_all() -> void:
 	_refresh_units()
 	_sync_static_write(0)
 	_write_units()
+	_flush()
+
+
+func _flush() -> void:
+	if _mmi == null or _capacity <= 0:
+		return
+	RenderingServer.multimesh_set_buffer(_mmi.multimesh.get_rid(), _buffer)
 
 
 func _static_total_count() -> int:
@@ -279,12 +321,18 @@ func _make_item(world_pos: Vector3, radius_x: float, radius_z: float, alpha: flo
 
 func _refresh_units() -> void:
 	_unit_nodes.clear()
+	_unit_roots.clear()
 	_unit_radii.clear()
 	if _world == null or not is_instance_valid(_world):
 		return
 	for player_id: int in _active_players:
-		var units: Array = _world.call("get_units", player_id) as Array
-		for entry: Variant in units:
+		var callable: Callable = _get_units_callables.get(player_id, Callable()) as Callable
+		if not callable.is_valid():
+			continue
+		var units: Variant = callable.call()
+		if not (units is Array):
+			continue
+		for entry: Variant in units as Array:
 			if not is_instance_valid(entry):
 				continue
 			var node: Node3D = entry as Node3D
@@ -294,10 +342,18 @@ func _refresh_units() -> void:
 			var radius: float = float(_unit_radius_cache.get(iid, -1.0))
 			if radius < 0.0:
 				radius = _unit_radius(entry)
-				if _unit_radius_cache.size() > 4096:
+				if _unit_radius_cache.size() > 8192:
 					_unit_radius_cache.clear()
 				_unit_radius_cache[iid] = radius
+			var vroot: Node3D = _unit_root_cache.get(iid) as Node3D
+			if vroot == null:
+				if entry.has_method("get_visual_root"):
+					var raw_root: Variant = entry.call("get_visual_root")
+					if raw_root is Node3D:
+						vroot = raw_root as Node3D
+						_unit_root_cache[iid] = vroot
 			_unit_nodes.append(node)
+			_unit_roots.append(vroot)
 			_unit_radii.append(radius)
 
 
@@ -314,8 +370,8 @@ func _unit_radius(entry: Variant) -> float:
 
 
 func _sync_static_write(static_start: int) -> void:
-	var multimesh: MultiMesh = _mmi.multimesh
 	var new_count: int = mini(_static_total_count(), maxi(MAX_INSTANCES - _unit_nodes.size(), 0))
+	_ensure_capacity(new_count + _unit_nodes.size())
 	var start: int = -1
 	if static_start >= 0:
 		start = mini(static_start, new_count)
@@ -324,10 +380,24 @@ func _sync_static_write(static_start: int) -> void:
 	elif new_count > _static_count:
 		start = _static_count
 	if start >= 0:
+		var buf: PackedFloat32Array = _buffer
 		for index: int in range(start, new_count):
 			var item: Dictionary = _static_item_at(index)
-			multimesh.set_instance_transform(index, _blob_transform(item["pos"] as Vector3, float(item["rx"]), float(item["rz"])))
-			multimesh.set_instance_color(index, Color(1.0, 1.0, 1.0, float(item["alpha"])))
+			var pos: Vector3 = item["pos"] as Vector3
+			var rx: float = float(item["rx"])
+			var base: int = index * STRIDE
+			buf[base] = rx
+			buf[base + 3] = pos.x
+			buf[base + 6] = 1.0
+			buf[base + 7] = pos.y
+			buf[base + 9] = -rx
+			buf[base + 11] = pos.z
+			buf[base + 12] = 1.0
+			buf[base + 13] = 1.0
+			buf[base + 14] = 1.0
+			buf[base + 15] = float(item["alpha"])
+	if new_count != _static_count:
+		_unit_slots_ready = 0
 	_static_count = new_count
 
 
@@ -341,28 +411,47 @@ func _static_item_at(index: int) -> Dictionary:
 
 
 func _write_units() -> void:
-	var multimesh: MultiMesh = _mmi.multimesh
-	var rid: RID = multimesh.get_rid()
+	if _mmi == null:
+		return
 	var count: int = 0
-	var unit_color := Color(1.0, 1.0, 1.0, ALPHA_UNIT)
-	for index: int in range(_unit_nodes.size()):
+	var unit_count: int = _unit_nodes.size()
+	var limit: int = MAX_INSTANCES - _static_count
+	if unit_count > limit:
+		unit_count = limit
+	_ensure_capacity(_static_count + unit_count)
+	var buf: PackedFloat32Array = _buffer
+	var buf_size: int = buf.size()
+	for index: int in range(unit_count):
 		var node: Node3D = _unit_nodes[index]
 		if node == null or not is_instance_valid(node):
 			continue
+		var vroot: Node3D = _unit_roots[index]
+		if vroot != null and is_instance_valid(vroot) and not vroot.visible:
+			continue
 		var slot: int = _static_count + count
-		if slot >= MAX_INSTANCES:
+		var base: int = slot * STRIDE
+		if base + STRIDE > buf_size:
 			break
 		var pos: Vector3 = node.global_position
 		var radius: float = _unit_radii[index]
-		var grounded := Vector3(pos.x, _ground_y(pos.x, pos.z) + SHADOW_LIFT, pos.z)
-		RenderingServer.multimesh_instance_set_transform(rid, slot, _blob_transform(grounded, radius, radius))
-		RenderingServer.multimesh_instance_set_color(rid, slot, unit_color)
+		buf[base] = radius
+		buf[base + 3] = pos.x
+		buf[base + 6] = 1.0
+		buf[base + 7] = pos.y + SHADOW_LIFT
+		buf[base + 9] = -radius
+		buf[base + 11] = pos.z
 		count += 1
-	multimesh.visible_instance_count = _static_count + count
-
-
-func _blob_transform(pos: Vector3, radius_x: float, radius_z: float) -> Transform3D:
-	return Transform3D(Basis(FLAT_X * radius_x, FLAT_Y * radius_z, FLAT_Z), pos)
+	if count > _unit_slots_ready:
+		for index: int in range(_unit_slots_ready, count):
+			var base: int = (_static_count + index) * STRIDE
+			if base + STRIDE > buf_size:
+				break
+			buf[base + 12] = 1.0
+			buf[base + 13] = 1.0
+			buf[base + 14] = 1.0
+			buf[base + 15] = ALPHA_UNIT
+		_unit_slots_ready = count
+	_mmi.multimesh.visible_instance_count = _static_count + count
 
 
 func _ground_y(x: float, z: float) -> float:

@@ -11,6 +11,8 @@ const PICK_MIN_PIXEL_RADIUS: float = 22.0
 const PICK_PADDING_PIXELS: float = 8.0
 const PICK_MIN_HEIGHT_OFFSET: float = 0.45
 const PICK_MAX_HEIGHT_OFFSET: float = 1.5
+const DEFAULT_PICK_RADIUS: float = 0.6
+const PICK_HEIGHT_RADIUS_RATIO: float = 0.65
 
 
 ## World-space point used to project an entity to the screen.
@@ -37,11 +39,42 @@ static func entity_screen_point(camera: Camera3D, entity: Variant) -> Vector2:
 
 static func project_radius_pixels(camera: Camera3D, center: Vector3, radius: float) -> float:
 	var screen_center: Vector2 = camera.unproject_position(center)
+	return _project_radius_pixels_at_screen(camera, center, screen_center, radius)
+
+
+## Reuses the already-projected [param screen_center] so each candidate needs
+## one fewer camera unprojection per pick call.
+static func _project_radius_pixels_at_screen(
+	camera: Camera3D, center: Vector3, screen_center: Vector2, radius: float
+) -> float:
 	var right: Vector3 = camera.global_transform.basis.x.normalized()
 	var edge: Vector3 = center + right * maxf(radius, 0.1)
 	if camera.is_position_behind(edge):
 		return 0.0
 	return absf(camera.unproject_position(edge).x - screen_center.x)
+
+
+static func _selection_radius(entity: Variant) -> float:
+	if entity != null and typeof(entity) == TYPE_OBJECT and not is_instance_valid(entity):
+		return DEFAULT_PICK_RADIUS
+	if entity.has_method("get_selection_radius"):
+		return float(entity.call("get_selection_radius"))
+	return DEFAULT_PICK_RADIUS
+
+
+static func _pick_center_with_radius(entity: Variant, radius: float) -> Vector3:
+	var base: Vector3
+	if entity is Node3D:
+		base = (entity as Node3D).global_position
+	else:
+		base = entity.global_position
+	return base + Vector3(
+		0.0,
+		clampf(
+			radius * PICK_HEIGHT_RADIUS_RATIO, PICK_MIN_HEIGHT_OFFSET, PICK_MAX_HEIGHT_OFFSET
+		),
+		0.0
+	)
 
 
 ## Returns the selectable entity nearest [param screen_position] within a pixel
@@ -60,24 +93,25 @@ static func pick_entity(
 	for entity: Variant in selectables:
 		if not _is_valid_object(entity):
 			continue
+		# Geometric broadphase runs before the expensive readability/selection/
+		# fog callbacks: at 1,000+ units only entities near the cursor pay them.
+		# Coordinates use the same pick point/radius formulas as pick_point().
+		var radius: float = _selection_radius(entity)
+		var center: Vector3 = _pick_center_with_radius(entity, radius)
+		if camera.is_position_behind(center):
+			continue
+		var screen: Vector2 = camera.unproject_position(center)
+		var pixel_distance: float = screen.distance_to(screen_position)
+		var pixel_radius: float = _project_radius_pixels_at_screen(camera, center, screen, radius)
+		var threshold: float = maxf(PICK_MIN_PIXEL_RADIUS, pixel_radius + PICK_PADDING_PIXELS)
+		if pixel_distance > threshold:
+			continue
 		if require_selectable:
 			if not entity.has_method("is_selectable") or not bool(entity.call("is_selectable")):
 				continue
 		elif not is_attack_targetable_entity(entity):
 			continue
 		if visible_check.is_valid() and not bool(visible_check.call(entity)):
-			continue
-		var center: Vector3 = pick_point(entity)
-		if camera.is_position_behind(center):
-			continue
-		var screen: Vector2 = camera.unproject_position(center)
-		var pixel_distance: float = screen.distance_to(screen_position)
-		var radius: float = 0.6
-		if entity.has_method("get_selection_radius"):
-			radius = float(entity.call("get_selection_radius"))
-		var pixel_radius: float = project_radius_pixels(camera, center, radius)
-		var threshold: float = maxf(PICK_MIN_PIXEL_RADIUS, pixel_radius + PICK_PADDING_PIXELS)
-		if pixel_distance > threshold:
 			continue
 		# Smallest normalized hit wins (cursor nearest a small entity's centre);
 		# ties go to the entity closer to the camera.
@@ -189,17 +223,19 @@ static func units_in_screen_rect(
 	for unit: Variant in own_units:
 		if not _is_valid_object(unit):
 			continue
+		var radius: float = _selection_radius(unit)
+		var center: Vector3 = _pick_center_with_radius(unit, radius)
+		if camera.is_position_behind(center):
+			continue
+		if not rect.has_point(camera.unproject_position(center)):
+			continue
 		if unit.has_method("is_alive") and not bool(unit.call("is_alive")):
 			continue
 		if unit.has_method("is_selectable") and not bool(unit.call("is_selectable")):
 			continue
 		if visible_check.is_valid() and not bool(visible_check.call(unit)):
 			continue
-		var center: Vector3 = pick_point(unit)
-		if camera.is_position_behind(center):
-			continue
-		if rect.has_point(camera.unproject_position(center)):
-			units.append(unit)
+		units.append(unit)
 	return units
 
 
@@ -213,17 +249,19 @@ static func buildings_in_screen_rect(
 	for building: Variant in own_buildings:
 		if not _is_valid_object(building):
 			continue
+		var radius: float = _selection_radius(building)
+		var center: Vector3 = _pick_center_with_radius(building, radius)
+		if camera.is_position_behind(center):
+			continue
+		if not rect.has_point(camera.unproject_position(center)):
+			continue
 		if building.has_method("is_alive") and not bool(building.call("is_alive")):
 			continue
 		if building.has_method("is_selectable") and not bool(building.call("is_selectable")):
 			continue
 		if visible_check.is_valid() and not bool(visible_check.call(building)):
 			continue
-		var center: Vector3 = pick_point(building)
-		if camera.is_position_behind(center):
-			continue
-		if rect.has_point(camera.unproject_position(center)):
-			buildings.append(building)
+		buildings.append(building)
 	return buildings
 
 

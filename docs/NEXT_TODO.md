@@ -1,6 +1,6 @@
-# NEXT TODO — Wars of Zurna (Rev 89, 1.3.0)
+# NEXT TODO — Wars of Zurna (Rev 90, post-1.3.0 optimization)
 
-> **Rev 89 — 1.3.0 performance/rendering/HUD wave + map consistency + selected-only rings + minimap cadence (2026-12-29).** Snapshot **96.6 / 100**, weighted **96.56** (40 categories; no score change; details `docs/PROJECT_SCORECARD.md`). Full suite **52 suites / 541 tests / 11,078 assertions PASS**; validator 220 `.tres` 0/0; hygiene 4/4; 500v500 X11 GUI benchmark 3.41→7.43 FPS (144.6 ms/frame, 702 draw calls, 1 light, screenshot inspected) — **60 FPS target still open**; 1000-unit headless world.advance 37.25→15.65 ms; `RELEASE_NOTES_1.3.0.md` + release bump included; push triggers hosted `release.yml` v1.3.0.
+> **Rev 90 — post-1.3.0 1000v1000/low-end optimization (2026-12-29).** Snapshot **96.6 / 100**, weighted **96.56** (no score change). Full suite **54 suites / 556 tests / 11,223 assertions PASS**; validator 220 `.tres` 0/0; hygiene 4/4. 500v500 X11 GUI 144.6→102.2 ms (7.43→11.04 FPS); 1000v1000 (2000 units) 267.7→176.3 ms (3.85→5.80 FPS); 2000-unit headless world.advance 33.56→26.07 ms; low-end detection/Low preset/adaptive quality + picking cache. **60 FPS target still open**; details `docs/performance/post_1_3_0_optimization.md`. v1.3.0 hosted release/CI/Pages/Windows smoke verified (`bab7e75`, run 52562836589).
 
 ## Priority queue (lowest score first)
 
@@ -56,8 +56,9 @@
 
 ## Post-1.3.0 continuation queue (user requested 1000v1000+ / worst hardware)
 
-- [ ] **P0 — 1000v1000 benchmark + scalability wave:** add `tools/bench_1000v1000_x11.gd` (or parameterized harness), measure baseline and optimize O(n²)/per-unit work for 2000+ units: spatial grids for spacing/auto-attack/visibility/tower/worker/livestock, bulk MultiMesh buffer updates, animation update budget preserving full 3D limb/pose animation, contact shadow/health-bar/minimap/VFX/HUD cadence, environment draw submission/shadows/pick.
-- [ ] **P0 — Low-end hardware profile:** automatic low-spec graphics preset (render scale/shadows/lights/flat detail) while preserving 3D models/animations; validate on weakest available path and record honest FPS.
+- [x] **P0 — 1000v1000 benchmark + scalability wave (DONE Rev 90):** `tools/bench_1000v1000_x11.gd`; 500v500 144.6→102.2 ms (11.04 FPS), 1000v1000 267.7→176.3 ms (5.80 FPS), 2000-unit headless world.advance 33.56→26.07 ms; animation ~19.8 ms, multimesh ~8 ms, contact shadow ~3 ms, culling ~6.4 ms, picking ~1.4 ms, minimap refresh ~10.5 ms. Still not 60 FPS.
+- [x] **P0 — Low-end hardware profile (DONE Rev 90):** `HardwareCapabilityDetector`, Low preset 0.6 render scale/1024 atlas/no shadows/MSAA/glow/fog, `AdaptiveQualityGovernor` levels 1–2 (presentation-only; restores >45 FPS; manual choice wins; full 3D/animations always on); pick/cursor/camera/quality caches.
+- [ ] **P0 — Next scalability wave (still open):** target 60 FPS and 2000–4000+ units: remaining world_advance spacing ~15 ms @2000/~46 ms @4000 + AI first-decision ~2 s spike ~65 ms; animation ~20 ms @2000 (pose math/transition budget); render submission primitives/draws (2.25M primitives, 1301 draws @2000) and shadow/environment batching; minimap refresh 10.5 ms; health/VFX budgets; worst-hardware software-renderer validation.
 - [ ] **P1 — Pending prior gameplay/UX queue:** worker demolition of completed bridges/ditches, enemy health bars only during combat, AI captured-site hold/attack instead of ping-pong home; ditch/bridge visual/placement follow-ups tests.
 - [x] **P1 — Release verification (DONE):** hosted `release.yml` run 52562836589, CI 52562836584, Pages 52562836705 all success on `bab7e75`; v1.3.0 published with 8 assets; advisory Windows smoke success; recorded in `docs/integration/github_release_pages.md` + `RELEASE_CHECKLIST.md`.
 - [ ] **P2 — Existing scorecard lower categories:** #7 balance freshness/seed101 P2, #8 combat/weather wiring, #17 match flow, #28 real multiplayer soak, #5 manual gate/unit repair, #27 security ops, #35 audio listening, #9/#15/#16 AI/command depth.

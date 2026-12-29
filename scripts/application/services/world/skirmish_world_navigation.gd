@@ -536,6 +536,19 @@ func is_position_blocked_for_unit(
 	if _wall_blocker_cache_version != _route_blocker_version:
 		_rebuild_wall_blocker_cache()
 	var definition: MapDefinition = _world._cached_map_definition
+	if domain != &"naval" and definition != null and radius <= SkirmishWorld.UNIT_BODY_RADIUS + 0.0001:
+		var cached_state: int = _land_clear_cache.classify_land_point(self, definition, x, z)
+		if cached_state == 1:
+			return false
+		if cached_state == 2:
+			return true
+	return _is_position_blocked_for_unit_exact(definition, x, z, radius, domain)
+
+
+func _is_position_blocked_for_unit_exact(
+	definition: MapDefinition, x: float, z: float, radius: float,
+	domain: StringName
+) -> bool:
 	if domain == &"naval":
 		if _blocked_by_obb_flat(_naval_blocker_obbs, x, z, radius):
 			return true
@@ -547,9 +560,6 @@ func is_position_blocked_for_unit(
 		return not TerrainShape.is_naval_water(
 			definition, x, z, SkirmishWorld.SHIP_WATER_MARGIN
 		)
-	if definition != null and radius <= SkirmishWorld.UNIT_BODY_RADIUS + 0.0001:
-		if _land_clear_cache.is_guaranteed_clear(self, definition, x, z):
-			return false
 	if _blocked_by_obb_flat(_hard_land_blocker_obbs, x, z, radius):
 		return true
 	if SkirmishDitchNavigation.flat_overlaps(_bridge_deck_obbs, x, z, 0.0):

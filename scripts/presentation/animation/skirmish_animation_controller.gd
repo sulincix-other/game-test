@@ -20,6 +20,7 @@ const SHEEP_WALK_SPEED_RATIO: float = 0.55
 const COOLDOWN_JUMP_EPSILON: float = 0.0001
 const HEALTH_DROP_EPSILON: float = 0.0001
 const SHEEP_TRACKER: GDScript = preload("res://scripts/presentation/animation/sheep_tracker.gd")
+const WORKER_SYNC: GDScript = preload("res://scripts/presentation/animation/skirmish_worker_animation_sync.gd")
 const RECONCILE_INTERVAL: float = 0.2
 const ANIMAL_REFRESH_INTERVAL: float = 1.0
 const VISIBILITY_CHECK_INTERVAL: float = 0.5
@@ -60,6 +61,11 @@ class TrackedEntity:
 	var was_hidden: bool = false
 	var visual_root: Node3D = null
 	var lod_idle: bool = false
+	var attack_target_id: int = -1
+	var attack_target: Node3D = null
+	var attack_target_radius: float = -1.0
+	var attack_range: float = 0.0
+	var attack_reach_sq: float = 0.0
 
 var _world: Node3D = null
 var _tracked: Dictionary = {}        # int entity_id -> TrackedEntity
@@ -464,7 +470,6 @@ func _retire(entity_id: int) -> void:
 		record.animator.set_auto_process(true)
 	entity_detached.emit(entity_id)
 
-
 func _ensure_tracked(entity: Node3D) -> void:
 	if entity == null or not is_instance_valid(entity):
 		return
@@ -572,10 +577,14 @@ func advance(delta: float) -> void:
 	_clock += step
 	_animal_refresh_elapsed += step
 	_reconcile_elapsed += step
-	if _reconcile_elapsed >= RECONCILE_INTERVAL:
+	# Mass battles reconcile less often: entity_spawned/removed signals already
+	# drive attachments, the periodic pass is only a safety net.
+	var reconcile_interval: float = 0.75 if _tracked.size() > 256 else RECONCILE_INTERVAL
+	if _reconcile_elapsed >= reconcile_interval:
 		_reconcile_elapsed = 0.0
 		refresh_from_world()
 	_ensure_tracked_list()
+	var has_provider: bool = _visibility_provider.is_valid()
 	var index: int = _tracked_list.size() - 1
 	while index >= 0:
 		var record: TrackedEntity = _tracked_list[index]
@@ -590,7 +599,7 @@ func advance(delta: float) -> void:
 			_tracked_list_dirty = true
 			entity_detached.emit(record.entity_id)
 			continue
-		if _visibility_provider.is_valid() and not _record_visible(record):
+		if has_provider and not _record_visible(record):
 			record.was_hidden = true
 			if record.kind == KIND_BUILDING:
 				get_ambient_animator().set_entity_active(record.entity_id, false)
@@ -655,9 +664,12 @@ func _update_record(record: TrackedEntity, step: float) -> void:
 	var animator: ProceduralAnimator = record.animator
 	if record.kind == KIND_BUILDING:
 		_ambient_sync_model(entity, record.entity_id)
-	if not _record_alive(record):
-		# Death topple comes from UnitState.died via the binder; this
-		# explicit notify covers states that died without emitting the signal.
+	var alive_now: bool = true
+	if record.alive_callable.is_valid():
+		alive_now = bool(record.alive_callable.call())
+	else:
+		alive_now = _is_alive(entity)
+	if not alive_now:
 		if record.kind == KIND_BUILDING:
 			get_ambient_animator().set_entity_active(record.entity_id, false)
 		ProceduralAnimationBinder.notify_death(entity)
@@ -665,55 +677,76 @@ func _update_record(record: TrackedEntity, step: float) -> void:
 		_clear_record_lod(record)
 		animator.advance(step)
 		return
-
 	# 1. Mode mapping (units only; buildings are fully handled by their binder).
 	var task: StringName = &""
 	if record.kind == KIND_UNIT:
-		task = _read_record_task(record)
+		if record.task_callable.is_valid():
+			var raw_task: Variant = record.task_callable.call()
+			if raw_task is StringName or raw_task is String:
+				task = StringName(raw_task)
+		elif entity.has_method("get_worker_task") or entity.has_method("get_task"):
+			var fallback_task: Variant = entity.call("get_worker_task" if entity.has_method("get_worker_task") else "get_task")
+			if fallback_task is StringName or fallback_task is String:
+				task = StringName(fallback_task)
 		if record.is_worker_unit:
 			_update_worker_tool(record)
-			_update_worker_work_state(record)
-		var desired: int = _desired_unit_mode(record, task)
-		if animator.get_mode() != desired:
+			WORKER_SYNC.update_worker_work_state(self, record)
+		var desired: int = ProceduralAnimator.Mode.IDLE
+		match task:
+			&"gather", &"deliver", &"harvest":
+				desired = ProceduralAnimator.Mode.GATHER
+			&"build", &"repair":
+				desired = ProceduralAnimator.Mode.BUILD
+			&"attack":
+				desired = ProceduralAnimator.Mode.ATTACK if _is_attack_target_in_reach(record) else ProceduralAnimator.Mode.MOVE
+			&"move":
+				desired = ProceduralAnimator.Mode.MOVE
+			_:
+				if record.moving_callable.is_valid():
+					var moved_value: Variant = record.moving_callable.call()
+					if moved_value is bool and bool(moved_value):
+						desired = ProceduralAnimator.Mode.MOVE
+				elif _read_bool(entity, &"is_moving", false):
+					desired = ProceduralAnimator.Mode.MOVE
+		if animator._mode != desired:
 			animator.set_mode(desired)
-
-	# 2. Hit recoil: tracked units whose health dropped while still alive.
-	#    The binder's state health_changed listener usually pulses recoil first
-	#    during the world tick; only emit the fallback pulse if none was seen.
-	#    Buildings are excluded: damage never rocks a building (damage stages,
-	#    burning and rubble are owned by BuildingDamageVisual), but their health
-	#    baseline still updates so no stale pulse accumulates.
+	# 2. Hit recoil fallback (binder health_changed listener usually fires first).
 	if record.has_health:
-		var health_now: float = _record_health(record, record.last_health)
+		var health_now: float = record.last_health
+		if record.health_callable.is_valid():
+			var raw_health: Variant = record.health_callable.call()
+			if raw_health is float or raw_health is int:
+				health_now = float(raw_health)
 		if record.kind != KIND_BUILDING \
 				and health_now < record.last_health - HEALTH_DROP_EPSILON and health_now > 0.0:
-			if animator.get_hit_pulse_count() == record.seen_hit_count:
+			var hit_pulses: int = animator._hit_pulse_count
+			if hit_pulses == record.seen_hit_count:
 				ProceduralAnimationBinder.notify_hit(entity)
+			record.seen_hit_count = animator._hit_pulse_count
+		elif record.seen_hit_count != animator._hit_pulse_count:
+			record.seen_hit_count = animator._hit_pulse_count
 		record.last_health = health_now
-		record.seen_hit_count = animator.get_hit_pulse_count()
-
-	# 3. Attack pulse: a new swing starts when the attack cooldown jumps upward
-	#    (world calls start_attack_cooldown right before applying damage).
+	# 3. Attack pulse: cooldown jump upward while in the attack task.
 	if record.has_cooldown:
-		var cooldown_now: float = _record_cooldown(record, record.last_cooldown)
+		var cooldown_now: float = record.last_cooldown
+		if record.cooldown_callable.is_valid():
+			var raw_cd: Variant = record.cooldown_callable.call()
+			if raw_cd is float or raw_cd is int:
+				cooldown_now = float(raw_cd)
 		if task == &"attack" and cooldown_now > record.last_cooldown + COOLDOWN_JUMP_EPSILON:
 			ProceduralAnimationBinder.notify_attack(entity)
 		record.last_cooldown = cooldown_now
 		record.last_task = task
-
 	if record.kind == KIND_BUILDING:
-		# Ambient motion only runs on finished, visible buildings (sites and
-		# hidden buildings stay at rest).
 		var constructed: bool = _read_bool(entity, &"is_constructed", true)
-		var rendered: bool = entity.is_visible_in_tree()
-		get_ambient_animator().set_entity_active(record.entity_id, constructed and rendered)
-
+		get_ambient_animator().set_entity_active(record.entity_id, constructed and entity.is_visible_in_tree())
 	animator.advance(step)
 	var idle_lod_now: bool = record.kind == KIND_UNIT \
-		and animator.get_mode() == ProceduralAnimator.Mode.IDLE \
+		and animator._mode == ProceduralAnimator.Mode.IDLE \
 		and animator._idle_cache_valid and animator._attack_timer <= 0.0 \
 		and animator._hit_timer <= 0.0 and animator._pop_timer <= 0.0 \
-		and not animator._blender.is_transitioning() and not animator._ship_mode
+		and not animator._blender._pending and not animator._blender._active \
+		and not animator._ship_mode
 	if idle_lod_now != record.lod_idle:
 		record.lod_idle = idle_lod_now
 		UnitMultiMeshBatch.set_binding_idle_lod(record.visual_root, idle_lod_now, record.entity_id)
@@ -746,67 +779,22 @@ func _update_worker_tool(record: TrackedEntity) -> void:
 ## Forwards world harvest strikes to the matching worker's strike-synced cycle
 ## (tree chop, animal slaughter). Purely presentation timing.
 func _on_harvest_strike(node_id: int, _kind: StringName, _strike_kind: StringName, _hits_done: int, _hits_total: int, _ground_pos: Vector3) -> void:
-	_get_wild_tracker().notify_struck(node_id)
-	for entity_id: int in _tracked.keys():
-		var record: TrackedEntity = _tracked.get(entity_id) as TrackedEntity
-		if record == null or record.kind != KIND_UNIT or record.entity == null or not is_instance_valid(record.entity):
-			continue
-		if not record.has_work_state:
-			continue
-		var target_id: int = _read_int(record.entity, &"get_task_target_id", -1)
-		if target_id == node_id:
-			record.work_strike_pending = true
+	WORKER_SYNC.on_harvest_strike(self, node_id)
 
 
 ## Live worker work sub-state sync (presentation only): resolves the worker's
 ## current activity from read-only getters and pushes it to the animator so
 ## travel, chop, mine, forage, farm, slaughter, build and carry poses differ
 ## while GATHER / BUILD modes stay unchanged.
-func _update_worker_work_state(record: TrackedEntity) -> void:
-	if _world == null or not is_instance_valid(_world):
-		return
-	if record.animator == null or not is_instance_valid(record.animator):
-		return
-	var entity: Node3D = record.entity
-	if entity == null or not is_instance_valid(entity):
-		return
-	var is_worker: bool = record.is_worker_unit
-	if not is_worker:
-		if record.last_work_state != WorkerWorkAnimator.State.NONE:
-			record.has_work_state = true
-			record.last_work_state = WorkerWorkAnimator.State.NONE
-			record.last_work_target_id = -1
-			record.work_strike_pending = false
-			record.animator.set_worker_work_state(WorkerWorkAnimator.State.NONE)
-			record.animator.clear_work_facing_target()
-		return
-	var state: int = WorkerWorkAnimator.resolve_state(entity, _world)
-	var target_id: int = _read_int(entity, &"get_task_target_id", 0)
-	var state_changed: bool = state != record.last_work_state or (state != WorkerWorkAnimator.State.NONE and target_id != record.last_work_target_id)
-	if state_changed:
-		if state == record.last_work_state:
-			record.animator.restart_worker_work_cycle()
-		else:
-			record.animator.set_worker_work_state(state)
-		record.last_work_state = state
-		record.last_work_target_id = target_id
-		record.work_strike_pending = false
-	record.has_work_state = true
-	var facing: Dictionary = WorkerWorkAnimator.resolve_work_facing(entity, _world, state)
-	if bool(facing.get("has_target", false)):
-		record.animator.set_work_facing_target(float(facing.get("yaw", 0.0)))
-	else:
-		record.animator.clear_work_facing_target()
-	if record.work_strike_pending:
-		record.work_strike_pending = false
-		if WorkerWorkAnimator.is_strike_synced(state):
-			record.animator.notify_worker_strike()
-
 ## Presentation-only mode heuristic for skirmish units:
 ## gather/deliver/harvest -> GATHER, build/repair -> BUILD, attack -> ATTACK
 ## only inside weapon reach (otherwise MOVE while approaching the target),
 ## moving -> MOVE, otherwise IDLE.
 func _desired_unit_mode(record: TrackedEntity, task: StringName) -> int:
+	return _desired_unit_mode_fast(record, task)
+
+
+func _desired_unit_mode_fast(record: TrackedEntity, task: StringName) -> int:
 	if task == &"gather" or task == &"deliver" or task == &"harvest":
 		return ProceduralAnimator.Mode.GATHER
 	if task == &"build" or task == &"repair":
@@ -815,7 +803,15 @@ func _desired_unit_mode(record: TrackedEntity, task: StringName) -> int:
 		if _is_attack_target_in_reach(record):
 			return ProceduralAnimator.Mode.ATTACK
 		return ProceduralAnimator.Mode.MOVE
-	if task == &"move" or _record_is_moving(record):
+	if task == &"move":
+		return ProceduralAnimator.Mode.MOVE
+	var moving: bool = false
+	if record.moving_callable.is_valid():
+		var moved_value: Variant = record.moving_callable.call()
+		moving = bool(moved_value) if moved_value is bool else false
+	else:
+		moving = _read_bool(record.entity, &"is_moving", false)
+	if moving:
 		return ProceduralAnimator.Mode.MOVE
 	return ProceduralAnimator.Mode.IDLE
 
@@ -832,29 +828,36 @@ func _is_attack_target_in_reach(record: TrackedEntity) -> bool:
 	var target_id: int = int(target_id_value) if target_id_value is int or target_id_value is float else 0
 	if target_id == 0 or not _world_get_entity_callable.is_valid():
 		return true
-	var target: Node3D = _target_entity_cache.get(target_id) as Node3D
-	if target == null or not is_instance_valid(target):
-		var target_value: Variant = _world_get_entity_callable.call(target_id)
-		if not (target_value is Node3D) or not is_instance_valid(target_value as Node3D):
-			return true
-		target = target_value as Node3D
-		if _target_entity_cache.size() > 512:
-			_target_entity_cache.clear()
-		_target_entity_cache[target_id] = target
-	var range_value: Variant = record.attack_range_callable.call()
-	var attack_range: float = float(range_value) if range_value is float or range_value is int else 0.0
-	var target_id_key: int = target.get_instance_id()
-	var body_radius: float = float(_target_radius_cache.get(target_id_key, -1.0))
-	if body_radius < 0.0:
-		body_radius = _read_target_body_radius(target)
-		if _target_radius_cache.size() > 1024:
-			_target_radius_cache.clear()
-		_target_radius_cache[target_id_key] = body_radius
-	var reach: float = attack_range + body_radius
+	var target: Node3D = record.attack_target
+	if target_id != record.attack_target_id or target == null or not is_instance_valid(target):
+		target = _target_entity_cache.get(target_id) as Node3D
+		if target == null or not is_instance_valid(target):
+			var target_value: Variant = _world_get_entity_callable.call(target_id)
+			if not (target_value is Node3D) or not is_instance_valid(target_value as Node3D):
+				record.attack_target_id = -1
+				record.attack_target = null
+				return true
+			target = target_value as Node3D
+			if _target_entity_cache.size() > 512:
+				_target_entity_cache.clear()
+			_target_entity_cache[target_id] = target
+		record.attack_target_id = target_id
+		record.attack_target = target
+		var range_value: Variant = record.attack_range_callable.call()
+		record.attack_range = float(range_value) if range_value is float or range_value is int else 0.0
+		var target_id_key: int = target.get_instance_id()
+		var body_radius: float = float(_target_radius_cache.get(target_id_key, -1.0))
+		if body_radius < 0.0:
+			body_radius = _read_target_body_radius(target)
+			if _target_radius_cache.size() > 1024:
+				_target_radius_cache.clear()
+			_target_radius_cache[target_id_key] = body_radius
+		var reach: float = record.attack_range + body_radius
+		record.attack_reach_sq = reach * reach
 	var entity: Node3D = record.entity
 	var dx: float = entity.global_position.x - target.global_position.x
 	var dz: float = entity.global_position.z - target.global_position.z
-	return dx * dx + dz * dz <= reach * reach
+	return dx * dx + dz * dz <= record.attack_reach_sq
 
 
 static func _read_target_body_radius(target: Node3D) -> float:

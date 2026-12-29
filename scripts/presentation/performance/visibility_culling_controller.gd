@@ -62,6 +62,7 @@ const HERO_SHADOW_MAX_DISTANCE: float = 60.0
 ## Hero camera view bubble (metres): entities, forest volumes and visual hooks
 ## beyond this distance from the active camera are culled in hero mode.
 const HERO_VIEW_DISTANCE: float = 58.0
+const QUERIES: GDScript = preload("res://scripts/presentation/performance/visibility_culling_queries.gd")
 
 
 class EntityRecord:
@@ -76,6 +77,7 @@ class EntityRecord:
 	var culled: bool = false
 	var radius: float = 2.0
 	var manual: bool = false
+	var list_index: int = 0
 
 
 class VolumeRecord:
@@ -97,6 +99,7 @@ var _elapsed: float = 0.0
 var _last_reconcile_usec: int = -1000000
 var _world_connections: Array = []      # [Signal, Callable]
 var _entities: Dictionary = {}          # int entity_id -> EntityRecord
+var _entity_records: Array[EntityRecord] = []
 var _volumes: Array[VolumeRecord] = []
 var _culled_ids: Dictionary = {}        # int entity_id -> true
 var _visible_count: int = 0
@@ -137,6 +140,7 @@ func _exit_tree() -> void:
 	_hero_scene_profile.clear_cache()
 	_restore_all_hidden()
 	_entities.clear()
+	_entity_records.clear()
 	_volumes.clear()
 	_culled_ids.clear()
 	_culled_count = 0
@@ -154,6 +158,7 @@ func configure(camera: Camera3D, world: Node3D = null, map: Node3D = null) -> vo
 	_disconnect_world_signals()
 	_apply_hero_scene_profile(false)
 	_entities.clear()
+	_entity_records.clear()
 	_volumes.clear()
 	_culled_ids.clear()
 	_visible_count = 0
@@ -470,7 +475,7 @@ func register_entity_node(entity: Node3D, entity_id: int = 0) -> int:
 		return 0
 	var resolved_id: int = entity_id
 	if resolved_id == 0:
-		resolved_id = _read_entity_id(entity)
+		resolved_id = QUERIES.read_entity_id(entity)
 	if resolved_id == 0:
 		resolved_id = int(entity.get_instance_id())
 	var existing: EntityRecord = _entities.get(resolved_id) as EntityRecord
@@ -500,7 +505,7 @@ func _on_world_entity_spawned(entity: Variant) -> void:
 	if not (entity is Node3D) or not is_instance_valid(entity as Node3D):
 		return
 	var node: Node3D = entity as Node3D
-	var entity_id: int = _read_entity_id(node)
+	var entity_id: int = QUERIES.read_entity_id(node)
 	if entity_id == 0:
 		return
 	var existing: EntityRecord = _entities.get(entity_id) as EntityRecord
@@ -525,7 +530,7 @@ func _reconcile_entities() -> void:
 	var selectables: Array[Node3D] = _collect_selectables()
 	var seen: Dictionary = {}
 	for entity: Node3D in selectables:
-		var entity_id: int = _read_entity_id(entity)
+		var entity_id: int = QUERIES.read_entity_id(entity)
 		if entity_id == 0:
 			continue
 		seen[entity_id] = true
@@ -574,11 +579,13 @@ func _track_entity(entity: Node3D, entity_id: int) -> void:
 	var record: EntityRecord = EntityRecord.new()
 	record.entity = entity
 	record.entity_id = entity_id
-	record.visual_root = _resolve_visual_root(entity)
-	record.indicator = _resolve_indicator(entity)
-	record.indicator_resolved = true
-	record.radius = _compute_entity_radius(entity)
+	record.visual_root = QUERIES.resolve_visual_root(entity)
+	record.indicator = QUERIES.resolve_indicator(entity)
+	record.indicator_resolved = record.indicator != null
+	record.radius = QUERIES.compute_entity_radius(entity)
 	_entities[entity_id] = record
+	record.list_index = _entity_records.size()
+	_entity_records.append(record)
 	_apply_entity_detail_lod(entity, record.visual_root)
 
 
@@ -591,13 +598,21 @@ func _drop_entity(entity_id: int) -> void:
 		_restore_entity_record(record)
 	_culled_ids.erase(entity_id)
 	_entities.erase(entity_id)
+	var last_index: int = _entity_records.size() - 1
+	var index: int = record.list_index
+	if index >= 0 and index <= last_index and _entity_records[index] == record:
+		if index != last_index:
+			var moved: EntityRecord = _entity_records[last_index]
+			_entity_records[index] = moved
+			moved.list_index = index
+		_entity_records.resize(last_index)
 
 
 func _apply_entity_visibility() -> void:
-	for raw_id: Variant in _entities.keys():
-		var record: EntityRecord = _entities.get(int(raw_id)) as EntityRecord
-		if record == null:
-			continue
+	var index: int = _entity_records.size() - 1
+	while index >= 0:
+		var record: EntityRecord = _entity_records[index]
+		index -= 1
 		if record.entity == null or not is_instance_valid(record.entity):
 			_drop_entity(record.entity_id)
 			continue
@@ -609,7 +624,20 @@ func _update_entity_visibility(record: EntityRecord) -> void:
 	var entity: Node3D = record.entity
 	_refresh_entity_nodes(record)
 	var center: Vector3 = entity.global_position + ENTITY_CENTER_OFFSET
-	var visible_now: bool = _test_sphere(center, record.radius)
+	var radius: float = record.radius
+	var visible_now: bool = true
+	if _view_mode == VIEW_MODE_HERO and not _within_hero_view_distance(center, radius):
+		visible_now = false
+	elif _visibility_provider.is_valid():
+		var provided: Variant = _visibility_provider.call(center, radius)
+		if provided is bool:
+			visible_now = bool(provided)
+	if visible_now:
+		var planes: Array[Plane] = _frustum_planes
+		for plane: Plane in planes:
+			if plane.distance_to(center) > radius:
+				visible_now = false
+				break
 	if visible_now and _entity_filter.is_valid():
 		var filtered: Variant = _entity_filter.call(entity)
 		if filtered is bool and not bool(filtered):
@@ -626,26 +654,50 @@ func _update_entity_visibility(record: EntityRecord) -> void:
 
 func _refresh_entity_nodes(record: EntityRecord) -> void:
 	var entity: Node3D = record.entity
-	if record.visual_root == null or not is_instance_valid(record.visual_root) \
-			or record.visual_root.get_parent() != entity:
-		var fresh_root: Node3D = _resolve_visual_root(entity)
-		if fresh_root != record.visual_root:
-			if record.culled and record.visual_root != null and is_instance_valid(record.visual_root):
-				record.visual_root.visible = record.visual_prev_visible
+	var vroot: Node3D = record.visual_root
+	if vroot == null:
+		# Late-created visuals: retry occasionally without paying a lookup per pass.
+		if (_update_count & 15) == 0:
+			var late_root: Node3D = QUERIES.resolve_visual_root(entity)
+			if late_root != null:
+				record.visual_root = late_root
+				record.indicator = null
+				record.indicator_resolved = false
+				record.radius = QUERIES.compute_entity_radius(entity)
+				_apply_entity_detail_lod(entity, late_root)
+				if record.culled:
+					record.visual_prev_visible = late_root.visible
+					late_root.visible = false
+	elif not is_instance_valid(vroot) or vroot.get_parent() != entity:
+		var fresh_root: Node3D = QUERIES.resolve_visual_root(entity)
+		if fresh_root != vroot:
+			if record.culled and is_instance_valid(vroot):
+				vroot.visible = record.visual_prev_visible
 			record.visual_root = fresh_root
-			record.radius = _compute_entity_radius(entity)
+			record.indicator = null
+			record.indicator_resolved = false
+			record.radius = QUERIES.compute_entity_radius(entity)
 			_apply_entity_detail_lod(entity, fresh_root)
 			if record.culled and fresh_root != null:
 				record.visual_prev_visible = fresh_root.visible
 				fresh_root.visible = false
-	if record.indicator == null or not is_instance_valid(record.indicator) \
-			or record.indicator.get_parent() != entity:
-		record.indicator = _resolve_indicator(entity)
-		record.indicator_resolved = true
-		if record.culled and record.indicator != null:
-			record.indicator_prev_visible = record.indicator.visible
-			if record.indicator.visible:
-				record.indicator.visible = false
+	var indicator: Node3D = record.indicator
+	if indicator == null:
+		if not record.indicator_resolved:
+			indicator = QUERIES.resolve_indicator(entity)
+			record.indicator = indicator
+			record.indicator_resolved = true
+			if record.culled and indicator != null:
+				record.indicator_prev_visible = indicator.visible
+				if indicator.visible:
+					indicator.visible = false
+	elif not is_instance_valid(indicator) or indicator.get_parent() != entity:
+		indicator = QUERIES.resolve_indicator(entity)
+		record.indicator = indicator
+		if record.culled and indicator != null:
+			record.indicator_prev_visible = indicator.visible
+			if indicator.visible:
+				indicator.visible = false
 
 
 func _enter_culled(record: EntityRecord) -> void:
@@ -692,8 +744,7 @@ func _restore_entity_record(record: EntityRecord) -> void:
 
 
 func _restore_entity_hidden() -> void:
-	for raw_id: Variant in _entities.keys():
-		var record: EntityRecord = _entities.get(int(raw_id)) as EntityRecord
+	for record: EntityRecord in _entity_records:
 		if record != null and record.culled:
 			_restore_entity_record(record)
 
@@ -774,7 +825,7 @@ func _apply_entity_detail_lod(entity: Node3D, visual_root: Node3D) -> void:
 		return
 	if visual_root == null or not is_instance_valid(visual_root):
 		return
-	if _classify_kind(entity) != KIND_TREE:
+	if QUERIES.classify_kind(entity) != KIND_TREE:
 		return
 	var root_id: int = int(visual_root.get_instance_id())
 	if _entity_lod_roots.has(root_id):
@@ -887,109 +938,3 @@ func _disconnect_world_signals() -> void:
 		if target != null and is_instance_valid(target) and sig.is_connected(callback):
 			sig.disconnect(callback)
 	_world_connections.clear()
-
-
-# --- Duck-typed readers -------------------------------------------------------
-
-static func _read_entity_id(entity: Node) -> int:
-	if entity == null or not is_instance_valid(entity):
-		return 0
-	if entity.has_method("get_entity_id"):
-		var value: Variant = entity.call("get_entity_id")
-		if value is int or value is float:
-			return int(value)
-	var property: Variant = entity.get("entity_id")
-	if property is int or property is float:
-		return int(property)
-	return 0
-
-
-static func _resolve_visual_root(entity: Node3D) -> Node3D:
-	if entity.has_method("get_visual_root"):
-		var value: Variant = entity.call("get_visual_root")
-		if value is Node3D and is_instance_valid(value as Node3D):
-			return value as Node3D
-	var child: Node = entity.get_node_or_null(NodePath(String(VISUAL_ROOT_NAME)))
-	if child is Node3D and is_instance_valid(child):
-		return child as Node3D
-	return null
-
-
-static func _resolve_indicator(entity: Node3D) -> Node3D:
-	if entity.has_method("get_selection_indicator"):
-		var value: Variant = entity.call("get_selection_indicator")
-		if value is Node3D and is_instance_valid(value as Node3D):
-			return value as Node3D
-	var child: Node = entity.get_node_or_null(NodePath(String(SELECTION_INDICATOR_NAME)))
-	if child is Node3D and is_instance_valid(child):
-		return child as Node3D
-	return null
-
-
-static func _classify_kind(entity: Node3D) -> StringName:
-	if entity.has_method("get_entity_kind"):
-		var raw_kind: Variant = entity.call("get_entity_kind")
-		var kind: StringName = StringName(str(raw_kind)) if raw_kind != null else &""
-		if kind == &"resource_node" or kind == &"resource":
-			return KIND_TREE if _is_tree_resource(entity) else KIND_RESOURCE
-		if kind == &"building":
-			return KIND_BUILDING
-		if kind == &"unit":
-			return KIND_UNIT
-	var resource_kind: StringName = _read_resource_kind(entity)
-	if resource_kind != &"":
-		return KIND_TREE if resource_kind == &"tree" else KIND_RESOURCE
-	if entity.has_method("get_footprint_radius") or entity.has_method("is_constructed"):
-		return KIND_BUILDING
-	return KIND_UNIT
-
-
-static func _read_resource_kind(entity: Node3D) -> StringName:
-	var raw: Variant = null
-	if entity.has_method("get_resource_kind"):
-		raw = entity.call("get_resource_kind")
-	else:
-		raw = entity.get("resource_kind")
-	if raw == null:
-		return &""
-	if raw is StringName:
-		return raw as StringName
-	if raw is String:
-		return StringName(raw as String)
-	return &""
-
-
-static func _is_tree_resource(entity: Node3D) -> bool:
-	return _read_resource_kind(entity) == &"tree"
-
-
-static func _compute_entity_radius(entity: Node3D) -> float:
-	var selection_radius: float = _read_radius(entity, &"get_selection_radius", 0.0)
-	var footprint_radius: float = _read_radius(entity, &"get_footprint_radius", 0.0)
-	var base_radius: float = maxf(maxf(selection_radius, footprint_radius), 0.0)
-	var kind: StringName = _classify_kind(entity)
-	if base_radius <= 0.0 and kind == KIND_UNIT:
-		base_radius = 0.55
-	var bonus: float = _bonus_for_kind(kind)
-	return maxf(base_radius * RADIUS_SCALE + bonus, ENTITY_MIN_RADIUS)
-
-
-static func _bonus_for_kind(kind: StringName) -> float:
-	if kind == KIND_BUILDING:
-		return BONUS_BUILDING
-	if kind == KIND_TREE:
-		return BONUS_TREE
-	if kind == KIND_RESOURCE:
-		return BONUS_RESOURCE
-	return BONUS_UNIT
-
-
-static func _read_radius(entity: Node3D, method: StringName, fallback: float) -> float:
-	if not entity.has_method(method):
-		return fallback
-	var value: Variant = entity.call(method)
-	if value is float or value is int:
-		var number: float = float(value)
-		if is_finite(number) and number >= 0.0:
-			return number
-	return fallback

@@ -147,6 +147,8 @@ class Observation:
 	var model_key: StringName = &""
 	var unit_role: StringName = &""
 	var hero_mounted: bool = false
+	## Cached priority score for ranking (set by WorldHealthBarLayer each observe).
+	var priority: float = -1.0
 
 	func duplicate_observation() -> Observation:
 		var copy: Observation = Observation.new()

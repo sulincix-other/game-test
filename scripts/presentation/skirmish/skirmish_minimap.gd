@@ -542,7 +542,12 @@ func _blip_signature(blips: Array[Dictionary]) -> int:
 	var sig: int = 17
 	for blip: Dictionary in blips:
 		var p: Vector2 = blip.get("minimap_position", Vector2.ZERO) as Vector2
-		var kind_hash: int = StringName(str(blip.get("kind", &""))).hash()
+		var kind_value: Variant = blip.get("kind", &"")
+		var kind_hash: int = 0
+		if kind_value is StringName:
+			kind_hash = (kind_value as StringName).hash()
+		elif kind_value is String:
+			kind_hash = StringName(kind_value as String).hash()
 		var flags: int = (
 			(int(blip.get("owner", 0)) << 3)
 			| (4 if bool(blip.get("selected", false)) else 0)
@@ -567,12 +572,37 @@ func _collect_blips() -> Array[Dictionary]:
 	_blip_has_entity_vis = _world.has_method("is_entity_visible_to")
 	_blip_has_explored = _world.has_method("is_position_explored_to")
 	_blip_has_position_vis = _world.has_method("is_position_visible_to")
+	var entity_vis_callable: Callable = Callable(_world, &"is_entity_visible_to") if _blip_has_entity_vis else Callable()
+	var pos_exp_callable: Callable = Callable(_world, &"is_position_explored_to") if _blip_has_explored else Callable()
+	var pos_vis_callable: Callable = Callable(_world, &"is_position_visible_to") if _blip_has_position_vis else Callable()
 	var selectables: Array = []
 	if _world.has_method("get_selectables"):
 		var raw: Variant = _world.call("get_selectables")
 		if raw is Array:
 			selectables = raw as Array
 	var local_id: int = _local_player_id()
+	var bounds: Rect2 = _world_bounds()
+	var map: Rect2 = get_map_rect()
+	var bpos_x: float = bounds.position.x
+	var bpos_z: float = bounds.position.y
+	var bsize_x: float = bounds.size.x
+	var bsize_z: float = bounds.size.y
+	var mpos_x: float = map.position.x
+	var mpos_y: float = map.position.y
+	var msize_x: float = map.size.x
+	var msize_y: float = map.size.y
+	var grid: FogGrid = _fog_grid if _fog_grid != null and _fog_grid.is_configured() else null
+	var grid_ok: bool = grid != null
+	var allied: Array = []
+	if local_id > 0 and _world.has_method("get_allied_player_ids"):
+		var raw_allied: Variant = _world.call("get_allied_player_ids", local_id)
+		if raw_allied is Array:
+			allied = raw_allied as Array
+	var selection_empty: bool = false
+	if _selection != null and typeof(_selection) == TYPE_OBJECT and is_instance_valid(_selection):
+		if _selection.has_method("is_empty"):
+			selection_empty = bool(_selection.call("is_empty"))
+	var fog_rule_active: bool = _blip_fog_enabled and _blip_has_entity_vis
 	for entity: Variant in selectables:
 		if not _is_valid_object(entity):
 			continue
@@ -596,21 +626,55 @@ func _collect_blips() -> Array[Dictionary]:
 		var world_pos := Vector3.ZERO
 		if entity is Node3D:
 			world_pos = (entity as Node3D).global_position
-		if not _is_blip_visible(entity, kind, owner_id, local_id, world_pos):
-			continue
+		if fog_rule_active and local_id > 0 and owner_id != local_id:
+			var visible_blip: bool = true
+			if owner_id > 0:
+				if allied.has(owner_id):
+					visible_blip = true
+				elif grid_ok:
+					visible_blip = grid.is_visible_at(world_pos)
+				else:
+					visible_blip = _as_bool(entity_vis_callable.call(local_id, entity), true)
+			elif grid_ok:
+				if FogVisibilityPresenter.is_live_animal_entity(entity):
+					visible_blip = grid.is_visible_at(world_pos)
+				else:
+					visible_blip = grid.is_explored_at(world_pos)
+			else:
+				if FogVisibilityPresenter.is_live_animal_entity(entity):
+					visible_blip = _as_bool(entity_vis_callable.call(local_id, entity), false)
+				else:
+					var discovered: bool = pos_exp_callable.is_valid() and _as_bool(pos_exp_callable.call(local_id, world_pos), false)
+					if not discovered and pos_vis_callable.is_valid():
+						discovered = _as_bool(pos_vis_callable.call(local_id, world_pos), false)
+					visible_blip = discovered if (pos_exp_callable.is_valid() or pos_vis_callable.is_valid()) else true
+			if not visible_blip:
+				continue
+		elif fog_rule_active and local_id <= 0:
+			if not _as_bool(entity_vis_callable.call(local_id, entity), true) if entity_vis_callable.is_valid() else true:
+				continue
+		var minimap_pos: Vector2
+		if bsize_x > 0.0 and bsize_z > 0.0 and is_finite(world_pos.x) and is_finite(world_pos.z):
+			minimap_pos = Vector2(
+				clampf(mpos_x + ((world_pos.x - bpos_x) / bsize_x) * msize_x, mpos_x, map.end.x),
+				clampf(mpos_y + ((world_pos.z - bpos_z) / bsize_z) * msize_y, mpos_y, map.end.y)
+			)
+		else:
+			minimap_pos = Vector2.ZERO
+		var selected: bool = false if selection_empty else _is_blip_selected(entity)
+		var friendly: bool = owner_id == local_id
 		var blip: Dictionary = {
 			"kind": kind,
 			"owner": owner_id,
 			"world_position": world_pos,
-			"minimap_position": world_to_minimap(world_pos),
-			"selected": _is_blip_selected(entity),
+			"minimap_position": minimap_pos,
+			"selected": selected,
+			"friendly": friendly,
+			"cue_shape": AccessibilityPalette.minimap_blip_shape(kind, friendly),
 		}
 		if kind == &"resource":
 			var resource_kind: Variant = entity.get("resource_kind")
 			blip["resource_kind"] = StringName(str(resource_kind)) if resource_kind != null else &""
-		var friendly: bool = owner_id == local_id
-		blip["friendly"] = friendly
-		blip["cue_shape"] = AccessibilityPalette.minimap_blip_shape(kind, friendly)
 		if kind == &"building" or kind == &"unit":
 			blip["cue_color"] = AccessibilityPalette.minimap_blip_color(kind, friendly)
 		blips.append(blip)
@@ -703,42 +767,6 @@ func _resolve_fog_grid() -> FogGrid:
 
 func _fog_blocks_markers() -> bool:
 	return _fog_active and _world != null and _world.has_method("is_position_visible_to")
-
-
-## Fog-of-war blip filter (duck-typed): own blips always show; enemy blips
-## require is_entity_visible_to; neutral resource blips need explored or visible.
-func _is_blip_visible(entity: Variant, _kind: StringName, owner_id: int, local_id: int, world_pos: Vector3) -> bool:
-	if _world == null or not is_instance_valid(_world):
-		return true
-	if not _blip_fog_checked:
-		_blip_fog_checked = true
-		_blip_fog_enabled = true
-		if _world.has_method("is_fog_enabled"):
-			var fog_raw: Variant = _world.call("is_fog_enabled")
-			if fog_raw is bool and not bool(fog_raw):
-				_blip_fog_enabled = false
-		_blip_has_entity_vis = _world.has_method("is_entity_visible_to")
-		_blip_has_explored = _world.has_method("is_position_explored_to")
-		_blip_has_position_vis = _world.has_method("is_position_visible_to")
-	if not _blip_fog_enabled or not _blip_has_entity_vis:
-		return true
-	if local_id > 0 and owner_id == local_id:
-		return true
-	if owner_id == 0:
-		# Live animals follow unit visibility; explored static resources stay blipped.
-		if FogVisibilityPresenter.is_live_animal_entity(entity):
-			return _as_bool(_world.call("is_entity_visible_to", local_id, entity), false)
-		var has_position_check: bool = false
-		var discovered: bool = false
-		if _blip_has_explored:
-			has_position_check = true
-			discovered = _as_bool(_world.call("is_position_explored_to", local_id, world_pos), false)
-		if not discovered and _blip_has_position_vis:
-			has_position_check = true
-			discovered = _as_bool(_world.call("is_position_visible_to", local_id, world_pos), false)
-		if has_position_check:
-			return discovered
-	return _as_bool(_world.call("is_entity_visible_to", local_id, entity), true)
 
 
 static func _as_bool(value: Variant, fallback: bool) -> bool:

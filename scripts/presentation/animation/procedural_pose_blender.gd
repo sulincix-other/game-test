@@ -25,7 +25,7 @@ var _elapsed: float = 0.0
 var _duration: float = 0.0
 var _snap_root_pos: Vector3 = Vector3.ZERO
 var _snap_root_rot: Vector3 = Vector3.ZERO
-var _snap_limbs: Dictionary = {}
+var _snap_limbs: Array = []
 
 
 ## Clears any pending/active transition without touching the live pose.
@@ -40,7 +40,7 @@ func clear() -> void:
 
 ## Captures [param root_pos], [param root_rot] and [param limbs] as the current
 ## displayed pose and arms a transition toward the next evaluated target pose.
-func capture(root_pos: Vector3, root_rot: Vector3, limbs: Dictionary) -> void:
+func capture(root_pos: Vector3, root_rot: Vector3, limbs: Array) -> void:
 	_snap_root_pos = root_pos
 	_snap_root_rot = root_rot
 	_snap_limbs = limbs.duplicate()
@@ -75,7 +75,7 @@ func apply(animator: ProceduralAnimator) -> void:
 		_pending = false
 		_active = true
 		_elapsed = 0.0
-		_duration = _compute_duration(animator._root_pos_offset, animator._root_rot_offset, animator._limb_offsets)
+		_duration = _compute_duration(animator._root_pos_offset, animator._root_rot_offset, animator._off)
 		if _duration <= 0.0:
 			_active = false
 			_has_snapshot = false
@@ -90,40 +90,25 @@ func apply(animator: ProceduralAnimator) -> void:
 	var weight: float = smoothstep(0.0, 1.0, t)
 	animator._root_pos_offset = _snap_root_pos.lerp(animator._root_pos_offset, weight)
 	animator._root_rot_offset = _snap_root_rot.lerp(animator._root_rot_offset, weight)
-	var live_limbs: Dictionary = animator._limb_offsets
-	for slot: Variant in _snap_limbs.keys():
-		var snap_value: Vector3 = _snap_limbs[slot] as Vector3
-		var live_value: Vector3 = live_limbs.get(slot, Vector3.ZERO) as Vector3
+	var live_limbs: Array[Vector3] = animator._off
+	for index: int in range(live_limbs.size()):
+		var snap_value: Vector3 = _snap_limbs[index] as Vector3
+		var live_value: Vector3 = live_limbs[index]
 		var blended: Vector3 = snap_value.lerp(live_value, weight)
 		if blended.length_squared() > 0.0000000001:
-			live_limbs[slot] = blended
+			live_limbs[index] = blended
 		else:
-			live_limbs.erase(slot)
-	var snap_keys: Dictionary = _snap_limbs
-	for slot: Variant in live_limbs.keys():
-		if snap_keys.has(slot):
-			continue
-		var live_value: Vector3 = live_limbs[slot] as Vector3
-		var blended: Vector3 = live_value * weight
-		if blended.length_squared() > 0.0000000001:
-			live_limbs[slot] = blended
-		else:
-			live_limbs.erase(slot)
+			live_limbs[index] = Vector3.ZERO
 
 
-func _compute_duration(root_pos: Vector3, root_rot: Vector3, limbs: Dictionary) -> float:
+func _compute_duration(root_pos: Vector3, root_rot: Vector3, limbs: Array) -> float:
 	var gap: float = 0.0
 	gap = maxf(gap, (root_rot - _snap_root_rot).length())
 	gap = maxf(gap, (root_pos - _snap_root_pos).length() * ROOT_POS_SCALE)
-	for slot: Variant in _snap_limbs.keys():
-		var snap_value: Vector3 = _snap_limbs[slot] as Vector3
-		var live_value: Vector3 = limbs.get(slot, Vector3.ZERO) as Vector3
+	for index: int in range(limbs.size()):
+		var snap_value: Vector3 = _snap_limbs[index] as Vector3
+		var live_value: Vector3 = limbs[index] as Vector3
 		gap = maxf(gap, (live_value - snap_value).length())
-	for slot: Variant in limbs.keys():
-		if _snap_limbs.has(slot):
-			continue
-		var live_value: Vector3 = limbs[slot] as Vector3
-		gap = maxf(gap, live_value.length())
 	if gap <= GAP_EPSILON:
 		return 0.0
 	return clampf(gap / BLEND_RATE, MIN_DURATION, MAX_DURATION)
