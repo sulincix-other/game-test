@@ -187,12 +187,13 @@ func _rounded_summary(summary: Dictionary) -> Dictionary:
 func _spawn_bench_load(
 	world: SkirmishWorld, map: TestValleyMap, active: Array[int], units_per_player: int,
 	buildings_per_player: int, spawn_mode: String = ""
-) -> void:
+) -> Dictionary:
 	if spawn_mode == "clash":
-		_spawn_clash_armies(world, map, active, units_per_player)
-		return
+		return _spawn_clash_armies(world, map, active, units_per_player)
 	var unit_cycle: Array[StringName] = BenchLib.UNIT_CYCLE
 	var building_cycle: Array[StringName] = BenchLib.BUILDING_CYCLE
+	var units_total: int = 0
+	var buildings_total: int = 0
 	for player_id: int in active:
 		var base: Vector3 = map.get_spawn_position_for(player_id)
 		for index: int in range(units_per_player):
@@ -200,19 +201,30 @@ func _spawn_bench_load(
 			var radius: float = 3.0 + float(index) * 0.45
 			var unit_pos: Vector3 = Vector3(base.x + cos(angle) * radius, 0.0, base.z + sin(angle) * radius)
 			world.call("_spawn_unit", player_id, unit_cycle[index % unit_cycle.size()], unit_pos)
+			units_total += 1
 		for index: int in range(buildings_per_player):
 			var angle: float = TAU * float(index) / float(maxi(buildings_per_player, 1))
 			var building_pos: Vector3 = Vector3(base.x + cos(angle) * 8.0, 0.0, base.z + sin(angle) * 8.0)
 			world.call("_spawn_building", player_id, building_cycle[index % building_cycle.size()], building_pos, true)
+			buildings_total += 1
+	return {
+		"units_per_player": units_per_player,
+		"units_total": units_total,
+		"buildings_per_player": buildings_per_player,
+		"buildings_total": buildings_total,
+	}
 
 
 ## Spawns two mirrored mixed armies facing each other around the map centre.
-## 5 rows x 20 columns = 100 soldiers per player: front three melee rows and
-## two ranged rows. All units start inside mutual vision so combat engages on
-## the first auto-attack tick without a setup order step.
+## 5 rows x 20 columns = 100 soldiers per player: front three rows mixed melee,
+## row 3 archers, row 4 crossbowmen. Front ranks start ~5.6 m apart while rear
+## rows of opposite armies are ~13.2 m apart (2 * (2.8 + 4 * 0.95)), so not
+## all units are mutually visible at t=0; front lines engage first and rear
+## ranks join as the armies close. X positions clamp symmetrically inside the
+## playable bounds. Returns actual spawned counts for result metadata.
 func _spawn_clash_armies(
 	world: SkirmishWorld, map: TestValleyMap, active: Array[int], units_per_player: int
-) -> void:
+) -> Dictionary:
 	var rows: int = BenchLib.CLASH_ARMY_ROWS
 	var cols: int = BenchLib.CLASH_ARMY_COLS
 	if units_per_player != rows * cols:
@@ -222,20 +234,39 @@ func _spawn_clash_armies(
 	var spacing: float = BenchLib.CLASH_SPACING
 	var half_depth: float = float(rows - 1) * spacing * 0.5
 	var half_width: float = float(cols - 1) * spacing * 0.5
+	var x_inset: float = half_depth + 1.0
+	var x_min: float = bounds.position.x + x_inset
+	var x_max: float = bounds.end.x - x_inset
+	if x_max < x_min:
+		var mid_x: float = bounds.position.x + bounds.size.x * 0.5
+		x_min = mid_x
+		x_max = mid_x
+	var spawned_per_player: int = 0
+	var units_total: int = 0
 	for slot_index: int in range(active.size()):
 		var player_id: int = active[slot_index]
 		var side: float = -1.0 if slot_index % 2 == 0 else 1.0
+		var spawned_this_player: int = 0
 		for row: int in range(rows):
 			for col: int in range(cols):
 				var unit_id: StringName = _clash_unit_id(row, col)
 				var x: float = center.x + side * (2.8 + float(row) * spacing)
 				var z: float = center.y + (float(col) * spacing - half_width)
 				var unit_pos: Vector3 = Vector3(
-					clampf(x, bounds.position.x + half_depth + 1.0, bounds.end.x - 1.0),
+					clampf(x, x_min, x_max),
 					0.0,
 					clampf(z, bounds.position.y + 1.0, bounds.end.y - 1.0)
 				)
 				world.call("_spawn_unit", player_id, unit_id, unit_pos)
+				spawned_this_player += 1
+		spawned_per_player = spawned_this_player
+		units_total += spawned_this_player
+	return {
+		"units_per_player": spawned_per_player,
+		"units_total": units_total,
+		"buildings_per_player": 0,
+		"buildings_total": 0,
+	}
 
 
 static func _clash_unit_id(row: int, col: int) -> StringName:
@@ -305,18 +336,25 @@ func _run_world_scenario(scenario: Dictionary) -> Dictionary:
 	world.name = "PerfWorld_%s" % String(scenario["id"])
 	root.add_child(world)
 	world.set_physics_process(false)
+	# Baseline world options: fog + auto-attack on, AI on; a scenario may override
+	# match_options keys or top-level ai_enabled. Both are recorded in metadata.
 	var match_options: Dictionary = {"fog_of_war_enabled": true, "auto_attack_enabled": true}
 	var scenario_options: Variant = scenario.get("match_options", null)
 	if scenario_options is Dictionary:
 		for key: Variant in (scenario_options as Dictionary).keys():
 			match_options[key] = (scenario_options as Dictionary)[key]
+	var ai_enabled: bool = bool(scenario.get("ai_enabled", true))
 	world.configure(map, {}, match_options, roster)
-	world.set_ai_enabled(bool(scenario.get("ai_enabled", true)))
+	world.set_ai_enabled(ai_enabled)
 	world.start_match()
-	_spawn_bench_load(
+	var spawn_result: Dictionary = _spawn_bench_load(
 		world, map, world.get_active_player_ids(), int(scenario["units_per_player"]),
 		int(scenario["buildings_per_player"]), String(scenario.get("spawn_mode", ""))
 	)
+	entry["spawned_units_per_player"] = int(spawn_result.get("units_per_player", 0))
+	entry["spawned_units_total"] = int(spawn_result.get("units_total", 0))
+	entry["spawned_buildings_per_player"] = int(spawn_result.get("buildings_per_player", 0))
+	entry["spawned_buildings_total"] = int(spawn_result.get("buildings_total", 0))
 	entry["world_configure_ms"] = BenchLib.round_metric(float(Time.get_ticks_usec() - configure_start) / 1000.0, 2)
 	entry["setup_ms"] = BenchLib.round_metric(float(Time.get_ticks_usec() - setup_start) / 1000.0, 2)
 	var active: Array[int] = world.get_active_player_ids()
@@ -339,7 +377,10 @@ func _run_world_scenario(scenario: Dictionary) -> Dictionary:
 	entry["budget_ms"] = BenchLib.SERVER_TICK_BUDGET_MS
 	entry["verdict"] = BenchLib.evaluate_budget(summary, BenchLib.SERVER_TICK_BUDGET_MS)
 	entry["match_over_during_run"] = world.is_match_over()
-	entry["match_options"] = {"fog_of_war_enabled": true, "auto_attack_enabled": true, "ai_enabled": true}
+	var recorded_options: Dictionary = match_options.duplicate(true)
+	recorded_options["ai_enabled"] = ai_enabled
+	entry["match_options"] = recorded_options
+	entry["ai_enabled"] = ai_enabled
 	if bool(scenario.get("snapshot", false)):
 		entry["snapshot"] = _measure_snapshot(world, active)
 	if bool(scenario.get("net_sync", false)):

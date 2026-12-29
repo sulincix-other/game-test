@@ -43,6 +43,7 @@ class TrackedEntity:
 	var last_work_state: int = WorkerWorkAnimator.State.NONE
 	var last_work_target_id: int = -1
 	var work_strike_pending: bool = false
+	var is_worker_unit: bool = false
 
 
 ## One live/dead sheep resource node tracked for [SheepAnimator]. Kept apart
@@ -470,6 +471,7 @@ func _ensure_tracked(entity: Node3D) -> void:
 		record.last_cooldown = _read_float(entity, &"get_attack_cooldown", 0.0)
 	record.dead = not _is_alive(entity)
 	record.seen_hit_count = animator.get_hit_pulse_count()
+	record.is_worker_unit = entity.has_method("is_worker") and bool(entity.call("is_worker"))
 	_update_worker_tool(record)
 	_tracked[entity_id] = record
 	if kind == KIND_BUILDING:
@@ -506,7 +508,6 @@ func advance(delta: float) -> void:
 			_sync_hidden_baseline(record, record.entity)
 			continue
 		_update_record(record, step)
-	_prune_dead_records()
 	get_ambient_animator().advance(step)
 	_advance_animals(step)
 
@@ -527,10 +528,13 @@ func _update_record(record: TrackedEntity, step: float) -> void:
 		return
 
 	# 1. Mode mapping (units only; buildings are fully handled by their binder).
+	var task: StringName = &""
 	if record.kind == KIND_UNIT:
-		_update_worker_tool(record)
-		_update_worker_work_state(record)
-		var desired: int = _desired_unit_mode(entity)
+		task = _read_task(entity)
+		if record.is_worker_unit:
+			_update_worker_tool(record)
+			_update_worker_work_state(record)
+		var desired: int = _desired_unit_mode(entity, task)
 		if animator.get_mode() != desired:
 			animator.set_mode(desired)
 
@@ -553,7 +557,6 @@ func _update_record(record: TrackedEntity, step: float) -> void:
 	#    (world calls start_attack_cooldown right before applying damage).
 	if record.has_cooldown:
 		var cooldown_now: float = _read_float(entity, &"get_attack_cooldown", record.last_cooldown)
-		var task: StringName = _read_task(entity)
 		if task == &"attack" and cooldown_now > record.last_cooldown + COOLDOWN_JUMP_EPSILON:
 			ProceduralAnimationBinder.notify_attack(entity)
 		record.last_cooldown = cooldown_now
@@ -582,7 +585,7 @@ func _update_worker_tool(record: TrackedEntity) -> void:
 	if entity == null or not is_instance_valid(entity):
 		return
 	var kind: StringName = &""
-	if entity.has_method("is_worker") and bool(entity.call("is_worker")):
+	if record.is_worker_unit:
 		kind = WorkerToolRig.resolve_for_unit(entity, _world)
 		if kind == &"":
 			kind = WorkerToolRules.DEFAULT_TOOL
@@ -618,7 +621,9 @@ func _update_worker_work_state(record: TrackedEntity) -> void:
 	if record.animator == null or not is_instance_valid(record.animator):
 		return
 	var entity: Node3D = record.entity
-	var is_worker: bool = entity != null and is_instance_valid(entity) and entity.has_method("is_worker") and bool(entity.call("is_worker"))
+	if entity == null or not is_instance_valid(entity):
+		return
+	var is_worker: bool = record.is_worker_unit
 	if not is_worker:
 		if record.last_work_state != WorkerWorkAnimator.State.NONE:
 			record.has_work_state = true
@@ -650,26 +655,11 @@ func _update_worker_work_state(record: TrackedEntity) -> void:
 		if WorkerWorkAnimator.is_strike_synced(state):
 			record.animator.notify_worker_strike()
 
-
-func _prune_dead_records() -> void:
-	for entity_id: int in _tracked.keys():
-		var record: TrackedEntity = _tracked.get(entity_id) as TrackedEntity
-		if record == null:
-			_tracked.erase(entity_id)
-			continue
-		if record.entity == null or not is_instance_valid(record.entity) \
-				or record.animator == null or not is_instance_valid(record.animator):
-			_ambient_unregister(entity_id)
-			_tracked.erase(entity_id)
-			entity_detached.emit(entity_id)
-
-
 ## Presentation-only mode heuristic for skirmish units:
 ## gather/deliver/harvest -> GATHER, build/repair -> BUILD, attack -> ATTACK
 ## only inside weapon reach (otherwise MOVE while approaching the target),
 ## moving -> MOVE, otherwise IDLE.
-func _desired_unit_mode(entity: Node3D) -> int:
-	var task: StringName = _read_task(entity)
+func _desired_unit_mode(entity: Node3D, task: StringName) -> int:
 	if task == &"gather" or task == &"deliver" or task == &"harvest":
 		return ProceduralAnimator.Mode.GATHER
 	if task == &"build" or task == &"repair":

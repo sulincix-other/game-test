@@ -3,9 +3,11 @@ extends PanelContainer
 ## Clickable training-queue strip shown at the bottom of the HUD while a
 ## constructed building with an active production queue is selected.
 ## Each chip cancels its queue slot (server-authoritative world refunds the
-## stored cost and continues with the next entry). Presentation only.
+## stored cost and continues with the next entry). The Clear button requests
+## canceling every queued entry. Presentation only.
 
 signal cancel_index_requested(index: int)
+signal clear_requested()
 
 const MAX_VISIBLE_CHIPS: int = 5
 const COLOR_TITLE := Color(0.961, 0.855, 0.612, 1.0)
@@ -20,6 +22,7 @@ var _unit_names: Dictionary = {}
 var _title_label: Label = null
 var _chips_row: HBoxContainer = null
 var _hint_label: Label = null
+var _clear_button: Button = null
 var _chips: Array[Button] = []
 var _render_signature: String = ""
 var _has_rendered: bool = false
@@ -67,7 +70,7 @@ func _build_ui() -> void:
 	row.add_child(_chips_row)
 	_hint_label = Label.new()
 	_hint_label.name = "QueueHint"
-	_hint_label.text = "Click an item to cancel"
+	_hint_label.text = "Click an item to cancel · Clear refunds all"
 	_hint_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hint_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_hint_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -75,6 +78,8 @@ func _build_ui() -> void:
 	WarsOfZurnaTheme.apply_scaled_font(_hint_label, 10)
 	_hint_label.add_theme_color_override("font_color", COLOR_HINT)
 	row.add_child(_hint_label)
+	_clear_button = _make_clear_button()
+	row.add_child(_clear_button)
 
 
 func set_queue(
@@ -125,6 +130,18 @@ func get_chip_button(index: int) -> Button:
 	return _chips[index]
 
 
+func get_clear_button() -> Button:
+	return _clear_button
+
+
+## Triggers the Clear button when available; returns false while disabled.
+func press_clear() -> bool:
+	if _clear_button == null or _clear_button.disabled:
+		return false
+	_clear_button.pressed.emit()
+	return true
+
+
 func _unit_label(entry: Dictionary) -> String:
 	var unit_id: StringName = StringName(str(entry.get("unit_id", &"")))
 	var label: String = str(_unit_names.get(unit_id, _unit_names.get(String(unit_id), ""))).strip_edges()
@@ -152,6 +169,37 @@ func _state_signature() -> String:
 	for key: Variant in _unit_names.keys():
 		parts.append("%s=%s" % [str(key), str(_unit_names[key])])
 	return "|".join(parts)
+
+
+func _make_clear_button() -> Button:
+	var button := Button.new()
+	button.name = "QueueClearButton"
+	button.text = "Clear"
+	button.tooltip_text = "Clear all queued units — their costs are refunded."
+	button.focus_mode = Control.FOCUS_NONE
+	button.mouse_filter = Control.MOUSE_FILTER_STOP
+	button.custom_minimum_size = Vector2(0.0, 26.0)
+	button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	WarsOfZurnaTheme.apply_scaled_font(button, 10)
+	button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	var normal := _chip_style(
+		Color(0.075, 0.095, 0.125, 0.96), Color(0.792, 0.635, 0.353, 0.45)
+	)
+	var hover := _chip_style(Color(0.30, 0.11, 0.10, 0.98), Color(0.95, 0.48, 0.40, 0.95))
+	var disabled := _chip_style(
+		Color(0.075, 0.095, 0.125, 0.55), Color(0.792, 0.635, 0.353, 0.22)
+	)
+	button.add_theme_stylebox_override("normal", normal)
+	button.add_theme_stylebox_override("hover", hover)
+	button.add_theme_stylebox_override("pressed", hover)
+	button.add_theme_stylebox_override("disabled", disabled)
+	button.add_theme_color_override("font_color", COLOR_CHIP_TEXT)
+	button.add_theme_color_override("font_hover_color", Color(1.0, 0.94, 0.88, 1.0))
+	button.add_theme_color_override("font_pressed_color", Color(1.0, 0.94, 0.88, 1.0))
+	button.add_theme_color_override("font_disabled_color", Color(0.69, 0.74, 0.80, 0.55))
+	button.disabled = true
+	button.pressed.connect(_on_clear_pressed)
+	return button
 
 
 func _create_chip(index: int) -> Button:
@@ -193,6 +241,9 @@ func _refresh() -> void:
 	var next_visible: bool = not _entries.is_empty() and _building_entity_id > 0
 	if visible != next_visible:
 		visible = next_visible
+	if _clear_button != null:
+		_clear_button.visible = next_visible
+		_clear_button.disabled = not next_visible
 	if not next_visible:
 		_clear_chips()
 		return
@@ -242,3 +293,9 @@ func _on_chip_pressed(index: int) -> void:
 	if _building_entity_id <= 0 or index < 0 or index >= _entries.size():
 		return
 	cancel_index_requested.emit(index)
+
+
+func _on_clear_pressed() -> void:
+	if _building_entity_id <= 0 or _entries.is_empty():
+		return
+	clear_requested.emit()

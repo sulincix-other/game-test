@@ -25,7 +25,7 @@ const BENCH_SEED: int = 4242
 const UNIT_CYCLE: Array[StringName] = [
 	&"unit.swordsman", &"unit.archer", &"unit.cavalry", &"unit.spearman",
 ]
-## 100v100 clash rows: front three rows are mixed melee, rear two mixed ranged.
+## 100v100 clash rows: front three rows mixed melee, row 3 archers, row 4 crossbowmen.
 const CLASH_ARMY_ROWS: int = 5
 const CLASH_ARMY_COLS: int = 20
 const CLASH_SPACING: float = 0.95
@@ -36,8 +36,15 @@ const MATCH_SCENE_PATH: String = "res://scenes/match/skirmish_match.tscn"
 const MAP_SCENE_PATH: String = "res://scenes/maps/test_valley.tscn"
 
 ## Scenario matrix. Counts are extra units/buildings spawned on top of the
-## roster's starting forces. Ticks are kept small at 4p/8p because those scales
-## already exceed the 30 Hz tick budget on the reference host.
+## roster's starting forces. World scenarios default to merge
+## `{"fog_of_war_enabled": true, "auto_attack_enabled": true}` into
+## match_options and `ai_enabled = true`; a scenario may override either via
+## its own "match_options" dictionary and top-level "ai_enabled" bool.
+## world_100v100 uses 2 players on duel, 0 spawned buildings, clash spawn
+## (rows*cols mixed soldiers per player, ignoring units_per_player mismatch),
+## fog + auto-attack + AI enabled, 10 warmup + 90 measured 30 Hz ticks.
+## Ticks are kept small at 4p/8p because those scales already exceed the 30 Hz
+## tick budget on the reference host.
 const SCENARIOS: Array[Dictionary] = [
 	{
 		"id": "world_2p", "kind": "world", "players": 2, "size_id": "duel",

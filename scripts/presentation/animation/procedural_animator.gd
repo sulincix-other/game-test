@@ -270,6 +270,9 @@ func advance(delta: float) -> void:
 	_advance_facing_offset(step)
 	_apply_pose()
 func _advance_facing_offset(step: float) -> void:
+	if not _has_facing_target and is_zero_approx(_facing_offset_y):
+		_facing_offset_y = 0.0
+		return
 	var host_yaw: float = 0.0
 	var parent_node: Node = get_parent()
 	if parent_node is Node3D and is_instance_valid(parent_node):
@@ -591,9 +594,7 @@ func is_animating() -> bool:
 func _clear_offsets() -> void:
 	_root_pos_offset = Vector3.ZERO
 	_root_rot_offset = Vector3.ZERO
-	_limb_offsets = {}
-	for slot: StringName in LIMB_SLOTS:
-		_limb_offsets[slot] = Vector3.ZERO
+	_limb_offsets.clear()
 func _add_limb_rot(slot: StringName, delta: Vector3) -> void:
 	_limb_offsets[slot] = (_limb_offsets.get(slot, Vector3.ZERO) as Vector3) + delta
 func _add_root_pos(delta: Vector3) -> void:

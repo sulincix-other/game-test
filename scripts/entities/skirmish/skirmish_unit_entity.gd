@@ -7,6 +7,8 @@ extends CharacterBody3D
 ## Movement is direct XZ steering without physics so the simulation runs the
 ## same headless and rendered; the world re-snaps Y to terrain height.
 
+const UnitModelBatch = preload("res://scripts/presentation/performance/unit_model_batcher.gd")
+
 const TASK_IDLE: StringName = &"idle"
 const TASK_MOVE: StringName = &"move"
 const TASK_GATHER: StringName = &"gather"
@@ -828,6 +830,7 @@ func _ensure_visuals() -> void:
 	var model: Node3D = PlaceholderModelFactory.build_model(definition.model_key)
 	if model != null:
 		_visual_root.add_child(model)
+		UnitModelBatch.merge_unit_model(model, String(definition.model_key))
 	else:
 		# Missing model keys (e.g. a not-yet-registered unit.worker) fall back to
 		# a readable team-colored capsule instead of breaking gameplay.

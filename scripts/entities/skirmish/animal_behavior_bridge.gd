@@ -33,17 +33,23 @@ static func advance_deer(
 	)
 
 
-## Advances a boar behavior. A calm boar only checks units inside melee reach,
-## so the full army list is prefiltered with typed unit checks; an enraged boar
-## keeps full unit visibility for charge target resolution.
+## Calm boar prefilter slack/epsilon around melee reach.
+const BOAR_PREFILTER_SLACK: float = 0.01
+const BOAR_PREFILTER_EPSILON: float = 0.02
+
+
+## Advances a boar behavior. Only [param world_prefilter] (default false, world
+## path only) prefiltered the calm boar's unit list; direct callers keep the
+## full list so duck-typed/generic targets work unchanged. An enraged boar
+## always keeps full unit visibility for charge target resolution.
 static func advance_boar(
 	behavior: BoarBehavior, delta: float, position: Vector3, yaw: float,
-	units: Array, map_context: Variant
+	units: Array, map_context: Variant, world_prefilter: bool = false
 ) -> Dictionary:
 	var walkable: Callable = WildAnimalContext.walkable_or_fallback(map_context)
 	var boar_units: Array = units
-	if not behavior.is_enraged():
-		boar_units = nearby_melee_units(units, position, BoarBehavior.ATTACK_RANGE + 0.01)
+	if world_prefilter and not behavior.is_enraged():
+		boar_units = nearby_melee_units(units, position, boar_prefilter_reach(delta))
 	return behavior.advance(
 		delta, position, yaw, boar_units, walkable,
 		WildAnimalContext.ground(map_context),
@@ -51,7 +57,22 @@ static func advance_boar(
 	)
 
 
-## Typed nearby living land-unit filter used by the calm boar melee check.
+## Conservative calm-boar melee reach for one tick: attack range plus the max
+## distance a calm boar can walk during [param delta] (capped by substeps)
+## plus epsilon, so units entering melee mid-walk are not filtered out.
+static func boar_prefilter_reach(delta: float) -> float:
+	var reach: float = BoarBehavior.ATTACK_RANGE + BOAR_PREFILTER_SLACK
+	if not is_finite(delta) or delta <= 0.0:
+		return reach
+	var capped_delta: float = minf(
+		delta, BoarBehavior.MAX_SUBSTEP_SECONDS * float(BoarBehavior.MAX_SUBSTEPS)
+	)
+	return reach + BoarBehavior.WALK_SPEED * capped_delta + BOAR_PREFILTER_EPSILON
+
+
+## Nearby living land-unit filter used by the calm boar melee check. Typed
+## [SkirmishUnitEntity] entries use the fast path; duck-typed living land
+## units are retained too so generic targets are never dropped.
 static func nearby_melee_units(
 	units: Array, origin: Vector3, reach: float
 ) -> Array:
@@ -60,13 +81,25 @@ static func nearby_melee_units(
 		return nearby
 	var reach_sq: float = reach * reach
 	for raw_unit: Variant in units:
-		if not (raw_unit is SkirmishUnitEntity):
+		var unit_position: Vector3
+		if raw_unit is SkirmishUnitEntity:
+			var unit: SkirmishUnitEntity = raw_unit as SkirmishUnitEntity
+			if not unit.is_alive() or unit.is_naval():
+				continue
+			unit_position = unit.global_position
+		elif raw_unit is Object:
+			var node: Object = raw_unit as Object
+			if not is_instance_valid(node) or not (node is Node3D):
+				continue
+			if not node.has_method("is_alive") or not bool(node.call("is_alive")):
+				continue
+			if node.has_method("is_naval") and bool(node.call("is_naval")):
+				continue
+			unit_position = (node as Node3D).global_position
+		else:
 			continue
-		var unit: SkirmishUnitEntity = raw_unit as SkirmishUnitEntity
-		if not unit.is_alive() or unit.is_naval():
-			continue
-		var dx: float = unit.global_position.x - origin.x
-		var dz: float = unit.global_position.z - origin.z
+		var dx: float = unit_position.x - origin.x
+		var dz: float = unit_position.z - origin.z
 		if dx * dx + dz * dz <= reach_sq:
-			nearby.append(unit)
+			nearby.append(raw_unit)
 	return nearby

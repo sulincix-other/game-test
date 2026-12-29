@@ -231,10 +231,16 @@ func _append_source_cached(result: Array[Dictionary], entity: Variant) -> void:
 		var raw_id: Variant = node.get("entity_id")
 		if raw_id is int or raw_id is float:
 			entity_id = int(raw_id)
-	var source: Dictionary = _source_cache.get(entity_id, {}) as Dictionary
+	# Entities without a positive stable id get a distinct per-instance cache
+	# key so they never alias one shared dictionary (entity_id stays 0 in the
+	# reported source for sorting/equality compatibility).
+	var cache_key: int = entity_id
+	if cache_key <= 0:
+		cache_key = -node.get_instance_id()
+	var source: Dictionary = _source_cache.get(cache_key, {}) as Dictionary
 	if source.is_empty():
 		source = {}
-		_source_cache[entity_id] = source
+		_source_cache[cache_key] = source
 	source["entity_id"] = entity_id
 	source["position"] = node.global_position
 	source["radius"] = radius
@@ -310,49 +316,3 @@ func is_entity_visible(viewer_id: int, entity_owner_id: int, position: Vector3) 
 	if viewer_id > 0 and entity_owner_id == viewer_id:
 		return true
 	return is_position_visible(viewer_id, position)
-
-
-func _collect_world_sources(world: Object, viewer_id: int) -> Array[Dictionary]:
-	var result: Array[Dictionary] = []
-	if world.has_method("get_units"):
-		var raw_units: Variant = world.call("get_units", viewer_id)
-		if raw_units is Array:
-			for entity: Variant in raw_units as Array:
-				_append_source(result, entity)
-	if world.has_method("get_buildings"):
-		var raw_buildings: Variant = world.call("get_buildings", viewer_id)
-		if raw_buildings is Array:
-			for entity: Variant in raw_buildings as Array:
-				if entity is Object and is_instance_valid(entity as Object):
-					var node: Object = entity as Object
-					if node.has_method("is_constructed") and not bool(node.call("is_constructed")):
-						continue
-					if node.has_method("is_alive") and not bool(node.call("is_alive")):
-						continue
-				_append_source(result, entity)
-	return result
-
-
-static func _append_source(result: Array[Dictionary], entity: Variant) -> void:
-	if not (entity is Node3D) or not is_instance_valid(entity as Node3D):
-		return
-	var node: Node3D = entity as Node3D
-	if node.has_method("is_alive") and not bool(node.call("is_alive")):
-		return
-	if not node.has_method("get_vision_range"):
-		return
-	var radius: float = float(node.call("get_vision_range"))
-	if not is_finite(radius) or radius <= 0.0:
-		return
-	var entity_id: int = 0
-	if node.has_method("get_entity_id"):
-		entity_id = int(node.call("get_entity_id"))
-	else:
-		var raw_id: Variant = node.get("entity_id")
-		if raw_id is int or raw_id is float:
-			entity_id = int(raw_id)
-	result.append({
-		"entity_id": entity_id,
-		"position": node.global_position,
-		"radius": radius,
-	})

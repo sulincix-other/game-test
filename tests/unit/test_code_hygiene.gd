@@ -5,19 +5,15 @@ extends "res://tests/framework/test_case.gd"
 ## the habits that keep the codebase readable: typed public APIs, no debug
 ## leftovers, no unfinished markers and a file-size budget. Legacy oversized
 ## scripts are grandfathered in LEGACY_LARGE_SCRIPTS and must be split by the
-## maintainability pass; new scripts may not exceed MAX_SCRIPT_LINES.
+## maintainability pass; once a script drops to MAX_SCRIPT_LINES or below its
+## entry is removed so the budget applies. New scripts may not exceed
+## MAX_SCRIPT_LINES.
 
 const MAX_SCRIPT_LINES: int = 1000
 const LEGACY_LARGE_SCRIPTS: Array[String] = [
 	"res://scripts/application/services/skirmish_world.gd",
 	"res://scripts/presentation/skirmish/skirmish_hud.gd",
-	"res://scripts/presentation/skirmish/skirmish_hud_icons.gd",
-	"res://scripts/presentation/content/character_model_factory.gd",
-	"res://scripts/presentation/animation/battlefield_vfx_controller.gd",
-	"res://scripts/presentation/content/structure_model_factory.gd",
 	"res://scripts/presentation/skirmish/skirmish_match.gd",
-	"res://scripts/presentation/content/roster_character_factory.gd",
-	"res://scripts/domain/maps/map_generator.gd",
 	"res://scripts/ai/skirmish_ai_controller.gd",
 ]
 

@@ -784,3 +784,66 @@ measured ticks, budget 33.3 ms avg/P95 (fast: 3 warmup + 23 ticks).
   placement/plan + `request_build`); `route_planner` fast 25-sample P95
   240.777 ms is close to the 250 ms tail (full 100-sample 171.214 ms); headless
   numbers exclude GPU rasterization/audio.
+
+## Rev 81 — X11 rendered 100v100 render optimization wave (2026-12-29)
+
+> **Scope:** rendered (X11) 100v100 benchmark on the real `skirmish_match` scene,
+> 1280×720 at `DISPLAY=:99` with llvmpipe software OpenGL 4.6 Compatibility
+> (not a hardware GPU). Full report: `docs/performance/bench_100v100_x11.md`.
+> Headless simulation baseline above is unchanged; simulation fingerprint
+> **1684493161** is identical before and after.
+
+Benchmark tool: new `tools/bench_100v100_x11.gd` (537 lines; `BENCH_LABEL`,
+`BENCH_FRAMES/WARMUP/CPU_PROBES`) — deterministic rendered benchmark with
+120 measured frames / 45 warmup, actual `match_options`/`ai_enabled`/spawn
+counts, fixed clash camera, AI enabled, world physics driven at 1/30 s per
+rendered frame.
+
+### Before → after (`baseline_clean` → `after`, X11 llvmpipe)
+
+| Metric | Before | After | Change |
+|---|---:|---:|---:|
+| Avg frame | 258.239 ms | **179.964 ms** | **-30.3%** |
+| P50 / P95 frame | 252.447 / 310.037 ms | **175.794 / 216.600 ms** | -30.4% / -30.1% |
+| FPS avg | 3.912 | **5.613** | **+43.5%** |
+| FPS P50 / P95 | 3.961 / 4.402 | **5.688 / 6.320** | +43.6% / +43.6% |
+| Render CPU | 169.146 ms | **104.730 ms** | **-38.1%** |
+| Draw calls avg (max) | 20,690 (24,088) | **10,637 (12,602)** | **-48.6%** |
+| Primitives | ~487k | ~487k | preserved |
+| Visible meshes | 9,374 | **4,786** | -48.9% |
+| Unique meshes (end) | 20,062 | **1,927** | **-90.4%** |
+| Static memory | 419.2 MB | **339.0 MB** | -19% |
+| Simulation fingerprint | 1684493161 | 1684493161 | unchanged |
+
+**Optimizations landed (presentation-only, no gameplay/authority change):**
+new `unit_model_batcher.gd` (115 lines) batches static unit geometry per
+animation-pivot domain preserving limbs/tools/triangles/materials/team tint/
+`UnitVariation`, meshes cached by model key; `PlaceholderPalette` shared
+primitive mesh cache (unique mesh resources 20,062→1,927); `ProceduralAnimator`
+idle facing early-out + reused limb offset dict; `SkirmishAnimationController`
+cached is_worker/single task read/skip worker sync; `WorldHealthBarLayer`
+hostility/method caches + priority in observation + skip fade projections at
+cap. Screenshots: `/tmp/opencode/bench_100v100_x11_baseline_clean.png`,
+`/tmp/opencode/bench_100v100_x11_after.png`.
+
+### Final verification (`final_rev81`)
+
+- X11 final benchmark exit 0: FPS avg **5.623** (P50 5.730 / P95 6.309), frame
+  avg **179.634 ms**, draw calls avg **10,635.9** / max **12,587**, primitives
+  **487,499**, unique meshes **1871/1927**, simulation hash **1684493161**,
+  screenshot `/tmp/opencode/bench_100v100_x11_final_rev81.png` — matches the
+  after run within noise (no regression).
+- `bash tools/run_fast_checks.sh` PASS 4/4 (19 s); `tests/run_tests.gd` 11
+  suites / 60 tests / 60 passed / 5,312 assertions PASS; X11 menu + skirmish
+  smoke PASS (only XIM/V-Sync warnings); `git diff --check` clean.
+- **Residual limits:** llvmpipe dominates (~105 ms render CPU, ~5.6 FPS
+  software — no hardware GPU claim; hardware GPU/Web/Android profiling
+  pending); remaining ~10.6k draws are mostly per-unit merged material meshes
+  plus shadow pass and need MultiMesh/vertex-color/material-bucket batching,
+  shadow-distance/cascade or caster LOD, HUD/minimap draw reduction and static
+  batching for resource-node/map props; CPU residuals include world.advance
+  ~24 ms/frame, animation ~6.5 ms, health bars ~4.9 ms, VFX ~2.3 ms, culling
+  ~2.9 ms, contact shadows ~2.4 ms; presentation throttles fire nearly every
+  frame at 5 FPS, inflating per-frame cost vs a 60 FPS run; benchmark uses
+  fixed TestValley clash camera, HUD + tutorial visible, fixed 1/30 s frame
+  stepping and includes shared-host contention.

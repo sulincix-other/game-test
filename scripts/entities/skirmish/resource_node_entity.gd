@@ -852,10 +852,11 @@ func get_visual_root() -> Node3D:
 ## [param units] is the array of living units (any owner); [param map_context]
 ## optionally provides `bounds: Rect2`, `is_dry: Callable(x, z) -> bool` and
 ## `ground_height: Callable(x, z) -> float`. Returns the damage dealt this tick
-## (boar attacks), 0 otherwise.
+## (boar attacks), 0 otherwise. [param prefilter_boar_units] opts into the
+## world-only calm-boar prefilter; default false preserves direct callers.
 func advance_behavior(
 	delta: float, units: Array, map_context: Variant = null,
-	skip_deer_proximity_check: bool = false
+	skip_deer_proximity_check: bool = false, prefilter_boar_units: bool = false
 ) -> int:
 	_moving_this_tick = false
 	_prune_stale_carrier()
@@ -878,7 +879,7 @@ func advance_behavior(
 				_advance_deer(delta, units, map_context, skip_deer_proximity_check)
 		&"boar":
 			if _stage == STAGE_ALIVE:
-				return _advance_boar(delta, units, map_context)
+				return _advance_boar(delta, units, map_context, prefilter_boar_units)
 	return 0
 
 
@@ -933,11 +934,15 @@ func _advance_deer(
 		_home_position = _deer_behavior.get_home_position()
 
 
-func _advance_boar(delta: float, units: Array, map_context: Variant) -> int:
+func _advance_boar(
+	delta: float, units: Array, map_context: Variant, prefilter_boar_units: bool = false
+) -> int:
 	if _boar_behavior == null:
 		return 0
+	var use_prefilter: bool = prefilter_boar_units or _is_world_resource_context(map_context)
 	var result: Dictionary = AnimalBehaviorBridge.advance_boar(
-		_boar_behavior, delta, global_position, rotation.y, units, map_context
+		_boar_behavior, delta, global_position, rotation.y, units, map_context,
+		use_prefilter
 	)
 	if result.get("position") is Vector3:
 		global_position = result["position"] as Vector3
@@ -952,6 +957,16 @@ func _advance_boar(delta: float, units: Array, map_context: Variant) -> int:
 			if _damage_unit(target, BOAR_DAMAGE):
 				dealt += int(BOAR_DAMAGE)
 	return dealt
+
+
+## World resource context has valid walkable+plan_route callables; direct callers do not opt in.
+static func _is_world_resource_context(map_context: Variant) -> bool:
+	if not (map_context is Dictionary):
+		return false
+	var context: Dictionary = map_context as Dictionary
+	var walkable: Variant = context.get("walkable")
+	var plan_route: Variant = context.get("plan_route")
+	return walkable is Callable and (walkable as Callable).is_valid() and plan_route is Callable and (plan_route as Callable).is_valid()
 
 
 func _damage_unit(unit: Variant, amount: float) -> bool:

@@ -273,6 +273,118 @@ const MATERIAL_SPECS: Dictionary = {
 }
 
 static var _materials: Dictionary = {}
+static var _meshes: Dictionary = {}
+static var _mesh_cache_hits: int = 0
+static var _mesh_cache_creates: int = 0
+
+
+## Number of distinct cached primitive mesh resources (diagnostics/tests).
+static func cached_mesh_count() -> int:
+	return _meshes.size()
+
+
+static func get_mesh_cache_stats() -> Dictionary:
+	return {"entries": _meshes.size(), "hits": _mesh_cache_hits, "creates": _mesh_cache_creates}
+
+
+static func _cached_box_mesh(size: Vector3) -> BoxMesh:
+	var key: String = "box|%.4f|%.4f|%.4f" % [size.x, size.y, size.z]
+	var cached: BoxMesh = _meshes.get(key) as BoxMesh
+	if cached != null:
+		_mesh_cache_hits += 1
+		return cached
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	_meshes[key] = mesh
+	_mesh_cache_creates += 1
+	return mesh
+
+
+static func _cached_cylinder_mesh(
+	top_radius: float, bottom_radius: float, height: float, segments: int
+) -> CylinderMesh:
+	var key: String = "cyl|%.4f|%.4f|%.4f|%d" % [top_radius, bottom_radius, height, segments]
+	var cached: CylinderMesh = _meshes.get(key) as CylinderMesh
+	if cached != null:
+		_mesh_cache_hits += 1
+		return cached
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = top_radius
+	mesh.bottom_radius = bottom_radius
+	mesh.height = height
+	mesh.radial_segments = maxi(segments, 3)
+	mesh.rings = 0
+	_meshes[key] = mesh
+	_mesh_cache_creates += 1
+	return mesh
+
+
+static func _cached_prism_mesh(size: Vector3, left_to_right: float) -> PrismMesh:
+	var key: String = "prism|%.4f|%.4f|%.4f|%.4f" % [size.x, size.y, size.z, left_to_right]
+	var cached: PrismMesh = _meshes.get(key) as PrismMesh
+	if cached != null:
+		_mesh_cache_hits += 1
+		return cached
+	var mesh := PrismMesh.new()
+	mesh.size = size
+	mesh.left_to_right = left_to_right
+	_meshes[key] = mesh
+	_mesh_cache_creates += 1
+	return mesh
+
+
+static func _cached_sphere_mesh(
+	radius: float, height: float, segments: int, rings: int
+) -> SphereMesh:
+	var key: String = "sphere|%.4f|%.4f|%d|%d" % [radius, height, segments, rings]
+	var cached: SphereMesh = _meshes.get(key) as SphereMesh
+	if cached != null:
+		_mesh_cache_hits += 1
+		return cached
+	var mesh := SphereMesh.new()
+	mesh.radius = radius
+	mesh.height = maxf(height, radius * 2.0)
+	mesh.radial_segments = maxi(segments, 3)
+	mesh.rings = maxi(rings, 2)
+	_meshes[key] = mesh
+	_mesh_cache_creates += 1
+	return mesh
+
+
+static func _cached_torus_mesh(
+	inner_radius: float, outer_radius: float, rings: int, ring_segments: int
+) -> TorusMesh:
+	var key: String = "torus|%.4f|%.4f|%d|%d" % [inner_radius, outer_radius, rings, ring_segments]
+	var cached: TorusMesh = _meshes.get(key) as TorusMesh
+	if cached != null:
+		_mesh_cache_hits += 1
+		return cached
+	var mesh := TorusMesh.new()
+	mesh.inner_radius = inner_radius
+	mesh.outer_radius = outer_radius
+	mesh.rings = maxi(rings, 3)
+	mesh.ring_segments = maxi(ring_segments, 3)
+	_meshes[key] = mesh
+	_mesh_cache_creates += 1
+	return mesh
+
+
+static func _cached_capsule_mesh(
+	radius: float, height: float, segments: int
+) -> CapsuleMesh:
+	var key: String = "capsule|%.4f|%.4f|%d" % [radius, height, segments]
+	var cached: CapsuleMesh = _meshes.get(key) as CapsuleMesh
+	if cached != null:
+		_mesh_cache_hits += 1
+		return cached
+	var mesh := CapsuleMesh.new()
+	mesh.radius = radius
+	mesh.height = height
+	mesh.radial_segments = maxi(segments, 3)
+	mesh.rings = 2
+	_meshes[key] = mesh
+	_mesh_cache_creates += 1
+	return mesh
 
 
 ## Returns a cached shared material for the given palette id.
@@ -337,53 +449,35 @@ static func attach(parent: Node3D, mesh: Mesh, mat_id: StringName, pos: Vector3,
 
 
 static func box(parent: Node3D, mat_id: StringName, size: Vector3, pos: Vector3, rot_deg: Vector3 = Vector3.ZERO, node_name: String = "Box") -> MeshInstance3D:
-	var mesh := BoxMesh.new()
-	mesh.size = size
-	return attach(parent, mesh, mat_id, pos, rot_deg, node_name)
+	return attach(parent, _cached_box_mesh(size), mat_id, pos, rot_deg, node_name)
 
 
 static func cylinder(parent: Node3D, mat_id: StringName, top_radius: float, bottom_radius: float, height: float, pos: Vector3, rot_deg: Vector3 = Vector3.ZERO, segments: int = 6, node_name: String = "Cylinder") -> MeshInstance3D:
-	var mesh := CylinderMesh.new()
-	mesh.top_radius = top_radius
-	mesh.bottom_radius = bottom_radius
-	mesh.height = height
-	mesh.radial_segments = maxi(segments, 3)
-	mesh.rings = 0
-	return attach(parent, mesh, mat_id, pos, rot_deg, node_name)
+	return attach(
+		parent, _cached_cylinder_mesh(top_radius, bottom_radius, height, segments),
+		mat_id, pos, rot_deg, node_name
+	)
 
 
 static func prism(parent: Node3D, mat_id: StringName, size: Vector3, pos: Vector3, rot_deg: Vector3 = Vector3.ZERO, left_to_right: float = 0.5, node_name: String = "Prism") -> MeshInstance3D:
-	var mesh := PrismMesh.new()
-	mesh.size = size
-	mesh.left_to_right = left_to_right
-	return attach(parent, mesh, mat_id, pos, rot_deg, node_name)
+	return attach(parent, _cached_prism_mesh(size, left_to_right), mat_id, pos, rot_deg, node_name)
 
 
 static func sphere(parent: Node3D, mat_id: StringName, radius: float, height: float, pos: Vector3, rot_deg: Vector3 = Vector3.ZERO, segments: int = 6, rings: int = 3, node_name: String = "Sphere") -> MeshInstance3D:
-	var mesh := SphereMesh.new()
-	mesh.radius = radius
-	mesh.height = maxf(height, radius * 2.0)
-	mesh.radial_segments = maxi(segments, 3)
-	mesh.rings = maxi(rings, 2)
-	return attach(parent, mesh, mat_id, pos, rot_deg, node_name)
+	return attach(
+		parent, _cached_sphere_mesh(radius, height, segments, rings), mat_id, pos, rot_deg, node_name
+	)
 
 
 static func torus(parent: Node3D, mat_id: StringName, inner_radius: float, outer_radius: float, pos: Vector3, rot_deg: Vector3 = Vector3.ZERO, rings: int = 8, ring_segments: int = 5, node_name: String = "Torus") -> MeshInstance3D:
-	var mesh := TorusMesh.new()
-	mesh.inner_radius = inner_radius
-	mesh.outer_radius = outer_radius
-	mesh.rings = maxi(rings, 3)
-	mesh.ring_segments = maxi(ring_segments, 3)
-	return attach(parent, mesh, mat_id, pos, rot_deg, node_name)
+	return attach(
+		parent, _cached_torus_mesh(inner_radius, outer_radius, rings, ring_segments),
+		mat_id, pos, rot_deg, node_name
+	)
 
 
 static func capsule(parent: Node3D, mat_id: StringName, radius: float, height: float, pos: Vector3, rot_deg: Vector3 = Vector3.ZERO, segments: int = 6, node_name: String = "Capsule") -> MeshInstance3D:
-	var mesh := CapsuleMesh.new()
-	mesh.radius = radius
-	mesh.height = height
-	mesh.radial_segments = maxi(segments, 3)
-	mesh.rings = 2
-	return attach(parent, mesh, mat_id, pos, rot_deg, node_name)
+	return attach(parent, _cached_capsule_mesh(radius, height, segments), mat_id, pos, rot_deg, node_name)
 
 
 ## Counts MeshInstance3D descendants (including the root when applicable, excluding

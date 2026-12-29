@@ -58,6 +58,11 @@ signal queue_cancel_index_requested(index: int)
 signal queue_cancel_last_requested()
 signal queue_clear_requested()
 
+const HUD_ONBOARDING_HINT_SCRIPT = preload("res://scripts/presentation/skirmish/hud_onboarding_hint.gd")
+const HUD_INSPECT_TARGETS_SCRIPT = preload("res://scripts/presentation/skirmish/hud_inspect_targets.gd")
+const HUD_DEFINITION_RULES_SCRIPT = preload("res://scripts/presentation/skirmish/hud_definition_rules.gd")
+const HUD_INPUT_GUARD_SCRIPT = preload("res://scripts/presentation/skirmish/hud_input_guard.gd")
+const HUD_RESOURCE_INSIGHTS_SCRIPT = preload("res://scripts/presentation/skirmish/hud_resource_insights.gd")
 const HELP_OVERLAY_SCENE_PATH: String = "res://scenes/ui/help_overlay.tscn"
 const ONBOARDING_HINT_WIDTH: float = 660.0
 const ONBOARDING_HINT_BOTTOM_OFFSET: float = 254.0
@@ -195,14 +200,7 @@ var _help_paused_tree: bool = false
 var _inspect_overlay: InspectOverlay = null
 var _inspect_paused_tree: bool = false
 var _inspect_target: Dictionary = {}
-var _onboarding_hint_active: bool = false
-var _onboarding_hint_finished: bool = false
-var _onboarding_hint_index: int = 0
-var _onboarding_hint_pill: PanelContainer = null
-var _onboarding_hint_kicker: Label = null
-var _onboarding_hint_label: Label = null
-var _onboarding_hint_dots: Label = null
-var _onboarding_hint_tween: Tween = null
+var _onboarding_hints: HUD_ONBOARDING_HINT_SCRIPT = HUD_ONBOARDING_HINT_SCRIPT.new()
 
 var _world: Node3D = null
 var _building_thumbnails: IconThumbnailCache = null
@@ -284,16 +282,10 @@ var _toast_error_style: StyleBox = null
 var _result_cue_label: Label = null
 var _active_tab: StringName = &""
 var _menu_context_key: String = ""
-var _resource_rates: ResourceHudRates = ResourceHudRates.new()
+var _resource_insights: HUD_RESOURCE_INSIGHTS_SCRIPT = HUD_RESOURCE_INSIGHTS_SCRIPT.new()
 var _local_player_id: int = 1
 var _hero_skill_refresh_signature: String = ""
 var _input_controller: Object = null
-var _hovered_resource_kind: StringName = &""
-var _hovered_idle_button: bool = false
-var _idle_click_additive: bool = false
-var _idle_worker_count: int = 0
-var _worker_counts_cache: Dictionary = {}
-var _insights_accumulator: float = 0.0
 var _resource_rows: Dictionary = {}
 var _chat_panel: ChatPanel = null
 var _chat_client: Object = null
@@ -319,7 +311,6 @@ var _research_snapshot_signature: String = ""
 var _order_queue_signature: String = ""
 var _menu_applied_signature: String = ""
 var _menu_has_applied: bool = false
-var _idle_button_initialized: bool = false
 
 
 func _ready() -> void:
@@ -369,6 +360,7 @@ func _ready() -> void:
 ## call before or after _ready().
 func configure(world: Node3D) -> void:
 	_world = world
+	_resource_insights.set_world(world)
 	if is_node_ready():
 		_territory_panel.configure(_world, _local_player_id)
 		_apply_bottom_band_layout()
@@ -437,6 +429,12 @@ func _setup_resource_column() -> void:
 	_idle_workers_button.mouse_exited.connect(_on_idle_workers_button_mouse_exited)
 	_resource_tooltip.visible = false
 	_resource_tooltip_label.text = ""
+	_resource_insights.bind(
+		self, _resource_rows, _resource_column, _idle_workers_button,
+		_resource_tooltip, _resource_tooltip_label, _world, _input_controller,
+		_local_player_id, Callable(self, "_can_show_resource_tooltips"),
+		Callable(self, "get_viewport_size")
+	)
 
 
 # --- Input protection --------------------------------------------------------
@@ -511,7 +509,7 @@ func _handle_shortcut_input(event: InputEvent) -> void:
 	var text_focused: bool = TextFocusGuard.is_text_input_focused(get_viewport())
 	# First-match hint card: Enter/click advances, Esc dismisses. Never steals
 	# keys while a text field is focused or the result overlay is up.
-	if not text_focused and not _result_visible and _onboarding_hint_active:
+	if not text_focused and not _result_visible and _onboarding_hints.is_active():
 		if _is_onboarding_confirm_event(event):
 			advance_onboarding_hint()
 			get_viewport().set_input_as_handled()
@@ -538,97 +536,41 @@ func _handle_shortcut_input(event: InputEvent) -> void:
 
 
 func _is_onboarding_confirm_event(event: InputEvent) -> bool:
-	if event is InputEventKey:
-		var key_event: InputEventKey = event as InputEventKey
-		if not key_event.pressed or key_event.echo:
-			return false
-		var code: int = key_event.physical_keycode if key_event.physical_keycode != 0 else key_event.keycode
-		return code == KEY_ENTER or code == KEY_KP_ENTER
-	if event is InputEventAction:
-		var action_event: InputEventAction = event as InputEventAction
-		return action_event.pressed and (action_event.action == &"ui_accept" or action_event.action == &"ui_confirm")
-	return false
+	return HUD_INPUT_GUARD_SCRIPT.is_confirm_event(event)
 
 
-func _is_event_over_visible_card(mouse_event: InputEventMouseButton) -> bool:
-	if _is_point_over_visible_card(mouse_event.position):
-		return true
-	var viewport: Viewport = get_viewport()
-	if viewport == null or viewport.get_visible_rect().has_point(mouse_event.position):
-		return false
-	var canvas_position: Vector2 = viewport.get_final_transform() * mouse_event.position
-	return _is_point_over_visible_card(canvas_position)
-
-
-func _is_event_over_gui_control(mouse_event: InputEventMouseButton) -> bool:
-	if _classify_gui_target_at(_root, mouse_event.position) == 1:
-		return true
-	var viewport: Viewport = get_viewport()
-	if viewport == null:
-		return false
-	var canvas_position: Vector2 = viewport.get_final_transform() * mouse_event.position
-	if canvas_position.is_equal_approx(mouse_event.position):
-		return false
-	return _classify_gui_target_at(_root, canvas_position) == 1
-
-
-func _classify_gui_target_at(control: Control, point: Vector2) -> int:
-	if control == null or not is_instance_valid(control) or not control.is_visible_in_tree():
-		return 0
-	if not control.get_global_rect().has_point(point):
-		return 0
-	for child: Node in control.get_children():
-		if child is Control:
-			var child_kind: int = _classify_gui_target_at(child as Control, point)
-			if child_kind != 0:
-				return child_kind
-	if control.mouse_filter == Control.MOUSE_FILTER_IGNORE:
-		return 0
-	if control is BaseButton and (control as BaseButton).disabled:
-		return 2
-	if control.mouse_filter == Control.MOUSE_FILTER_STOP:
-		return 1
-	return 0
-
-
-func _is_point_over_visible_card(point: Vector2) -> bool:
-	if not _hud_visible:
-		return false
-	for card: Control in [
+func _visible_hit_cards() -> Array:
+	return [
 		_match_strip, _top_right_bar, _command_menu, _minimap, _feedback_toast,
 		_result_overlay, _resource_column, _idle_workers_button, _territory_panel,
 		_order_queue_strip, _production_queue_strip,
-	]:
-		if card != null and card.is_visible_in_tree() and card.get_global_rect().has_point(point):
-			return true
-	if _chat_panel != null and _chat_panel.is_open():
-		var panel_rect: Rect2 = _chat_panel.get_panel_rect()
-		if panel_rect.has_area() and panel_rect.has_point(point):
-			return true
-	return false
+	]
+
+
+func _is_event_over_visible_card(mouse_event: InputEventMouseButton) -> bool:
+	return HUD_INPUT_GUARD_SCRIPT.is_event_over_visible_card(
+		mouse_event, _hud_visible, _visible_hit_cards(), _chat_panel, get_viewport()
+	)
+
+
+func _is_event_over_gui_control(mouse_event: InputEventMouseButton) -> bool:
+	return HUD_INPUT_GUARD_SCRIPT.is_event_over_gui_control(_root, get_viewport(), mouse_event)
+
+
+func _classify_gui_target_at(control: Control, point: Vector2) -> int:
+	return HUD_INPUT_GUARD_SCRIPT.classify_gui_target_at(control, point)
+
+
+func _is_point_over_visible_card(point: Vector2) -> bool:
+	return _hud_visible and HUD_INPUT_GUARD_SCRIPT.is_point_over_cards(point, _visible_hit_cards(), _chat_panel)
 
 
 func _is_point_over_minimap(point: Vector2) -> bool:
-	return _minimap != null and _minimap.is_visible_in_tree() and _minimap.get_global_rect().has_point(point)
+	return HUD_INPUT_GUARD_SCRIPT.is_point_over_control(_minimap, point)
 
 
 func _is_point_over_chat_ui(point: Vector2) -> bool:
-	if _is_point_over_chat_ui_canvas(point):
-		return true
-	var viewport: Viewport = get_viewport()
-	if viewport == null or viewport.get_visible_rect().has_point(point):
-		return false
-	return _is_point_over_chat_ui_canvas(viewport.get_final_transform() * point)
-
-
-func _is_point_over_chat_ui_canvas(point: Vector2) -> bool:
-	if _chat_box != null and _chat_box.is_visible_in_tree() and _chat_box.get_global_rect().has_point(point):
-		return true
-	if _chat_panel != null and _chat_panel.is_open():
-		var panel_rect: Rect2 = _chat_panel.get_panel_rect()
-		if panel_rect.has_area() and panel_rect.has_point(point):
-			return true
-	return false
+	return HUD_INPUT_GUARD_SCRIPT.is_point_over_chat_ui(point, get_viewport(), _chat_box, _chat_panel)
 
 
 # --- Minimap-band layout -----------------------------------------------------
@@ -794,7 +736,7 @@ func update_resources(wood: int, stone: int, gold: int, food: int = -1) -> void:
 	}
 	if food >= 0:
 		wallet[&"food"] = _food_value
-	_resource_rates.sample_wallet(_now_seconds(), wallet)
+	_resource_insights.sample_wallet(wallet)
 	_apply_resource_view()
 	_on_menu_dirty()
 
@@ -805,7 +747,7 @@ func update_food(food: int) -> void:
 		return
 	_food_value = next_food
 	_resource_text = SkirmishHudFormat.format_resources(_wood_value, _stone_value, _gold_value, _food_value)
-	_resource_rates.sample_resource(_now_seconds(), &"food", _food_value)
+	_resource_insights.sample_food(_food_value)
 	_apply_resource_view()
 	_on_menu_dirty()
 
@@ -2105,6 +2047,7 @@ func _setup_command_layer_widgets() -> void:
 	_production_queue_strip.anchor_bottom = 1.0
 	_root.add_child(_production_queue_strip)
 	_production_queue_strip.cancel_index_requested.connect(_on_production_queue_chip_cancel)
+	_production_queue_strip.clear_requested.connect(_on_production_queue_clear_requested)
 	_under_attack_toast = PanelContainer.new()
 	_under_attack_toast.name = "UnderAttackToast"
 	_under_attack_toast.visible = false
@@ -2152,6 +2095,23 @@ func _on_production_queue_chip_cancel(index: int) -> void:
 	if _production_queue_building_id <= 0:
 		return
 	cancel_production_requested.emit(_production_queue_building_id, index)
+
+
+## Requests canceling every queued production entry, newest first so each
+## index remains valid as the authoritative queue shrinks.
+func _on_production_queue_clear_requested() -> void:
+	if _production_queue_building_id <= 0 or _train_queue.is_empty():
+		return
+	var building_id: int = _production_queue_building_id
+	for index: int in range(_train_queue.size() - 1, -1, -1):
+		cancel_production_requested.emit(building_id, index)
+
+
+## Presses the production queue strip's Clear button; false while hidden/disabled.
+func press_production_queue_clear() -> bool:
+	if _production_queue_strip == null:
+		return false
+	return _production_queue_strip.press_clear()
 
 
 ## Highlights the active formation tile in the Orders tab.
@@ -5101,22 +5061,12 @@ func _building_role_summary(building_id: StringName) -> String:
 
 func _building_display_name(building_id: StringName) -> String:
 	var definition: Variant = _lookup_definition(&"get_building_definition", building_id)
-	if definition != null:
-		var display_name: String = str(definition.get("display_name")).strip_edges()
-		if not display_name.is_empty():
-			return display_name
-	if SkirmishHudFormat.BUILDING_DISPLAY_NAMES.has(building_id):
-		return str(SkirmishHudFormat.BUILDING_DISPLAY_NAMES[building_id])
-	return String(building_id)
+	return HUD_DEFINITION_RULES_SCRIPT.building_display_name(building_id, definition)
 
 
 func _unit_display_name(unit_id: StringName) -> String:
 	var definition: Variant = _lookup_definition(&"get_unit_definition", unit_id)
-	if definition != null:
-		var display_name: String = str(definition.get("display_name")).strip_edges()
-		if not display_name.is_empty():
-			return display_name
-	return SkirmishHudFormat.humanize_unit_id(unit_id)
+	return HUD_DEFINITION_RULES_SCRIPT.unit_display_name(unit_id, definition)
 
 
 ## Reverse map from a building display name (e.g. an upgrade target name such
@@ -5153,42 +5103,11 @@ func _lookup_definition(method_name: StringName, content_id: StringName) -> Vari
 
 
 func _def_get(definition: Variant, key: String, fallback: Variant = null) -> Variant:
-	if definition == null:
-		return fallback
-	if definition is Dictionary:
-		return (definition as Dictionary).get(key, fallback)
-	var value: Variant = definition.get(key)
-	return value if value != null else fallback
+	return HUD_DEFINITION_RULES_SCRIPT.def_get(definition, key, fallback)
 
 
 func _definition_cost(definition: Variant) -> Dictionary:
-	if definition == null:
-		return {}
-	if definition is Dictionary:
-		var dict: Dictionary = definition as Dictionary
-		var raw_dict_cost: Variant = dict.get("cost", null)
-		if raw_dict_cost is Dictionary:
-			return (raw_dict_cost as Dictionary).duplicate()
-		var built: Dictionary = {}
-		for kind: String in ["wood", "stone", "gold", "food"]:
-			var amount: int = int(dict.get("%s_cost" % kind, 0))
-			if amount > 0:
-				built[StringName(kind)] = amount
-		return built
-	if definition.has_method("get_cost"):
-		var raw: Variant = definition.call("get_cost")
-		if raw is Dictionary:
-			return (raw as Dictionary).duplicate()
-	var merged: Dictionary = {}
-	for prop: String in ["wood_cost", "stone_cost", "gold_cost", "food_cost"]:
-		var value: Variant = definition.get(prop)
-		if value is int or value is float:
-			if int(value) > 0:
-				merged[StringName(prop.trim_suffix("_cost"))] = int(value)
-	if not merged.is_empty():
-		return merged
-	var direct: Variant = definition.get("cost")
-	return (direct as Dictionary).duplicate() if direct is Dictionary else {}
+	return HUD_DEFINITION_RULES_SCRIPT.definition_cost(definition)
 
 
 ## Effective training cost for [param unit_id] paid by the local player.
@@ -5208,72 +5127,31 @@ func _effective_unit_cost(unit_id: StringName, definition: Variant) -> Dictionar
 
 ## Keeps only positive numeric cost entries keyed by StringName resource kind.
 func _normalize_cost_entries(raw: Dictionary) -> Dictionary:
-	var out: Dictionary = {}
-	for raw_kind: Variant in raw.keys():
-		var kind: StringName = StringName(str(raw_kind))
-		if kind == &"":
-			continue
-		var raw_amount: Variant = raw[raw_kind]
-		if not (raw_amount is int or raw_amount is float):
-			continue
-		var amount: int = int(raw_amount)
-		if amount > 0:
-			out[kind] = amount
-	return out
+	return HUD_DEFINITION_RULES_SCRIPT.normalize_cost_entries(raw)
 
 
 func _definition_text(definition: Variant, key: String) -> String:
-	var value: Variant = _def_get(definition, key, null)
-	return str(value).strip_edges() if value != null else ""
+	return HUD_DEFINITION_RULES_SCRIPT.definition_text(definition, key)
 
 
 # --- Affordability / unlock / world facade helpers ---------------------------
 
 func _owned_resource(kind: StringName) -> int:
-	match kind:
-		&"wood":
-			return _wood_value
-		&"stone":
-			return _stone_value
-		&"gold":
-			return _gold_value
-		&"food":
-			return _food_value
-	return 0
+	return HUD_DEFINITION_RULES_SCRIPT.owned_resource(
+		kind, _wood_value, _stone_value, _gold_value, _food_value
+	)
 
 
 func _can_afford(cost: Dictionary) -> bool:
-	for raw_kind: Variant in cost.keys():
-		var kind: StringName = StringName(str(raw_kind))
-		var amount: int = int(cost[raw_kind])
-		if amount <= 0:
-			continue
-		if kind == &"wood" or kind == &"stone" or kind == &"gold" or kind == &"food":
-			if amount > _owned_resource(kind):
-				return false
-		else:
-			# Unknown resource kinds (e.g. iron/mana) are never shown as dim
-			# unless the HUD tracks them; defer to the world gate.
-			continue
-	return true
+	return HUD_DEFINITION_RULES_SCRIPT.can_afford(
+		cost, _wood_value, _stone_value, _gold_value, _food_value
+	)
 
 
 func _not_enough_text(cost: Dictionary) -> String:
-	var missing: Array[String] = []
-	var labels: Dictionary = {
-		&"wood": "wood", &"stone": "stone", &"gold": "gold", &"food": "food",
-	}
-	var order: Array[StringName] = [&"wood", &"stone", &"gold", &"food"]
-	for kind: StringName in order:
-		if not cost.has(kind):
-			continue
-		var need: int = int(cost[kind])
-		var have: int = _owned_resource(kind)
-		if need > have:
-			missing.append("%d %s" % [need - have, str(labels.get(kind, String(kind)))])
-	if missing.is_empty():
-		return "Not enough resources"
-	return "Need %s" % ", ".join(missing)
+	return HUD_DEFINITION_RULES_SCRIPT.not_enough_text(
+		cost, _wood_value, _stone_value, _gold_value, _food_value
+	)
 
 
 func _unlock_block_text(item_id: StringName) -> String:
@@ -5286,9 +5164,7 @@ func _unlock_block_text(item_id: StringName) -> String:
 
 
 func _population_capped_for(pop_cost: int) -> bool:
-	if _population_cap <= 0 and _population_used <= 0:
-		return false
-	return _population_used + maxi(pop_cost, 0) > _population_cap
+	return HUD_DEFINITION_RULES_SCRIPT.population_capped(_population_used, _population_cap, pop_cost)
 
 
 func _bool_world_call(method_name: StringName, args: Array, fallback: bool) -> bool:
@@ -5329,22 +5205,21 @@ func _process(delta: float) -> void:
 		var prompt_visible: bool = not ControllerHintBar.is_gamepad_last_input()
 		if _result_prompt_label.visible != prompt_visible:
 			_result_prompt_label.visible = prompt_visible
-	_insights_accumulator += maxf(delta, 0.0)
-	if _insights_accumulator < RESOURCE_INSIGHTS_INTERVAL:
-		return
-	_insights_accumulator = 0.0
-	refresh_resource_insights()
+	if _resource_insights.advance(delta, RESOURCE_INSIGHTS_INTERVAL):
+		refresh_resource_insights()
 
 
 ## Binds the selection input controller so the idle-worker button can call its
 ## idle-selection API (duck-typed for compatibility with older controllers).
 func set_input_controller(controller: Object) -> void:
 	_input_controller = controller
+	_resource_insights.set_input_controller(controller)
 	refresh_resource_insights()
 
 
 func set_local_player_id(player_id: int) -> void:
 	_local_player_id = player_id
+	_resource_insights.set_local_player_id(player_id)
 	if is_node_ready():
 		_territory_panel.set_local_player_id(player_id)
 	refresh_resource_insights()
@@ -5358,8 +5233,7 @@ func get_local_player_id() -> int:
 ## Drops the rolling production-rate samples (fresh baseline on the next
 ## wallet update) and refreshes the idle/worker insights immediately.
 func reset_resource_rates() -> void:
-	_resource_rates.reset()
-	_worker_counts_cache = {}
+	_resource_insights.reset_rates()
 	refresh_resource_insights()
 
 
@@ -5368,66 +5242,12 @@ func reset_resource_rates() -> void:
 func refresh_resource_insights() -> void:
 	if not is_node_ready() or _idle_workers_button == null:
 		return
-	_refresh_idle_worker_button()
-	if _hovered_resource_kind != &"":
-		_worker_counts_cache = _compute_worker_counts()
-	if _hovered_resource_kind != &"" or _hovered_idle_button:
-		if _can_show_resource_tooltips():
-			_show_tooltip_for_hover(_now_seconds())
-		else:
-			_hide_resource_tooltip()
-	elif _resource_tooltip.visible:
-		_hide_resource_tooltip()
+	_resource_insights.refresh(_can_show_resource_tooltips())
 	_refresh_hero_skill_tiles_if_changed()
 
 
-func _refresh_idle_worker_button() -> void:
-	var next_count: int = _compute_idle_worker_count()
-	if _idle_button_initialized and next_count == _idle_worker_count:
-		return
-	_idle_worker_count = next_count
-	_idle_button_initialized = true
-	_idle_workers_button.text = ResourceHudRates.format_idle_button(_idle_worker_count)
-	_idle_workers_button.disabled = _idle_worker_count <= 0
-	_idle_workers_button.mouse_default_cursor_shape = (
-		Control.CURSOR_ARROW if _idle_worker_count <= 0 else Control.CURSOR_POINTING_HAND
-	)
-
-
-func _compute_idle_worker_count() -> int:
-	if _input_controller != null and is_instance_valid(_input_controller):
-		if _input_controller.has_method(&"get_idle_worker_count"):
-			var raw: Variant = _input_controller.call(&"get_idle_worker_count")
-			if raw is int or raw is float:
-				return maxi(int(raw), 0)
-			return 0
-	if _world != null and is_instance_valid(_world):
-		return ResourceHudRates.count_idle_workers(_world, _local_player_id)
-	return 0
-
-
-func _compute_worker_counts() -> Dictionary:
-	if _world != null and is_instance_valid(_world):
-		return ResourceHudRates.collect_worker_counts(_world, _local_player_id)
-	return ResourceHudRates.empty_worker_counts()
-
-
-func _now_seconds() -> float:
-	return float(Time.get_ticks_msec()) / 1000.0
-
-
 func _resource_row_control(kind: StringName) -> Control:
-	if not _resource_rows.has(kind):
-		return null
-	var entry: Dictionary = _resource_rows[kind] as Dictionary
-	return entry.get("row") as Control
-
-
-func _apply_row_hover_visual(kind: StringName, hovered: bool) -> void:
-	var row: Control = _resource_row_control(kind)
-	if row == null:
-		return
-	row.modulate = Color(1.16, 1.12, 1.02, 1.0) if hovered else Color.WHITE
+	return _resource_insights.row_control(kind)
 
 
 func _can_show_resource_tooltips() -> bool:
@@ -5438,74 +5258,33 @@ func _can_show_resource_tooltips() -> bool:
 
 
 func _clear_resource_hover() -> void:
-	if not is_node_ready():
-		return
-	if _hovered_resource_kind != &"":
-		_apply_row_hover_visual(_hovered_resource_kind, false)
-	_hovered_resource_kind = &""
-	_hovered_idle_button = false
-	_hide_resource_tooltip()
-
-
-func _hide_resource_tooltip() -> void:
-	if _resource_tooltip != null and _resource_tooltip.visible:
-		_resource_tooltip.visible = false
-	if _resource_tooltip_label != null:
-		_resource_tooltip_label.text = ""
+	_resource_insights.clear_hover()
 
 
 func _on_resource_row_mouse_entered(kind: StringName) -> void:
-	if not is_node_ready() or not ResourceHudRates.RESOURCE_LABELS.has(kind):
-		return
-	if _hovered_resource_kind != &"" and _hovered_resource_kind != kind:
-		_apply_row_hover_visual(_hovered_resource_kind, false)
-	_hovered_resource_kind = kind
-	_hovered_idle_button = false
-	_apply_row_hover_visual(kind, true)
-	refresh_resource_insights()
+	if _resource_insights.on_row_mouse_entered(kind):
+		refresh_resource_insights()
 
 
 func _on_resource_row_mouse_exited(kind: StringName) -> void:
-	if _hovered_resource_kind != kind:
-		return
-	_hovered_resource_kind = &""
-	_apply_row_hover_visual(kind, false)
-	if not _hovered_idle_button:
-		_hide_resource_tooltip()
+	_resource_insights.on_row_mouse_exited(kind)
 
 
 func _on_idle_workers_button_mouse_entered() -> void:
-	if not is_node_ready():
-		return
-	if _hovered_resource_kind != &"":
-		_apply_row_hover_visual(_hovered_resource_kind, false)
-		_hovered_resource_kind = &""
-	_hovered_idle_button = true
-	refresh_resource_insights()
+	if _resource_insights.on_idle_button_mouse_entered():
+		refresh_resource_insights()
 
 
 func _on_idle_workers_button_mouse_exited() -> void:
-	if not _hovered_idle_button:
-		return
-	_hovered_idle_button = false
-	_hide_resource_tooltip()
+	_resource_insights.on_idle_button_mouse_exited()
 
 
 func _on_idle_workers_button_gui_input(event: InputEvent) -> void:
-	if event is InputEventMouseButton:
-		var mouse_event: InputEventMouseButton = event as InputEventMouseButton
-		if mouse_event.button_index == MOUSE_BUTTON_LEFT and mouse_event.pressed:
-			_idle_click_additive = mouse_event.shift_pressed or Input.is_key_pressed(KEY_SHIFT)
+	_resource_insights.on_idle_button_gui_input(event)
 
 
 func _on_idle_workers_button_pressed() -> void:
-	var additive: bool = (
-		_idle_click_additive
-		or Input.is_key_pressed(KEY_SHIFT)
-		or Input.is_action_pressed(&"add_to_selection")
-	)
-	_idle_click_additive = false
-	press_idle_workers_button(additive)
+	press_idle_workers_button(_resource_insights.consume_idle_click_additive())
 
 
 ## Simulates/invokes the idle-worker button action. Additive (Shift+click)
@@ -5513,64 +5292,12 @@ func _on_idle_workers_button_pressed() -> void:
 func press_idle_workers_button(additive: bool = false) -> bool:
 	if not is_node_ready() or _idle_workers_button == null:
 		return false
-	_refresh_idle_worker_button()
-	if _idle_worker_count <= 0:
+	_resource_insights.refresh_idle_worker_button()
+	if _resource_insights.get_idle_worker_count() <= 0:
 		return false
-	var selected: bool = _select_idle_workers_via_controller(additive)
+	var selected: bool = _resource_insights.select_idle_workers_via_controller(additive)
 	refresh_resource_insights()
 	return selected
-
-
-func _select_idle_workers_via_controller(additive: bool) -> bool:
-	if _input_controller == null or not is_instance_valid(_input_controller):
-		return false
-	var method_name: StringName = &"select_all_idle_workers" if additive else &"select_next_idle_worker"
-	if not _input_controller.has_method(method_name):
-		method_name = &"select_next_idle_worker" if _input_controller.has_method(&"select_next_idle_worker") else &""
-	if method_name == &"":
-		return false
-	var result: Variant = _input_controller.call(method_name)
-	if result is bool:
-		return result as bool
-	return true
-
-
-func _show_tooltip_for_hover(now_seconds: float) -> void:
-	if _resource_tooltip == null or _resource_tooltip_label == null:
-		return
-	var text: String = ""
-	var anchor_rect := Rect2()
-	var anchor_right: float = 0.0
-	if _hovered_resource_kind != &"":
-		var rate: float = _resource_rates.get_rate_per_minute(_hovered_resource_kind, now_seconds)
-		text = ResourceHudRates.format_tooltip(
-			_hovered_resource_kind, rate, _worker_counts_cache, _passive_tooltip_lines(_hovered_resource_kind)
-		)
-		var row: Control = _resource_row_control(_hovered_resource_kind)
-		if row != null:
-			anchor_rect = row.get_global_rect()
-		if _resource_column != null:
-			anchor_right = _resource_column.get_global_rect().end.x
-		else:
-			anchor_right = anchor_rect.end.x
-	elif _hovered_idle_button and _idle_workers_button != null:
-		text = ResourceHudRates.IDLE_TOOLTIP_TEXT
-		anchor_rect = _idle_workers_button.get_global_rect()
-		anchor_right = anchor_rect.end.x
-	if text.is_empty():
-		_hide_resource_tooltip()
-		return
-	_resource_tooltip_label.text = text
-	_resource_tooltip.visible = true
-	_resource_tooltip.reset_size()
-	var tip_size: Vector2 = _resource_tooltip.get_combined_minimum_size()
-	var viewport_size: Vector2 = get_viewport_size()
-	var x: float = anchor_right + TOOLTIP_GAP
-	x = clampf(x, 8.0, maxf(viewport_size.x - tip_size.x - 8.0, 8.0))
-	var y: float = anchor_rect.position.y + (anchor_rect.size.y - tip_size.y) * 0.5
-	y = clampf(y, 8.0, maxf(viewport_size.y - tip_size.y - 8.0, 8.0))
-	_resource_tooltip.global_position = Vector2(roundf(x), roundf(y))
-	_resource_tooltip.size = tip_size
 
 
 # --- Resource column / idle button queries -----------------------------------
@@ -5592,7 +5319,7 @@ func get_idle_workers_text() -> String:
 
 
 func get_idle_worker_count() -> int:
-	return _idle_worker_count
+	return _resource_insights.get_idle_worker_count()
 
 
 func get_idle_workers_tooltip_text() -> String:
@@ -5612,24 +5339,11 @@ func is_resource_tooltip_visible() -> bool:
 
 
 func get_resource_tooltip_text(kind: StringName) -> String:
-	var rate: float = _resource_rates.get_rate_per_minute(kind, _now_seconds())
-	return ResourceHudRates.format_tooltip(kind, rate, _compute_worker_counts(), _passive_tooltip_lines(kind))
-
-
-## Passive income condition/status lines for the local player (empty when the
-## world has no breakdown API, e.g. menu/stub worlds in tests).
-func _passive_tooltip_lines(kind: StringName) -> Array[String]:
-	if _world == null or not is_instance_valid(_world) or not _world.has_method("get_passive_income_breakdown"):
-		return [] as Array[String]
-	var breakdown: Variant = _world.call("get_passive_income_breakdown", _local_player_id)
-	if not (breakdown is Dictionary):
-		return [] as Array[String]
-	return PassiveIncomeRules.format_hud_passive_lines(breakdown as Dictionary, kind)
+	return _resource_insights.get_tooltip_text(kind)
 
 
 func get_resource_rate_per_minute(kind: StringName, now_seconds: float = -1.0) -> float:
-	var now: float = _now_seconds() if now_seconds < 0.0 else now_seconds
-	return _resource_rates.get_rate_per_minute(kind, now)
+	return _resource_insights.get_rate_per_minute(kind, now_seconds)
 
 
 func get_column_value_text(kind: StringName) -> String:
@@ -6174,212 +5888,33 @@ func _on_menu_header_inspected() -> void:
 	open_selection_inspect()
 
 
-func _with_inspect_kind(base: Dictionary, kind: StringName, id: StringName) -> Dictionary:
-	var target: Dictionary = base.duplicate(true)
-	target["kind"] = kind
-	target["id"] = String(id)
-	return target
-
-
-func _local_hero_definition() -> HeroDefinition:
-	var raw: Variant = _world_call(&"get_player_hero_definition", [_local_player_id])
-	if raw is HeroDefinition:
-		return raw as HeroDefinition
-	var nation_raw: Variant = _world_call(&"get_player_nation_id", [_local_player_id])
-	if nation_raw != null:
-		var hero_def: HeroDefinition = NationHeroCatalog.get_nation_hero_definition_by_id(StringName(str(nation_raw)))
-		if hero_def != null:
-			return hero_def
-	return NationHeroCatalog.get_nation_hero_definition_by_id(NationRegistry.get_default_player_nation_id())
-
-
-## Adds live passive-income (`passive_income`) and effective-max-health
-## (`health_base_max` / `health_note`) fields to a building inspect target.
-func _enrich_building_inspect_target(
-	target: Dictionary,
-	building_id: StringName,
-	entity_id: int = 0,
-	effective_hp_max: float = 0.0
-) -> Dictionary:
-	SkirmishInspectLiveFields.enrich_building_target(
-		target, _world, _local_player_id, building_id, entity_id, effective_hp_max
-	)
-	return target
-
-
-func _unit_inspect_target(base: Dictionary, unit_id: StringName) -> Dictionary:
-	var target: Dictionary = base.duplicate(true)
-	if unit_id == &"":
-		return target
-	var hero_def: HeroDefinition = NationHeroCatalog.get_hero_definition(unit_id)
-	if hero_def != null:
-		target["kind"] = &"hero"
-		target["id"] = String(hero_def.hero_id)
-		return target
-	target["kind"] = &"unit"
-	target["id"] = String(unit_id)
-	var definition: Variant = _lookup_definition(&"get_unit_definition", unit_id)
-	target["cost_override"] = _effective_unit_cost(unit_id, definition)
-	return target
+func _inspect_targets_deps() -> Dictionary:
+	return {
+		"world": _world,
+		"local_player_id": _local_player_id,
+		"lookup_definition": Callable(self, "_lookup_definition"),
+		"effective_unit_cost": Callable(self, "_effective_unit_cost"),
+		"building_id_for_display_name": Callable(self, "_building_id_for_display_name"),
+		"selected_building_info": Callable(self, "_selected_building_info"),
+		"hero_skill_tile_ability_id": Callable(self, "get_hero_skill_tile_ability_id"),
+		"selection_hero_entity_id": Callable(self, "_selection_hero_entity_id"),
+		"next_age_id": _next_age_id,
+		"current_age_id": _current_age_id,
+		"age_advance_visible": _age_advance_visible,
+		"drill_options": _drill_options,
+		"selection_present": _selection_present,
+		"selection_ctx": _selection_ctx,
+		"selection_chips": _selection_chips,
+	}
 
 
 func _resolve_inspect_target_for_tile(tile_id: String) -> Dictionary:
 	var tile: Dictionary = _command_menu.get_tile_data(tile_id)
-	var action: StringName = StringName(str(tile.get("action", &"")))
-	var raw_meta: Variant = tile.get("meta", {})
-	var meta: Dictionary = raw_meta as Dictionary if raw_meta is Dictionary else {}
-	var base: Dictionary = {
-		"tile_id": tile_id,
-		"icon_key": StringName(str(tile.get("icon_key", &""))),
-	}
-	var state_text: String = str(tile.get("state_text", "")).strip_edges()
-	if not state_text.is_empty():
-		base["state_text"] = state_text
-	if tile.has("state"):
-		base["state"] = str(tile.get("state", ""))
-	match action:
-		&"build":
-			var building_id: StringName = StringName(str(meta.get("building_id", tile.get("building_id", tile_id))))
-			return _enrich_building_inspect_target(_with_inspect_kind(base, &"building", building_id), building_id)
-		&"train":
-			return _unit_inspect_target(base, StringName(str(meta.get("unit_id", tile_id))))
-		&"research":
-			return _with_inspect_kind(base, &"technology", StringName(str(meta.get("tech_id", tile_id))))
-		&"age":
-			var age_id: StringName = _next_age_id if _next_age_id != &"" else _current_age_id
-			if age_id == &"" and tile_id.begins_with("age:"):
-				age_id = StringName(tile_id.trim_prefix("age:"))
-			if _next_age_id == &"" or not _age_advance_visible:
-				base["final_age"] = true
-			if age_id == &"":
-				return _resolve_selection_inspect_target()
-			return _with_inspect_kind(base, &"age", age_id)
-		&"upgrade":
-			var target_building: StringName = StringName(str(meta.get("building_id", tile.get("building_id", tile.get("target_id", &"")))))
-			if target_building == &"":
-				target_building = _building_id_for_display_name(str(tile.get("name", "")))
-			var selected_info: Dictionary = _selected_building_info()
-			var source_id: StringName = StringName(str(selected_info.get("building_id", &"")))
-			if source_id != &"":
-				base["upgrade_from_id"] = source_id
-			var raw_upgrade_cost: Variant = tile.get("cost", {})
-			if raw_upgrade_cost is Dictionary and not (raw_upgrade_cost as Dictionary).is_empty():
-				base["cost_override"] = (raw_upgrade_cost as Dictionary).duplicate(true)
-			if tile.has("time"):
-				base["time"] = float(tile.get("time", 0.0))
-			if target_building == &"":
-				return _resolve_selection_inspect_target()
-			var upgrade_target: Dictionary = _with_inspect_kind(base, &"building", target_building)
-			return _enrich_building_inspect_target(
-				upgrade_target, target_building, int(selected_info.get("entity_id", 0))
-			)
-		&"hero_skill":
-			var ability_id: StringName = StringName(str(meta.get("ability_id", tile.get("ability_id", &""))))
-			if ability_id == &"":
-				ability_id = get_hero_skill_tile_ability_id(tile_id)
-			if ability_id == &"":
-				return {}
-			return _with_inspect_kind(base, &"ability", ability_id)
-		&"recall_hero":
-			var hero_id: StringName = StringName(str(meta.get("hero_id", &"")))
-			if hero_id == &"":
-				var hero_def: HeroDefinition = _local_hero_definition()
-				if hero_def != null:
-					hero_id = hero_def.hero_id
-			var raw_recall_cost: Variant = tile.get("cost", {})
-			if raw_recall_cost is Dictionary and not (raw_recall_cost as Dictionary).is_empty():
-				base["cost_override"] = (raw_recall_cost as Dictionary).duplicate(true)
-			return _with_inspect_kind(base, &"recall", hero_id)
-		&"specialize":
-			var spec_id: StringName = StringName(str(meta.get("specialization_id", "")))
-			if spec_id == &"":
-				spec_id = StringName(tile_id.trim_prefix("spec:"))
-			if spec_id == &"":
-				return {}
-			var raw_spec_cost: Variant = tile.get("cost", {})
-			if raw_spec_cost is Dictionary and not (raw_spec_cost as Dictionary).is_empty():
-				base["cost_override"] = (raw_spec_cost as Dictionary).duplicate(true)
-			return _with_inspect_kind(base, &"specialization", spec_id)
-		&"drill":
-			var drill_unit: StringName = StringName(str(meta.get("unit_id", &"")))
-			if drill_unit == &"":
-				return _resolve_selection_inspect_target()
-			return _drill_inspect_target(base, drill_unit, meta, tile, state_text)
-	if meta.has("unit_id"):
-		var chip_unit: StringName = StringName(str(meta.get("unit_id", &"")))
-		if chip_unit != &"":
-			return _unit_inspect_target(base, chip_unit)
-	return _resolve_selection_inspect_target()
-
-
-func _drill_inspect_target(
-	base: Dictionary, unit_id: StringName, meta: Dictionary, tile: Dictionary, state_text: String
-) -> Dictionary:
-	var building_entity_id: int = int(meta.get("building_entity_id", 0))
-	var building_id: StringName = StringName(str(meta.get("building_definition_id", &"")))
-	var drill_time: float = 0.0
-	for option: Dictionary in _drill_options:
-		if int(option.get("building_entity_id", 0)) != building_entity_id:
-			continue
-		if StringName(str(option.get("unit_id", &""))) != unit_id:
-			continue
-		drill_time = float(option.get("time", 0.0))
-		if building_id == &"":
-			building_id = StringName(str(option.get("building_id", &"")))
-		break
-	var raw_cost: Variant = tile.get("cost", {})
-	var drill_cost: Dictionary = (raw_cost as Dictionary).duplicate(true) if raw_cost is Dictionary else {}
-	var target: Dictionary = _unit_inspect_target(base, unit_id)
-	target["drill"] = {
-		"cost": drill_cost, "time": drill_time, "building_id": building_id, "state_text": state_text,
-	}
-	return target
+	return HUD_INSPECT_TARGETS_SCRIPT.resolve_for_tile(tile_id, tile, _inspect_targets_deps())
 
 
 func _resolve_selection_inspect_target() -> Dictionary:
-	if not _selection_present or _selection_ctx.is_empty():
-		return {}
-	var ctx: Dictionary = _selection_ctx
-	var kind_text: String = str(ctx.get("kind", ""))
-	var icon_key: StringName = StringName(str(ctx.get("icon_key", &"")))
-	var entity_id: int = int(ctx.get("entity_id", 0))
-	var selection_copy: Dictionary = ctx.duplicate(true)
-	selection_copy["chips"] = _selection_chips.duplicate(true)
-	var base: Dictionary = {"icon_key": icon_key, "selection": selection_copy}
-	if kind_text == "unit":
-		var hero_entity_id: int = _selection_hero_entity_id()
-		if hero_entity_id > 0 and hero_entity_id == entity_id:
-			var hero_def: HeroDefinition = _local_hero_definition()
-			if hero_def != null:
-				return _with_inspect_kind(base, &"hero", hero_def.hero_id)
-		if NationHeroCatalog.get_hero_definition(icon_key) != null:
-			return _with_inspect_kind(base, &"hero", icon_key)
-		var target: Dictionary = _unit_inspect_target(base, icon_key)
-		if str(target.get("id", "")).is_empty():
-			return _with_inspect_kind(base, &"selection", StringName(str(ctx.get("context_key", "selection"))))
-		return target
-	if kind_text == "building":
-		var building_id: StringName = StringName(str(ctx.get("building_id", &"")))
-		if building_id == &"":
-			building_id = icon_key
-		if building_id != &"":
-			var building_target: Dictionary = _with_inspect_kind(base, &"building", building_id)
-			return _enrich_building_inspect_target(
-				building_target, building_id, entity_id, float(ctx.get("hp_max", 0.0))
-			)
-		return _with_inspect_kind(base, &"selection", StringName(str(ctx.get("context_key", "selection"))))
-	if kind_text == "resource_node":
-		return _with_inspect_kind(base, &"resource", icon_key)
-	if kind_text == "multi":
-		if _selection_chips.size() == 1 and _selection_chips[0] is Dictionary:
-			var chip: Dictionary = _selection_chips[0] as Dictionary
-			var chip_unit: StringName = StringName(str(chip.get("unit_id", &"")))
-			if chip_unit != &"":
-				return _unit_inspect_target(base, chip_unit)
-		return _with_inspect_kind(base, &"selection", StringName(str(ctx.get("context_key", "selection"))))
-	if kind_text.is_empty():
-		return {}
-	return _with_inspect_kind(base, &"selection", StringName(str(ctx.get("context_key", "selection"))))
+	return HUD_INSPECT_TARGETS_SCRIPT.resolve_selection(_inspect_targets_deps())
 
 
 # --- Help Codex overlay -------------------------------------------------------
@@ -6457,7 +5992,7 @@ func _release_help_pause() -> void:
 func _exit_tree() -> void:
 	_release_help_pause()
 	_release_inspect_pause()
-	_kill_onboarding_hint_tween()
+	_onboarding_hints.kill_tween()
 
 
 # --- First-match onboarding hints ---------------------------------------------
@@ -6466,68 +6001,35 @@ func _exit_tree() -> void:
 ## sequence yet, the HUD is bound to a world and the environment is not
 ## headless (tests force it with [method OnboardingHints.set_force_visible]).
 func maybe_show_first_match_hints() -> bool:
-	if _onboarding_hint_active:
-		return true
-	if _onboarding_hint_finished or not onboarding_hints_enabled:
-		return false
-	if _world == null or not is_node_ready():
-		return false
-	if OnboardingHints.should_skip_for_environment():
-		return false
-	if OnboardingHints.has_seen_first_match_hints():
-		_onboarding_hint_finished = true
-		return false
-	_begin_onboarding_hints()
-	return _onboarding_hint_active
+	return _onboarding_hints.maybe_show(self, _root, onboarding_hints_enabled, _world != null)
 
 
 func _maybe_start_onboarding_hints() -> void:
 	maybe_show_first_match_hints()
 
 
-func _begin_onboarding_hints() -> void:
-	_onboarding_hint_index = 0
-	_onboarding_hint_active = true
-	_onboarding_hint_finished = false
-	_ensure_onboarding_hint_pill()
-	_refresh_onboarding_hint_view()
-	_animate_onboarding_hint_in()
-
-
 ## Advances to the next hint; advancing past the last hint completes the
 ## sequence and records the seen flag. Returns false when no hint is active.
 func advance_onboarding_hint() -> bool:
-	if not _onboarding_hint_active:
-		return false
-	var count: int = OnboardingHints.get_hint_count()
-	if _onboarding_hint_index + 1 >= count:
-		_finish_onboarding_hints()
-		return true
-	_onboarding_hint_index += 1
-	_refresh_onboarding_hint_view()
-	_animate_onboarding_hint_in()
-	return true
+	return _onboarding_hints.advance()
 
 
 ## Dismisses the whole sequence (Esc, Skip or Dismiss) and records the seen
 ## flag so the hints do not repeat for this profile.
 func dismiss_onboarding_hints() -> bool:
-	if not _onboarding_hint_active:
-		return false
-	_finish_onboarding_hints()
-	return true
+	return _onboarding_hints.dismiss()
 
 
 func is_onboarding_hint_active() -> bool:
-	return _onboarding_hint_active
+	return _onboarding_hints.is_active()
 
 
 func is_onboarding_hint_visible() -> bool:
-	return _onboarding_hint_pill != null and _onboarding_hint_pill.visible
+	return _onboarding_hints.is_visible()
 
 
 func get_onboarding_hint_index() -> int:
-	return _onboarding_hint_index
+	return _onboarding_hints.get_index()
 
 
 func get_onboarding_hint_count() -> int:
@@ -6535,150 +6037,12 @@ func get_onboarding_hint_count() -> int:
 
 
 func get_onboarding_hint_text() -> String:
-	if not _onboarding_hint_active:
-		return ""
-	return OnboardingHints.get_hint(_onboarding_hint_index)
+	return _onboarding_hints.get_hint_text()
 
 
 func get_onboarding_hint_pill() -> Control:
-	return _onboarding_hint_pill
-
-
-func _finish_onboarding_hints() -> void:
-	_onboarding_hint_active = false
-	_onboarding_hint_finished = true
-	OnboardingHints.mark_first_match_hints_seen()
-	_sync_onboarding_hint_view()
-
-
-func _ensure_onboarding_hint_pill() -> void:
-	if _onboarding_hint_pill != null and is_instance_valid(_onboarding_hint_pill):
-		return
-	var pill := PanelContainer.new()
-	pill.name = "OnboardingHintPill"
-	pill.mouse_filter = Control.MOUSE_FILTER_STOP
-	pill.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	pill.anchor_left = 0.5
-	pill.anchor_right = 0.5
-	pill.anchor_top = 1.0
-	pill.anchor_bottom = 1.0
-	var half_width: float = ONBOARDING_HINT_WIDTH * 0.5
-	pill.offset_left = -half_width
-	pill.offset_right = half_width
-	pill.offset_top = -ONBOARDING_HINT_BOTTOM_OFFSET
-	pill.offset_bottom = -ONBOARDING_HINT_BOTTOM_OFFSET
-	pill.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	pill.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	pill.custom_minimum_size = Vector2(ONBOARDING_HINT_WIDTH, 0.0)
-	pill.add_theme_stylebox_override(
-		"panel",
-		WarsOfZurnaTheme.panel_box(Color(0.045, 0.062, 0.086, 0.96), Color(0.82, 0.69, 0.43, 0.78), 10, 1, 10, 3.0)
-	)
-	pill.gui_input.connect(_on_onboarding_hint_gui_input)
-	var margin := MarginContainer.new()
-	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	margin.add_theme_constant_override("margin_left", 18)
-	margin.add_theme_constant_override("margin_top", 9)
-	margin.add_theme_constant_override("margin_right", 18)
-	margin.add_theme_constant_override("margin_bottom", 9)
-	pill.add_child(margin)
-	var column := VBoxContainer.new()
-	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	column.add_theme_constant_override("separation", 4)
-	margin.add_child(column)
-	var header := HBoxContainer.new()
-	header.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	header.add_theme_constant_override("separation", 8)
-	column.add_child(header)
-	_onboarding_hint_kicker = Label.new()
-	_onboarding_hint_kicker.name = "HintKicker"
-	_onboarding_hint_kicker.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_onboarding_hint_kicker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_onboarding_hint_kicker.add_theme_font_override("font", WarsOfZurnaTheme.font(&"kicker"))
-	_onboarding_hint_kicker.add_theme_color_override("font_color", Color(0.882, 0.753, 0.49, 0.95))
-	WarsOfZurnaTheme.apply_scaled_font(_onboarding_hint_kicker, 11)
-	header.add_child(_onboarding_hint_kicker)
-	var skip_button := Button.new()
-	skip_button.name = "HintDismissButton"
-	skip_button.text = "Dismiss (Esc)"
-	skip_button.focus_mode = Control.FOCUS_NONE
-	skip_button.mouse_filter = Control.MOUSE_FILTER_STOP
-	skip_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	WarsOfZurnaTheme.apply_button_role(skip_button, &"GhostButton", 11)
-	skip_button.pressed.connect(dismiss_onboarding_hints)
-	header.add_child(skip_button)
-	_onboarding_hint_label = Label.new()
-	_onboarding_hint_label.name = "HintText"
-	_onboarding_hint_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_onboarding_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_onboarding_hint_label.add_theme_color_override("font_color", Color(0.945, 0.925, 0.875, 1.0))
-	WarsOfZurnaTheme.apply_scaled_font(_onboarding_hint_label, 15)
-	column.add_child(_onboarding_hint_label)
-	var footer := HBoxContainer.new()
-	footer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	footer.add_theme_constant_override("separation", 8)
-	column.add_child(footer)
-	var interaction := Label.new()
-	interaction.name = "HintInteraction"
-	interaction.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	interaction.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	interaction.text = "Enter or click — next · Esc — dismiss"
-	interaction.add_theme_color_override("font_color", Color(0.64, 0.7, 0.76, 0.9))
-	WarsOfZurnaTheme.apply_scaled_font(interaction, 11)
-	footer.add_child(interaction)
-	_onboarding_hint_dots = Label.new()
-	_onboarding_hint_dots.name = "HintCounter"
-	_onboarding_hint_dots.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_onboarding_hint_dots.add_theme_color_override("font_color", Color(0.925, 0.855, 0.686, 1.0))
-	WarsOfZurnaTheme.apply_scaled_font(_onboarding_hint_dots, 11)
-	footer.add_child(_onboarding_hint_dots)
-	_onboarding_hint_pill = pill
-	_onboarding_hint_pill.visible = false
-	_root.add_child(pill)
-
-
-func _refresh_onboarding_hint_view() -> void:
-	if _onboarding_hint_pill == null:
-		return
-	var hints: Array[String] = OnboardingHints.get_hints()
-	var count: int = hints.size()
-	if not _onboarding_hint_active or _onboarding_hint_index < 0 or _onboarding_hint_index >= count:
-		_sync_onboarding_hint_view()
-		return
-	_onboarding_hint_kicker.text = "FIRST MATCH TIP %d / %d" % [_onboarding_hint_index + 1, count]
-	_onboarding_hint_label.text = hints[_onboarding_hint_index]
-	_onboarding_hint_dots.text = "%d / %d" % [_onboarding_hint_index + 1, count]
-	_sync_onboarding_hint_view()
+	return _onboarding_hints.get_pill()
 
 
 func _sync_onboarding_hint_view() -> void:
-	if _onboarding_hint_pill == null or not is_instance_valid(_onboarding_hint_pill):
-		return
-	_onboarding_hint_pill.visible = _hud_visible and _onboarding_hint_active and not _input_blocked
-
-
-func _on_onboarding_hint_gui_input(event: InputEvent) -> void:
-	if event is InputEventMouseButton:
-		var mouse_event: InputEventMouseButton = event as InputEventMouseButton
-		if mouse_event.pressed and mouse_event.button_index == MOUSE_BUTTON_LEFT:
-			advance_onboarding_hint()
-			if _onboarding_hint_pill != null:
-				_onboarding_hint_pill.accept_event()
-
-
-func _animate_onboarding_hint_in() -> void:
-	if _onboarding_hint_pill == null:
-		return
-	_kill_onboarding_hint_tween()
-	if OnboardingHints.is_reduce_motion_enabled() or not is_inside_tree():
-		_onboarding_hint_pill.modulate = Color(1.0, 1.0, 1.0, 1.0)
-		return
-	_onboarding_hint_pill.modulate = Color(1.0, 1.0, 1.0, 0.0)
-	_onboarding_hint_tween = create_tween()
-	_onboarding_hint_tween.tween_property(_onboarding_hint_pill, "modulate:a", 1.0, ONBOARDING_HINT_FADE_SECONDS)
-
-
-func _kill_onboarding_hint_tween() -> void:
-	if _onboarding_hint_tween != null and _onboarding_hint_tween.is_valid():
-		_onboarding_hint_tween.kill()
-	_onboarding_hint_tween = null
+	_onboarding_hints.sync_visible(_hud_visible, _input_blocked)

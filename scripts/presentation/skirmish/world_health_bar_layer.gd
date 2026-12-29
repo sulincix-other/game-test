@@ -76,6 +76,19 @@ class Entry:
 	var is_hero: bool = false
 	var selection_radius: float = 0.0
 	var footprint: Vector2 = Vector2.ZERO
+	var hostile_owner: int = -2
+	var hostile_cached: bool = false
+	var has_task_getter: bool = false
+	var has_cooldown_getter: bool = false
+
+## Sort key caching one HealthBarRules.priority score per observation so the
+## ranking comparator never recomputes rules O(n log n) times.
+class RankedObservation:
+	extends RefCounted
+
+	var observation: HealthBarRules.Observation = null
+	var priority: float = 0.0
+	var entity_id: int = 0
 
 ## One projected, ready-to-draw bar for the current tick.
 class BarDraw:
@@ -116,6 +129,8 @@ var _last_viewport_size: Vector2 = Vector2.ZERO
 var _candidate_cache: Array[Node3D] = []
 var _candidate_elapsed: float = CANDIDATE_REFRESH_INTERVAL
 var _bar_pool: Array[BarDraw] = []
+var _world_has_visibility_query: bool = false
+var _world_has_hostile_query: bool = false
 
 func _init() -> void:
 	name = "WorldHealthBarLayer"
@@ -150,6 +165,8 @@ func configure(
 	_ensure_canvas()
 	_disconnect_world_signals()
 	_world = world if world != null and is_instance_valid(world) else null
+	_world_has_visibility_query = _world != null and _world.has_method("is_entity_visible_to")
+	_world_has_hostile_query = _world != null and _world.has_method("is_hostile")
 	_connect_world_signals()
 	_camera_provider = camera_provider
 	_player_id = player_id
@@ -344,9 +361,7 @@ func advance(delta: float) -> void:
 		var old_id: int = int(raw_id)
 		if not alive_ids.has(old_id):
 			_drop_entry(old_id)
-	var kept: Array[HealthBarRules.Observation] = HealthBarRules.rank_observations(
-		observations, HealthBarRules.MAX_VISIBLE_BARS
-	)
+	var kept: Array[HealthBarRules.Observation] = _rank_observations(observations)
 	var kept_ids: Dictionary = {}
 	for obs: HealthBarRules.Observation in kept:
 		kept_ids[obs.entity_id] = true
@@ -430,12 +445,13 @@ func _collect_observations(
 	for entity: Node3D in _candidate_cache:
 		if not is_instance_valid(entity):
 			continue
-		var kind: StringName = _entity_kind(entity)
+		var entity_id: int = _entity_id(entity)
+		var entry: Entry = _entries.get(entity_id) as Entry
+		var kind: StringName = entry.kind if entry != null else _entity_kind(entity)
 		if kind != HealthBarRules.KIND_UNIT and kind != HealthBarRules.KIND_BUILDING:
 			continue
 		if not _entity_alive(entity):
 			continue
-		var entity_id: int = _entity_id(entity)
 		alive_ids[entity_id] = true
 		if not _entity_visible(entity):
 			# Fog-hidden entities are untracked immediately: no stale timers and
@@ -444,13 +460,14 @@ func _collect_observations(
 			continue
 		if not entity.has_method("get_health") or not entity.has_method("get_max_health"):
 			continue
-		var entry: Entry = _entries.get(entity_id) as Entry
 		var is_new: bool = entry == null
 		if is_new:
 			entry = Entry.new()
 			entry.entity_id = entity_id
 			entry.kind = kind
 			entry.entity = entity
+			entry.has_task_getter = entity.has_method("get_task")
+			entry.has_cooldown_getter = entity.has_method("get_attack_cooldown")
 			entry.observation = HealthBarRules.Observation.new()
 		var obs: HealthBarRules.Observation = entry.observation
 		if obs == null:
@@ -497,6 +514,36 @@ func _collect_observations(
 		if entry.needed:
 			observations.append(obs)
 
+## Equivalent to HealthBarRules.rank_observations(observations, MAX_VISIBLE_BARS)
+## (all entries in [param observations] already passed is_bar_needed), but
+## caches each observation's priority once instead of recomputing it inside
+## every sort comparison. Deterministic order: priority desc, entity id asc.
+func _rank_observations(
+	observations: Array[HealthBarRules.Observation]
+) -> Array[HealthBarRules.Observation]:
+	var ranked: Array[RankedObservation] = []
+	for obs: HealthBarRules.Observation in observations:
+		if obs == null:
+			continue
+		var key := RankedObservation.new()
+		key.observation = obs
+		key.priority = HealthBarRules.priority(obs)
+		key.entity_id = obs.entity_id
+		ranked.append(key)
+	ranked.sort_custom(func(a: RankedObservation, b: RankedObservation) -> bool:
+		if not is_equal_approx(a.priority, b.priority):
+			return a.priority > b.priority
+		return a.entity_id < b.entity_id
+	)
+	var limit: int = maxi(HealthBarRules.MAX_VISIBLE_BARS, 0)
+	if ranked.size() > limit:
+		ranked.resize(limit)
+	var kept: Array[HealthBarRules.Observation] = []
+	for key: RankedObservation in ranked:
+		kept.append(key.observation)
+	return kept
+
+
 func _elapsed_since(event_time: float) -> float:
 	if event_time <= NEVER_TIME * 0.5:
 		return HealthBarRules.UNIT_COMBAT_LINGER + 1000.0
@@ -515,7 +562,10 @@ func _observe_into(
 	obs.entity_id = entity_id
 	obs.kind = kind
 	obs.owner_player_id = _read_owner_id(entity)
-	obs.hostile = _is_hostile(obs.owner_player_id)
+	if entry.hostile_owner != obs.owner_player_id:
+		entry.hostile_owner = obs.owner_player_id
+		entry.hostile_cached = _is_hostile(obs.owner_player_id)
+	obs.hostile = entry.hostile_cached
 	obs.alive = true
 	obs.visible_to_local = true
 	obs.health = health
@@ -551,10 +601,10 @@ func _observe_into(
 	obs.is_local_hero = obs.is_hero and obs.owner_player_id == _player_id
 	obs.in_attack_task = false
 	obs.attack_cooldown_active = false
-	if entity.has_method("get_task"):
+	if entry.has_task_getter:
 		var task: StringName = StringName(str(entity.call("get_task")))
 		obs.in_attack_task = task == HealthBarRules.ATTACK_TASK_ID
-	if entity.has_method("get_attack_cooldown"):
+	if entry.has_cooldown_getter:
 		var cooldown: float = _call_float(entity, &"get_attack_cooldown", 0.0)
 		obs.attack_cooldown_active = cooldown > HealthBarRules.ATTACK_COOLDOWN_EPSILON
 
@@ -605,7 +655,7 @@ func _entity_alive(entity: Node3D) -> bool:
 func _entity_visible(entity: Node3D) -> bool:
 	if _world == null or not is_instance_valid(_world):
 		return false
-	if _world.has_method("is_entity_visible_to"):
+	if _world_has_visibility_query:
 		return bool(_world.call("is_entity_visible_to", _player_id, entity))
 	return true
 
@@ -618,7 +668,7 @@ func _read_owner_id(entity: Node3D) -> int:
 func _is_hostile(owner_player_id: int) -> bool:
 	if owner_player_id <= 0 or owner_player_id == _player_id:
 		return false
-	if _world != null and is_instance_valid(_world) and _world.has_method("is_hostile"):
+	if _world != null and is_instance_valid(_world) and _world_has_hostile_query:
 		return bool(_world.call("is_hostile", _player_id, owner_player_id))
 	return true
 
@@ -678,20 +728,29 @@ func _rebuild_drawn_bars(camera: Camera3D) -> bool:
 	var candidates: Array[BarDraw] = []
 	if _display_enabled and camera != null and _world != null and _last_viewport_size.x > 0.0 and _last_viewport_size.y > 0.0:
 		var viewport_size: Vector2 = _last_viewport_size
-		for raw_id: Variant in _entries.keys():
-			var entity_id: int = int(raw_id)
-			var entry: Entry = _entries[entity_id] as Entry
-			var obs: HealthBarRules.Observation = entry.observation
-			if obs == null or entry.alpha <= ALPHA_EPSILON:
-				continue
-			var entity: Node3D = entry.entity
-			if entity == null or not is_instance_valid(entity) or not entity.is_inside_tree():
-				continue
-			var draw: BarDraw = _build_bar_draw(entry, obs, entity, camera, viewport_size)
-			if draw == null:
-				continue
-			draw.needed = entry.needed
-			candidates.append(draw)
+		var entry_keys: Array = _entries.keys()
+		# Project needed bars first; fade-outs can only survive the 64-bar cap
+		# when fewer than MAX_VISIBLE_BARS needed bars are actually on screen.
+		for pass_index: int in range(2):
+			if pass_index == 1 and candidates.size() >= HealthBarRules.MAX_VISIBLE_BARS:
+				break
+			var want_needed: bool = pass_index == 0
+			for raw_id: Variant in entry_keys:
+				var entity_id: int = int(raw_id)
+				var entry: Entry = _entries.get(entity_id) as Entry
+				if entry == null or entry.needed != want_needed:
+					continue
+				var obs: HealthBarRules.Observation = entry.observation
+				if obs == null or entry.alpha <= ALPHA_EPSILON:
+					continue
+				var entity: Node3D = entry.entity
+				if entity == null or not is_instance_valid(entity) or not entity.is_inside_tree():
+					continue
+				var draw: BarDraw = _build_bar_draw(entry, obs, entity, camera, viewport_size)
+				if draw == null:
+					continue
+				draw.needed = entry.needed
+				candidates.append(draw)
 		# Hard cap over every painted bar (needed bars first, then fade-outs):
 		# priority descending then entity id ascending for determinism.
 		candidates.sort_custom(func(a: BarDraw, b: BarDraw) -> bool:

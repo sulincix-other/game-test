@@ -28,11 +28,22 @@ Contract: `docs/VISION_FOG_AUTO_ATTACK_CONTRACT.md`. Behaviour summary:
   Campfire + starting workers/militia light the camp immediately; with
   `fog_start_explored` every cell starts EXPLORED and only current vision is
   VISIBLE.
-- Visibility tick: end of `advance(delta)` while fog enabled and match live:
-  `_update_visibility()` → `VisibilityService.update_from_world(self)` (alive
-  units + alive constructed buildings, sorted by `entity_id`), emits
-  `visibility_updated(player_id)` only for viewers whose grid revision changed.
-  Fog disabled → no grid work, no signals.
+- Visibility tick: end of `advance(delta)` while fog enabled and match live.
+  `start_match()`/`_setup_visibility()` refreshes immediately and arms the
+  countdown; afterwards `advance()` refreshes when `_visibility_dirty` is set
+  (unit/building spawn/remove and other source-change hooks) or every
+  `FOG_UPDATE_INTERVAL_TICKS = 6` simulation ticks (deterministic 5 Hz at
+  30 Hz). `_update_visibility()` → `VisibilityService.update_from_world(self)`
+  (alive units + alive constructed buildings, sorted by `entity_id`; unchanged
+  source lists skip grid rebuild), emits `visibility_updated(player_id)` only
+  for viewers whose grid revision changed. Bounded fog staleness while fog is
+  enabled: moving sources can lag up to one 6-tick refresh interval (~0.2 s at
+  30 Hz), and dirty spawn/remove changes are flushed on the next visibility
+  check (at most 1 tick ≈ 0.033 s). No public forced-refresh API
+  currently; `FogOfWarController.update_now()` only re-renders the current
+  committed grid revision, while tools/tests can drive
+  `VisibilityService.begin_update()/add_vision_source()/commit_update()`
+  manually. Fog disabled → no grid work, no signals.
 - Auto-attack: `_tick_units` calls `_tick_auto_attack(units)` after task ticks
   only when `auto_attack_enabled`. Validates running auto-attacks first (drop
   state + `request_move(anchor)` when displaced > 1.5 m else `order_stop()`
