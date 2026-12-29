@@ -86,6 +86,11 @@ The WebGL build is single-threaded (`variant/thread_support=false`), uses relati
 - **Local release validation (commit `9c5b30f`):** fast checks **4/4 PASS** (19 s); full tests **11 suites / 60 tests / 60 passed / 5,410 assertions PASS**; content validator **PASS** (218 `.tres`, 0 errors / 0 warnings); hygiene **4/4 PASS**; headless menu boot **20 frames, 0 errors**; `git diff --check` clean.
 
 
-## Hosted verification (2026-12-29, v1.3.0 — pending after release push)
+## Hosted verification (2026-12-29, v1.3.0)
 
-- Release commit bumps `project.godot` to `1.3.0` and pushes to `master`; `release.yml` should auto-tag and publish **v1.3.0** with fresh Linux/Windows/server/Web/Android artifacts, checksums/manifest, packaged Linux/server smoke and advisory Windows smoke, and `pages.yml` should refresh WebGL Pages. **Result pending — record run IDs/asset sizes here after the hosted workflow completes.**
+- **Release v1.3.0 (latest) published** at `https://github.com/sulincix-other/game-test/releases/tag/v1.3.0` (title `Wars of Zurna 1.3.0`, target commit `bab7e75876fd5a4aaa652b2971b0740b5aa1bb31`, published `2026-12-29T16:24:30Z`). Hosted `release.yml` run [52562836589](https://github.com/sulincix-other/game-test/actions/runs/52562836589) completed **success**: prepare-release/resolve, export all platforms, checksums/manifest, GitHub Release publish, Linux client + dedicated server packaged smoke, and advisory Windows client runtime smoke all succeeded.
+- **Assets (8):** `WarsOfZurna.x86_64` 87,317,472 B, `WarsOfZurnaServer.x86_64` 87,317,536 B, `WarsOfZurna.exe` 116,034,272 B, `WarsOfZurna-web.zip` 19,920,310 B, `WarsOfZurna-debug.apk` 65,799,793 B (test-signed), `SHA256SUMS` 440 B, `RELEASE_ASSETS_SHA256SUMS` 432 B, `BUILD_INFO.txt` 788 B (`version: 1.3.0`).
+- **CI:** run [52562836584](https://github.com/sulincix-other/game-test/actions/runs/52562836584) completed **success** on `bab7e75`.
+- **Pages (WebGL):** run [52562836705](https://github.com/sulincix-other/game-test/actions/runs/52562836705) completed **success** on `bab7e75`; `pages build and deployment` run [52563046702](https://github.com/sulincix-other/game-test/actions/runs/52563046702) completed **success**; `https://sulincix-other.github.io/game-test/` returned HTTP 200.
+- **Windows advisory smoke:** `Windows client runtime smoke` job completed **success** (hosted headless main-menu + skirmish boot passed on `windows-latest`); interactive Windows desktop play remains manually unverified.
+- Local release gate on `bab7e75`: full suite 52 suites/541 tests/11,078 assertions PASS; validator 220 `.tres` 0/0; hygiene 4/4; editor import exit 0; 500v500 X11 GUI benchmark 7.43 FPS / 144.6 ms / 701.5 draws / 1 light; screenshot inspected.

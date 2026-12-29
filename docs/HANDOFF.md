@@ -24,7 +24,7 @@
 
 1. **P0 — 1000v1000+ ve en kötü donanım optimizasyonu (kullanıcı devam etmemi istedi):** `tools/bench_1000v1000_x11.gd` (veya parametreli harness) ile 2000 ünite baseline ölç; O(n²)/per-unit işleri uzamsal grid/toplu güncelleme ile ölçekle; animasyon (~17 ms), contact shadows, environment render submission/pick, AI ilk karar spike'ı, HUD/minimap/VFX bütçelerini düşür; düşük donanım otomatik düşük kalite profili ekle. **500v500 bile henüz 7.43 FPS / 60 FPS hedefi açık.** Strict 3D/anim kuralı korunacak.
 2. **P1 — Bekleyen oyun/UX işleri:** tamamlanan köprü/hendekleri işçiyle kaldırma, düşman can barlarını sadece savaşta gösterme, AI bölge ele geçirdikten sonra orada kalıp savunma/saldırı (eve ping-pong yok). Ditch/bridge yeni davranışları için test ekle.
-3. **P1 — Hosted release doğrulaması:** push sonrası public API ile `release.yml` + `pages.yml` runlarını kontrol et; asset isim/boyut/run ID'lerini `docs/integration/github_release_pages.md` ve `RELEASE_CHECKLIST.md`'ye follow-up docs commit ile yaz (project.godot değiştirme, yeni tag tetikleme).
+3. **P1 — Hosted release doğrulaması (TAMAM):** `v1.3.0` hosted release/CI/Pages + advisory Windows smoke success; run ID'leri/asset boyutları `docs/integration/github_release_pages.md` ve `RELEASE_CHECKLIST.md`'ye işlendi (follow-up docs commit).
 4. **P2 — Skorcard zayıf kategorileri:** #7 roster/balance freshness, #8 combat/weather wiring, #17 match flow, #28 real multiplayer soak, #5 manual gate/unit repair, #27 security ops, #35 audio listening, #9/#15/#16 AI/command depth.
 5. **P3/P4 — Dış engeller:** Android signing/physical device, Windows interactive runtime, WAN/TLS soak, human audio, hardware-GPU Web/mobile profiling. Grandfathered 2 facade (world 6,364 / HUD 1,177).
 
