@@ -185,8 +185,12 @@ func _rounded_summary(summary: Dictionary) -> Dictionary:
 
 
 func _spawn_bench_load(
-	world: SkirmishWorld, map: TestValleyMap, active: Array[int], units_per_player: int, buildings_per_player: int
+	world: SkirmishWorld, map: TestValleyMap, active: Array[int], units_per_player: int,
+	buildings_per_player: int, spawn_mode: String = ""
 ) -> void:
+	if spawn_mode == "clash":
+		_spawn_clash_armies(world, map, active, units_per_player)
+		return
 	var unit_cycle: Array[StringName] = BenchLib.UNIT_CYCLE
 	var building_cycle: Array[StringName] = BenchLib.BUILDING_CYCLE
 	for player_id: int in active:
@@ -200,6 +204,56 @@ func _spawn_bench_load(
 			var angle: float = TAU * float(index) / float(maxi(buildings_per_player, 1))
 			var building_pos: Vector3 = Vector3(base.x + cos(angle) * 8.0, 0.0, base.z + sin(angle) * 8.0)
 			world.call("_spawn_building", player_id, building_cycle[index % building_cycle.size()], building_pos, true)
+
+
+## Spawns two mirrored mixed armies facing each other around the map centre.
+## 5 rows x 20 columns = 100 soldiers per player: front three melee rows and
+## two ranged rows. All units start inside mutual vision so combat engages on
+## the first auto-attack tick without a setup order step.
+func _spawn_clash_armies(
+	world: SkirmishWorld, map: TestValleyMap, active: Array[int], units_per_player: int
+) -> void:
+	var rows: int = BenchLib.CLASH_ARMY_ROWS
+	var cols: int = BenchLib.CLASH_ARMY_COLS
+	if units_per_player != rows * cols:
+		units_per_player = rows * cols
+	var bounds: Rect2 = map.get_playable_bounds()
+	var center: Vector2 = bounds.position + bounds.size * 0.5
+	var spacing: float = BenchLib.CLASH_SPACING
+	var half_depth: float = float(rows - 1) * spacing * 0.5
+	var half_width: float = float(cols - 1) * spacing * 0.5
+	for slot_index: int in range(active.size()):
+		var player_id: int = active[slot_index]
+		var side: float = -1.0 if slot_index % 2 == 0 else 1.0
+		for row: int in range(rows):
+			for col: int in range(cols):
+				var unit_id: StringName = _clash_unit_id(row, col)
+				var x: float = center.x + side * (2.8 + float(row) * spacing)
+				var z: float = center.y + (float(col) * spacing - half_width)
+				var unit_pos: Vector3 = Vector3(
+					clampf(x, bounds.position.x + half_depth + 1.0, bounds.end.x - 1.0),
+					0.0,
+					clampf(z, bounds.position.y + 1.0, bounds.end.y - 1.0)
+				)
+				world.call("_spawn_unit", player_id, unit_id, unit_pos)
+
+
+static func _clash_unit_id(row: int, col: int) -> StringName:
+	match row:
+		0:
+			if col % 3 == 0:
+				return &"unit.cavalry"
+			return &"unit.swordsman" if col % 2 == 0 else &"unit.spearman"
+		1:
+			return &"unit.swordsman" if col % 2 == 0 else &"unit.spearman"
+		2:
+			if col % 3 == 0:
+				return &"unit.spearman"
+			return &"unit.swordsman" if col % 2 == 0 else &"unit.cavalry"
+		3:
+			return &"unit.archer"
+		_:
+			return &"unit.crossbowman"
 
 
 func _count_world_entities(world: Object, active: Array) -> Dictionary:
@@ -251,10 +305,18 @@ func _run_world_scenario(scenario: Dictionary) -> Dictionary:
 	world.name = "PerfWorld_%s" % String(scenario["id"])
 	root.add_child(world)
 	world.set_physics_process(false)
-	world.configure(map, {}, {"fog_of_war_enabled": true, "auto_attack_enabled": true}, roster)
-	world.set_ai_enabled(true)
+	var match_options: Dictionary = {"fog_of_war_enabled": true, "auto_attack_enabled": true}
+	var scenario_options: Variant = scenario.get("match_options", null)
+	if scenario_options is Dictionary:
+		for key: Variant in (scenario_options as Dictionary).keys():
+			match_options[key] = (scenario_options as Dictionary)[key]
+	world.configure(map, {}, match_options, roster)
+	world.set_ai_enabled(bool(scenario.get("ai_enabled", true)))
 	world.start_match()
-	_spawn_bench_load(world, map, world.get_active_player_ids(), int(scenario["units_per_player"]), int(scenario["buildings_per_player"]))
+	_spawn_bench_load(
+		world, map, world.get_active_player_ids(), int(scenario["units_per_player"]),
+		int(scenario["buildings_per_player"]), String(scenario.get("spawn_mode", ""))
+	)
 	entry["world_configure_ms"] = BenchLib.round_metric(float(Time.get_ticks_usec() - configure_start) / 1000.0, 2)
 	entry["setup_ms"] = BenchLib.round_metric(float(Time.get_ticks_usec() - setup_start) / 1000.0, 2)
 	var active: Array[int] = world.get_active_player_ids()

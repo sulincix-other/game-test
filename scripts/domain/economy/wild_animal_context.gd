@@ -14,6 +14,36 @@ static func walkable(map_context: Variant, fallback: Callable) -> Callable:
 	return fallback
 
 
+## Cached sheep walk predicate `Callable(x, z) -> bool` supplied by the world
+## so grazing ticks do not allocate a fresh closure per animal.
+static func sheep_walkable(map_context: Variant) -> Callable:
+	if map_context is Dictionary:
+		var value: Variant = (map_context as Dictionary).get("sheep_walkable")
+		if value is Callable and (value as Callable).is_valid():
+			return value as Callable
+	return Callable()
+
+
+## Sheep walk predicate or a fallback closure using [method position_allowed].
+static func sheep_walkable_or_fallback(map_context: Variant) -> Callable:
+	var existing: Callable = sheep_walkable(map_context)
+	if existing.is_valid():
+		return existing
+	var context_ref: Variant = map_context
+	return func(x: float, z: float) -> bool:
+		return position_allowed(x, z, context_ref)
+
+
+## World walk predicate or a fallback closure using [method position_allowed].
+static func walkable_or_fallback(map_context: Variant) -> Callable:
+	var existing: Callable = walkable(map_context, Callable())
+	if existing.is_valid():
+		return existing
+	var context_ref: Variant = map_context
+	return func(x: float, z: float) -> bool:
+		return position_allowed(x, z, context_ref)
+
+
 ## Optional terrain-height sampler `Callable(x, z) -> float`.
 static func ground(map_context: Variant) -> Callable:
 	if map_context is Dictionary:

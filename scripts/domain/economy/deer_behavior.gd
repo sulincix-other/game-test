@@ -206,7 +206,8 @@ func advance(
 	units: Array,
 	is_walkable: Callable,
 	ground_height: Callable = Callable(),
-	plan_route: Callable = Callable()
+	plan_route: Callable = Callable(),
+	check_proximity: bool = true
 ) -> Dictionary:
 	_moved = false
 	_speed_ratio = 0.0
@@ -221,7 +222,8 @@ func advance(
 	while remaining > 0.000001:
 		var step: float = minf(remaining, MAX_SUBSTEP_SECONDS)
 		remaining -= step
-		_check_proximity_threat(units, pos)
+		if check_proximity:
+			_check_proximity_threat(units, pos)
 		match _state:
 			STATE_GRAZE:
 				_step_graze(step, pos, is_walkable)

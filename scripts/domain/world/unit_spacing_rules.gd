@@ -8,8 +8,15 @@ extends RefCounted
 
 ## Extra surface clearance added between two unit bodies.
 const SEPARATION_GAP: float = 0.06
-## Spatial hash cell size used by the world separation pass (metres).
+## Legacy default spatial hash cell size (metres), kept for compatibility.
 const GRID_CELL_SIZE: float = 3.0
+## Land spacing cell size: wider than the widest land pair distance
+## (cavalry + cavalry + gap = 1.30 m), so a 3x3 neighbourhood still finds
+## every overlapping pair while cutting candidate density.
+const LAND_GRID_CELL_SIZE: float = 1.5
+## Naval spacing cell size: wider than the widest naval pair distance
+## (2 * NAVAL_MAX_RADIUS + SEPARATION_GAP = 2.82 m).
+const NAVAL_GRID_CELL_SIZE: float = 3.0
 ## Default land body radius for roles without a dedicated profile.
 const LAND_DEFAULT_RADIUS: float = 0.40
 const LAND_HERO_RADIUS: float = 0.50

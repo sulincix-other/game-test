@@ -723,3 +723,64 @@ Gate logic is pure in `BenchLib.evaluate_regression` and unit-tested in
   `26a8a8f` + PERF patch (historical) and `/tmp/opencode/perf_world_head` at
   `39fbaf1` + PERF-WORLD patch (final). Full matrix ~60 s; `PERF_FAST=1` ~20 s
   for quick developer checks.
+
+## Rev 80 — `world_100v100` clash scenario + optimization wave (2026-12-29)
+
+> **Artifact change:** `docs/performance/bench_latest.json` now contains the
+> **Rev 80 full run** (`2026-12-29T06:09:28` UTC) with the new `world_100v100`
+> row. All older baseline sections above are retained as historical text; the
+> previous `c63b690`+PERF-4X JSON was replaced as the live latest artifact.
+> Companion artifacts: `docs/performance/bench_fast_rev80.json` (fast after),
+> `docs/performance/bench_100v100_baseline_fast.json` (fast before).
+> Full notes: `docs/performance/bench_100v100_rev80.md`.
+
+New scenario `world_100v100` (`tools/bench_lib.gd`,
+`tools/run_perf_benchmarks.gd`): 2 players on `duel`, 100 mixed soldiers each
+(5×20 = 60 melee + 20 archers + 20 crossbowmen) spawned mirrored around map
+centre at 0.95 m spacing with AI, auto-attack and fog enabled; 10 warmup + 90
+measured ticks, budget 33.3 ms avg/P95 (fast: 3 warmup + 23 ticks).
+
+### Fast before / after (`PERF_FAST=1`)
+
+| Scenario | Before (`bench_100v100_baseline_fast`) avg / P50 / P95 / max ms | After (`bench_fast_rev80`) avg / P50 / P95 / max ms | Verdict |
+|---|---|---|---|
+| `world_2p` | 4.498 / 4.281 / 4.512 / 8.811 | **2.532 / 2.328 / 2.666 / 6.092** | pass |
+| `world_4p` | 8.631 / 8.603 / 8.910 / 8.967 | **4.641 / 4.619 / 4.941 / 5.013** | pass |
+| `world_8p` | 19.787 / 19.737 / 20.035 / 20.056 | **11.098 / 10.985 / 11.636 / 11.760** | pass |
+| `world_100v100` (23) | 32.687 / 31.289 / 38.469 / 42.379 | **18.473 / 16.792 / 28.128 / 32.736** | **pass** (was fail) |
+| `route_planner` (25) | 56.299 / 15.153 / 245.383 / 355.916 | 55.420 / 15.170 / 240.777 / 351.844 | pass |
+| `match_scene_2p` (75) | 4.080 / 2.679 / 5.232 / 64.139 | **2.820 / 1.753 / 4.097 / 32.523** | pass |
+
+### Full Rev 80 (`bench_latest.json`, 100 route queries, 90 measured 100v100 ticks)
+
+| Scenario | Samples | Avg ms | P50 ms | P95 ms | Max ms | Budget ms | Verdict |
+|---|---:|---:|---:|---:|---:|---:|---|
+| `world_2p` | 90 | 3.654 | 2.828 | 4.190 | 50.927 | 33.3 | pass |
+| `world_4p` | 45 | 5.093 | 4.963 | 5.914 | 9.698 | 33.3 | pass |
+| `world_8p` | 30 | 11.396 | 10.998 | 12.915 | 19.988 | 33.3 | pass |
+| `world_100v100` | 90 | **17.188** | 14.843 | **25.534** | 60.950 | 33.3 | **pass** |
+| `route_planner` | 100 | 33.581 | 12.374 | 171.214 | 459.184 | 250 P95 | pass |
+| `map_prewarm_4p` | 2 | 1126.345 | — | — | — | report-only | unknown |
+| `match_scene_2p` | 300 | 2.227 | 1.578 | 3.947 | 32.434 | 16.667 | pass |
+
+- `map_prewarm_4p`: cold **2,250.11 ms** / warm **2.58 ms** (prepared cache hit).
+- `world_8p` net frame build avg/P95 **36.846 / 38.832 ms** (pass, ≤50 ms); max
+  compact frame 1,029 B (pass, ≤1,064 B); legacy full snapshot 49,560 B still
+  fails the 16,384 B diagnostic.
+- **Key changes:** 1.5 m land spacing cells + packed id buffer + reduced ground
+  snapping; combined OBB blocker check with cached map definition; cached
+  formation/auto-attack caches; visibility source-dict reuse + 5 Hz fog cadence;
+  animal/resource callable and proximity-scan cuts; AI capability hoist,
+  persistent valid-placement/terrain caches and `can_place_building`
+  `skip_capability_check` internal path.
+- **100v100 profile:** 31.128 avg / 29.209 P50 / 36.414 P95 before →
+  ~17.0–17.6 avg / ~25 P95 after; remaining unit loop ~6.3–7 ms, resource nodes
+  ~2.6–3.1 ms, spacing ~2.4 ms, auto-attack ~2.1 ms, visibility ~1.7 ms avg.
+- **Validation:** `tools/run_fast_checks.sh` PASS 4/4 (19 s: import, validator,
+  unit_fast, hygiene); headless fast checks PASS 4/4; X11 smoke `DISPLAY=:99`
+  passed (menu + skirmish); all budgeted rows in fast and full artifacts pass.
+- **Residual limits:** full `world_100v100` max tick 60.950 ms (single outlier;
+  avg/P95 pass); ~43 ms spike at first AI decision (tick 49, first building
+  placement/plan + `request_build`); `route_planner` fast 25-sample P95
+  240.777 ms is close to the 250 ms tail (full 100-sample 171.214 ms); headless
+  numbers exclude GPU rasterization/audio.

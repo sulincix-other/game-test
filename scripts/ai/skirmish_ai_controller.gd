@@ -293,6 +293,9 @@ var _cached_hostile_units: Dictionary = {}
 var _cached_hostile_buildings: Dictionary = {}
 ## True while _last_threat_evaluation matches the current world tick.
 var _threat_evaluation_fresh: bool = false
+## Per-tick placement search results (building_id -> Vector3, INF on no spot)
+## so one decision does not repeat the same ring scan for plan checks + build.
+var _placement_cache: Dictionary = {}
 
 
 func configure(world: SkirmishWorld, player_id: int = 2, profile_id: StringName = &"") -> void:
@@ -349,6 +352,7 @@ func is_enabled() -> bool:
 
 func reset_timers() -> void:
 	_invalidate_world_cache()
+	_placement_cache.clear()
 	_threat_evaluation_fresh = false
 	_elapsed = 0.0
 	var stagger: float = _stagger_fraction()
@@ -2864,6 +2868,9 @@ func _try_start_building(builder: SkirmishUnitEntity, building_id: StringName) -
 	if ok:
 		# A new construction site was added to the world immediately.
 		_invalidate_world_cache()
+		_placement_cache.clear()
+	else:
+		_placement_cache.erase(resolved_id)
 	return ok
 
 
@@ -3073,11 +3080,27 @@ func _has_constructed_military_production() -> bool:
 
 
 func _find_placement(building_id: StringName) -> Vector3:
+	if _placement_cache.has(building_id):
+		return _placement_cache[building_id] as Vector3
+	var found: Vector3 = _find_placement_uncached(building_id)
+	# Cache valid spots across decisions; impossible spots are re-probed so
+	# later map/resource changes can open space. Failed request_build retries
+	# erase stale finite entries.
+	if is_finite(found.x):
+		_placement_cache[building_id] = found
+	return found
+
+
+func _find_placement_uncached(building_id: StringName) -> Vector3:
 	var definition: BuildingDefinition = _world.get_building_definition(building_id)
 	var camp: BuildingEntity = _get_own_town_center()
 	if definition == null:
 		return Vector3(INF, 0.0, 0.0)
 	if camp == null and not is_finite(_home_position.x):
+		return Vector3(INF, 0.0, 0.0)
+	# One capability check per search; final request_build revalidates fully.
+	var capability: Dictionary = _world.can_build_building(_player_id, building_id, false)
+	if not bool(capability.get("ok", false)):
 		return Vector3(INF, 0.0, 0.0)
 	if definition.requires_water:
 		return _find_dock_placement(definition)
@@ -3121,7 +3144,9 @@ func _find_placement(building_id: StringName) -> Vector3:
 			var candidate := Vector3(center.x + cos(angle) * radius, 0.0, center.z + sin(angle) * radius)
 			if not bounds.has_point(Vector2(candidate.x, candidate.z)):
 				continue
-			var check: Dictionary = _world.can_place_building(_player_id, building_id, candidate, false)
+			var check: Dictionary = _world.can_place_building(
+				_player_id, building_id, candidate, false, 0.0, true
+			)
 			if not bool(check.get("ok", false)):
 				continue
 			if not _ai_placement_has_spacing(building_id, candidate, definition, spacing_obbs):
@@ -3201,7 +3226,7 @@ func _find_placement_in_aura(anchor: Vector3, definition: BuildingDefinition, au
 			if not bounds.has_point(Vector2(candidate.x, candidate.z)):
 				continue
 			var check: Dictionary = _world.can_place_building(
-				_player_id, definition.building_id, candidate, false
+				_player_id, definition.building_id, candidate, false, 0.0, true
 			)
 			if not bool(check.get("ok", false)):
 				continue
@@ -3243,7 +3268,7 @@ func _find_dock_placement(definition: BuildingDefinition) -> Vector3:
 			continue
 		var candidate := Vector3(candidate_vec.x, 0.0, candidate_vec.y)
 		var check: Dictionary = _world.can_place_building(
-			_player_id, definition.building_id, candidate, false
+			_player_id, definition.building_id, candidate, false, 0.0, true
 		)
 		if not bool(check.get("ok", false)):
 			continue

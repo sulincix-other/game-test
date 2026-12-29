@@ -184,6 +184,9 @@ static var _building_cache: Dictionary = {}
 static var _specialization_cache: Dictionary = {}
 static var _technology_cache: Dictionary = {}
 static var _age_cache: Dictionary = {}
+static var _building_family_cache: Dictionary = {}
+static var _unlocked_ids_cache: Dictionary = {}
+static var _unlocking_age_cache: Dictionary = {}
 
 
 static func get_unit_definitions() -> Dictionary:
@@ -293,7 +296,10 @@ static func get_age_ids() -> Array[StringName]:
 static func get_unlocking_age_definition(item_id: StringName) -> AgeDefinition:
 	if String(item_id).strip_edges().is_empty():
 		return null
+	if _unlocking_age_cache.has(item_id):
+		return _unlocking_age_cache[item_id] as AgeDefinition
 	var definitions: Dictionary = get_age_definitions()
+	var resolved: AgeDefinition = null
 	for age_id: StringName in get_age_ids():
 		var definition: AgeDefinition = definitions.get(age_id) as AgeDefinition
 		if definition == null:
@@ -303,17 +309,22 @@ static func get_unlocking_age_definition(item_id: StringName) -> AgeDefinition:
 			or definition.unlocked_buildings.has(item_id)
 			or definition.unlocked_technologies.has(item_id)
 		):
-			return definition
-	# Nation-unique items resolve through their owning nation's unlock age.
-	var nation_owner: NationDefinition = NationRegistry.get_item_owner_nation(item_id)
-	if nation_owner != null:
-		return get_age_definition(nation_owner.get_unlock_age_id(item_id))
-	return null
+			resolved = definition
+			break
+	if resolved == null:
+		# Nation-unique items resolve through their owning nation's unlock age.
+		var nation_owner: NationDefinition = NationRegistry.get_item_owner_nation(item_id)
+		if nation_owner != null:
+			resolved = get_age_definition(nation_owner.get_unlock_age_id(item_id))
+	_unlocking_age_cache[item_id] = resolved
+	return resolved
 
 
 ## Cumulative unlocks for all ages with `order <= age_order`. Unknown orders
 ## yield empty lists.
 static func get_unlocked_ids_up_to(age_order: int) -> Dictionary:
+	if _unlocked_ids_cache.has(age_order):
+		return _unlocked_ids_cache[age_order] as Dictionary
 	var units: Array[StringName] = []
 	var buildings: Array[StringName] = []
 	var technologies: Array[StringName] = []
@@ -325,7 +336,9 @@ static func get_unlocked_ids_up_to(age_order: int) -> Dictionary:
 		units.append_array(definition.unlocked_units)
 		buildings.append_array(definition.unlocked_buildings)
 		technologies.append_array(definition.unlocked_technologies)
-	return {"units": units, "buildings": buildings, "technologies": technologies}
+	var result: Dictionary = {"units": units, "buildings": buildings, "technologies": technologies}
+	_unlocked_ids_cache[age_order] = result
+	return result
 
 
 static func get_unit_definition(unit_id: StringName) -> UnitDefinition:
@@ -661,10 +674,23 @@ static func _trains_extend(lower: Array[StringName], higher: Array[StringName]) 
 ## BuildingDefinition.upgrades_to]. Used so an upgraded tier keeps satisfying
 ## requirements phrased against its base building (e.g. age/tech prerequisites).
 static func get_building_family_ids(building_id: StringName, definitions: Dictionary = {}) -> Array[StringName]:
+	var use_cache: bool = definitions.is_empty()
+	if use_cache and _building_family_cache.has(building_id):
+		return _building_family_cache[building_id] as Array[StringName]
 	var buildings: Dictionary = definitions if not definitions.is_empty() else get_building_definitions()
 	var family: Array[StringName] = []
 	if not buildings.has(building_id):
 		return family
+	var cached_family: Array[StringName] = _compute_building_family_ids(building_id, buildings)
+	if use_cache and not cached_family.is_empty():
+		_building_family_cache[building_id] = cached_family
+	return cached_family
+
+
+static func _compute_building_family_ids(
+	building_id: StringName, buildings: Dictionary
+) -> Array[StringName]:
+	var family: Array[StringName] = []
 	var parents: Dictionary = {}
 	for raw_id: Variant in buildings.keys():
 		var definition: BuildingDefinition = buildings[raw_id] as BuildingDefinition

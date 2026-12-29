@@ -25,6 +25,10 @@ const BENCH_SEED: int = 4242
 const UNIT_CYCLE: Array[StringName] = [
 	&"unit.swordsman", &"unit.archer", &"unit.cavalry", &"unit.spearman",
 ]
+## 100v100 clash rows: front three rows are mixed melee, rear two mixed ranged.
+const CLASH_ARMY_ROWS: int = 5
+const CLASH_ARMY_COLS: int = 20
+const CLASH_SPACING: float = 0.95
 const BUILDING_CYCLE: Array[StringName] = [
 	&"building.barracks", &"building.archery_range", &"building.house", &"building.farm",
 ]
@@ -47,6 +51,11 @@ const SCENARIOS: Array[Dictionary] = [
 		"id": "world_8p", "kind": "world", "players": 8, "size_id": "eight",
 		"units_per_player": 12, "buildings_per_player": 4, "ticks": 30, "warmup_ticks": 5,
 		"snapshot": true, "net_sync": true,
+	},
+	{
+		"id": "world_100v100", "kind": "world", "players": 2, "size_id": "duel",
+		"units_per_player": 100, "buildings_per_player": 0, "ticks": 90, "warmup_ticks": 10,
+		"spawn_mode": "clash",
 	},
 	{
 		"id": "route_planner", "kind": "route", "queries": ROUTE_QUERIES, "warmup": 5,

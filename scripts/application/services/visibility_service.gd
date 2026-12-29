@@ -22,6 +22,9 @@ var _configured: bool = false
 ## When unchanged the viewer grid would commit the exact same mask, so the
 ## expensive rebuild/commit is skipped safely.
 var _last_sources: Dictionary = {}
+## Reused per-entity source dictionaries (entity_id -> {entity_id, position,
+## radius}) so periodic fog refreshes do not allocate one Dictionary per unit.
+var _source_cache: Dictionary = {}
 
 
 ## Configures (or reconfigures) viewer grids for [param bounds]. When
@@ -40,6 +43,7 @@ func configure(
 	_configured = true
 	_viewer_ids = _sanitize_viewer_ids(viewer_ids)
 	_last_sources.clear()
+	_source_cache.clear()
 	_grids.clear()
 	for viewer_id: int in _viewer_ids:
 		var grid := FogGrid.new()
@@ -145,10 +149,9 @@ func update_from_world(world: Object) -> bool:
 		source_owners.sort()
 		var sources: Array[Dictionary] = []
 		for owner_id: int in source_owners:
-			sources.append_array(_collect_world_sources(world, owner_id))
-		sources.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-			return int(a.get("entity_id", 0)) < int(b.get("entity_id", 0))
-		)
+			_collect_world_sources_into(world, owner_id, sources)
+		if sources.size() > 1:
+			sources.sort_custom(_source_less)
 		var previous: Array = _last_sources.get(viewer_id, []) as Array
 		if _sources_equal(previous, sources):
 			continue
@@ -160,8 +163,82 @@ func update_from_world(world: Object) -> bool:
 				grid.reveal_circle(position, radius)
 		if grid.commit_visibility_pass():
 			any_changed = true
-		_last_sources[viewer_id] = sources
+		_last_sources[viewer_id] = _copy_sources_for_storage(previous, sources)
 	return any_changed
+
+
+func _source_less(a: Dictionary, b: Dictionary) -> bool:
+	return int(a.get("entity_id", 0)) < int(b.get("entity_id", 0))
+
+
+## Copies the current source values into reusable storage dictionaries so the
+## cached source entries can be refreshed on the next pass without allocating.
+static func _copy_sources_for_storage(
+	previous: Array, current: Array[Dictionary]
+) -> Array[Dictionary]:
+	var stored: Array[Dictionary] = []
+	stored.resize(current.size())
+	for index: int in range(current.size()):
+		var source: Dictionary = current[index]
+		var target: Dictionary
+		if index < previous.size() and previous[index] is Dictionary:
+			target = previous[index] as Dictionary
+		else:
+			target = {}
+		target["entity_id"] = int(source.get("entity_id", 0))
+		target["position"] = source.get("position", Vector3.ZERO) as Vector3
+		target["radius"] = float(source.get("radius", 0.0))
+		stored[index] = target
+	return stored
+
+
+func _collect_world_sources_into(
+	world: Object, viewer_id: int, result: Array[Dictionary]
+) -> void:
+	if world.has_method("get_units"):
+		var raw_units: Variant = world.call("get_units", viewer_id)
+		if raw_units is Array:
+			for entity: Variant in raw_units as Array:
+				_append_source_cached(result, entity)
+	if world.has_method("get_buildings"):
+		var raw_buildings: Variant = world.call("get_buildings", viewer_id)
+		if raw_buildings is Array:
+			for entity: Variant in raw_buildings as Array:
+				if entity is Object and is_instance_valid(entity as Object):
+					var node: Object = entity as Object
+					if node.has_method("is_constructed") and not bool(node.call("is_constructed")):
+						continue
+					if node.has_method("is_alive") and not bool(node.call("is_alive")):
+						continue
+				_append_source_cached(result, entity)
+
+
+func _append_source_cached(result: Array[Dictionary], entity: Variant) -> void:
+	if not (entity is Node3D) or not is_instance_valid(entity as Node3D):
+		return
+	var node: Node3D = entity as Node3D
+	if node.has_method("is_alive") and not bool(node.call("is_alive")):
+		return
+	if not node.has_method("get_vision_range"):
+		return
+	var radius: float = float(node.call("get_vision_range"))
+	if not is_finite(radius) or radius <= 0.0:
+		return
+	var entity_id: int = 0
+	if node.has_method("get_entity_id"):
+		entity_id = int(node.call("get_entity_id"))
+	else:
+		var raw_id: Variant = node.get("entity_id")
+		if raw_id is int or raw_id is float:
+			entity_id = int(raw_id)
+	var source: Dictionary = _source_cache.get(entity_id, {}) as Dictionary
+	if source.is_empty():
+		source = {}
+		_source_cache[entity_id] = source
+	source["entity_id"] = entity_id
+	source["position"] = node.global_position
+	source["radius"] = radius
+	result.append(source)
 
 
 static func _sources_equal(previous: Array, current: Array[Dictionary]) -> bool:

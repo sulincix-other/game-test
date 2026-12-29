@@ -1,10 +1,10 @@
 {
   "baseline": {
-    "monitor_memory_static_mb": 117.76,
-    "node_count": 1,
-    "object_count": 1776,
-    "static_memory_mb": 117.76,
-    "static_memory_peak_mb": 237.4
+    "monitor_memory_static_mb": 132.78,
+    "node_count": 17,
+    "object_count": 1917,
+    "static_memory_mb": 132.78,
+    "static_memory_peak_mb": 257.63
   },
   "budgets": {
     "client_frame_avg_ms": 16.6666666666667,
@@ -26,21 +26,21 @@
     "display_driver": "headless",
     "os": "Linux"
   },
-  "markdown_table": "| Scenario | Status | Samples | Avg ms | P50 ms | P95 ms | Max ms | Budget ms | Verdict |\n|---|---|---|---|---|---|---|---|---|\n| world_2p | ok | 90 | 5.999 | 5.240 | 6.217 | 36.393 | 33.300 | pass |\n| world_4p | ok | 45 | 10.404 | 10.245 | 10.842 | 13.634 | 33.300 | pass |\n| world_8p | ok | 30 | 27.839 | 27.122 | 29.511 | 34.485 | 33.300 | pass |\n| route_planner | ok | 100 | 33.496 | 12.474 | 163.218 | 455.226 | 250.000 | pass |\n| map_prewarm_4p | ok | 2 | 1677.268 | 1677.268 | 3141.751 | 3304.471 | 0.000 | unknown |\n| map_matrix | ok | 4 | 3103.293 | 2594.655 | 6162.614 | 6791.881 | 0.000 | unknown |\n| match_scene_2p | ok | 300 | 5.103 | 3.073 | 8.985 | 34.101 | 16.667 | pass |",
+  "markdown_table": "| Scenario | Status | Samples | Avg ms | P50 ms | P95 ms | Max ms | Budget ms | Verdict |\n|---|---|---|---|---|---|---|---|---|\n| world_2p | ok | 90 | 3.654 | 2.828 | 4.190 | 50.927 | 33.300 | pass |\n| world_4p | ok | 45 | 5.093 | 4.963 | 5.914 | 9.698 | 33.300 | pass |\n| world_8p | ok | 30 | 11.396 | 10.998 | 12.915 | 19.988 | 33.300 | pass |\n| world_100v100 | ok | 90 | 17.188 | 14.843 | 25.534 | 60.950 | 33.300 | pass |\n| route_planner | ok | 100 | 33.581 | 12.374 | 171.214 | 459.184 | 250.000 | pass |\n| map_prewarm_4p | ok | 2 | 1126.345 | 1126.345 | 2137.738 | 2250.115 | 0.000 | unknown |\n| match_scene_2p | ok | 300 | 2.227 | 1.578 | 3.947 | 32.434 | 16.667 | pass |",
   "results": [
     {
       "budget_ms": 33.3,
       "delta_seconds": 0.0333333333333333,
       "entities": {
         "buildings": 12,
-        "resource_nodes": 250,
-        "total": 316,
+        "resource_nodes": 358,
+        "total": 424,
         "units": 54
       },
       "id": "world_2p",
       "kind": "world",
-      "map_generation_ms": 779.26,
-      "map_rebuild_ms": 1985.17,
+      "map_generation_ms": 1128.51,
+      "map_rebuild_ms": 1425.9,
       "match_options": {
         "ai_enabled": true,
         "auto_attack_enabled": true,
@@ -48,46 +48,46 @@
       },
       "match_over_during_run": false,
       "memory": {
-        "delta_static_memory_mb": 202.95,
-        "monitor_memory_static_mb": 320.72,
-        "node_count": 25409,
-        "object_count": 49402,
-        "static_memory_mb": 320.72,
-        "static_memory_peak_mb": 320.76
+        "delta_static_memory_mb": 191.06,
+        "monitor_memory_static_mb": 323.84,
+        "node_count": 25282,
+        "object_count": 49206,
+        "static_memory_mb": 323.84,
+        "static_memory_peak_mb": 323.92
       },
       "players": 2,
-      "setup_ms": 3101.19,
+      "setup_ms": 2987.52,
       "size_id": "duel",
       "spawned_buildings_per_player": 5,
       "spawned_units_per_player": 24,
       "status": "ok",
       "ticks": 90,
       "timing": {
-        "avg_ms": 5.999,
+        "avg_ms": 3.654,
         "count": 90,
-        "max_ms": 36.393,
-        "min_ms": 4.775,
-        "p50_ms": 5.24,
-        "p95_ms": 6.217,
-        "total_ms": 539.878
+        "max_ms": 50.927,
+        "min_ms": 2.231,
+        "p50_ms": 2.828,
+        "p95_ms": 4.19,
+        "total_ms": 328.876
       },
       "verdict": "pass",
       "warmup_ticks": 10,
-      "world_configure_ms": 336.31
+      "world_configure_ms": 432.6
     },
     {
       "budget_ms": 33.3,
       "delta_seconds": 0.0333333333333333,
       "entities": {
         "buildings": 20,
-        "resource_nodes": 488,
-        "total": 584,
+        "resource_nodes": 663,
+        "total": 759,
         "units": 76
       },
       "id": "world_4p",
       "kind": "world",
-      "map_generation_ms": 675.89,
-      "map_rebuild_ms": 2548.6,
+      "map_generation_ms": 1092.46,
+      "map_rebuild_ms": 1644.48,
       "match_options": {
         "ai_enabled": true,
         "auto_attack_enabled": true,
@@ -95,46 +95,46 @@
       },
       "match_over_during_run": false,
       "memory": {
-        "delta_static_memory_mb": 320.39,
-        "monitor_memory_static_mb": 496.92,
-        "node_count": 45517,
-        "object_count": 92036,
-        "static_memory_mb": 496.92,
-        "static_memory_peak_mb": 497.11
+        "delta_static_memory_mb": 292.98,
+        "monitor_memory_static_mb": 457.19,
+        "node_count": 43609,
+        "object_count": 83597,
+        "static_memory_mb": 457.19,
+        "static_memory_peak_mb": 457.27
       },
       "players": 4,
-      "setup_ms": 3786.1,
+      "setup_ms": 3431.08,
       "size_id": "four",
       "spawned_buildings_per_player": 4,
       "spawned_units_per_player": 16,
       "status": "ok",
       "ticks": 45,
       "timing": {
-        "avg_ms": 10.404,
+        "avg_ms": 5.093,
         "count": 45,
-        "max_ms": 13.634,
-        "min_ms": 9.965,
-        "p50_ms": 10.245,
-        "p95_ms": 10.842,
-        "total_ms": 468.162
+        "max_ms": 9.698,
+        "min_ms": 4.454,
+        "p50_ms": 4.963,
+        "p95_ms": 5.914,
+        "total_ms": 229.171
       },
       "verdict": "pass",
       "warmup_ticks": 5,
-      "world_configure_ms": 561.48
+      "world_configure_ms": 693.03
     },
     {
       "budget_ms": 33.3,
       "delta_seconds": 0.0333333333333333,
       "entities": {
         "buildings": 40,
-        "resource_nodes": 970,
-        "total": 1130,
+        "resource_nodes": 1418,
+        "total": 1578,
         "units": 120
       },
       "id": "world_8p",
       "kind": "world",
-      "map_generation_ms": 1827.15,
-      "map_rebuild_ms": 5016.65,
+      "map_generation_ms": 3209.79,
+      "map_rebuild_ms": 3761.6,
       "match_options": {
         "ai_enabled": true,
         "auto_attack_enabled": true,
@@ -142,12 +142,12 @@
       },
       "match_over_during_run": false,
       "memory": {
-        "delta_static_memory_mb": 589.14,
-        "monitor_memory_static_mb": 836.91,
-        "node_count": 88341,
-        "object_count": 176678,
-        "static_memory_mb": 836.91,
-        "static_memory_peak_mb": 838.66
+        "delta_static_memory_mb": 612.37,
+        "monitor_memory_static_mb": 800.91,
+        "node_count": 90529,
+        "object_count": 171128,
+        "static_memory_mb": 800.91,
+        "static_memory_peak_mb": 803.36
       },
       "net_sync": {
         "budget_bytes": 1064,
@@ -155,97 +155,144 @@
         "build_verdict": "pass",
         "delta_envelopes": 8,
         "delta_ms": {
-          "avg_ms": 31.317,
+          "avg_ms": 38.647,
           "count": 3,
-          "max_ms": 32.029,
-          "min_ms": 30.943,
-          "p50_ms": 30.98,
-          "p95_ms": 31.924,
-          "total_ms": 93.952
+          "max_ms": 38.925,
+          "min_ms": 38.461,
+          "p50_ms": 38.555,
+          "p95_ms": 38.888,
+          "total_ms": 115.941
         },
         "frame_build_ms": {
-          "avg_ms": 30.522,
+          "avg_ms": 36.846,
           "count": 6,
-          "max_ms": 32.029,
-          "min_ms": 29.284,
-          "p50_ms": 30.544,
-          "p95_ms": 31.767,
-          "total_ms": 183.129
+          "max_ms": 38.925,
+          "min_ms": 34.894,
+          "p50_ms": 36.866,
+          "p95_ms": 38.832,
+          "total_ms": 221.077
         },
         "keyframe_envelopes": 8,
         "keyframe_ms": {
-          "avg_ms": 29.726,
+          "avg_ms": 35.045,
           "count": 3,
-          "max_ms": 30.145,
-          "min_ms": 29.284,
-          "p50_ms": 29.748,
-          "p95_ms": 30.105,
-          "total_ms": 89.177
+          "max_ms": 35.271,
+          "min_ms": 34.894,
+          "p50_ms": 34.971,
+          "p95_ms": 35.241,
+          "total_ms": 105.136
         },
-        "max_envelope_bytes": 1100,
-        "max_frame_bytes": 1018,
+        "max_envelope_bytes": 1112,
+        "max_frame_bytes": 1029,
         "note": "compact SkirmishWire frames per viewer (keyframe + delta, 8p load); max_frame_bytes = header+chunk payload; envelope adds RPC variant overhead",
         "resource_collect_ms": {
-          "avg_ms": 18.678,
+          "avg_ms": 25.073,
           "count": 3,
-          "max_ms": 18.801,
-          "min_ms": 18.477,
-          "p50_ms": 18.755,
-          "p95_ms": 18.796,
-          "total_ms": 56.033
+          "max_ms": 25.109,
+          "min_ms": 25.05,
+          "p50_ms": 25.061,
+          "p95_ms": 25.104,
+          "total_ms": 75.22
         },
         "state_build_ms": {
-          "avg_ms": 31.759,
+          "avg_ms": 53.106,
           "count": 3,
-          "max_ms": 32.018,
-          "min_ms": 31.254,
-          "p50_ms": 32.004,
-          "p95_ms": 32.017,
-          "total_ms": 95.276
+          "max_ms": 54.657,
+          "min_ms": 52.311,
+          "p50_ms": 52.351,
+          "p95_ms": 54.426,
+          "total_ms": 159.319
         },
-        "total_keyframe_bytes": 8143,
+        "total_keyframe_bytes": 8232,
         "verdict": "pass",
         "viewers": 8
       },
       "players": 8,
-      "setup_ms": 7956.22,
+      "setup_ms": 8385.06,
       "size_id": "eight",
       "snapshot": {
         "budget_bytes": 16384,
         "build_ms": {
-          "avg_ms": 1.306,
+          "avg_ms": 1.29,
           "count": 20,
-          "max_ms": 1.438,
-          "min_ms": 1.286,
-          "p50_ms": 1.293,
-          "p95_ms": 1.428,
-          "total_ms": 26.123
+          "max_ms": 1.422,
+          "min_ms": 1.271,
+          "p50_ms": 1.277,
+          "p95_ms": 1.41,
+          "total_ms": 25.799
         },
         "encoded_entities": 160,
         "input_entities": 160,
-        "json_bytes": 26767,
+        "json_bytes": 26794,
         "json_verdict": "fail",
         "note": "SkirmishSnapshot.build (caps at MAX_ENTITIES=512); wire_bytes = var_to_bytes(snapshot) RPC variant encoding estimate, json_bytes = JSON.stringify diagnostic; ENet/transport framing excluded",
         "players": 8,
         "verdict": "fail",
-        "wire_bytes": 49556
+        "wire_bytes": 49560
       },
       "spawned_buildings_per_player": 4,
       "spawned_units_per_player": 12,
       "status": "ok",
       "ticks": 30,
       "timing": {
-        "avg_ms": 27.839,
+        "avg_ms": 11.396,
         "count": 30,
-        "max_ms": 34.485,
-        "min_ms": 26.667,
-        "p50_ms": 27.122,
-        "p95_ms": 29.511,
-        "total_ms": 835.156
+        "max_ms": 19.988,
+        "min_ms": 10.392,
+        "p50_ms": 10.998,
+        "p95_ms": 12.915,
+        "total_ms": 341.876
       },
       "verdict": "pass",
       "warmup_ticks": 5,
-      "world_configure_ms": 1112.23
+      "world_configure_ms": 1412.15
+    },
+    {
+      "budget_ms": 33.3,
+      "delta_seconds": 0.0333333333333333,
+      "entities": {
+        "buildings": 2,
+        "resource_nodes": 358,
+        "total": 566,
+        "units": 206
+      },
+      "id": "world_100v100",
+      "kind": "world",
+      "map_generation_ms": 830.02,
+      "map_rebuild_ms": 1004.38,
+      "match_options": {
+        "ai_enabled": true,
+        "auto_attack_enabled": true,
+        "fog_of_war_enabled": true
+      },
+      "match_over_during_run": false,
+      "memory": {
+        "delta_static_memory_mb": 209.6,
+        "monitor_memory_static_mb": 449.27,
+        "node_count": 34639,
+        "object_count": 66943,
+        "static_memory_mb": 449.27,
+        "static_memory_peak_mb": 804.42
+      },
+      "players": 2,
+      "setup_ms": 2361.62,
+      "size_id": "duel",
+      "spawned_buildings_per_player": 0,
+      "spawned_units_per_player": 100,
+      "status": "ok",
+      "ticks": 90,
+      "timing": {
+        "avg_ms": 17.188,
+        "count": 90,
+        "max_ms": 60.95,
+        "min_ms": 13.019,
+        "p50_ms": 14.843,
+        "p95_ms": 25.534,
+        "total_ms": 1546.922
+      },
+      "verdict": "pass",
+      "warmup_ticks": 10,
+      "world_configure_ms": 527.08
     },
     {
       "avg_edge_checks": 2381.6,
@@ -253,7 +300,7 @@
       "avg_waypoints": 1.78,
       "budget_ms": 250.0,
       "callback_evaluations": 1135654,
-      "grid_build_ms": 2.581,
+      "grid_build_ms": 2.114,
       "grid_cells": "453x413",
       "id": "route_planner",
       "kind": "route",
@@ -262,20 +309,20 @@
       "queries": 100,
       "status": "ok",
       "timing": {
-        "avg_ms": 33.496,
+        "avg_ms": 33.581,
         "count": 100,
-        "max_ms": 455.226,
+        "max_ms": 459.184,
         "min_ms": 0.039,
-        "p50_ms": 12.474,
-        "p95_ms": 163.218,
-        "total_ms": 3349.64
+        "p50_ms": 12.374,
+        "p95_ms": 171.214,
+        "total_ms": 3358.059
       },
       "verdict": "pass",
       "warmup": 5
     },
     {
       "budget_ms": 0.0,
-      "cold_ms": 3304.47,
+      "cold_ms": 2250.11,
       "cold_prepared": true,
       "id": "map_prewarm_4p",
       "kind": "map_prewarm",
@@ -284,201 +331,132 @@
       "size_id": "four",
       "status": "ok",
       "timing": {
-        "avg_ms": 1677.268,
+        "avg_ms": 1126.345,
         "count": 2,
-        "max_ms": 3304.471,
-        "min_ms": 50.064,
-        "p50_ms": 1677.268,
-        "p95_ms": 3141.751,
-        "total_ms": 3354.535
+        "max_ms": 2250.115,
+        "min_ms": 2.575,
+        "p50_ms": 1126.345,
+        "p95_ms": 2137.738,
+        "total_ms": 2252.69
       },
       "verdict": "unknown",
-      "warm_ms": 50.06,
+      "warm_ms": 2.58,
       "warm_prepared": true
     },
     {
-      "budget_ms": 0.0,
-      "cases": [
-        {
-          "forest_zones": 6,
-          "id": "map_2p_mainland",
-          "map_generation_ms": 776.29,
-          "map_rebuild_ms": 1820.48,
-          "map_type": "mainland",
-          "players": 2,
-          "size_id": "duel",
-          "spawns": 2,
-          "status": "ok",
-          "total_ms": 2596.77
-        },
-        {
-          "forest_zones": 12,
-          "id": "map_4p_mainland",
-          "map_generation_ms": 381.52,
-          "map_rebuild_ms": 50.47,
-          "map_type": "mainland",
-          "players": 4,
-          "size_id": "four",
-          "spawns": 4,
-          "status": "ok",
-          "total_ms": 431.98
-        },
-        {
-          "forest_zones": 24,
-          "id": "map_8p_mainland",
-          "map_generation_ms": 1818.31,
-          "map_rebuild_ms": 4973.57,
-          "map_type": "mainland",
-          "players": 8,
-          "size_id": "eight",
-          "spawns": 8,
-          "status": "ok",
-          "total_ms": 6791.88
-        },
-        {
-          "forest_zones": 12,
-          "id": "map_4p_highlands",
-          "map_generation_ms": 601.77,
-          "map_rebuild_ms": 1990.78,
-          "map_type": "highlands",
-          "players": 4,
-          "size_id": "four",
-          "spawns": 4,
-          "status": "ok",
-          "total_ms": 2592.54
-        }
-      ],
-      "id": "map_matrix",
-      "kind": "map_matrix",
-      "note": "per-case MapGenerator.generate_for_match + TestValleyMap._ready rebuild on clean HEAD maps; report-only (no hard map budget)",
-      "status": "ok",
-      "timing": {
-        "avg_ms": 3103.293,
-        "count": 4,
-        "max_ms": 6791.881,
-        "min_ms": 431.983,
-        "p50_ms": 2594.655,
-        "p95_ms": 6162.614,
-        "total_ms": 12413.173
-      },
-      "total_generation_ms": 3577.88,
-      "total_rebuild_ms": 8835.29,
-      "verdict": "unknown"
-    },
-    {
-      "boot_ms": 5890.07,
+      "boot_ms": 3276.15,
       "budget_ms": 16.6666666666667,
       "delta_seconds": 0.0333333333333333,
       "entities": {
         "buildings": 3,
-        "resource_nodes": 158,
-        "total": 170,
+        "resource_nodes": 214,
+        "total": 226,
         "units": 9
       },
       "frames": 300,
       "id": "match_scene_2p",
       "kind": "scene",
       "memory": {
-        "delta_static_memory_mb": 141.5,
-        "monitor_memory_static_mb": 488.32,
-        "node_count": 16916,
-        "object_count": 57292,
-        "static_memory_mb": 488.32,
-        "static_memory_peak_mb": 839.55
+        "delta_static_memory_mb": 158.08,
+        "monitor_memory_static_mb": 383.41,
+        "node_count": 14265,
+        "object_count": 30540,
+        "static_memory_mb": 383.41,
+        "static_memory_peak_mb": 804.42
       },
       "note": "frame = SkirmishWorld.advance(1/30) + SkirmishMatch._process(delta); render/raster excluded (headless); boot_ms includes instantiate + 2 frames",
       "players": 2,
       "status": "ok",
       "timing": {
-        "avg_ms": 5.103,
+        "avg_ms": 2.227,
         "count": 300,
-        "max_ms": 34.101,
-        "min_ms": 2.343,
-        "p50_ms": 3.073,
-        "p95_ms": 8.985,
-        "total_ms": 1530.893
+        "max_ms": 32.434,
+        "min_ms": 0.902,
+        "p50_ms": 1.578,
+        "p95_ms": 3.947,
+        "total_ms": 668.175
       },
-      "tree_nodes": 16873,
+      "tree_nodes": 14209,
       "verdict": "pass",
       "warmup_frames": 10
     }
   ],
   "rows": [
     {
+      "avg_ms": 3.654,
+      "budget_ms": 33.3,
+      "max_ms": 50.927,
+      "p50_ms": 2.828,
+      "p95_ms": 4.19,
+      "samples": 90,
       "scenario": "world_2p",
       "status": "ok",
-      "samples": 90,
-      "avg_ms": 5.999,
-      "p50_ms": 5.24,
-      "p95_ms": 6.217,
-      "max_ms": 36.393,
-      "budget_ms": 33.3,
       "verdict": "pass"
     },
     {
+      "avg_ms": 5.093,
+      "budget_ms": 33.3,
+      "max_ms": 9.698,
+      "p50_ms": 4.963,
+      "p95_ms": 5.914,
+      "samples": 45,
       "scenario": "world_4p",
       "status": "ok",
-      "samples": 45,
-      "avg_ms": 10.404,
-      "p50_ms": 10.245,
-      "p95_ms": 10.842,
-      "max_ms": 13.634,
-      "budget_ms": 33.3,
       "verdict": "pass"
     },
     {
+      "avg_ms": 11.396,
+      "budget_ms": 33.3,
+      "max_ms": 19.988,
+      "p50_ms": 10.998,
+      "p95_ms": 12.915,
+      "samples": 30,
       "scenario": "world_8p",
       "status": "ok",
-      "samples": 30,
-      "avg_ms": 27.839,
-      "p50_ms": 27.122,
-      "p95_ms": 29.511,
-      "max_ms": 34.485,
-      "budget_ms": 33.3,
       "verdict": "pass"
     },
     {
+      "avg_ms": 17.188,
+      "budget_ms": 33.3,
+      "max_ms": 60.95,
+      "p50_ms": 14.843,
+      "p95_ms": 25.534,
+      "samples": 90,
+      "scenario": "world_100v100",
+      "status": "ok",
+      "verdict": "pass"
+    },
+    {
+      "avg_ms": 33.581,
+      "budget_ms": 250.0,
+      "max_ms": 459.184,
+      "p50_ms": 12.374,
+      "p95_ms": 171.214,
+      "samples": 100,
       "scenario": "route_planner",
       "status": "ok",
-      "samples": 100,
-      "avg_ms": 33.496,
-      "p50_ms": 12.474,
-      "p95_ms": 163.218,
-      "max_ms": 455.226,
-      "budget_ms": 250.0,
       "verdict": "pass"
     },
     {
+      "avg_ms": 1126.345,
+      "budget_ms": 0.0,
+      "max_ms": 2250.115,
+      "p50_ms": 1126.345,
+      "p95_ms": 2137.738,
+      "samples": 2,
       "scenario": "map_prewarm_4p",
       "status": "ok",
-      "samples": 2,
-      "avg_ms": 1677.268,
-      "p50_ms": 1677.268,
-      "p95_ms": 3141.751,
-      "max_ms": 3304.471,
-      "budget_ms": 0.0,
       "verdict": "unknown"
     },
     {
-      "scenario": "map_matrix",
-      "status": "ok",
-      "samples": 4,
-      "avg_ms": 3103.293,
-      "p50_ms": 2594.655,
-      "p95_ms": 6162.614,
-      "max_ms": 6791.881,
-      "budget_ms": 0.0,
-      "verdict": "unknown"
-    },
-    {
+      "avg_ms": 2.227,
+      "budget_ms": 16.6666666666667,
+      "max_ms": 32.434,
+      "p50_ms": 1.578,
+      "p95_ms": 3.947,
+      "samples": 300,
       "scenario": "match_scene_2p",
       "status": "ok",
-      "samples": 300,
-      "avg_ms": 5.103,
-      "p50_ms": 3.073,
-      "p95_ms": 8.985,
-      "max_ms": 34.101,
-      "budget_ms": 16.6666666666667,
       "verdict": "pass"
     }
   ],
@@ -486,78 +464,5 @@
     "fast": false,
     "tick_scale": 1.0
   },
-  "timestamp": "2026-12-28T11:38:19",
-  "map_only_note": "map_prewarm_4p + map_matrix rows merged from companion PERF_MAP_ONLY=1 run on the same clean worktree at 2026-12-28T11:42:08 UTC",
-  "baseline_label": "c63b690 + PERF-4X patch (clean worktree /tmp/opencode/perf_4x_c63) 4x maps + 10 archetypes full benchmark",
-  "map_remeasure": {
-    "base_commit": "c63b690",
-    "patch": "PERF-4X working tree files copied into clean worktree (route_planner.gd, route_block_mask.gd, skirmish_world.gd, skirmish_interest.gd, skirmish_view_sync.gd)",
-    "full_run_timestamp": "2026-12-28T11:38:19",
-    "map_only_timestamp": "2026-12-28T11:42:08",
-    "command_full": "godot --headless --path /tmp/opencode/perf_4x_c63 --script res://tools/run_perf_benchmarks.gd",
-    "command_map_only": "PERF_MAP_ONLY=1 ... same clean worktree (/tmp/opencode/perf_4x_c63)",
-    "rows_updated": [
-      "map_prewarm_4p",
-      "map_matrix"
-    ],
-    "note": "World/route/scene rows are from the single full benchmark run on the clean worktree at c63b690 + PERF-4X patch. Map rows are from the companion PERF_MAP_ONLY=1 run on the same clean worktree for canonical cold prewarm and map_matrix; in the full run map_prewarm_4p cold=450.16/warm=61.60 ms because world_4p had already populated MapPreparedCache/MapDefinition cache for the same 4p mainland definition. Map generation/definitions were not modified by PERF-4X.",
-    "full_run_map_prewarm": {
-      "cold_ms": 450.16,
-      "warm_ms": 61.6
-    },
-    "map_prewarm_4p": {
-      "cold_ms": 3304.47,
-      "warm_ms": 50.06
-    },
-    "map_matrix_cases": [
-      {
-        "forest_zones": 6,
-        "id": "map_2p_mainland",
-        "map_generation_ms": 776.29,
-        "map_rebuild_ms": 1820.48,
-        "map_type": "mainland",
-        "players": 2,
-        "size_id": "duel",
-        "spawns": 2,
-        "status": "ok",
-        "total_ms": 2596.77
-      },
-      {
-        "forest_zones": 12,
-        "id": "map_4p_mainland",
-        "map_generation_ms": 381.52,
-        "map_rebuild_ms": 50.47,
-        "map_type": "mainland",
-        "players": 4,
-        "size_id": "four",
-        "spawns": 4,
-        "status": "ok",
-        "total_ms": 431.98
-      },
-      {
-        "forest_zones": 24,
-        "id": "map_8p_mainland",
-        "map_generation_ms": 1818.31,
-        "map_rebuild_ms": 4973.57,
-        "map_type": "mainland",
-        "players": 8,
-        "size_id": "eight",
-        "spawns": 8,
-        "status": "ok",
-        "total_ms": 6791.88
-      },
-      {
-        "forest_zones": 12,
-        "id": "map_4p_highlands",
-        "map_generation_ms": 601.77,
-        "map_rebuild_ms": 1990.78,
-        "map_type": "highlands",
-        "players": 4,
-        "size_id": "four",
-        "spawns": 4,
-        "status": "ok",
-        "total_ms": 2592.54
-      }
-    ]
-  }
+  "timestamp": "2026-12-29T06:09:28"
 }

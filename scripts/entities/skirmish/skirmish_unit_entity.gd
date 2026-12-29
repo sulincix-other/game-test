@@ -66,6 +66,10 @@ var _hero_armor_bonus: float = 0.0
 var _movement_blocker: Callable = Callable()
 var _movement_blocked: bool = false
 var _step_blocked: bool = false
+## Last XZ position snapped to terrain height; spacing pushes only re-sample
+## terrain once the body drifts far enough from this anchor.
+var _ground_anchor_x: float = NAN
+var _ground_anchor_z: float = NAN
 ## Resolved stat overrides from technology/age effects (empty = definition stats).
 var _resolved_stats: Dictionary = {}
 
@@ -492,6 +496,22 @@ func is_moving() -> bool:
 
 func get_move_target() -> Vector3:
 	return _move_target
+
+
+## Records the latest XZ position whose Y matched terrain height.
+func mark_ground_anchor(x: float, z: float) -> void:
+	_ground_anchor_x = x
+	_ground_anchor_z = z
+
+
+## Squared XZ distance from the last terrain-snapped position, or INF when the
+## unit has not been snapped yet.
+func ground_anchor_drift_sq(x: float, z: float) -> float:
+	if not is_finite(_ground_anchor_x) or not is_finite(_ground_anchor_z):
+		return INF
+	var dx: float = x - _ground_anchor_x
+	var dz: float = z - _ground_anchor_z
+	return dx * dx + dz * dz
 
 
 ## Ground target for TASK_PLANT (Vector3.INF when no planting order is active).

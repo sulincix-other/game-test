@@ -1,8 +1,10 @@
-# Wars of Zurna — Next To-Do List (40-category rubric, Rev 79)
+# Wars of Zurna — Next To-Do List (40-category rubric, Rev 80)
 
 > Standing user rules: "Her iş bitimi oyunu derecelendirip yeni yapılması gerekenler listesi çıkart." ·
 > "Skorların hepsini 100 yapmaya çalış. en zayıf olandan başla. kategori sayısını arttır ve daha detaylı analiz et." ·
 > Always report the FULL 40-row scorecard table; rerun only the failing test/method, never whole passing batches.
+> Rev 80 — 40-category rubric, snapshot **95.7 / 100** (weighted 95.65); full table + evidence in `docs/PROJECT_SCORECARD.md`.
+> Rev 80 note: 100v100 mixed-army benchmark + optimization wave — new `world_100v100` scenario fast 32.687/38.469/42.379 ms FAIL → 18.473/28.128/32.736 ms PASS; full matrix world_100v100 17.188/25.534 P95 PASS (90 samples), world_8p 11.396/12.915; #37 98→99, #38 88→89 (new `AnimalBehaviorBridge`, `resource_node_entity` 984 lines); `bash tools/run_fast_checks.sh` PASS 4/4.
 > Rev 79 — 40-category rubric, snapshot **95.6 / 100** (weighted 95.62); full table + evidence in `docs/PROJECT_SCORECARD.md`.
 > Rev 79 note: 1.2.1 patch release fixes headless OGG music teardown leak exposed by hosted `v1.2.0` smoke; local menu 8/8 + skirmish 4/4 + full `release_smoke.sh` PASS; push triggers hosted `v1.2.1` release + Pages refresh.
 > Rev 78 note: 1.2.0 release metadata + `docs/RELEASE_NOTES_1.2.0.md`; version-bump push triggers hosted `v1.2.0` release and Pages WebGL refresh; code unchanged from Rev 77.
@@ -14,7 +16,7 @@
 
 ## Priority queue (lowest score first)
 
-- [ ] **#38 Architecture, modularity & code quality** — score **88** (w2) · gap: split skirmish_world/skirmish_hud/skirmish_match facades, CODEBASE_MAP
+- [ ] **#38 Architecture, modularity & code quality** — score **89** (w2) · gap: new AnimalBehaviorBridge keeps resource_node_entity 984 lines (under 1000) + extracted typed helpers/caches; remaining split skirmish_world/skirmish_hud/skirmish_match facades, CODEBASE_MAP refresh
 - [ ] **#10 Stances, morale & auto-combat behavior** — score **90** (w2) · gap: deeper defend/retreat/hold behavior, formation/tactics modifiers, stance readability audit
 - [ ] **#7 Unit roster & counter balance** — score **92** (w3) · gap: balance freshness gate, per-archetype roster proof, pure-elimination policy decision
 - [ ] **#8 Damage, armor, abilities & combat rules** — score **92** (w3) · gap: mounted hero +25% vulnerability, ranged hero +30%; morale AI awareness, weather/event modifiers, standalone ability/status audit
@@ -45,8 +47,8 @@
 - [ ] **#6 Transport & amphibious logistics** — score **97** (w2) · gap: multi-ship mixed fleet UX and AI sea logistics evidence
 - [ ] **#14 Naval combat, transport & water playability** — score **97** (w2) · gap: naval balance loop coverage and AI sea full playability
 - [ ] **#3 Construction placement & fortification building** — score **98** (w3) · gap: manual bridge repair/ownership policy; wall-line UX edge cases
-- [ ] **#37 Runtime, network & map performance** — score **98** (w3) · gap: static model batching 92-building 12,695→3,833 meshes / 7.73ms + icon cache; Rev 77 lag/stutter wave (lists/buffers, AI stagger/cache, presentation throttles, HUD/network/map/audio cuts, graphics presets) fast bench world_8p 24.61/26.10 PASS; residual full slow baseline remeasure, cold map prewarm, Web/Android profile
 - [ ] **#20 World environments, biomes & atmosphere** — score **99** (w2) · gap: fog keeps ocean/pond water visible + minimap ocean layer + hero-cam depth fog; weather/event gameplay+VFX wiring, prop density polish, mounted mesh swap
+- [ ] **#37 Runtime, network & map performance** — score **99** (w3) · gap: world_100v100 scenario + big world tick gains (fast 18.47/28.13 PASS; full matrix world_100v100 17.19/25.53 PASS, world_8p 11.40/12.92); residual first AI decision/first building spawn spike ~43–61 ms, visual spawn mesh cache/pooling, route 25-sample tail noise, cold map prewarm, Web/Android profile
 - [ ] **#30 VFX, animation & battlefield feedback** — score **98** (w2) · gap: mounted mesh swap/aimed ground-skill polish, hero audio
 - [ ] **#32 Menus, overlays & inspect presentation** — score **98** (w2) · gap: loading screen + settings cleanup; 131 gallery fit; screen reader/virtual keyboard, manual full keyboard/gamepad overlay E2E
 - [ ] **#40 Release readiness, documentation & packaging** — score **99** (w2) · gap: v1.1.0 hosted release verification, Android signing/device, Windows interactive runtime, WAN/TLS soak, human audio
@@ -60,6 +62,6 @@
 - [ ] **Read `docs/HANDOFF.md` first** — full prioritized handoff list, exact commands, known traps, current commit `0f2f166`.
 - [ ] **P0:** Hosted `v1.1.0` release triggered by the version-bump push to `master` (fresh Linux/Windows/server/Web/Android builds published as latest release; old `v1.0.0` tag remains on `36221db`). Monitor `release.yml` via public GitHub API and record exact run/release asset results in `docs/integration/github_release_pages.md`.
 - [ ] **P1:** Superseded by Rev 76 pruning — long map/integration suites deleted; run `bash tools/run_fast_checks.sh` (lean unit core + validator + hygiene) instead.
-- [ ] **P2:** Work the lowest scorecard categories first (#38 architecture 88, #10 stances/morale 90, #7 balance 92, #8 combat rules 92, #17 match flow 92, #15 AI economy 93, #5 repair/queue 93, #27 security 93, #28 multiplayer E2E 93).
+- [ ] **P2:** Work the lowest scorecard categories first (#38 architecture 89, #10 stances/morale 90, #7 balance 92, #8 combat rules 92, #17 match flow 92, #15 AI economy 93, #5 repair/queue 93, #27 security 93, #28 multiplayer E2E 93).
 - [ ] **P3/P4:** Visual/UX polish (#13/#14/#6/#30/#20/#31/#1/#2/#4/#33/#36/#35/#32) and external release blockers (Android signing/device, Windows interactive, WAN/TLS soak, human audio).
 - [ ] **Delivery:** Update `docs/PROJECT_SCORECARD.md` (new revision + full table), `docs/NEXT_TODO.md`, `docs/integration/LEAD_CHECKLIST.md`; validator + hygiene last; stage explicit paths only; commit + push `origin master`; report FULL 40-row scorecard table.

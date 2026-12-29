@@ -853,7 +853,10 @@ func get_visual_root() -> Node3D:
 ## optionally provides `bounds: Rect2`, `is_dry: Callable(x, z) -> bool` and
 ## `ground_height: Callable(x, z) -> float`. Returns the damage dealt this tick
 ## (boar attacks), 0 otherwise.
-func advance_behavior(delta: float, units: Array, map_context: Variant = null) -> int:
+func advance_behavior(
+	delta: float, units: Array, map_context: Variant = null,
+	skip_deer_proximity_check: bool = false
+) -> int:
 	_moving_this_tick = false
 	_prune_stale_carrier()
 	if delta <= 0.0 or not is_finite(delta):
@@ -872,7 +875,7 @@ func advance_behavior(delta: float, units: Array, map_context: Variant = null) -
 				_advance_sheep(delta, units, map_context)
 		&"deer":
 			if _stage == STAGE_ALIVE:
-				_advance_deer(delta, units, map_context)
+				_advance_deer(delta, units, map_context, skip_deer_proximity_check)
 		&"boar":
 			if _stage == STAGE_ALIVE:
 				return _advance_boar(delta, units, map_context)
@@ -904,29 +907,23 @@ func _advance_sheep(delta: float, units: Array, map_context: Variant) -> void:
 			var nearest_pos: Vector3 = (nearest as Node3D).global_position
 			if Vector2(nearest_pos.x - global_position.x, nearest_pos.z - global_position.z).length() <= SheepBehavior.THREAT_DETECT_RADIUS:
 				_sheep_behavior.set_threat(nearest_pos)
-	var context_ref: Variant = map_context
-	var walkable := func(x: float, z: float) -> bool:
-		return WildAnimalContext.position_allowed(x, z, context_ref)
-	var ground: Callable = Callable()
-	if map_context is Dictionary and (map_context as Dictionary).get("ground_height") is Callable:
-		ground = (map_context as Dictionary)["ground_height"] as Callable
-	var result: Dictionary = _sheep_behavior.advance(delta, global_position, rotation.y, walkable, ground)
+	var result: Dictionary = AnimalBehaviorBridge.advance_sheep(
+		_sheep_behavior, delta, global_position, rotation.y, map_context
+	)
 	if result.get("position") is Vector3:
 		global_position = result["position"] as Vector3
 	rotation.y = float(result.get("yaw", rotation.y))
 	_moving_this_tick = bool(result.get("moved", false))
 
 
-func _advance_deer(delta: float, units: Array, map_context: Variant) -> void:
+func _advance_deer(
+	delta: float, units: Array, map_context: Variant, skip_proximity_check: bool = false
+) -> void:
 	if _deer_behavior == null:
 		return
-	var fallback := func(x: float, z: float) -> bool:
-		return WildAnimalContext.position_allowed(x, z, map_context)
-	var result: Dictionary = _deer_behavior.advance(
-		delta, global_position, rotation.y, units,
-		WildAnimalContext.walkable(map_context, fallback),
-		WildAnimalContext.ground(map_context),
-		WildAnimalContext.plan_route(map_context)
+	var result: Dictionary = AnimalBehaviorBridge.advance_deer(
+		_deer_behavior, delta, global_position, rotation.y, units, map_context,
+		skip_proximity_check
 	)
 	if result.get("position") is Vector3:
 		global_position = result["position"] as Vector3
@@ -939,13 +936,8 @@ func _advance_deer(delta: float, units: Array, map_context: Variant) -> void:
 func _advance_boar(delta: float, units: Array, map_context: Variant) -> int:
 	if _boar_behavior == null:
 		return 0
-	var fallback := func(x: float, z: float) -> bool:
-		return WildAnimalContext.position_allowed(x, z, map_context)
-	var result: Dictionary = _boar_behavior.advance(
-		delta, global_position, rotation.y, units,
-		WildAnimalContext.walkable(map_context, fallback),
-		WildAnimalContext.ground(map_context),
-		WildAnimalContext.plan_route(map_context)
+	var result: Dictionary = AnimalBehaviorBridge.advance_boar(
+		_boar_behavior, delta, global_position, rotation.y, units, map_context
 	)
 	if result.get("position") is Vector3:
 		global_position = result["position"] as Vector3
