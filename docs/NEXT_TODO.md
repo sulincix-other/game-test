@@ -1,6 +1,8 @@
-# NEXT TODO — Wars of Zurna (Rev 94, post-1.4.0 gameplay rules + AI spike wave)
+# NEXT TODO — Wars of Zurna (Rev 95, 1.5.0 release packaging of Rev 94 wave)
 
-> **Rev 94 (2026-12-30, HEAD `0124853` + uncommitted wave; 1.4.0 released `f905fdf`, next candidate 1.5.0).** Snapshot **96.9 / 100**, weighted **96.91** (#1 97→98, #4 98→99, #13 96→97, #16 96→97, #19 97→98; #34 and #37 stay 99 — 60 FPS open). Full suite **79 suites / 703 tests / 703 passed / 0 failed / 18,724 assertions PASS**; validator 0 errors/0 warnings; hygiene 4/4. Wave: wall→gate conversion fix, upgrade-only building lineage (Command Post/Siege Foundry/Forgehold/Grand Armory, Reinforced/Great Wall), building-edge stuck fix, cannon/artillery projectile VFX, AI decision spike gate + AI conversions, merged Worker tab, sheep carry controls (`carry_sheep` C; network allowlist **38 actions**). Details `docs/PROJECT_SCORECARD.md` Rev 94 + `docs/performance/post_1_3_0_optimization.md` "AI decision spike wave".
+> **Rev 95 (2026-12-30): 1.5.0 release metadata on top of Rev 94 wave `2bb2869` — no score change; hosted `v1.5.0` release/CI/Pages result recorded after push.**
+>
+> **Rev 94 (2026-12-30, wave commit `2bb2869` pushed; packaged as 1.5.0; 1.4.0 released `f905fdf`).** Snapshot **96.9 / 100**, weighted **96.91** (#1 97→98, #4 98→99, #13 96→97, #16 96→97, #19 97→98; #34 and #37 stay 99 — 60 FPS open). Full suite **79 suites / 703 tests / 703 passed / 0 failed / 18,724 assertions PASS**; validator 0 errors/0 warnings; hygiene 4/4. Wave: wall→gate conversion fix, upgrade-only building lineage (Command Post/Siege Foundry/Forgehold/Grand Armory, Reinforced/Great Wall), building-edge stuck fix, cannon/artillery projectile VFX, AI decision spike gate + AI conversions, merged Worker tab, sheep carry controls (`carry_sheep` C; network allowlist **38 actions**). Details `docs/PROJECT_SCORECARD.md` Rev 94 + `docs/performance/post_1_3_0_optimization.md` "AI decision spike wave".
 >
 > Previous: **1.4.0 release (`f905fdf`, hosted verified: release run 52607971457, CI 52607971505, Pages 52607971465/52608168537, 8 assets) — Rev 92 wave + Rev 93 release metadata (2026-12-29).** Rev 92 snapshot 96.8 / weighted 96.78; full suite 70 suites / 655 tests / 17,296 assertions PASS.
 
@@ -14,7 +16,9 @@
 - [x] Merged Worker tab (Plant → Carry Sheep → Dismantle → Repair → 7 specializations → Drill, pager, 12 new icons); `test_worker_menu_merge` 5 PASS.
 - [x] Sheep carry controls: `carry_sheep` (C) → LMB sheep; RMB slaughter local + online; sheep not movable/box-selectable; `move_livestock`/`stop_livestock` removed → 38 network actions; `test_sheep_carry_command` 5 PASS.
 - [x] `match_ambient_fx_controller._on_building_signal` 3-arg fix (`building_upgraded` arity, 4+ players).
-- [ ] Full suite + commit/push (lead): **79 suites / 703 tests / 703 passed / 0 failed / 18,724 assertions PASS**; 1.5.0 version bump/release notes finalization (`docs/RELEASE_NOTES_1.5.0.md` draft) only if requested.
+- [x] Full suite + commit/push (lead): **79 suites / 703 tests / 703 passed / 0 failed / 18,724 assertions PASS**; validator 226 `.tres` 0/0; hygiene 4/4; wave commit `2bb2869` pushed.
+- [x] 1.5.0 version bump + release notes finalized (`docs/RELEASE_NOTES_1.5.0.md`, Rev 95 release metadata; no score change).
+- [ ] Hosted `v1.5.0` release/CI/Pages + advisory Windows smoke result recorded after push.
 
 ### Rev 92 completed checklist
 

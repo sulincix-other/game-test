@@ -1,8 +1,8 @@
 # Changelog — Wars of Zurna
 
-All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the Semantic Versioning policy in `docs/RELEASE.md` §2. Latest product release: **[1.4.0]** (build label `release`, tag `v1.4.0`; prior releases [1.3.0], [1.2.2], [1.2.1], [1.2.0], [1.1.0] and [1.0.0] historical). Entries summarize verified wave commits; exact per-file details are in `git log` and `docs/integration/*.md`. Release docs are synced at scorecard Rev 94 — snapshot **96.9/100** (weighted 96.91); `[Unreleased]` holds the post-1.4.0 Rev 94 wave (planned 1.5.0). Historical pre-1.0.0 wave sections are kept below as an audit trail.
+All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the Semantic Versioning policy in `docs/RELEASE.md` §2. Latest product release: **[1.5.0]** (build label `release`, tag `v1.5.0`; prior releases [1.4.0], [1.3.0], [1.2.2], [1.2.1], [1.2.0], [1.1.0] and [1.0.0] historical). Entries summarize verified wave commits; exact per-file details are in `git log` and `docs/integration/*.md`. Release docs are synced at scorecard Rev 94 — snapshot **96.9/100** (weighted 96.91); 1.5.0 packages the post-1.4.0 Rev 94 wave (`2bb2869`; release metadata Rev 95). Historical pre-1.0.0 wave sections are kept below as an audit trail.
 
-## [Unreleased] — 2026-12-30 (post-1.4.0 Rev 94 wave; planned 1.5.0)
+## [1.5.0] — 2026-12-30 (build label `release`; tag `v1.5.0`)
 
 ### Added
 
@@ -34,7 +34,7 @@ All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](
 
 ### Verification
 
-- Targeted new suites PASS; content validator 0 errors / 0 warnings; code hygiene 4/4; full suite **79 suites / 703 tests / 703 passed / 0 failed / 18,724 assertions PASS**; `docs/CODEBASE_MAP.md` regenerated (`0124853-rev94`).
+- Targeted new suites PASS; content validator 0 errors / 0 warnings; code hygiene 4/4; full suite **79 suites / 703 tests / 703 passed / 0 failed / 18,724 assertions PASS**; validator 226 `.tres` (9 registry maps/182 entries) 0/0; `docs/CODEBASE_MAP.md` regenerated (`0124853-rev94`, then `2bb2869-rev95` for the 1.5.0 release metadata). Wave commit `2bb2869` (Rev 94); 1.5.0 release metadata commit (Rev 95) bumps `project.godot`/presets (Windows `1.5.0.0`, Android code 8 / name `1.5.0`)/menu `RELEASE  ·  v1.5.0`/`BuildInfo` examples; hosted `release.yml`/CI/Pages result recorded after push.
 
 ## [1.4.0] — 2026-12-29 (build label `release`; tag `v1.4.0`)
 

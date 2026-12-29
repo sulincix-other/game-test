@@ -89,8 +89,9 @@ The authoritative list is [`KNOWN_LIMITATIONS.md`](KNOWN_LIMITATIONS.md); highli
 
 - Full suite `tests/run_tests.gd`: **79 suites / 703 tests / 703 passed / 0 failed / 18,724 assertions PASS**.
 - New/updated targeted suites PASS: `test_wall_gate_conversion_world` (5), `test_building_upgrade_paths` (7), `test_building_edge_navigation` (9), `test_cannon_models`, `test_cannon_models_vfx`, `test_ai_decision_budget`, `test_ai_conversion_upgrades`, `test_worker_menu_merge` (5), `test_sheep_carry_command` (5), updated codec tests (38 actions).
-- Content validator: **PASSED** — 0 errors / 0 warnings.
+- Content validator: **PASSED** — 226 `.tres`, 9 registry maps / 182 entries, 0 errors / 0 warnings.
 - Code hygiene (last): **4/4 PASS**.
-- `docs/CODEBASE_MAP.md` regenerated (`0124853-rev94`) and `--check` clean.
+- Release-specific validation: version strings across `project.godot`, `export_presets.cfg`, `BuildInfo`, main-menu scene; `git diff --check` clean; `docs/CODEBASE_MAP.md` regenerated (`2bb2869-rev95`) and `--check` clean.
 - Screenshots inspected: `/tmp/opencode/cannon_models_render.png`, `/tmp/opencode/cannon_vfx_render.png`, `/tmp/opencode/worker_menu/worker_tab_p1.png`, `worker_tab_world_p1.png`, `worker_tab_overflow_p1.png`, `worker_tab_overflow_p2.png`.
 - AI timing probe: `tools/bench_ai_decisions.gd` (600 game-seconds, seed 4242; details in `docs/performance/post_1_3_0_optimization.md`).
+- Hosted release: `.github/workflows/release.yml` auto-tag/release `v1.5.0` + CI + Pages + advisory Windows smoke result is recorded in `docs/integration/github_release_pages.md` and `RELEASE_CHECKLIST.md` after push.

@@ -1,7 +1,7 @@
 # Wars of Zurna — Codebase Map (variables, scripts, scenes, data)
 
 > Auto-generated from the live filesystem by `tools/generate_codebase_map.py`; do not edit by hand. Regenerate after structural changes.
-> Generated: 2026-12-30 | Revision: `0124853-rev94` | Scope: live tree scan (782 `.gd`, 19 `.tscn`, 226 `.tres`).
+> Generated: 2026-12-30 | Revision: `2bb2869-rev95` | Scope: live tree scan (782 `.gd`, 19 `.tscn`, 226 `.tres`).
 > Structural inventory only; runtime wiring, rules and limitations live in `docs/TECHNICAL_DESIGN.md`, `docs/GAME_DESIGN.md`, `docs/integration/*.md` and `docs/KNOWN_LIMITATIONS.md`.
 > Reproducible refresh: `python3 tools/generate_codebase_map.py --date YYYY-MM-DD --revision REV`; verify with `--check`.
 
@@ -18,9 +18,9 @@
 | `docs/` | 67 | 0 | 0 | 0 | 0 | 0 |
 | `scenes/` | 19 | 0 | 19 | 0 | 0 | 0 |
 | `scripts/` | 687 | 680 | 0 | 0 | 0 | 249,315 |
-| `tests/` | 83 | 83 | 0 | 0 | 79 | 19,940 |
+| `tests/` | 83 | 83 | 0 | 0 | 79 | 19,938 |
 | `tools/` | 32 | 19 | 0 | 0 | 0 | 8,115 |
-| **Total** | 1,211 | 782 | 19 | 226 | 79 | 277,370 |
+| **Total** | 1,211 | 782 | 19 | 226 | 79 | 277,368 |
 
 ## 2. Scenes (`.tscn`) inventory
 
@@ -441,7 +441,7 @@
 
 ## 5. Tests inventory (`tests/**`)
 
-> 79 test suites (77 unit, 2 integration, 0 other), 19,535 lines, 703 `func test_*` cases; plus 4 framework/runner scripts.
+> 79 test suites (77 unit, 2 integration, 0 other), 19,533 lines, 703 `func test_*` cases; plus 4 framework/runner scripts.
 
 ### Test suites
 
@@ -460,7 +460,7 @@
 - `tests/unit/test_building_unit_pushout.gd` — 346 L, 8 tests
 - `tests/unit/test_building_upgrade_paths.gd` — 251 L, 7 tests
 - `tests/unit/test_cannon_models.gd` — 131 L, 3 tests
-- `tests/unit/test_cannon_models_vfx.gd` — 283 L, 6 tests
+- `tests/unit/test_cannon_models_vfx.gd` — 281 L, 6 tests
 - `tests/unit/test_castle_auto_fire_rules.gd` — 192 L, 33 tests
 - `tests/unit/test_castle_rules.gd` — 332 L, 5 tests
 - `tests/unit/test_code_hygiene.gd` — 172 L, 4 tests

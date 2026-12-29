@@ -5,6 +5,12 @@
 > olandan başla. kategori sayısını arttır ve daha detaylı analiz et." · always report the
 > FULL table; test rule: rerun only the failing test, never whole passing batches.
 
+## Revision 95 — 1.5.0 release packaging (2026-12-30)
+
+- **No score change: scoring snapshot remains Rev 94 — 96.9 / 100 (weighted 96.91, 40 categories); table below unchanged.** Rev 95 is release-metadata/hosted-release packaging only.
+- **1.5.0 release trigger:** `project.godot` `config/version="1.5.0"`, Windows preset `file_version`/`product_version="1.5.0.0"`, Android `version/code=8` / `version/name="1.5.0"`, main menu `RELEASE  ·  v1.5.0` / `Release 1.5`, `BuildInfo` doc examples, finalized `docs/RELEASE_NOTES_1.5.0.md`; README/RELEASE/RELEASE_ARTIFACTS/RELEASE_CHECKLIST/KNOWN_LIMITATIONS/CHANGELOG/GAME_DESIGN/TECHNICAL_DESIGN/HANDOFF/NEXT_TODO/LEAD_CHECKLIST/CODEBASE_MAP/github_release_pages synced. Push to `master` triggers `release.yml` auto-tag/release `v1.5.0` + Pages WebGL refresh; hosted result recorded in `docs/integration/github_release_pages.md` + `RELEASE_CHECKLIST.md` after completion.
+- **Scope:** packages post-1.4.0 Rev 94 wave commit `2bb2869` (wall→gate conversion, upgrade-only building lineage + conversions, building-edge navigation fix, visible cannon/artillery VFX, AI order gate/decision staggering + AI conversions, merged Worker tab + `C` sheep carry, 38-action allowlist). Local gate: full suite 79 suites / 703 tests / 703 passed / 18,724 assertions PASS; validator 226 `.tres` 0/0 (9 registry maps/182 entries); hygiene 4/4; version-string/diff checks; CODEBASE_MAP `2bb2869-rev95` `--check` clean; hosted `release.yml`/CI/Pages + advisory Windows smoke results recorded after push.
+
 ## Revision 94 — Post-1.4.0 gameplay rules + AI spike wave (2026-12-30)
 
 - **Snapshot: 96.9 / 100 (weighted 96.91, 40 categories; recomputed from the 40-row table, weights sum 100). Score changes:** #1 Core resource gathering & worker economy 97→98, #4 Production, population & building tiers 98→99, #13 Siege, fortifications & wall combat 96→97, #16 AI tactics, defense & difficulty UX 96→97, #19 Map navigation, reachability & playability 97→98. **#34 stays 99**, **#37 stays 99** (60 FPS still open); all others unchanged. HEAD `0124853` (1.4.0 released) + uncommitted wave.
