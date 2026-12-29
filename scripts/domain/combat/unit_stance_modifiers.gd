@@ -26,7 +26,7 @@ static func is_in_formation(unit_id: int, ally_ids: Array[int], formation_radius
 	for ally_id: int in ally_ids:
 		if ally_id != unit_id:
 			nearby_count += 1
-	return nearby_count >= MAX(0, MIN_FORMATION_SIZE - 1)
+	return nearby_count >= maxi(0, MIN_FORMATION_SIZE - 1)
 
 
 ## Damage multiplier based on stance and formation state.

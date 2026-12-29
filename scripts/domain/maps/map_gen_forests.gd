@@ -150,10 +150,28 @@ static func _generate_forests(definition: MapDefinition, spawn: Vector2, opposin
 	definition.forest_centers = PackedVector2Array()
 	definition.forest_radii = PackedFloat32Array()
 	definition.forest_themes = PackedStringArray()
+	definition.forest_types = PackedStringArray()
+	definition.forest_densities = PackedFloat32Array()
+	var home_zone_total: int = zone_count * 2
 	for index: int in range(centers.size()):
 		definition.forest_centers.append(centers[index])
 		definition.forest_radii.append(radii[index])
 		definition.forest_themes.append(themes[index % themes.size()])
+		var forest_type: String = "dense"
+		var base_density: float = 0.85
+		if index < 2:
+			forest_type = "dense"
+			base_density = 0.85
+		elif index < home_zone_total:
+			forest_type = "stealth"
+			base_density = 0.55
+		else:
+			forest_type = "loose"
+			base_density = 0.30
+		var seed_offset: int = absi(definition.terrain_seed + index * 7)
+		var jitter: float = float(seed_offset % 5) * 0.01
+		definition.forest_types.append(forest_type)
+		definition.forest_densities.append(clampf(base_density + jitter, 0.05, 0.95))
 	if not CORRIDORS.corridors_open_pair(definition, spawn, opposing):
 		return false
 	return true

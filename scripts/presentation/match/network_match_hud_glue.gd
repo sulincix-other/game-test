@@ -43,9 +43,9 @@ func on_placement_changed(active: bool, building_id: StringName) -> void:
 	if active:
 		var definition: BuildingDefinition = _match.get_hud_world().get_building_definition(building_id)
 		var name_text: String = definition.display_name if definition != null else String(building_id)
-		var hint: String = "Placing %s — free placement · left-click to confirm · hold right mouse + drag or wheel to rotate · tap right-click / Esc cancels · walls/gates/towers auto-snap." % name_text
+		var hint: String = "Placing %s — free placement · left-click to confirm · hold right mouse + drag, Shift+Q/E or wheel to rotate · tap right-click / Esc cancels · walls/gates/towers auto-snap." % name_text
 		if definition != null and definition.blocks_movement and String(building_id).contains("wall"):
-			hint = "Wall line: left-click points (up to 24) · free placement · hold right mouse + drag or wheel to rotate · tap right-click or Enter sends · Esc cancels · walls/gates/towers auto-snap."
+			hint = "Wall line: left-click points (up to 24) · free placement · hold right mouse + drag, Shift+Q/E or wheel to rotate · tap right-click or Enter sends · Esc cancels · walls/gates/towers auto-snap."
 		_match.get_hud().show_feedback(hint, false)
 	_match.refresh_ui(true)
 

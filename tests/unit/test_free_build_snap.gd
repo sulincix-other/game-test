@@ -227,7 +227,9 @@ func test_placement_hints_mention_free_rotation_and_auto_snap() -> void:
 	for definition: BuildingDefinition in [house, wall, tower]:
 		var hint: String = WallChainGhostPreview.placement_hint(definition)
 		assert_true(hint.contains("free placement"), "hint announces free placement: %s" % hint)
-		assert_true(hint.contains("hold right mouse + drag or wheel to rotate"), "hint announces hold-drag rotation")
+		assert_true(hint.contains("hold right mouse + drag"), "hint announces hold-drag rotation")
+		assert_true(hint.contains("Shift+Q/E"), "hint announces keyboard rotation")
+		assert_true(hint.contains("wheel to rotate"), "hint announces wheel rotation")
 		assert_true(hint.contains("tap right-click cancels"), "hint announces tap right-click cancel")
 	assert_true(WallChainGhostPreview.placement_hint(wall).contains("auto-snap"), "wall hint mentions auto-snap")
 	assert_true(WallChainGhostPreview.placement_hint(tower).contains("auto-snap"), "tower hint mentions auto-snap")

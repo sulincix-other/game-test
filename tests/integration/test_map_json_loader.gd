@@ -46,6 +46,20 @@ func test_definition_has_forests() -> void:
 	var definition = FROM_JSON.create_map_definition("mainland")
 	assert_true(definition.forest_centers.size() > 0, "Should have forests")
 	assert_eq(definition.forest_centers.size(), definition.forest_radii.size(), "Forest radii should match centers")
+	assert_eq(definition.forest_centers.size(), definition.forest_types.size(), "Forest types should match centers")
+	assert_eq(definition.forest_centers.size(), definition.forest_densities.size(), "Forest densities should match centers")
+
+
+func test_definition_has_strategic_resource_clusters() -> void:
+	var definition = FROM_JSON.create_map_definition("mainland")
+	assert_true(definition.gold_cluster_centers.size() > 0, "Should have gold clusters")
+	assert_eq(definition.gold_cluster_centers.size(), definition.gold_cluster_counts.size(), "Gold counts match centers")
+	assert_true(definition.stone_cluster_centers.size() > 0, "Should have stone clusters")
+	assert_eq(definition.stone_cluster_centers.size(), definition.stone_cluster_counts.size(), "Stone counts match centers")
+	for center: Vector2 in definition.gold_cluster_centers:
+		assert_true(definition.playable_bounds.has_point(center), "Gold cluster in bounds")
+	for center: Vector2 in definition.stone_cluster_centers:
+		assert_true(definition.playable_bounds.has_point(center), "Stone cluster in bounds")
 
 
 func test_definition_has_spawn_points() -> void:
@@ -123,3 +137,15 @@ func test_load_test_valley_from_assets() -> void:
 func test_assets_maps_library_has_test_valley() -> void:
 	var ids = FROM_JSON.get_all_map_ids()
 	assert_true(ids.has("map.test_valley"), "Library should include test_valley")
+
+func test_invalid_forest_and_cluster_descriptors_are_rejected() -> void:
+	var definition = FROM_JSON.create_map_definition("mainland")
+	var bad_types: PackedStringArray = definition.forest_types.duplicate()
+	bad_types[0] = "bogus"
+	definition.forest_types = bad_types
+	var bad_densities: PackedFloat32Array = definition.forest_densities.duplicate()
+	bad_densities[0] = 2.0
+	definition.forest_densities = bad_densities
+	definition.stone_cluster_counts = PackedInt32Array()
+	var errors: PackedStringArray = definition.validate()
+	assert_true(errors.size() >= 3, "invalid forest type, density and cluster counts rejected")

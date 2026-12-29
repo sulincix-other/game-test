@@ -625,9 +625,9 @@ func _update_build_hint() -> void:
 		var reason_text: String = ""
 		if not _input.is_placement_valid() and _input.get_placement_reason() != &"":
 			reason_text = "  ·  %s" % String(_input.get_placement_reason()).replace("_", " ")
-		var instruction: String = "free placement · left-click valid ground · hold right mouse + drag or wheel to rotate · tap right-click / Esc cancels · walls/gates/towers auto-snap"
+		var instruction: String = "free placement · left-click valid ground · hold right mouse + drag, Shift+Q/E or wheel to rotate · tap right-click / Esc cancels · walls/gates/towers auto-snap"
 		if _input.is_placement_wall_line():
-			instruction = "free placement · left-click to add wall/bridge/ditch line segments · hold right mouse + drag or wheel to rotate · tap right-click / Enter sends · Esc cancels · walls/gates/towers auto-snap"
+			instruction = "free placement · left-click to add wall/bridge/ditch line segments · hold right mouse + drag, Shift+Q/E or wheel to rotate · tap right-click / Enter sends · Esc cancels · walls/gates/towers auto-snap"
 		_hud.set_build_hint("Placing %s (%s) — %s%s  ·  Workers ready: %d" % [
 			_building_display_name(building_id), cost_text, instruction, reason_text, worker_count,
 		])

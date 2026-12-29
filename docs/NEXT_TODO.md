@@ -1,4 +1,6 @@
-# Wars of Zurna — Next To-Do List (40-category rubric, Rev 85)
+# Wars of Zurna — Next To-Do List (40-category rubric, Rev 87)
+
+> Rev 87 (cleanup/fix wave, 2026-12-29): repaired all 9 failing tests + stance parse error (full suite **48 suites / 538 tests / 0 failed / 10,255 assertions**, plus map JSON 18/18 after extra validation test), validator 220 `.tres` 0/0, hygiene 4/4, editor import exit 0. Fixed UnitBatchingService duplicate-batch bug, UnitStanceModifiers `MAX()`, local Shift+Q/E rotation missing, JSON forest descriptor/strategic cluster generation bugs, and MapDefinition validation; removed untracked speculative AI/ability/E2E/fake category #5 artifacts and reverted 1.3.0 bump/palette edits. Snapshot 96.6 / weighted 96.56 (40-row table in `docs/PROJECT_SCORECARD.md`).
 
 > Standing user rules: "Her iş bitimi oyunu derecelendirip yeni yapılması gerekenler listesi çıkart." ·
 > "Skorların hepsini 100 yapmaya çalış. en zayıf olandan başla. kategori sayısını arttır ve daha detaylı analiz et." ·
@@ -52,7 +54,7 @@
 
 ## Next agent handoff
 
-- [ ] **Read `docs/HANDOFF.md` first** — full prioritized handoff list, exact commands, known traps. Current tree = HEAD `a3f9a90` + **uncommitted Rev 85 feature wave** (parent-validated; DOCS-RV85 updated docs/hint strings only, no stage/commit/push).
+- [ ] **Read `docs/HANDOFF.md` first** — full prioritized handoff list, exact commands, known traps. Current tree = clean HEAD after Rev 87 cleanup/fix commit (supersedes stale Rev 85 notes).
 - [ ] **P0:** Parent to review and commit the Rev 85 wave with explicit paths (do not include unrelated `.uid` untracked files). Validation evidence is authoritative in `docs/PROJECT_SCORECARD.md` Rev 85: editor class-cache refresh exit 0; validator PASS 220 `.tres` 0 errors/0 warnings (49 buildings, 69 units, 9 registries/176 entries, 17 info); full `tests/run_tests.gd` PASS 20 suites/127 tests/0 failed/8,173 assertions; `bash tools/run_fast_checks.sh` PASS 4/4 (24 s); hygiene 4/4; `git diff --check` clean; X11 smoke PASS; free-build snap PASS; Web export exit 0 + WebGL SwiftShader 0 errors.
 - [ ] **P1:** Work the lowest scorecard categories first (#10 stances/morale 91, #7 balance 92, #8 combat rules 92, #17 match flow 92, #28 multiplayer E2E 93, #5 repair/queue 94, #27 security 94, #35 audio 94, then #15/#16/#9 95). Reuse existing `*_rules.gd` / extracted helper patterns; keep server authority and strict full-3D/animation fidelity.
 - [ ] **P2:** Architecture/doc debt: only 2 grandfathered facades remain over 1000 lines (`skirmish_world.gd` 6,290 WIP vs 5,685 Rev 83; `skirmish_hud.gd` 1,162 vs 1,150); refresh `docs/TECHNICAL_DESIGN.md` exact counts; split remaining facades without behavior drift; keep `docs/CODEBASE_MAP.md --check` clean after structural changes.

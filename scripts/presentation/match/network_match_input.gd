@@ -930,6 +930,15 @@ func _handle_key(event: InputEventKey) -> void:
 			clear_selection()
 			get_viewport().set_input_as_handled()
 		return
+	if _placing and event.shift_pressed:
+		if keycode == KEY_Q:
+			rotate_placement(-1, false)
+			get_viewport().set_input_as_handled()
+			return
+		if keycode == KEY_E:
+			rotate_placement(1, false)
+			get_viewport().set_input_as_handled()
+			return
 	if keycode == KEY_ENTER or keycode == KEY_KP_ENTER:
 		if _placing and _placement_wall_line:
 			finish_wall_line()

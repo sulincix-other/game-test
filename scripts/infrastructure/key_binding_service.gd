@@ -544,3 +544,19 @@ static func _event_descriptors(events: Array[InputEvent]) -> Array[String]:
 	for event: InputEvent in events:
 		descriptors.append(JSON.stringify(_serialize_event(event)))
 	return descriptors
+
+
+# --- Test Hooks ---------------------------------------------------------------
+
+## Test hook: check if service is initialized.
+static func is_initialized() -> bool:
+	return _initialized
+
+
+## Test hook: reset for testing (clear bootstrapped state and in-memory events).
+static func reset_for_testing() -> void:
+	_bootstrapped = false
+	_initialized = true
+	_events.clear()
+	_reset_in_memory_to_defaults()
+	apply_to_input_map()

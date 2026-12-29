@@ -395,6 +395,8 @@ def render_docs(files: list[str], root: Path) -> tuple[list[str], int]:
 def extract_metadata(text: str) -> tuple[str | None, str | None]:
     date_match = re.search(r"^> Generated: (\S+)", text, re.M)
     rev_match = re.search(r"^> Revision: `([^`]+)`", text, re.M)
+    if rev_match is None:
+        rev_match = re.search(r"^> Generated: [^\n]*\| Revision: `([^`]+)`", text, re.M)
     return (date_match.group(1) if date_match else None,
             rev_match.group(1) if rev_match else None)
 

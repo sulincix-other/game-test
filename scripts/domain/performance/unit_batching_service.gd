@@ -25,18 +25,14 @@ func create_batch(unit_type: StringName, material: Material = null) -> Batch:
 	return batch
 
 func add_unit_to_batch(unit_id: int, unit_type: StringName, transform: Transform3D) -> void:
-	var batches = batches_by_type.get(unit_type, [])
-	
-	if batches.is_empty():
-		var batch = create_batch(unit_type)
-		batches = [batch]
-	
+	if not batches_by_type.has(unit_type):
+		create_batch(unit_type)
+	var batches: Array = batches_by_type[unit_type] as Array
 	var current_batch: Batch = batches[-1]
 	
-	# If current batch is full, create new batch
+	# If current batch is full, create new batch (create_batch appends it once).
 	if current_batch.unit_ids.size() >= max_batch_size:
 		current_batch = create_batch(unit_type)
-		batches.append(current_batch)
 	
 	current_batch.unit_ids.append(unit_id)
 	var idx = current_batch.unit_ids.size() - 1

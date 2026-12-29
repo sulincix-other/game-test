@@ -330,7 +330,7 @@ static func _is_bridge_definition(definition: Variant) -> bool:
 ## freely rotated; right-button hold+drag rotates continuously, wheel is the
 ## 15 deg / Shift 5 deg precision step, and a tap right-click cancels.
 static func placement_hint(definition: Variant) -> String:
-	var rotate_hint: String = "free placement · hold right mouse + drag or wheel to rotate · tap right-click cancels"
+	var rotate_hint: String = "free placement · hold right mouse + drag or Shift+Q/E or wheel to rotate · tap right-click cancels"
 	if _is_bridge_definition(definition):
 		return "left-click to place or drag a bridge line end-to-end like walls · %s." % rotate_hint
 	if is_ditch_definition(definition):

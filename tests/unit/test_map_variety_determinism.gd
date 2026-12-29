@@ -15,21 +15,15 @@ const REGISTRY = preload("res://scripts/domain/maps/map_archetype_registry.gd")
 
 ## Test 1: Seed determinism — same seed always produces identical map
 func test_seed_determinism_basic_seed_42() -> void:
-	var template1 = MapDefinition.new()
-	template1.map_id = &"test_determinism_1"
-	template1.display_name = "Determinism Test 1"
-	template1.ground_size = Vector2(80, 72)
-	template1.terrain_subdivisions = 16
-	template1.terrain_seed = 42
-	template1.spawn_position = Vector3(-8, 0, -6)
-	template1.opposing_spawn = Vector3(8, 0, 6)
-	template1.playable_bounds = Rect2(-40, -36, 80, 72)
-
-	var map1 = GEN.create_definition(42, template1)
-	var map2 = GEN.create_definition(42, template1.duplicate(true))
+	var map1 = GEN.generate_for_match(42, &"duel", 2, null, &"mainland")
+	var map2 = GEN.generate_for_match(42, &"duel", 2, null, &"mainland")
 
 	assert_not_null(map1)
 	assert_not_null(map2)
+	assert_true(map1.water_radius > 0.0, "Generated map has a lake")
+	assert_true(map1.forest_centers.size() > 0, "Generated map has forests")
+	assert_eq(map1.forest_centers.size(), map1.forest_types.size(), "Forest types are populated")
+	assert_eq(map1.forest_centers.size(), map1.forest_densities.size(), "Forest densities are populated")
 
 	# Water layout must be identical
 	assert_eq(map1.water_center, map2.water_center, "Water center must be identical")
@@ -308,27 +302,19 @@ func test_map_generation_time_profiling() -> void:
 
 ## Test 12: Forest type distribution
 func test_forest_type_distribution() -> void:
-	var template = MapDefinition.new()
-	template.map_id = &"test_forest_types"
-	template.display_name = "Forest Types Test"
-	template.ground_size = Vector2(80, 72)
-	template.terrain_subdivisions = 16
-	template.spawn_position = Vector3(-8, 0, -6)
-	template.opposing_spawn = Vector3(8, 0, 6)
-	template.playable_bounds = Rect2(-40, -36, 80, 72)
+	var map_def = GEN.generate_for_match(42, &"duel", 2, null, &"mainland")
+	assert_true(map_def.forest_centers.size() > 0, "Map should have forests")
+	assert_eq(map_def.forest_centers.size(), map_def.forest_types.size(),
+		"Forest type count should match forest center count")
+	assert_eq(map_def.forest_centers.size(), map_def.forest_densities.size(),
+		"Forest density count should match forest center count")
 
-	var map_def = GEN.create_definition(42, template)
-
-	# If forests exist, validate forest_types
-	if map_def.forest_centers.size() > 0:
-		assert_eq(map_def.forest_centers.size(), map_def.forest_types.size(),
-			"Forest type count should match forest center count")
-
-		# Each forest type should be one of the allowed types
-		var valid_types = ["dense", "stealth", "loose"]
-		for forest_type in map_def.forest_types:
-			assert_true(forest_type in valid_types,
-				"Forest type '%s' should be one of %s" % [forest_type, valid_types])
+	var valid_types = ["dense", "stealth", "loose"]
+	for forest_type in map_def.forest_types:
+		assert_true(forest_type in valid_types,
+			"Forest type '%s' should be one of %s" % [forest_type, valid_types])
+	for density in map_def.forest_densities:
+		assert_true(density >= 0.0 and density <= 1.0, "Forest density in [0, 1]")
 
 
 ## Test 13: Validate map bounds and playable area constraints

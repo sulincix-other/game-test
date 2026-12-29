@@ -78,6 +78,17 @@ extends Resource
 @export var forest_centers: PackedVector2Array = []
 @export var forest_radii: PackedFloat32Array = []
 @export var forest_themes: PackedStringArray = []
+## Forest type per zone: "dense" (impassable), "stealth" (walkable dense), "loose" (sparse).
+@export var forest_types: PackedStringArray = []
+## Tree density per zone (0.0 = empty to 1.0 = fully packed).
+@export var forest_densities: PackedFloat32Array = []
+
+## Strategic resource clusters: gold mine locations.
+@export var gold_cluster_centers: PackedVector2Array = []
+@export var gold_cluster_counts: PackedInt32Array = []
+## Strategic resource clusters: stone mine locations.
+@export var stone_cluster_centers: PackedVector2Array = []
+@export var stone_cluster_counts: PackedInt32Array = []
 
 ## Ground biome id (`meadow`, `forest`, `desert`, `swamp`); presentation-only.
 @export var biome: StringName = &"meadow"
@@ -137,6 +148,7 @@ func validate() -> PackedStringArray:
 	_validate_terrain_features(ground_rect, errors)
 	_validate_layout_points(ground_rect, errors)
 	_validate_forests(errors)
+	_validate_resource_clusters(errors)
 	if not BIOME_IDS.has(biome):
 		errors.append("biome must be one of meadow, forest, desert, swamp.")
 	return errors
@@ -449,6 +461,10 @@ func _validate_forests(errors: PackedStringArray) -> void:
 		errors.append("forest_radii must be empty or match forest_centers length.")
 	if not forest_themes.is_empty() and forest_themes.size() != forest_centers.size():
 		errors.append("forest_themes must be empty or match forest_centers length.")
+	if not forest_types.is_empty() and forest_types.size() != forest_centers.size():
+		errors.append("forest_types must be empty or match forest_centers length.")
+	if not forest_densities.is_empty() and forest_densities.size() != forest_centers.size():
+		errors.append("forest_densities must be empty or match forest_centers length.")
 	for center: Vector2 in forest_centers:
 		if not playable_bounds.has_point(center):
 			errors.append("forest_centers must stay inside playable_bounds.")
@@ -456,4 +472,37 @@ func _validate_forests(errors: PackedStringArray) -> void:
 	for radius: float in forest_radii:
 		if radius < MIN_FOREST_RADIUS or radius > MAX_FOREST_RADIUS:
 			errors.append("forest radius must be within %.1f..%.1f." % [MIN_FOREST_RADIUS, MAX_FOREST_RADIUS])
+			break
+	for forest_type: String in forest_types:
+		if not forest_type in ["dense", "stealth", "loose"]:
+			errors.append("forest_types entries must be dense, stealth or loose.")
+			break
+	for density: float in forest_densities:
+		if not is_finite(density) or density < 0.0 or density > 1.0:
+			errors.append("forest_densities must be within 0.0..1.0.")
+			break
+
+
+## Validates optional strategic resource clusters (gold/stone) added by the
+## JSON map loader: parallel centers/counts, positive counts, centers in bounds.
+func _validate_resource_clusters(errors: PackedStringArray) -> void:
+	if gold_cluster_centers.size() != gold_cluster_counts.size():
+		errors.append("gold_cluster_centers must match gold_cluster_counts length.")
+	if stone_cluster_centers.size() != stone_cluster_counts.size():
+		errors.append("stone_cluster_centers must match stone_cluster_counts length.")
+	for center: Vector2 in gold_cluster_centers:
+		if not playable_bounds.has_point(center):
+			errors.append("gold cluster centers must stay inside playable_bounds.")
+			break
+	for count: int in gold_cluster_counts:
+		if count <= 0:
+			errors.append("gold cluster counts must be positive.")
+			break
+	for center: Vector2 in stone_cluster_centers:
+		if not playable_bounds.has_point(center):
+			errors.append("stone cluster centers must stay inside playable_bounds.")
+			break
+	for count: int in stone_cluster_counts:
+		if count <= 0:
+			errors.append("stone cluster counts must be positive.")
 			break

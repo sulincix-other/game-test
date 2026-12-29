@@ -105,6 +105,10 @@ static func _forests_to_dict(definition: MapDefinition) -> Dictionary:
 				zone["theme"] = definition.forest_themes[idx]
 			else:
 				zone["theme"] = "temperate"
+			if idx < definition.forest_types.size():
+				zone["type"] = definition.forest_types[idx]
+			if idx < definition.forest_densities.size():
+				zone["density"] = definition.forest_densities[idx]
 			zones_array.append(zone)
 		forests["zones"] = zones_array
 	

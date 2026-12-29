@@ -10,6 +10,20 @@ extends RefCounted
 static func handle_event(
 	controller: Node, event: InputEvent, gesture: PlacementHoldRotate
 ) -> bool:
+	if event is InputEventKey:
+		var key: InputEventKey = event as InputEventKey
+		if not key.pressed or key.echo or not key.shift_pressed:
+			return false
+		if not bool(controller.call("is_build_mode")):
+			return false
+		var code: int = key.keycode if key.keycode != 0 else key.physical_keycode
+		if code == KEY_Q:
+			controller.call("rotate_build_preview", -1, false)
+			return true
+		if code == KEY_E:
+			controller.call("rotate_build_preview", 1, false)
+			return true
+		return false
 	if event is InputEventMouseButton:
 		var mouse: InputEventMouseButton = event as InputEventMouseButton
 		if mouse.button_index != MOUSE_BUTTON_RIGHT:
