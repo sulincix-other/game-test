@@ -479,6 +479,91 @@
           "stone_clusters_contested": 2
         }
       }
+    },
+    {
+      "map_id": "black_forest",
+      "display_name": "Black Forest",
+      "description": "Dense forests with open clearings - perfect for ambushes",
+      "archetype_id": "forest",
+      "seed": 42,
+      "player_capacity": 2,
+      "generation_config": {
+        "ground_size": [
+          100,
+          100
+        ],
+        "biome": "forest",
+        "forests": {
+          "enabled": true,
+          "zones_count": 15,
+          "placement_strategy": "clustered",
+          "dense_coverage": true
+        }
+      }
+    },
+    {
+      "map_id": "nomad",
+      "display_name": "Nomad",
+      "description": "No starting resources - survive by raiding",
+      "archetype_id": "nomad",
+      "seed": 51,
+      "player_capacity": 2,
+      "generation_config": {
+        "ground_size": [
+          100,
+          100
+        ],
+        "biome": "grassland",
+        "resources_sparse": true
+      }
+    },
+    {
+      "map_id": "arena",
+      "display_name": "Arena",
+      "description": "Closed map with walls - early aggression rewarded",
+      "archetype_id": "arena",
+      "seed": 60,
+      "player_capacity": 2,
+      "generation_config": {
+        "ground_size": [
+          80,
+          80
+        ],
+        "biome": "grassland",
+        "has_walls": true
+      }
+    },
+    {
+      "map_id": "migration",
+      "display_name": "Migration",
+      "description": "Path-based map - force players along corridors",
+      "archetype_id": "migration",
+      "seed": 69,
+      "player_capacity": 4,
+      "generation_config": {
+        "ground_size": [
+          100,
+          100
+        ],
+        "biome": "mixed",
+        "corridor_paths": 3
+      }
+    },
+    {
+      "map_id": "michi",
+      "display_name": "Michi",
+      "description": "Water-heavy with islands and bridges",
+      "archetype_id": "water_islands",
+      "seed": 78,
+      "player_capacity": 2,
+      "generation_config": {
+        "ground_size": [
+          100,
+          100
+        ],
+        "biome": "water",
+        "water_coverage_percent": 35
+      }
     }
   ]
 }
