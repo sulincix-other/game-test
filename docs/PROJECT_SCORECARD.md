@@ -5,6 +5,11 @@
 > olandan başla. kategori sayısını arttır ve daha detaylı analiz et.” · always report the
 > FULL table; test rule: rerun only the failing test, never whole passing batches.
 
+## Revision 84 — 1.2.2 release metadata (2026-12-29)
+
+- **No score change: scoring snapshot remains Rev 83 — 95.8 / 100 (weighted 95.79, 40 categories); table below unchanged.** Rev 84 is release-metadata/docs only.
+- **1.2.2 bump + release trigger:** `project.godot` `config/version="1.2.2"`, Windows preset `file_version`/`product_version="1.2.2.0"`, Android `version/code=5` / `version/name="1.2.2"`, main menu fallback `RELEASE  ·  v1.2.2` (`Release 1.2` unchanged), `BuildInfo` doc examples updated; new `docs/RELEASE_NOTES_1.2.2.md` (second/third refactor waves: world 10,068→5,685, HUD 6,048→1,150, match 2,651→935, AI 2,060→992; visual rollback strict 3D/animation rule; WebGL benchmark + safe optimizations 19.9 s load / 4.66 FPS SwiftShader / 0 errors; validation fast checks 4/4, full 60/60 5,410 assertions, validator 218 `.tres` 0/0, hygiene 4/4, X11 strict-3D probe PASS limbs 16/pose_changed true/impostor false/unit_meshes 35; known limits SwiftShader/no hardware GPU, X11 60 FPS unresolved, 2 facades world 5,685/hud 1,150, route tail noise). README/RELEASE/RELEASE_ARTIFACTS/RELEASE_CHECKLIST/KNOWN_LIMITATIONS/CHANGELOG/github_release_pages synced; NEXT_TODO/LEAD_CHECKLIST updated; `docs/CODEBASE_MAP.md` regenerated (`--date 2026-12-29 --revision d9bb152-rev84`, `--check` clean). Push to `master` triggers `release.yml` auto-tag/release `v1.2.2` (tag missing) + `pages.yml` WebGL refresh; hosted result pending after push. Metadata pass ran version-string greps/docs checks only (no heavy Godot/X11/export/tests).
+
 ## Revision 83 — Third long-file refactor wave + WebGL optimization (2026-12-29)
 
 - **Snapshot: 95.8 / 100 (weighted 95.79; Rev 82 weighted 95.75 + #38 94→96 × w2 = +4 raw = +0.04 weighted).** Score change: #38 Architecture, modularity & code quality **94→96** (+2); #37 Runtime/network/map performance stays **99** (WebGL SwiftShader software gains recorded in `docs/performance/webgl_report.md`; hardware-GPU / X11 60 FPS target unsolved, no perf score raise); #39 stays **98**; all other categories unchanged from Rev 82.

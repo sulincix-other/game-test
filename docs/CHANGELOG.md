@@ -1,6 +1,32 @@
 # Changelog — Wars of Zurna
 
-All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the Semantic Versioning policy in `docs/RELEASE.md` §2. Latest product release: **[1.2.1]** (build label `release`, tag `v1.2.1`; prior releases [1.2.0], [1.1.0] and [1.0.0] historical). Entries summarize verified wave commits; exact per-file details are in `git log` and `docs/integration/*.md`. The release-wave additions and fixes below are committed and verified; release docs are synced at scorecard Rev 78 — 95.6/100 (weighted 95.62). Historical pre-1.0.0 wave sections are kept below as an audit trail.
+All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the Semantic Versioning policy in `docs/RELEASE.md` §2. Latest product release: **[1.2.2]** (build label `release`, tag `v1.2.2`; prior releases [1.2.1], [1.2.0], [1.1.0] and [1.0.0] historical). Entries summarize verified wave commits; exact per-file details are in `git log` and `docs/integration/*.md`. Release docs are synced at scorecard Rev 84 — scoring snapshot Rev 83, **95.8/100** (weighted 95.79). Historical pre-1.0.0 wave sections are kept below as an audit trail.
+
+## [1.2.2] — 2026-12-29 (build label `release`; tag `v1.2.2`)
+
+Patch release packaging the verified post-1.2.1 refactor, visual-rollback and WebGL optimization waves.
+
+### Changed
+
+- **Second long-file refactor wave (Rev 82):** HUD `skirmish_hud.gd` 6,048→3,106 lines (-48.6%, 13 `hud_*.gd` helpers), match `skirmish_match.gd` 2,651→1,323 (-50%, 7 `match2_*.gd` helpers), AI `skirmish_ai_controller.gd` 2,060→992 (-51.8%, 6 `ai2_*.gd` helpers; under the 1,000-line budget and removed from `LEGACY_LARGE_SCRIPTS`); boot/signal order and behavior preserved; dedupe caches for worker/TC lookups, research/repair and HUD state.
+- **Third long-file refactor wave (Rev 83):** world `skirmish_world.gd` 10,068→5,685 (-43.5%, 12 typed `world3_*.gd` helpers, max 748 lines, all 608 original function signatures/signals/constants/state preserved, unified income banking/flush and shared snapshot/order helpers), HUD 3,106→1,150 (-63.0%, 7 `hud3_*.gd` helpers), match 1,323→935 (-29.3%, under budget, 2 `match3_*.gd` helpers, removed from `LEGACY_LARGE_SCRIPTS`); AI remains compliant at 992. Only two grandfathered facades remain >1,000 lines: world 5,685 and HUD 1,150.
+- **WebGL benchmark + safe optimizations (Rev 83):** new stdlib `tools/webgl_bench.py` harness and report `docs/performance/webgl_report.md`; Web/mobile first-run default graphics **Low** only when no saved `graphics_quality` exists (manual Low/Medium/High wins and persists), early `GraphicsSettingsApplier.apply_startup_defaults()`, lazy loading-overlay UI, hidden isolated `ShaderWarmupService` (4/frame, 2.5 ms budget, skipped headless), and web-only read-only `WebglDebugProbe` (`window.__zurnaProbe`). Full 3D models/shadows/fog and animations preserved; final Low skirmish load 19.9 s / 4.66 FPS under headless Chrome SwiftShader WebGL2 with 0 console/exception/log/network errors (baseline Medium 25.375 s / 1.96 FPS), menu ready 2,991.1 ms / 13.41 FPS, PCK +0.70%, manual Medium override persisted with no regression.
+- **Release metadata/docs 1.2.2:** `project.godot` `config/version="1.2.2"`, Windows preset `file_version`/`product_version="1.2.2.0"`, Android version code `5` / name `1.2.2`, menu stamp `RELEASE  ·  v1.2.2` (`Release 1.2` unchanged), `BuildInfo` doc examples, new `docs/RELEASE_NOTES_1.2.2.md`, README/RELEASE/RELEASE_ARTIFACTS/RELEASE_CHECKLIST/KNOWN_LIMITATIONS/CHANGELOG/github_release_pages synced, scorecard Rev 84 (no score change; scoring snapshot stays Rev 83 — 95.8/100, weighted 95.79), NEXT_TODO/LEAD_CHECKLIST updated, `docs/CODEBASE_MAP.md` regenerated (`--date 2026-12-29 --revision d9bb152-rev84`, `--check` clean). Push to `master` triggers `release.yml` auto-tag/release `v1.2.2` and `pages.yml` WebGL refresh.
+
+### Fixed
+
+- **Visual regression rollback:** the experimental FPS-60 path that rendered units as 2D impostor billboards and skipped animations was rejected and fully reverted; no broken visual code was committed. Strict rule going forward: performance work must preserve full 3D models and limb/pose animations — no 2D/billboard/static-impostor rendering or animation-disabling shortcuts.
+
+### Known limitations (1.2.2 snapshot — authoritative list in `docs/KNOWN_LIMITATIONS.md`)
+
+- WebGL measurements are **SwiftShader software-only** (no hardware-GPU FPS claim, shared-worktree noise); **X11 60 FPS remains unresolved** with strict 3D fidelity (~5.6 FPS under llvmpipe); hardware-GPU profiling pending.
+- Two grandfathered facades remain >1,000 lines (world 5,685 / HUD 1,150); `docs/TECHNICAL_DESIGN.md` exact-count refresh pending.
+- Fast headless `route_planner` 25-sample tail noise remains (250.536 ms vs 250 ms P95 in the Rev 83 run; full 100-sample baseline PASS). Existing distribution/security/Android/Windows/lean-test-gate limits remain as documented.
+
+### Verification
+
+- Parent validation for the included Rev 82/83 waves: `bash tools/run_fast_checks.sh` **4/4 PASS**; full lean `tests/run_tests.gd` **11 suites / 60 tests / 60 passed / 5,410 assertions PASS**; content validator **PASSED** (218 `.tres`, 0 errors / 0 warnings); hygiene **4/4 PASS**; X11 strict-3D probe **PASS** (`ANIM_PROBE checked=4 limbs_total=16 pose_changed=true hidden_meta=0 impostor=false unit_meshes=35 shot_err=0`); WebGL final export/bench 0 console/exception/log/network errors; fast headless perf all PASS except the noted route tail noise.
+- Release-metadata checks by RELEASE-1.2.2 subagent: version-string grep across `project.godot`, `export_presets.cfg`, `scenes/menus/main_menu.tscn`, `BuildInfo` examples and docs; `docs/CODEBASE_MAP.md` `--check` clean. No heavy Godot/X11/export/test runs performed by this metadata-only pass; hosted `v1.2.2` release result to be recorded in `docs/integration/github_release_pages.md` after push.
 
 ## [1.2.1] — 2026-12-29 (build label `release`; tag `v1.2.1`)
 

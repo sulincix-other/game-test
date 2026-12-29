@@ -1,7 +1,7 @@
 # Wars of Zurna — Codebase Map (variables, scripts, scenes, data)
 
 > Auto-generated from the live filesystem by `tools/generate_codebase_map.py`; do not edit by hand. Regenerate after structural changes.
-> Generated: 2026-12-29 | Revision: `891aa86-rev83` | Scope: live tree scan (583 `.gd`, 18 `.tscn`, 218 `.tres`).
+> Generated: 2026-12-29 | Revision: `d9bb152-rev84` | Scope: live tree scan (583 `.gd`, 18 `.tscn`, 218 `.tres`).
 > Structural inventory only; runtime wiring, rules and limitations live in `docs/TECHNICAL_DESIGN.md`, `docs/GAME_DESIGN.md`, `docs/integration/*.md` and `docs/KNOWN_LIMITATIONS.md`.
 > Reproducible refresh: `python3 tools/generate_codebase_map.py --date YYYY-MM-DD --revision REV`; verify with `--check`.
 
@@ -15,12 +15,12 @@
 | `.github/` | 3 | 0 | 0 | 0 | 0 | 0 |
 | `assets/` | 271 | 0 | 0 | 0 | 0 | 0 |
 | `data/` | 218 | 0 | 0 | 218 | 0 | 0 |
-| `docs/` | 273 | 0 | 0 | 0 | 0 | 0 |
+| `docs/` | 274 | 0 | 0 | 0 | 0 | 0 |
 | `scenes/` | 18 | 0 | 18 | 0 | 0 | 0 |
 | `scripts/` | 556 | 552 | 0 | 0 | 0 | 208,392 |
 | `tests/` | 15 | 15 | 0 | 0 | 11 | 2,849 |
 | `tools/` | 29 | 16 | 0 | 0 | 0 | 5,981 |
-| **Total** | 1,388 | 583 | 18 | 218 | 11 | 217,222 |
+| **Total** | 1,389 | 583 | 18 | 218 | 11 | 217,222 |
 
 ## 2. Scenes (`.tscn`) inventory
 
@@ -428,17 +428,17 @@
 
 ## 7. Docs inventory (`docs/**`)
 
-> 273 files in 5 folders.
+> 274 files in 5 folders.
 
 | Folder | Files | Extensions |
 |---|---:|---|
-| `docs/` | 94 | `.json` 1, `.md` 93 |
+| `docs/` | 95 | `.json` 1, `.md` 94 |
 | `docs/adr/` | 6 | `.md` 6 |
 | `docs/images/readme/` | 9 | `(none)` 1, `.webp` 8 |
 | `docs/integration/` | 157 | `.md` 156, `.patch` 1 |
 | `docs/performance/` | 7 | `.json` 4, `.md` 3 |
 
-### `docs/` (94 files)
+### `docs/` (95 files)
 
 ```text
 ADDITION_RESEARCH.md · AGES_CONTRACT.md · AI_HERO_BEHAVIOR.md · AOE2_VISUAL_REFERENCE.md · ASSET_CREDITS.md · ATMOSPHERE_REVIEW.md · BALANCE_AUDIT_CONTRACT.md · BALANCE_LOOP.md
@@ -451,12 +451,12 @@ HUD_SHOW_HIDE_RALLY_CONTRACT.md · INTEGRATED_MENU.md · INTEGRATED_MENU_AND_BUI
 MAP_GENERATION_CONTRACT.md · MAP_SIZES_AND_ROSTERS.md · MAP_SIZES_PLAYERS_TEAMS_MULTIPLAYER_CONTRACT.md · MULTIPLAYER_RECONNECT.md · MULTIPLAYER_RECONNECT_POLICY_CONTRACT.md
 NATIONS.md · NATIONS_CONTRACT.md · NAVAL_AND_WATER_CONTRACT.md · NETWORKING.md · NEW_CONTENT_MODELS_BRIEF.md · NEXT_TODO.md · PERFORMANCE_BASELINE.md · PRIEST_CONVERSION.md
 PRIEST_CONVERSION_CONTRACT.md · PROJECT_SCORECARD.md · QA_BUG_LOG.md · RELEASE.md · RELEASE_ARTIFACTS.md · RELEASE_CHECKLIST.md · RELEASE_NOTES_1.0.0.md · RELEASE_NOTES_1.1.0.md
-RELEASE_NOTES_1.2.0.md · RELEASE_NOTES_1.2.1.md · RESOURCE_VARIETY_CONTRACT.md · ROSTER_DRILL_CONTRACT.md · ROSTER_EXPANSION_CONTRACT.md · ROSTER_WAVE_2_CONTRACT.md
-RTS_GAP_AUDIT.md · RTS_GAP_CHECKLIST.md · SECURITY_THREAT_MODEL.md · SETTINGS_AND_MENU_CONTRACT.md · SHEEP_DOMESTICATION_AND_CARRY_CONTRACT.md · SHIP_EXPANSION.md
-SHIP_EXPANSION_CONTRACT.md · SKIRMISH_CONTRACT.md · SPATIAL_AUDIT_CONTRACT.md · STANCE_AND_RALLY_CONTRACT.md · TEAM_AND_GLOBAL_CHAT.md · TEAM_AND_GLOBAL_CHAT_CONTRACT.md
-TECHNICAL_DESIGN.md · TECH_INTEGRATION_CONTRACT.md · TESTING.md · TOOLS_AND_WEAPONS.md · TOOLS_AND_WEAPONS_RIG_CONTRACT.md · TREE_CHOPPING_CONTRACT.md
-VISIBILITY_CULLING_CONTRACT.md · VISION_FOG_AUTO_ATTACK.md · VISION_FOG_AUTO_ATTACK_CONTRACT.md · WORKER_SPECIALIZATION_CONTRACT.md · balance_loop_latest.json
-balance_loop_latest.md
+RELEASE_NOTES_1.2.0.md · RELEASE_NOTES_1.2.1.md · RELEASE_NOTES_1.2.2.md · RESOURCE_VARIETY_CONTRACT.md · ROSTER_DRILL_CONTRACT.md · ROSTER_EXPANSION_CONTRACT.md
+ROSTER_WAVE_2_CONTRACT.md · RTS_GAP_AUDIT.md · RTS_GAP_CHECKLIST.md · SECURITY_THREAT_MODEL.md · SETTINGS_AND_MENU_CONTRACT.md · SHEEP_DOMESTICATION_AND_CARRY_CONTRACT.md
+SHIP_EXPANSION.md · SHIP_EXPANSION_CONTRACT.md · SKIRMISH_CONTRACT.md · SPATIAL_AUDIT_CONTRACT.md · STANCE_AND_RALLY_CONTRACT.md · TEAM_AND_GLOBAL_CHAT.md
+TEAM_AND_GLOBAL_CHAT_CONTRACT.md · TECHNICAL_DESIGN.md · TECH_INTEGRATION_CONTRACT.md · TESTING.md · TOOLS_AND_WEAPONS.md · TOOLS_AND_WEAPONS_RIG_CONTRACT.md
+TREE_CHOPPING_CONTRACT.md · VISIBILITY_CULLING_CONTRACT.md · VISION_FOG_AUTO_ATTACK.md · VISION_FOG_AUTO_ATTACK_CONTRACT.md · WORKER_SPECIALIZATION_CONTRACT.md
+balance_loop_latest.json · balance_loop_latest.md
 ```
 
 ### `docs/adr/` (6 files)
@@ -504,4 +504,4 @@ world_polish_2026_12_28.md · world_rules_wave.md · world_sim.md
 bench_100v100_baseline_fast.json · bench_100v100_rev80.md · bench_100v100_x11.md · bench_fast_rev77.json · bench_fast_rev80.json · bench_latest.json · webgl_report.md
 ```
 
-<!-- summary: 552 scripts/208392 lines/514 class_names; 18 scenes; 218 resources; 11 suites/15 test .gd; 29 tool files; 273 docs -->
+<!-- summary: 552 scripts/208392 lines/514 class_names; 18 scenes; 218 resources; 11 suites/15 test .gd; 29 tool files; 274 docs -->
