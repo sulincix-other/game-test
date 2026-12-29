@@ -1,4 +1,6 @@
-# Wars of Zurna — Next To-Do List (40-category rubric, Rev 87)
+# Wars of Zurna — Next To-Do List (40-category rubric, Rev 88)
+
+> Rev 88 (optimization cleanup/fixes, 2026-12-29): removed fake/unintegrated optimization modules (`UnitRenderingOptimizer`, `LODSystem`, `BehaviorTreeLOD`, `InterestManagement`, `CommandBuffer`) and fabricated performance/visual docs; fixed kept helpers (`SpatialPartition`, `PathfindingOptimizer`, `UnitBatchingService`, `DeltaCompression` signed 0.1 m/batch cap, `HierarchicalPathfinding` blocked-sector A*/closed set/adjacency, `PathfindingCollisionAvoidance` clear, `KinematicMovementSystem` arrival/acceleration, `OcclusionCulling` segment-AABB math); full suite **48 suites / 523 tests / 0 failed / 10,230 assertions**, validator 220 `.tres` 0/0, hygiene 4/4, editor import exit 0.
 
 > Rev 87 (cleanup/fix wave, 2026-12-29): repaired all 9 failing tests + stance parse error (full suite **48 suites / 538 tests / 0 failed / 10,255 assertions**, plus map JSON 18/18 after extra validation test), validator 220 `.tres` 0/0, hygiene 4/4, editor import exit 0. Fixed UnitBatchingService duplicate-batch bug, UnitStanceModifiers `MAX()`, local Shift+Q/E rotation missing, JSON forest descriptor/strategic cluster generation bugs, and MapDefinition validation; removed untracked speculative AI/ability/E2E/fake category #5 artifacts and reverted 1.3.0 bump/palette edits. Snapshot 96.6 / weighted 96.56 (40-row table in `docs/PROJECT_SCORECARD.md`).
 

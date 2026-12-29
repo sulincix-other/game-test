@@ -14,7 +14,7 @@ func _init(cell_size: float = 20.0) -> void:
 
 func register_unit(unit_id: int, position: Vector3, radius: float = 0.5) -> void:
 	unit_positions[unit_id] = position
-	unit_radius[unit_id] = radius
+	unit_radius[unit_id] = maxf(radius, 0.05)
 	spatial_partition.add_entity(unit_id, position)
 
 func update_unit_position(unit_id: int, position: Vector3) -> void:
@@ -26,8 +26,7 @@ func get_unit_radius(unit_id: int) -> float:
 
 ## Check if path is blocked by other units
 func is_path_blocked(from: Vector3, to: Vector3, unit_id: int) -> bool:
-	var path_direction = (to - from).normalized()
-	var path_length = from.distance_to(to)
+	var path_length: float = from.distance_to(to)
 	
 	# Check for nearby units along the path
 	var nearby_units = spatial_partition.get_nearby_entities(from, path_length + obstacle_check_radius * 2)
@@ -93,13 +92,15 @@ func get_steering_force(unit_id: int, current_pos: Vector3, target_pos: Vector3)
 
 ## Find alternate path around obstacle
 func find_alternate_path(unit_id: int, from: Vector3, to: Vector3, obstacle_pos: Vector3) -> Vector3:
-	var this_radius = get_unit_radius(unit_id)
-	var obstacle_radius = 1.0  # Approximate obstacle size
-	var avoidance_distance = this_radius + obstacle_radius + 0.5
-	
-	# Calculate perpendicular vectors
-	var path_direction = (to - from).normalized()
-	var perpendicular = Vector3(-path_direction.z, 0.0, path_direction.x).normalized()
+	var this_radius: float = get_unit_radius(unit_id)
+	var obstacle_radius: float = 1.0  # Approximate obstacle size
+	var avoidance_distance: float = this_radius + obstacle_radius + 0.5
+	var path_direction: Vector3 = (to - from).normalized()
+	var perpendicular: Vector3 = Vector3(-path_direction.z, 0.0, path_direction.x)
+	if perpendicular.length_squared() < 0.0001:
+		perpendicular = Vector3.RIGHT
+	else:
+		perpendicular = perpendicular.normalized()
 	
 	# Try left and right bypass points
 	var left_point = obstacle_pos + perpendicular * avoidance_distance

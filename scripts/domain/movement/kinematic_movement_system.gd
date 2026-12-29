@@ -16,8 +16,8 @@ func register_unit(unit_id: int, position: Vector3, speed: float = 5.0, radius: 
 	units[unit_id] = {
 		"pos": position,
 		"vel": Vector3.ZERO,
-		"speed": speed,
-		"radius": radius,
+		"speed": maxf(speed, 0.0),
+		"radius": maxf(radius, 0.05),
 		"target": null,
 		"desired_vel": Vector3.ZERO
 	}
@@ -26,54 +26,61 @@ func register_unit(unit_id: int, position: Vector3, speed: float = 5.0, radius: 
 func update_unit_movement(unit_id: int, delta: float) -> Vector3:
 	if not units.has(unit_id):
 		return Vector3.ZERO
+	var unit: Dictionary = units[unit_id] as Dictionary
+	var current_pos: Vector3 = unit["pos"] as Vector3
+	if not is_finite(delta) or delta <= 0.0:
+		return current_pos
 	
-	var unit = units[unit_id]
-	var current_pos = unit["pos"]
+	# Apply desired velocity with clamped acceleration blending.
+	var desired: Vector3 = unit["desired_vel"] as Vector3
+	var blend: float = clampf(acceleration * delta, 0.0, 1.0)
+	var velocity: Vector3 = (unit["vel"] as Vector3).lerp(desired, blend)
+	velocity = velocity.limit_length(max_velocity)
+	unit["vel"] = velocity
+	var new_pos: Vector3 = current_pos + velocity * delta
 	
-	# Apply desired velocity with acceleration
-	var desired = unit["desired_vel"]
-	unit["vel"] = unit["vel"].lerp(desired, acceleration * delta)
-	unit["vel"] = unit["vel"].limit_length(max_velocity)
-	
-	# Calculate new position
-	var new_pos = current_pos + unit["vel"] * delta
-	
-	# Collision avoidance with nearby units
-	var nearby = spatial_partition.get_nearby_entities(new_pos, unit["radius"] * 3.0)
+	# Collision avoidance with nearby units.
+	var radius: float = float(unit["radius"])
+	var nearby: Array[int] = spatial_partition.get_nearby_entities(new_pos, radius * 3.0)
 	for nearby_id: int in nearby:
 		if nearby_id == unit_id:
 			continue
-		var other = units.get(nearby_id)
+		var other: Variant = units.get(nearby_id)
 		if other == null:
 			continue
-		
-		var dist = new_pos.distance_to(other["pos"])
-		var min_dist = unit["radius"] + other["radius"]
-		
+		var other_unit: Dictionary = other as Dictionary
+		var other_pos: Vector3 = other_unit["pos"] as Vector3
+		var min_dist: float = radius + float(other_unit["radius"])
+		var dist: float = new_pos.distance_to(other_pos)
 		if dist < min_dist:
-			# Push away from collision
-			var push_dir = (new_pos - other["pos"]).normalized()
-			new_pos = other["pos"] + push_dir * min_dist * 1.1
+			var push_dir: Vector3 = new_pos - other_pos
+			if push_dir.length_squared() < 0.0001:
+				push_dir = Vector3.RIGHT
+			else:
+				push_dir = push_dir.normalized()
+			new_pos = other_pos + push_dir * min_dist * 1.01
 	
-	# Update position
+	# Snap to target on arrival to avoid overshoot/oscillation.
+	if unit["target"] != null:
+		var target_pos: Vector3 = unit["target"] as Vector3
+		if new_pos.distance_to(target_pos) <= maxf(velocity.length() * delta, 0.05):
+			new_pos = target_pos
+			unit["vel"] = Vector3.ZERO
+			unit["desired_vel"] = Vector3.ZERO
 	unit["pos"] = new_pos
 	spatial_partition.add_entity(unit_id, new_pos)
-	
 	return new_pos
 
 func set_unit_target(unit_id: int, target_pos: Vector3) -> void:
 	if not units.has(unit_id):
 		return
-	
-	var unit = units[unit_id]
+	var unit: Dictionary = units[unit_id] as Dictionary
 	unit["target"] = target_pos
-	
-	# Calculate desired velocity toward target
-	var direction = (target_pos - unit["pos"]).normalized()
-	var distance = unit["pos"].distance_to(target_pos)
-	
+	var pos: Vector3 = unit["pos"] as Vector3
+	var distance: float = pos.distance_to(target_pos)
 	if distance > 0.5:
-		unit["desired_vel"] = direction * unit["speed"]
+		var direction: Vector3 = (target_pos - pos).normalized()
+		unit["desired_vel"] = direction * float(unit["speed"])
 	else:
 		unit["desired_vel"] = Vector3.ZERO
 

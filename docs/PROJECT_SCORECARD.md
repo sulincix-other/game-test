@@ -5,6 +5,14 @@
 > olandan başla. kategori sayısını arttır ve daha detaylı analiz et." · always report the
 > FULL table; test rule: rerun only the failing test, never whole passing batches.
 
+## Revision 88 — Optimization-module audit, bug fixes and fake-doc cleanup (2026-12-29)
+
+- **Snapshot: 96.6 / 100 (weighted 96.56, 40 categories; no score change).** Cleanup/correctness wave for the Phase 1/2/3 optimization artifacts.
+- **Removed fake/unintegrated modules:** `UnitRenderingOptimizer` (never assigned/attached its MultiMesh, faked LOD by shrinking models), `LODSystem` (disabled AnimationPlayer and replaced materials/scaled meshes — violates strict 3D/animation rule), `BehaviorTreeLOD` (camera-distance gameplay/AI gating with broken timer; duplicates deterministic `ai2_decision_scheduler`), `InterestManagement` (team guessed via `entity_id % 2`, leaked enemies, global per-peer throttle; real `SkirmishInterest` exists), `CommandBuffer` (wall-clock timestamps, silent overflow drops, server-command delay; real codec/rate limiter exists). Deleted fabricated `docs/PERFORMANCE_OPTIMIZATION_500vs500.md` and `docs/VISUAL_GAMEPLAY_ASSESSMENT.md` (false 60 FPS/frame-budget/400-test/WCAG claims).
+- **Fixed kept optimization helpers:** `SpatialPartition` exact-radius XZ filtering, floor cell keys, empty-cell pruning, `clear_cache()`; `PathfindingOptimizer` empty-set guard, unregister, deterministic floor batching; `UnitBatchingService` duplicate-safe registration, O(1) unit lookup/update (`bool`), stored transforms, getter; `DeltaCompression` correct signed 0.1 m quantization (negative coordinates roundtrip), batch cap 255, stats zero guard; `HierarchicalPathfinding` walkable-sector-aware A* with closed set, row-wrap adjacency fix, floor/out-of-bounds sector lookup, blocked start/end returns empty; `PathfindingCollisionAvoidance` working `clear_all`, radius clamp, zero-direction guard; `KinematicMovementSystem` acceleration clamp, target arrival snap, typed/targeted updates; `OcclusionCulling` real segment-vs-AABB slab intersection for occlusion and raycast visibility (replaced invalid `AABB.get_support` test).
+- **Tests repaired:** removed toy/tautological tests, added `test_occlusion_culling.gd` and `test_hierarchical_pathfinding.gd`, strengthened spatial/batching/kinematic/delta tests (negative coords, precision, >255 batch, radius filtering, cache clear, unregister, blocked-sector detour).
+- **Validation:** full `tests/run_tests.gd` PASS **48 suites / 523 tests / 0 failed / 10,230 assertions**; content validator PASS 220 `.tres` 0/0; hygiene 4/4; editor class-cache import exit 0; `git diff --check` clean; `docs/CODEBASE_MAP.md` regenerated (`--check` clean).
+
 ## Revision 87 — Cleanup of half-finished Rev 86 artifacts + full-suite repair (2026-12-29)
 
 - **Snapshot: 96.6 / 100 (weighted 96.56, 40 categories).** No new feature credit; this is a correction wave. The 40-row table below carries the Rev 86 #10 raise (91→95) and the weighted total is recomputed from the table (previous Rev 86 prose totals 96.36/96.47 were arithmetic slips).
@@ -385,7 +393,7 @@
   100 only when every listed criterion is implemented, verified and documented with no
   material known limitation. Current total: **96.4 / 100** (Rev 85; 40 categories; weighted 96.36).
 
-## Score at Rev 87 — 40 categories (Rev 85 table with Rev 86 #10 raise; weighted total 96.56)
+## Score at Rev 88 — 40 categories (Rev 85 table with Rev 86 #10 raise; weighted total 96.56; no score change in Rev 87/88)
 
 | # | Category | Weight | Score | Wtd | Detailed analysis (evidence → gaps to 100) |
 |---:|---|---:|---:|---:|---|

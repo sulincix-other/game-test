@@ -172,3 +172,19 @@ func test_self_collision_ignored() -> void:
 	)
 	
 	assert_false(blocked)
+
+
+func test_clear_all_resets_units_and_spatial_cache() -> void:
+	collision_avoidance.register_unit(1, Vector3(0.0, 0.0, 0.0), 0.5)
+	collision_avoidance.register_unit(2, Vector3(1.0, 0.0, 0.0), 0.5)
+	assert_true(
+		collision_avoidance.is_path_blocked(Vector3.ZERO, Vector3(5, 0, 0), 1),
+		"unit blocks before clear"
+	)
+	collision_avoidance.clear_all()
+	assert_true(collision_avoidance.unit_positions.is_empty(), "positions cleared")
+	assert_true(collision_avoidance.unit_radius.is_empty(), "radii cleared")
+	assert_false(
+		collision_avoidance.is_path_blocked(Vector3.ZERO, Vector3(5, 0, 0), 1),
+		"spatial cache cleared"
+	)

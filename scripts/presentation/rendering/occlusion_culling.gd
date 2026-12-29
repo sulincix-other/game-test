@@ -9,7 +9,7 @@ class OcclusionVolume:
 	
 	func _init(pos: Vector3, s: Vector3, blocks: bool = true) -> void:
 		position = pos
-		size = s
+		size = Vector3(absf(s.x), absf(s.y), absf(s.z))
 		blocking = blocks
 	
 	func contains_point(point: Vector3) -> bool:
@@ -33,21 +33,14 @@ func add_terrain_volume(position: Vector3, size: Vector3) -> void:
 	occlusion_volumes.append(OcclusionVolume.new(position, size, true))
 
 func is_entity_occluded(entity_pos: Vector3, camera_pos: Vector3) -> bool:
-	# Simple occlusion: if entity is behind building from camera's view
+	# Entity is occluded when the camera->entity segment crosses a blocking volume.
+	if camera_pos.distance_squared_to(entity_pos) <= 0.0001:
+		return false
 	for volume: OcclusionVolume in occlusion_volumes:
-		if not volume.blocking:
+		if not volume.blocking or volume.contains_point(camera_pos):
 			continue
-		
-		# Check if entity is behind the volume relative to camera
-		var to_entity = entity_pos - camera_pos
-		var to_volume = volume.position - camera_pos
-		
-		# Is entity further than volume?
-		if to_entity.length() > to_volume.length():
-			# Is entity behind volume's bounding box?
-			if volume.contains_point(entity_pos):
-				return true
-	
+		if _segment_intersects_aabb(camera_pos, entity_pos, volume.get_bounding_box()):
+			return true
 	return false
 
 func get_visible_entities(all_entities: Array, entity_positions: Dictionary, camera_pos: Vector3) -> Array[int]:
@@ -79,24 +72,47 @@ func get_culling_stats() -> Dictionary:
 	}
 
 func raycast_visibility(from: Vector3, to: Vector3) -> bool:
-	# Line-of-sight check: is path blocked?
-	var ray_direction = (to - from).normalized()
-	var ray_distance = from.distance_to(to)
-	
+	# Returns true when the segment has clear line of sight (no blocking volume).
+	if from.distance_squared_to(to) <= 0.0001:
+		return true
 	for volume: OcclusionVolume in occlusion_volumes:
-		if not volume.blocking:
+		if not volume.blocking or volume.contains_point(from):
 			continue
-		
-		# Simple AABB intersection with ray
-		var aabb = volume.get_bounding_box()
-		var intersection = aabb.get_support(ray_direction)
-		
-		# If ray intersects AABB between from and to
-		var t = from.distance_to(intersection)
-		if t > 0.1 and t < ray_distance:
-			return false  # Blocked
-	
-	return true  # Visible
+		if _segment_intersects_aabb(from, to, volume.get_bounding_box()):
+			return false
+	return true
+
+
+## Slab test for a line segment against an axis-aligned box.
+func _segment_intersects_aabb(from: Vector3, to: Vector3, box: AABB) -> bool:
+	var start: Array[float] = [from.x, from.y, from.z]
+	var end: Array[float] = [to.x, to.y, to.z]
+	var box_min: Array[float] = [box.position.x, box.position.y, box.position.z]
+	var box_max: Array[float] = [
+		box.position.x + box.size.x,
+		box.position.y + box.size.y,
+		box.position.z + box.size.z,
+	]
+	var t_min: float = 0.0
+	var t_max: float = 1.0
+	for axis: int in range(3):
+		var direction: float = end[axis] - start[axis]
+		if absf(direction) < 0.000001:
+			if start[axis] < box_min[axis] or start[axis] > box_max[axis]:
+				return false
+			continue
+		var inv: float = 1.0 / direction
+		var t1: float = (box_min[axis] - start[axis]) * inv
+		var t2: float = (box_max[axis] - start[axis]) * inv
+		if t1 > t2:
+			var swap: float = t1
+			t1 = t2
+			t2 = swap
+		t_min = maxf(t_min, t1)
+		t_max = minf(t_max, t2)
+		if t_min > t_max:
+			return false
+	return t_max >= 0.0 and t_min <= 1.0
 
 func clear_volumes() -> void:
 	occlusion_volumes.clear()
