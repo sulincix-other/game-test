@@ -9,8 +9,12 @@ extends RefCounted
 const AGGRESSIVE: StringName = &"aggressive"
 const DEFEND: StringName = &"defend"
 const PATROL: StringName = &"patrol"
+const HOLD: StringName = &"hold"
 const DEFAULT_STANCE: StringName = AGGRESSIVE
-const ALL_STANCES: Array[StringName] = [AGGRESSIVE, DEFEND, PATROL]
+const ALL_STANCES: Array[StringName] = [AGGRESSIVE, DEFEND, PATROL, HOLD]
+
+## Aggression gate: stances that allow auto-attack acquisition without explicit orders.
+const AUTO_ATTACK_STANCES: Array[StringName] = [AGGRESSIVE, DEFEND, PATROL]
 
 
 ## True when [param stance] is one of the supported stances.
@@ -32,11 +36,13 @@ static func get_display_name(stance: StringName) -> String:
 			return "Defend"
 		PATROL:
 			return "Patrol"
+		HOLD:
+			return "Hold"
 		_:
 			return "Aggressive"
 
 
-## Next stance in the cycle: aggressive -> defend -> patrol -> aggressive.
+## Next stance in the cycle: aggressive -> defend -> patrol -> hold -> aggressive.
 ## Unknown stances are normalized first, so cycling an invalid stance yields
 ## the successor of the default stance.
 static func cycle(stance: StringName) -> StringName:
@@ -45,5 +51,12 @@ static func cycle(stance: StringName) -> StringName:
 			return DEFEND
 		DEFEND:
 			return PATROL
+		PATROL:
+			return HOLD
 		_:
 			return AGGRESSIVE
+
+
+## True when [param stance] allows auto-attack without explicit orders.
+static func allows_auto_attack(stance: StringName) -> bool:
+	return AUTO_ATTACK_STANCES.has(normalize(stance))
