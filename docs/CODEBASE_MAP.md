@@ -1,7 +1,7 @@
 # Wars of Zurna — Codebase Map (variables, scripts, scenes, data)
 
 > Auto-generated from the live filesystem by `tools/generate_codebase_map.py`; do not edit by hand. Regenerate after structural changes.
-> Generated: 2026-12-29 | Revision: `e573b3a-rev92` | Scope: live tree scan (766 `.gd`, 19 `.tscn`, 226 `.tres`).
+> Generated: 2026-12-29 | Revision: `35bad5f-rev93` | Scope: live tree scan (766 `.gd`, 19 `.tscn`, 226 `.tres`).
 > Structural inventory only; runtime wiring, rules and limitations live in `docs/TECHNICAL_DESIGN.md`, `docs/GAME_DESIGN.md`, `docs/integration/*.md` and `docs/KNOWN_LIMITATIONS.md`.
 > Reproducible refresh: `python3 tools/generate_codebase_map.py --date YYYY-MM-DD --revision REV`; verify with `--check`.
 
@@ -15,12 +15,12 @@
 | `.github/` | 3 | 0 | 0 | 0 | 0 | 0 |
 | `assets/` | 87 | 0 | 0 | 0 | 0 | 0 |
 | `data/` | 228 | 0 | 0 | 226 | 0 | 0 |
-| `docs/` | 65 | 0 | 0 | 0 | 0 | 0 |
+| `docs/` | 66 | 0 | 0 | 0 | 0 | 0 |
 | `scenes/` | 19 | 0 | 19 | 0 | 0 | 0 |
-| `scripts/` | 681 | 674 | 0 | 0 | 0 | 248,147 |
+| `scripts/` | 681 | 674 | 0 | 0 | 0 | 248,140 |
 | `tests/` | 74 | 74 | 0 | 0 | 70 | 17,511 |
 | `tools/` | 31 | 18 | 0 | 0 | 0 | 7,820 |
-| **Total** | 1,193 | 766 | 19 | 226 | 70 | 273,478 |
+| **Total** | 1,194 | 766 | 19 | 226 | 70 | 273,471 |
 
 ## 2. Scenes (`.tscn`) inventory
 
@@ -48,7 +48,7 @@
 
 ## 3. Scripts by layer (line counts, `class_name`)
 
-> 674 scripts in `scripts/`, 248,147 lines, 617 with `class_name` (`—` = none). Paths are relative to each layer directory and sorted by feature folder.
+> 674 scripts in `scripts/`, 248,140 lines, 617 with `class_name` (`—` = none). Paths are relative to each layer directory and sorted by feature folder.
 
 ### `scripts/ai/` — 23 scripts, 10,672 lines
 - `ai2_action_memory.gd` 172L `AiActionMemory` · `ai2_asset_maintenance.gd` 144L — · `ai2_controller_state.gd` 486L — · `ai2_cost_rules.gd` 72L —
@@ -170,7 +170,7 @@
   `skirmish/skirmish_view_sync.gd` 328L `SkirmishViewSync` · `skirmish/skirmish_wire.gd` 947L `SkirmishWire` · `skirmish/skirmish_wire_decode.gd` 838L `SkirmishWireDecode`
   `skirmish/skirmish_wire_details.gd` 584L `SkirmishWireDetails` · `skirmish/skirmish_wire_relics.gd` 160L `SkirmishWireRelics`
 
-### `scripts/presentation/` — 406 scripts, 144,266 lines
+### `scripts/presentation/` — 406 scripts, 144,259 lines
 - `animation/battlefield_vfx_controller.gd` 832L `BattlefieldVfxController` · `animation/combat_animation_feedback.gd` 67L `CombatAnimationFeedback`
   `animation/fish_shoal_animator.gd` 286L `FishShoalAnimator` · `animation/fish_shoal_tracker.gd` 272L `FishShoalTracker`
   `animation/procedural_animation_binder.gd` 511L `ProceduralAnimationBinder` · `animation/procedural_animator.gd` 999L `ProceduralAnimator`
@@ -259,7 +259,7 @@
   `match/network_match_view_model.gd` 210L `NetworkMatchViewModel` · `match/network_skirmish_match.gd` 999L `NetworkSkirmishMatch`
   `match/reconnect_overlay.gd` 226L `ReconnectOverlay` · `menus/game_setup.gd` 995L `GameSetup` · `menus/game_setup_ai_profiles.gd` 113L `GameSetupAiProfiles`
   `menus/lobby_moderation_model.gd` 112L `LobbyModerationModel` · `menus/lobby_roster_model.gd` 996L `LobbyRosterModel` · `menus/lobby_ux_helpers.gd` 150L `LobbyUxHelpers`
-  `menus/lobby_widgets.gd` 800L `LobbyWidgets` · `menus/local_lobby_model.gd` 508L `LocalLobbyModel` · `menus/local_lobby_widgets.gd` 818L `LocalLobbyWidgets`
+  `menus/lobby_widgets.gd` 800L `LobbyWidgets` · `menus/local_lobby_model.gd` 505L `LocalLobbyModel` · `menus/local_lobby_widgets.gd` 815L `LocalLobbyWidgets`
   `menus/local_skirmish_lobby.gd` 437L `LocalSkirmishLobby` · `menus/main_menu.gd` 999L `MainMenu` · `menus/main_menu_icons.gd` 112L `MainMenuIcons`
   `menus/map_preview.gd` 920L `MapPreview` · `menus/map_preview_3d.gd` 842L `MapPreview3D` · `menus/map_preview_3d_model.gd` 451L `MapPreview3DModel`
   `menus/map_preview_model.gd` 799L `MapPreviewModel` · `menus/map_select.gd` 906L `MapSelect` · `menus/match_setup_bar.gd` 359L `MatchSetupBar`
@@ -332,7 +332,7 @@
   `ui/key_binding_controls.gd` 364L `KeyBindingControls` · `ui/loading_screen.gd` 496L — · `ui/onboarding_hints.gd` 175L `OnboardingHints` · `ui/pause_menu.gd` 506L `PauseMenu`
   `ui/settings_accessibility_controls.gd` 103L `SettingsAccessibilityControls` · `ui/settings_overlay.gd` 952L `SettingsOverlay`
   `ui/settings_overlay_icons.gd` 143L `SettingsOverlayIcons` · `ui/text_focus_guard.gd` 32L `TextFocusGuard` · `ui/ui_glyph_catalog.gd` 196L `UiGlyphCatalog`
-  `ui/ui_glyph_icons.gd` 471L `UiGlyphIcons` · `ui/ui_icon_helper.gd` 184L `UiIconHelper` · `ui/wars_of_zurna_theme.gd` 703L `WarsOfZurnaTheme`
+  `ui/ui_glyph_icons.gd` 470L `UiGlyphIcons` · `ui/ui_icon_helper.gd` 184L `UiIconHelper` · `ui/wars_of_zurna_theme.gd` 703L `WarsOfZurnaTheme`
   `ui_providers/combat_log_provider.gd` 521L `CombatLogProvider` · `ui_providers/counter_hint_provider.gd` 501L `CounterHintProvider`
   `ui_providers/minimap_threat_provider.gd` 421L `MinimapThreatProvider` · `ui_providers/relic_gallery_provider.gd` 171L `RelicGalleryProvider`
   `ui_providers/tech_tree_data_provider.gd` 490L `TechTreeDataProvider` · `water/water_fords.gd` 120L `WaterFords` · `water/water_material.gd` 125L `WaterMaterial`
@@ -536,23 +536,23 @@
 
 ## 7. Docs inventory (`docs/**`)
 
-> 65 files in 5 folders.
+> 66 files in 5 folders.
 
 | Folder | Files | Extensions |
 |---|---:|---|
-| `docs/` | 27 | `.json` 1, `.md` 26 |
+| `docs/` | 28 | `.json` 1, `.md` 27 |
 | `docs/adr/` | 6 | `.md` 6 |
 | `docs/images/readme/` | 9 | `(none)` 1, `.webp` 8 |
 | `docs/integration/` | 8 | `.md` 8 |
 | `docs/performance/` | 15 | `.json` 4, `.md` 11 |
 
-### `docs/` (27 files)
+### `docs/` (28 files)
 
 ```text
 ASSET_CREDITS.md · CATEGORY_8_COMBAT_MODIFIERS_FINAL.md · CHANGELOG.md · CODEBASE_MAP.md · CONTRIBUTING.md · DEDICATED_SERVER.md · GAME_DESIGN.md · HANDOFF.md
 KNOWN_LIMITATIONS.md · NETWORKING.md · NEXT_TODO.md · PROJECT_SCORECARD.md · RELEASE.md · RELEASE_ARTIFACTS.md · RELEASE_CHECKLIST.md · RELEASE_NOTES_1.0.0.md
-RELEASE_NOTES_1.1.0.md · RELEASE_NOTES_1.2.0.md · RELEASE_NOTES_1.2.1.md · RELEASE_NOTES_1.2.2.md · RELEASE_NOTES_1.3.0.md · SCREENSHOT_EVALUATION_2026.md · STANCE_MORALE_SYSTEM.md
-TECHNICAL_DESIGN.md · TESTING.md · balance_loop_latest.json · economy_improvements_rev86.md
+RELEASE_NOTES_1.1.0.md · RELEASE_NOTES_1.2.0.md · RELEASE_NOTES_1.2.1.md · RELEASE_NOTES_1.2.2.md · RELEASE_NOTES_1.3.0.md · RELEASE_NOTES_1.4.0.md · SCREENSHOT_EVALUATION_2026.md
+STANCE_MORALE_SYSTEM.md · TECHNICAL_DESIGN.md · TESTING.md · balance_loop_latest.json · economy_improvements_rev86.md
 ```
 
 ### `docs/adr/` (6 files)
@@ -583,4 +583,4 @@ bench_fast_rev77.json · bench_fast_rev80.json · bench_latest.json · environme
 post_1_3_0_optimization.md · wall_upgrade_economics_report.md · webgl_report.md
 ```
 
-<!-- summary: 674 scripts/248147 lines/617 class_names; 19 scenes; 226 resources; 70 suites/74 test .gd; 31 tool files; 65 docs -->
+<!-- summary: 674 scripts/248140 lines/617 class_names; 19 scenes; 226 resources; 70 suites/74 test .gd; 31 tool files; 66 docs -->

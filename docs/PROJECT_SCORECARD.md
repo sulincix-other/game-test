@@ -5,6 +5,12 @@
 > olandan başla. kategori sayısını arttır ve daha detaylı analiz et." · always report the
 > FULL table; test rule: rerun only the failing test, never whole passing batches.
 
+## Revision 93 — 1.4.0 release packaging (2026-12-29)
+
+- **No score change: scoring snapshot remains Rev 92 — 96.8 / 100 (weighted 96.78, 40 categories); table below unchanged.** Rev 93 is release-metadata/hosted-release packaging only.
+- **1.4.0 release trigger:** `project.godot` `config/version="1.4.0"`, Windows preset `file_version`/`product_version="1.4.0.0"`, Android `version/code=7` / `version/name="1.4.0"`, main menu `RELEASE  ·  v1.4.0` / `Release 1.4`, `BuildInfo` doc examples, new `docs/RELEASE_NOTES_1.4.0.md`; README/RELEASE/RELEASE_ARTIFACTS/RELEASE_CHECKLIST/KNOWN_LIMITATIONS/CHANGELOG/HANDOFF/NEXT_TODO/LEAD_CHECKLIST/CODEBASE_MAP/github_release_pages synced. Push to `master` triggers `release.yml` auto-tag/release `v1.4.0` + Pages WebGL refresh; hosted result recorded in `docs/integration/github_release_pages.md` + `RELEASE_CHECKLIST.md` after completion.
+- **Scope:** packages post-1.3.0 commits `9855621` (Rev 90), `e573b3a` (Rev 91) and `35bad5f` (Rev 92: maps/hero/local lobby+AI spectator/AI diversity/worker demolition/ditch-edge+pushout/sheep/icon-first UX/perf 1000v1000 125.6 ms / 8.53 FPS; 60 FPS still open). Local gate: full suite 70 suites / 655 tests / 17,296 assertions PASS; validator 226 `.tres` 0/0; hygiene 4/4; version-string/import/diff checks; hosted `release.yml`/CI/Pages + advisory Windows smoke results recorded after push.
+
 ## Revision 92 — Feature + UX + performance wave (2026-12-29)
 
 - **Snapshot: 96.8 / 100 (weighted 96.78, 40 categories). Score changes:** #11 Hero action 96→97, #15 AI economy 95→96, #16 AI tactics 95→96, #19 Map navigation 96→97, #25 Lobby UX 95→96, #33 Onboarding/help 97→98, #34 Controls 98→99, #36 Accessibility 96→97. **#37 stays 99** (1000v1000 improved 182.3→125.6 ms / 8.53 FPS but 60 FPS still open); all others unchanged. Post-1.3.0 wave, no version bump.

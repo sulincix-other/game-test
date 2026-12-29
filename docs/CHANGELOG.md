@@ -1,8 +1,8 @@
 # Changelog — Wars of Zurna
 
-All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the Semantic Versioning policy in `docs/RELEASE.md` §2. Latest product release: **[1.3.0]** (build label `release`, tag `v1.3.0`; prior releases [1.2.2], [1.2.1], [1.2.0], [1.1.0] and [1.0.0] historical). Entries summarize verified wave commits; exact per-file details are in `git log` and `docs/integration/*.md`. Release docs are synced at scorecard Rev 92 — snapshot **96.8/100** (weighted 96.78). Historical pre-1.0.0 wave sections are kept below as an audit trail.
+All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the Semantic Versioning policy in `docs/RELEASE.md` §2. Latest product release: **[1.4.0]** (build label `release`, tag `v1.4.0`; prior releases [1.3.0], [1.2.2], [1.2.1], [1.2.0], [1.1.0] and [1.0.0] historical). Entries summarize verified wave commits; exact per-file details are in `git log` and `docs/integration/*.md`. Release docs are synced at scorecard Rev 92 — snapshot **96.8/100** (weighted 96.78). Historical pre-1.0.0 wave sections are kept below as an audit trail.
 
-## [Unreleased after 1.3.0]
+## [1.4.0] — 2026-12-29 (build label `release`; tag `v1.4.0`)
 
 ### Added
 

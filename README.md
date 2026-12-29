@@ -81,23 +81,23 @@ All bindings are rebindable in Settings. See [`docs/GAME_DESIGN.md`](docs/GAME_D
 
 ## Release status & known limitations
 
-**Wars of Zurna 1.3.0 (`release`, menu stamp `RELEASE  ·  v1.3.0`)** is a Skirmish-only product: local Skirmish vs AI plus 2–8 seat dedicated-server skirmish rooms. The legacy 1v1 duel mode and its code/tests are removed. 1.3.0 packages the large-battle rendering/simulation/HUD optimization wave (real X11 500v500 benchmark tool + 3D MultiMesh buffer batching, spatial-grid simulation, environment detail reduction, HUD draw-call/thumbnail-light cuts, dynamic minimap refresh cadence), map-data/selector consistency cleanup (removed 5 bogus legacy map entries; 10 authoritative archetypes), selected-only unit selection rings and ditch/bridge placement/visual fixes. Full 3D models and limb/pose animations are preserved — no 2D/impostor/animation-disabling shortcuts. Earlier 1.2.x refactor/WebGL/lag waves and persisted Low/Medium/High graphics presets remain included.
+**Wars of Zurna 1.4.0 (`release`, menu stamp `RELEASE  ·  v1.4.0`)** is a Skirmish-only product: local Skirmish + **Watch AI vs AI** spectator (2–8 seat local lobby with teams, nations, seeds, rules and AI profiles) plus 2–8 seat dedicated-server skirmish rooms. The legacy 1v1 duel mode and its code/tests are removed. 1.4.0 packages the post-1.3.0 feature/UX/performance waves: **15 selectable map types** (13 concrete + unknown/random; new Woodland/Black Forest/Pinewood + distinct topologies and 16 full-layout JSON records), **8th hero Stormcaller** + 8-hero start picker + human-scale hero models, **Local Skirmish lobby + Watch AI vs AI**, seeded AI combined-arms compositions/planning/retarget/site hold, ditch-edge stuck fix + building-interior push-out + sheep owner ribbon, **worker demolition of completed neutral wooden bridges/ditches** (HUD Dismantle tile/cursor/right-click/Delete and strict 40th network action `demolish`), **icon-first UI/UX** with Help Codex Icon Legend, and Rev 90–92 optimization waves (1000v1000 X11 125.6 ms / 8.53 FPS, 500v500 88.6 ms / 12.81 FPS). Full 3D models and limb/pose animations are preserved — no 2D/impostor/animation-disabling shortcuts.
 
-Verified for 1.3.0: full `tests/run_tests.gd` **52 suites / 541 tests / 541 passed / 11,078 assertions**, content validator **PASSED (220 `.tres`, 0 errors/0 warnings)**, hygiene **4/4**, editor class-cache import exit 0. Real X11 500v500 GUI benchmark (RX 7900 XT, 1280×720, 1000 mixed 3D units): baseline 3.41 FPS/301.9 ms + 4,171 draw calls + 25 lights → **7.43 FPS/144.6 ms + 702 draw calls + 1 light**; headless 1000-unit `world.advance` 37.25→15.65 ms avg. 60 FPS at 500v500 is **not yet reached**; 1000v1000+ and low-end optimization continues after release.
+Verified for 1.4.0: full `tests/run_tests.gd` **70 suites / 655 tests / 655 passed / 17,296 assertions**, content validator **PASSED (226 `.tres`, 9 registry maps/182 entries, 0 errors/0 warnings)**, hygiene **4/4**, editor class-cache import exit 0. 60 FPS is **not yet reached** (1000v1000 8.53 FPS, 500v500 12.81 FPS); optimization continues toward the 60 FPS target under the strict 3D/animation rule. Release notes: [`docs/RELEASE_NOTES_1.4.0.md`](docs/RELEASE_NOTES_1.4.0.md).
 
 **Known limitations** (authoritative list: [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md)):
 
-- 500v500 GUI still runs ~7.4 FPS on RX 7900 XT OpenGL Compatibility (not the 60 FPS target); 1000v1000+ and worst-hardware optimization continues. WebGL numbers remain SwiftShader software-only.
-- Ditch/bridge worker demolition, enemy health-bar combat-only filtering and AI captured-site hold/attack behavior remain pending.
-- Android is a **debug-signed test APK** (arm64-v8a + x86_64) verified only on an x86_64 emulator — no physical device test, no release signing/AAB/Play Store upload.
+- 1000v1000 X11 GUI runs ~8.5 FPS and 500v500 ~12.8 FPS on RX 7900 XT OpenGL Compatibility (not the 60 FPS target); worst-hardware/software-renderer optimization continues. WebGL numbers remain SwiftShader software-only.
+- Enemy health-bar combat-only filtering, network per-seat hero selection, network exact demolition percent/ETA, heavy map generation speed (`black_forest`/`riverlands`/`badlands` 4p), online lobby/server-browser icon pass, screen-reader/virtual-keyboard and 1280 physical legibility audit remain open.
+- Android is a **debug-signed test APK** (arm64-v8a + x86_64, version 1.4.0 / code 7) verified only on an x86_64 emulator — no physical device test, no release signing/AAB/Play Store upload.
 - Web was tested locally over `http://` + `ws://`; browser click-through room join E2E and `https://`/`wss://` reverse-proxy hosting are not automated/verified. WebSocket server load/soak is not profiled.
-- Desktop release artifacts are unsigned portable builds; Windows interactive runtime, physical mobile touch feel, screen-reader/virtual keyboard and in-match gamepad commands remain unverified or unimplemented.
-- Balance passes with an honest caveat: finishes in the automated 4× batch are AI resignation concessions, and the other 9 map archetypes/transport/garrison AI use are not covered end-to-end. Automated regression coverage is the lean pure-logic unit core only.
-- Remaining architecture/perf residuals: two grandfathered facades (world 6,364 / HUD 1,177), `route_planner` fast 25-sample tail noise, manual gate control, unit repair, weather/event VFX wiring, mounted model mesh swap, and full network parity edge cases remain on the roadmap.
+- Desktop release artifacts are unsigned portable builds; Windows interactive runtime, physical mobile touch feel and in-match gamepad commands remain unverified or unimplemented.
+- Architecture residuals: two grandfathered facades (world 6,547 / HUD 1,197), manual gate control, unit repair, weather/event VFX wiring, mounted model mesh swap, multi-relic network ownership and full network parity edge cases remain on the roadmap.
 
 ## Documentation
 
-- [`docs/RELEASE_NOTES_1.3.0.md`](docs/RELEASE_NOTES_1.3.0.md) — 1.3.0 summary (current)
+- [`docs/RELEASE_NOTES_1.4.0.md`](docs/RELEASE_NOTES_1.4.0.md) — 1.4.0 summary (current)
+- [`docs/RELEASE_NOTES_1.3.0.md`](docs/RELEASE_NOTES_1.3.0.md) — 1.3.0 historical summary
 - [`docs/RELEASE_NOTES_1.2.2.md`](docs/RELEASE_NOTES_1.2.2.md) — 1.2.2 historical summary
 - [`docs/RELEASE_NOTES_1.2.1.md`](docs/RELEASE_NOTES_1.2.1.md) — 1.2.1 historical summary
 - [`docs/RELEASE_NOTES_1.2.0.md`](docs/RELEASE_NOTES_1.2.0.md) — 1.2.0 historical summary

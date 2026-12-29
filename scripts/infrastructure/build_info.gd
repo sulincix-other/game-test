@@ -23,7 +23,7 @@ static var _commit_cache: String = ""
 static var _commit_resolved: bool = false
 
 
-## Project version, e.g. "1.3.0".
+## Project version, e.g. "1.4.0".
 static func version() -> String:
 	var raw: String = str(ProjectSettings.get_setting(VERSION_SETTING, VERSION_FALLBACK)).strip_edges()
 	return raw if not raw.is_empty() else VERSION_FALLBACK
@@ -59,13 +59,13 @@ static func is_exported_build() -> bool:
 	return OS.has_feature("template")
 
 
-## Compact version label for the main menu top bar, e.g. "RELEASE  ·  v1.3.0".
+## Compact version label for the main menu top bar, e.g. "RELEASE  ·  v1.4.0".
 static func menu_version_text() -> String:
 	return "%s  ·  v%s" % [build_label().to_upper(), version()]
 
 
 ## One-line stamp for logs and release smoke, e.g.
-## "Wars of Zurna v1.3.0 (release) | Godot 4.8.stable.official.6b1d9928d | commit dev".
+## "Wars of Zurna v1.4.0 (release) | Godot 4.8.stable.official.6b1d9928d | commit dev".
 static func summary() -> String:
 	return "Wars of Zurna v%s (%s) | Godot %s | commit %s" % [
 		version(), build_label(), godot_version(), commit_short(),
