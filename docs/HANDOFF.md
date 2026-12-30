@@ -1,4 +1,11 @@
-# AGENTS.md Devir Teslim — Sonraki Ajan İçin Görev Listesi (Rev 110, 2.000 birim frame dalgası; base `d84e34a`)
+# AGENTS.md Devir Teslim — Sonraki Ajan İçin Görev Listesi (Rev 111, 1.5.5 release packaging + Rev 109–110 2.000 birim dalgaları; base `1fb318d`)
+
+## Rev 111 — 1.5.5 release packaging (2026-12-30)
+
+- **1.5.5 patch release:** packages Rev 109 (`d84e34a`) + Rev 110 (`1fb318d`) performance waves on top of 1.5.4. Version strings 1.5.5 (Android code 13 / name 1.5.5, Windows 1.5.5.0, menu `RELEASE  ·  v1.5.5`, BuildInfo examples), `docs/RELEASE_NOTES_1.5.5.md`, CHANGELOG `[1.5.5]` (Rev 109–110 sections), README/RELEASE/RELEASE_ARTIFACTS/RELEASE_CHECKLIST/KNOWN_LIMITATIONS/GAME_DESIGN/SCORECARD Rev 111/NEXT_TODO/LEAD_CHECKLIST/github_release_pages synced; `CODEBASE_MAP` `1fb318d-rev111`.
+- **Validation:** full suite **88 suites / 717 tests / 717 passed / 0 failed**; final targeted rerun **65 tests / 0 failed**; validator **227 `.tres` 0/0**; hygiene **4/4**; `git diff --check` clean; editor import exit 0. Paired X11 (Rev 110): 1000v1000 pair avg **82.81→44.02 ms / 12.56→23.50 FPS** (state_hash 956699790 identical after runs), 8p **19.68→17.61 ms / 65.79→71.29 FPS**.
+- **Hosted verification:** version-bump push to `master` triggers `release.yml` auto-tag/release `v1.5.5`, export, GitHub Release assets, Linux/server packaged smoke, advisory Windows smoke, CI and Pages; results recorded in `docs/integration/github_release_pages.md`, `RELEASE_CHECKLIST.md` and `RELEASE_NOTES_1.5.5.md`.
+- **Kalan:** 60 FPS target open (~42–44 ms @1000v1000; animation ~7, MultiMesh ~3.3, VFX ~2.2, world ~13 incl. spacing p95 8.8/attack 3.1, health phase p95 ~7, render/swap ~6); 8p `stage.place` ~15 ms.
 
 ## Rev 110 — 2,000-unit frame wave: fog worker, spacing/pushout/auto-attack/animation/culling cuts (2026-12-30, no version bump; base `d84e34a`)
 

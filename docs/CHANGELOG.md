@@ -1,8 +1,12 @@
 # Changelog — Wars of Zurna
 
-All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the Semantic Versioning policy in `docs/RELEASE.md` §2. Latest product release: **[1.5.3]** (build label `release`, tag `v1.5.3`; prior releases [1.5.2], [1.5.1], [1.5.0], [1.4.0], [1.3.0], [1.2.2], [1.2.1], [1.2.0], [1.1.0] and [1.0.0] historical). Entries summarize verified wave commits; exact per-file details are in `git log` and `docs/integration/*.md`. Release docs are synced at scorecard Rev 101 — snapshot **96.9/100** (weighted 96.91); 1.5.2 packages the Rev 101 async/thread loading wave (`54bf64c`; release metadata Rev 102) on top of 1.5.1 (Rev 96–99 waves). Historical pre-1.0.0 wave sections are kept below as an audit trail.
+All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the Semantic Versioning policy in `docs/RELEASE.md` §2. Latest product release: **[1.5.5]** (build label `release`, tag `v1.5.5`; prior releases [1.5.4], [1.5.3], [1.5.2], [1.5.1], [1.5.0], [1.4.0], [1.3.0], [1.2.2], [1.2.1], [1.2.0], [1.1.0] and [1.0.0] historical). Entries summarize verified wave commits; exact per-file details are in `git log` and `docs/integration/*.md`. Release docs are synced at scorecard Rev 111 — snapshot **96.9/100** (weighted 96.91); 1.5.5 packages the Rev 109–110 2,000-unit performance waves (`d84e34a`, `1fb318d`; release metadata Rev 111) on top of 1.5.4. Historical pre-1.0.0 wave sections are kept below as an audit trail.
 
-## [Unreleased] — 2026-12-30 (Rev 110 2,000-unit frame wave, no version bump)
+## [1.5.5] — 2026-12-30 (build label `release`; tag `v1.5.5`)
+
+**1.5.5 performance patch** packages the Rev 109–110 waves on top of 1.5.4; no gameplay/content/protocol change.
+
+### Rev 110 — 2,000-unit frame wave
 
 ### Changed
 
@@ -10,7 +14,7 @@ All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](
 - **Presentation:** flattened `SkirmishAnimRecord` LOD fields + cached-camera `refresh_record`; hidden records in divisor-8 low-cadence bucket; typed `SkirmishAnimUnitUpdater` and 8-phase far-idle root-only MultiMesh cadence; VFX 8-phase scan/bounded effect pools/same-kind root reuse/2 s mass reconcile; health bars direct typed Skirmish candidates + 0.5 s mass observe interval + exact top-K `HealthBarCandidates.rank_observations`; `VisibilityCullingMassPass` 16 deterministic auto-process slices (max spike 15.0→0.84 ms); extracted `SkirmishSpacingBounds`/`SkirmishUnitGearBuilder`/`SkirmishAnimRecord`/`SkirmishAnimUnitUpdater`/`VisibilityRasterChunk`/`VisibilityCullingMassPass`; hover/minimap/marker event-driven folds.
 - **Evidence:** paired X11 8p frame **19.68→17.61 ms / 65.79→71.29 FPS** (p95 44.13→38.33, p99 65.36→54.34); 1000v1000 pairs **85.92→47.26 ms** and **79.70→40.79 ms**, pair avg **82.81→44.02 ms / 12.56→23.50 FPS** (~47% faster), `world_advance` 21.11→13.57 avg, state_hash `654926454→956699790` identical across after runs; final profile **42.42 ms / 24.40 FPS** (nodes 16.77: animation 7.06, multimesh 3.28, VFX 2.23, health 1.13, HUD 1.06, culling 0.54 max 0.84). Full suite **88 suites / 717 tests / 717 passed**; validator **227 `.tres` 0/0**; hygiene **4/4**. Details `docs/HANDOFF.md` Rev 110.
 
-## [Unreleased] — 2026-12-30 (Rev 109 performance wave, no version bump)
+### Rev 109 — 8p AI/fog time-slicing + 2,000-unit world/presentation wave
 
 ### Changed
 

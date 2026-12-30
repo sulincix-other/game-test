@@ -849,3 +849,10 @@ Pending wiring tasks collected from agent reports; do them when the owning files
 - [x] Paired X11 evidence (`/tmp/opencode/rev110_paired_*`): 8p **19.68→17.61 ms / 65.79→71.29 FPS** (p95 44.13→38.33, p99 65.36→54.34); 1000v1000 pair1 **85.92→47.26 ms**, pair2 **79.70→40.79 ms**, pair avg **82.81→44.02 ms / 12.56→23.50 FPS** (~47% lower frame), world_advance 21.11→13.57; state_hash 956699790 identical after runs; final profile 42.42 ms/24.40 FPS, nodes 16.77.
 - [x] Validation: full suite **88 suites / 717 tests / 717 passed / 0 failed**; validator **227 `.tres` 0/0**; hygiene **4/4**; diff check clean; editor import exit 0; CODEBASE_MAP `d84e34a-rev110`; docs/scorecard/HANDOFF/NEXT_TODO/CHANGELOG/KNOWN_LIMITATIONS synced.
 - [ ] Remaining: 60 FPS open (avg 42–44 ms @1000v1000; animation 7, multimesh 3.3, VFX 2.2, world 13 incl. spacing p95 8.8/attack 3.1, health p95 7, render/swap 6); 8p `stage.place` ~15 ms.
+
+## Rev 111 — 1.5.5 release packaging (2026-12-30)
+
+- [x] 1.5.5 metadata + `RELEASE_NOTES_1.5.5.md` + docs synced; version 1.5.5 (Windows 1.5.5.0, Android code 13 / name 1.5.5, menu `RELEASE  ·  v1.5.5`, BuildInfo examples), CHANGELOG `[1.5.5]` (Rev 109–110 sections), SCORECARD Rev 111, `CODEBASE_MAP` `1fb318d-rev111`.
+- [x] Local gate: full suite 88 suites / 717 tests / 717 passed / 0 failed; final targeted rerun 65 tests / 0 failed; validator 227 `.tres` 0/0; hygiene 4/4; `git diff --check` clean; editor import exit 0.
+- [ ] Hosted `v1.5.5` release/CI/Pages verified after version-bump push (auto tag/release via `release.yml`; record runs/assets in github_release_pages + RELEASE_CHECKLIST + RELEASE_NOTES_1.5.5).
+- [ ] Remaining: 60 FPS target at 1000v1000 (avg 42–44 ms: animation ~7, MultiMesh ~3.3, VFX ~2.2, world ~13 incl. spacing p95 8.8/attack 3.1, health phase p95 ~7, render/swap ~6); 8p `stage.place` ~15 ms.

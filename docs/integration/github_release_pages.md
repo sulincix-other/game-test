@@ -13,7 +13,7 @@ Repository: `sulincix-other/game-test` · default branch `master` · Pages targe
 ### Automatic tag/release decision (`prepare-release`)
 
 - **Tag push `v*`:** always builds and publishes/updates the release for that tag (`--latest` for non-prerelease tags; tags containing `-` are marked prerelease).
-- **Push to `master`:** reads `config/version` from `project.godot` (currently `1.5.0`), derives `v1.5.0`, and checks `git ls-remote --tags origin refs/tags/v1.5.0`. If the tag does not exist, the same run builds all platforms and runs `gh release create v1.5.0 ... --latest --target <sha>` (which creates the tag and marks the release latest). If the tag already exists, the heavy export is skipped so ordinary pushes do not republish the same version.
+- **Push to `master`:** reads `config/version` from `project.godot` (currently `1.5.5`), derives `v1.5.5`, and checks `git ls-remote --tags origin refs/tags/v1.5.5`. If the tag does not exist, the same run builds all platforms and runs `gh release create v1.5.5 ... --latest --target <sha>` (which creates the tag and marks the release latest). If the tag already exists, the heavy export is skipped so ordinary pushes do not republish the same version.
 - **Manual dispatch:** optional `tag` input (empty = `v<project version>`), `publish_release` (default true) and `run_windows_smoke` (default true).
 
 ### Published Release assets

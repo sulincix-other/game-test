@@ -5,6 +5,12 @@
 > olandan başla. kategori sayısını arttır ve daha detaylı analiz et." · always report the
 > FULL table; test rule: rerun only the failing test, never whole passing batches.
 
+## Revision 111 — 1.5.5 release packaging (2026-12-30)
+
+- **No score change: snapshot 96.9 / 100 (weighted 96.91, 40 categories); #37 stays 99 while 60 FPS is open.** Rev 111 is release-metadata/packaging for the Rev 109–110 performance waves (`d84e34a`, `1fb318d`) on top of 1.5.4; strict 3D/limb animation, server authority, deterministic `RoutePlanner`, 5 AI profiles and fixed manual graphics quality unchanged.
+- **Release metadata:** `project.godot` `config/version="1.5.5"`, Windows preset `file_version`/`product_version="1.5.5.0"`, Android `version/code=13` / `version/name="1.5.5"`, main menu `RELEASE  ·  v1.5.5`, `BuildInfo` examples; new `docs/RELEASE_NOTES_1.5.5.md`; README/RELEASE/RELEASE_ARTIFACTS/RELEASE_CHECKLIST/KNOWN_LIMITATIONS/CHANGELOG/GAME_DESIGN/PROJECT_SCORECARD Rev 111/HANDOFF/NEXT_TODO/LEAD_CHECKLIST/github_release_pages synced; `CODEBASE_MAP` refreshed (`1fb318d-rev111`, `--check` clean).
+- **Validation:** full suite **88 suites / 717 tests / 717 passed / 0 failed**; final targeted rerun **65 tests / 0 failed**; validator **227 `.tres` 0 errors / 0 warnings**; hygiene **4/4**; `git diff --check` clean; editor import exit 0. Paired X11 evidence unchanged from Rev 110: 1000v1000 pair avg **82.81→44.02 ms / 12.56→23.50 FPS** (~47% faster, state_hash `956699790` identical after runs), 8p **19.68→17.61 ms / 65.79→71.29 FPS**. Hosted `release.yml` auto-tag/release `v1.5.5`, CI and Pages results recorded in `docs/integration/github_release_pages.md` after version-bump push.
+
 ## Revision 110 — 2,000-unit frame wave: fog worker, spacing/pushout/auto-attack/animation/culling cuts (2026-12-30)
 
 - **No score change: snapshot 96.9 / 100 (weighted 96.91, 40 categories); #37 stays 99 while 60 FPS is open.** Post-Rev109 wave on `d84e34a`; no version bump; server authority, deterministic `RoutePlanner`, 5 AI profiles, naval/age systems, dynamic-quality removal and strict full-3D/limb animation preserved. 1000v1000 frame avg **82.81→44.02 ms** paired (FPS **12.56→23.50**, ~47% lower frame time); 8p **19.68→17.61 ms** (FPS **65.79→71.29**).
@@ -596,9 +602,9 @@
   server `free()->queue_free()` fix, AGENTS.md test-efficiency rule `0a13e1e`.
 - **Scale:** 0–100 per category; weighted total uses weights summing to 100. A category is
   100 only when every listed criterion is implemented, verified and documented with no
-  material known limitation. Current total: **96.9 / 100** (Rev 110; 40 categories; weighted 96.91).
+  material known limitation. Current total: **96.9 / 100** (Rev 111; 40 categories; weighted 96.91).
 
-## Score at Rev 110 — 40 categories (weighted total 96.91; snapshot 96.9; scores unchanged from Rev 94)
+## Score at Rev 111 — 40 categories (weighted total 96.91; snapshot 96.9; scores unchanged from Rev 94)
 
 | # | Category | Weight | Score | Wtd | Detailed analysis (evidence → gaps to 100) |
 |---:|---|---:|---:|---:|---|

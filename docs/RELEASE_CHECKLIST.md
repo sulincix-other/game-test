@@ -2,7 +2,7 @@
 
 Use this gate before tagging or distributing any build. Rules: `AGENTS.md` §0.2/§15.3 (targeted tests; rerun **only** the failing test/method via `TEST_FILTER`), `docs/RELEASE.md` (policy/commands), `docs/RELEASE_ARTIFACTS.md` (artifacts/checksums/pipeline), `docs/KNOWN_LIMITATIONS.md` (accepted gaps). Record exact commands/results and exceptions in the sign-off log at the bottom.
 
-Current version: **1.5.4** (`release`) · Engine: **Godot 4.8.stable.official.6b1d9928d** · Release commit: the 1.5.4 version-bump commit on top of `30c1701` (scorecard **Rev 107 — 96.9/100**, 40 categories, weighted 96.91; Rev 108 = release metadata only; targeted suites PASS / validator 227 0/0 / hygiene 4/4; full suite 88 suites / 715 tests / 714 passed with 1 transient line-budget failure fixed afterward).
+Current version: **1.5.5** (`release`) · Engine: **Godot 4.8.stable.official.6b1d9928d** · Release commit: the 1.5.5 version-bump commit on top of `1fb318d` (scorecard **Rev 111 — 96.9/100**, 40 categories, weighted 96.91; Rev 111 = release metadata only for Rev 109–110 waves; full suite 88 suites / 717 tests / 717 passed; targeted rerun 65/0; validator 227 0/0; hygiene 4/4).
 
 ## 0. Release decision & scope freeze
 
@@ -152,6 +152,13 @@ See `docs/RELEASE_ARTIFACTS.md` §3/§3c, `docs/integration/github_release_pages
 - [x] Release gate inherited from Rev 99 `b13460c`: full suite **81 suites / 714 tests / 714 passed / 0 failed / 18,819 assertions PASS**; validator **226 `.tres` 0/0**; hygiene **4/4**; deterministic hashes unchanged (`1588333385`, `855348440`); version-string greps + `git diff --check` clean.
 - [x] Hosted v1.5.0 historical verification recorded: release run 52619689642 success, CI 52619689751 success, Pages 52619689759 success, target `91fc1a6`, 8 assets.
 - [x] Hosted `release.yml` auto-tag/release `v1.5.1` + CI + Pages + advisory Windows smoke result recorded below and in `docs/integration/github_release_pages.md`: release run 52713225660 success (all 4 jobs incl. Linux packaged smoke + advisory Windows smoke), CI 52713225757 success, Pages 52713225772 success, pages deploy 52713394129 success, 8 assets, target `c5fb509`, published 2026-12-30T08:38:57Z.
+
+## Rev 111 — 1.5.5 release metadata checklist (2026-12-30)
+
+- [x] Version bumped: `project.godot` `config/version="1.5.5"`, Windows preset `file_version`/`product_version="1.5.5.0"`, Android `version/code=13` / `version/name="1.5.5"`, main menu `RELEASE  ·  v1.5.5`, `BuildInfo` examples 1.5.5.
+- [x] `docs/RELEASE_NOTES_1.5.5.md` finalized; CHANGELOG `[1.5.5]` (Rev 109–110 waves); README/RELEASE/RELEASE_ARTIFACTS/RELEASE_CHECKLIST/KNOWN_LIMITATIONS/GAME_DESIGN/PROJECT_SCORECARD Rev 111/HANDOFF/NEXT_TODO/LEAD_CHECKLIST/github_release_pages synced; `CODEBASE_MAP` `1fb318d-rev111` check clean.
+- [x] Local gate: full suite **88 suites / 717 tests / 717 passed / 0 failed**; final targeted rerun **65 tests / 0 failed**; validator **227 `.tres` 0 errors/0 warnings**; hygiene **4/4**; version greps + `git diff --check` clean; editor import exit 0.
+- [ ] Hosted `release.yml` auto-tag/release `v1.5.5` + CI + Pages + advisory Windows smoke result recorded after push.
 
 ## Rev 108 — 1.5.4 release metadata checklist (2026-12-30)
 
