@@ -8,10 +8,26 @@ const ORDER_PRESENTER: GDScript = preload("res://scripts/presentation/skirmish/m
 const QUERIES: GDScript = preload("res://scripts/presentation/skirmish/match_presentation_queries.gd")
 
 var _match: Node3D = null
+var _hud_refresh_queued: bool = false
 
 
 func setup(match_node: Node3D) -> void:
 	_match = match_node
+
+
+## Spectated AI matches emit many events per frame: rebuild the HUD at most once
+## per frame, after the simulation tick that caused them.
+func _request_coalesced_hud_refresh() -> void:
+	if _hud_refresh_queued:
+		return
+	_hud_refresh_queued = true
+	_run_coalesced_hud_refresh.call_deferred()
+
+
+func _run_coalesced_hud_refresh() -> void:
+	_hud_refresh_queued = false
+	if _match != null and is_instance_valid(_match) and _match.is_inside_tree():
+		_match._refresh_hud(true)
 
 
 func on_resources_changed(player_id: int, wood: int, stone: int, gold: int) -> void:
@@ -88,7 +104,8 @@ func sync_combat_log() -> void:
 func on_entity_spawned(entity: Variant) -> void:
 	if _match._stats_tracker != null:
 		_match._stats_tracker.record_entity_spawned(entity)
-	_match._update_build_hint()
+	if entity_owner_player_id(entity) == int(_match.LOCAL_PLAYER_ID):
+		_match._update_build_hint()
 
 
 func on_entity_removed(entity_id: int) -> void:
@@ -147,14 +164,13 @@ func on_building_completed(building: Variant) -> void:
 	if _match._stats_tracker != null:
 		_match._stats_tracker.record_building_completed(building)
 	if bool(_match._spectator_mode):
-		_match._refresh_hud(true)
+		_request_coalesced_hud_refresh()
 		return
 	if bool(_match._match_over):
 		return
-	# Only the local player's own completions toast and enter the log; enemy
-	# and AI construction stays silent while the HUD still refreshes.
+	# Only the local player's own completions toast, enter the log and rebuild
+	# the HUD: AI activity must never stall the local player's frame.
 	if entity_owner_player_id(building) != int(_match.LOCAL_PLAYER_ID):
-		_match._refresh_hud(true)
 		return
 	var display_name: String = "Building"
 	if building != null and is_instance_valid(building):
@@ -168,15 +184,14 @@ func on_unit_trained(unit: Variant) -> void:
 	if _match._stats_tracker != null:
 		_match._stats_tracker.record_unit_trained(unit)
 	if bool(_match._spectator_mode):
-		_match._refresh_hud(true)
+		_request_coalesced_hud_refresh()
 		return
 	if entity_owner_player_id(unit) == int(_match.LOCAL_PLAYER_ID) and _match._is_military_tutorial_unit(unit):
 		_match._tutorial_military_trained = int(_match._tutorial_military_trained) + 1
 	if bool(_match._match_over):
 		return
-	# Enemy/AI training never shows a toast or log entry for the local player.
+	# Enemy/AI training never toasts, logs or rebuilds the local player's HUD.
 	if entity_owner_player_id(unit) != int(_match.LOCAL_PLAYER_ID):
-		_match._refresh_hud(true)
 		return
 	var display_name: String = "Unit"
 	if unit != null and is_instance_valid(unit):
@@ -350,8 +365,13 @@ func on_hero_mount_changed(player_id: int, _mounted: bool) -> void:
 	_match._refresh_hud(true)
 
 
-func on_worker_specialized(_worker: Variant, _specialization_id: StringName) -> void:
+func on_worker_specialized(worker: Variant, _specialization_id: StringName) -> void:
 	if bool(_match._match_over):
+		return
+	if bool(_match._spectator_mode):
+		_request_coalesced_hud_refresh()
+		return
+	if entity_owner_player_id(worker) != int(_match.LOCAL_PLAYER_ID):
 		return
 	_match._refresh_hud(true)
 
@@ -391,8 +411,11 @@ func on_building_upgraded(building: Variant, _previous_id: StringName, _new_id: 
 	_match._refresh_hud(true)
 
 
-func on_garrison_alarm_changed(_player_id: int, _host_ids: Array[int], _active: bool) -> void:
-	_match._refresh_hud(true)
+func on_garrison_alarm_changed(player_id: int, _host_ids: Array[int], _active: bool) -> void:
+	if bool(_match._spectator_mode):
+		_request_coalesced_hud_refresh()
+	elif player_id == int(_match.LOCAL_PLAYER_ID):
+		_match._refresh_hud(true)
 	_match._sync_garrison_aura_layer()
 
 

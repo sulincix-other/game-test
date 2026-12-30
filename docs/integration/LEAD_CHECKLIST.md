@@ -793,3 +793,8 @@ Pending wiring tasks collected from agent reports; do them when the owning files
 - [x] **1.5.2 release metadata:** `project.godot` 1.5.2, Windows preset 1.5.2.0, Android code 10 / name 1.5.2, menu `RELEASE  ·  v1.5.2`, `BuildInfo` examples, `docs/RELEASE_NOTES_1.5.2.md`, CHANGELOG `[1.5.2]`; README/RELEASE/RELEASE_ARTIFACTS/RELEASE_CHECKLIST/KNOWN_LIMITATIONS/GAME_DESIGN/TECHNICAL_DESIGN/PROJECT_SCORECARD Rev 102/HANDOFF/NEXT_TODO/LEAD_CHECKLIST/github_release_pages synced; CODEBASE_MAP `54bf64c-rev102`.
 - [x] **Validation inherited from Rev 101 `54bf64c`:** full suite 83 suites / 719 tests / 719 passed / 0 failed / 18,867 assertions PASS; validator 226 `.tres` 0/0; hygiene 4/4; staged-load max gap 1751.5→649.4 ms + parity; version greps + diff/check + map check clean.
 - [x] Hosted v1.5.2 verified: release run 52718020417 success (8 assets, target 9f3d973), CI 52718020221 success, Pages 52718020203 success, deploy 52718198735 success; async roadmap + 60 FPS target remain open.
+
+## Rev 103 — AI freezes, naval transport and variety (2026-12-30)
+
+- [x] Navigation, AI pipeline, naval crossing, variety and HUD event fixes implemented with regression tests.
+- [x] **Validation:** full suite 87 suites / 736 tests / 20,637 assertions: 735 passed, 1 failed (code hygiene, a one-line wrapper); after removing the wrapper the hygiene suite (4/4), the naval and route-mask suites (10/10) and the content validator (226 `.tres`, 0/0) pass. The full suite was not rerun after that last edit.

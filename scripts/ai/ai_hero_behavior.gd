@@ -195,6 +195,10 @@ func _update_hero_behavior() -> void:
 	# in, channels the relic, then resumes its normal posture next tick.
 	if _try_ai_hero_relic_pickup(hero_ids):
 		return
+	if _ai._naval_crossing_needed:
+		# Heroes cannot board transports: they guard home during crossings.
+		_assign_hero_defense(hero_ids)
+		return
 	var army_ids: Array[int] = _army_fighter_ids()
 	if not _should_commit_hero_to_attack(army_ids):
 		_assign_hero_defense(hero_ids)

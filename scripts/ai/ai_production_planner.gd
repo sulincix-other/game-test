@@ -332,13 +332,8 @@ func _try_train_ships() -> void:
 	var resources: Dictionary = _ai._world.get_player_resources(_ai._player_id)
 	var queued: Array[StringName] = _ai._world.get_production_queue(dock.entity_id)
 	# Crossing maps train a transport first (profile max_ships=0 still gets one).
-	if _ai._naval_crossing_needed and _ai._count_transport_ships() == 0 and not queued.has(_ai.TRANSPORT_SHIP_ID):
-		if dock.definition.trains.has(_ai.TRANSPORT_SHIP_ID) and _ai._world.is_unit_unlocked(_ai._player_id, _ai.TRANSPORT_SHIP_ID):
-			var transport_def: UnitDefinition = _ai._world.get_unit_definition(_ai.TRANSPORT_SHIP_ID)
-			if transport_def != null and _ai._can_afford_cost(_ai._unit_cost(_ai.TRANSPORT_SHIP_ID), resources):
-				var transport_result: Dictionary = _ai._world.request_train(_ai._player_id, dock.entity_id, _ai.TRANSPORT_SHIP_ID)
-				if bool(transport_result.get("ok", false)):
-					return
+	if _ai._naval_crossing_needed and _ai._ensure_crossing_transport():
+		return
 	if _count_fishing_boats() == 0 and not queued.has(&"unit.fishing_boat"):
 		var boat_def: UnitDefinition = _ai._world.get_unit_definition(&"unit.fishing_boat")
 		if boat_def == null or _ai._can_afford_cost(boat_def.get_cost(), resources):
@@ -355,12 +350,11 @@ func _try_train_ships() -> void:
 				return
 		return
 	# Merchant cogs are trade vessels and do not consume the warship fleet cap.
-	# Fleet cap comes from the AI profile; a crossing map with zero ships still
-	# keeps one transport slot (already trained above).
+	# Transports have their own goal, so a crossing fleet still gets escorts.
 	var fleet_cap: int = _ai._profile.max_ships if _ai._profile != null else _ai.MAX_SHIPS
 	if _ai._naval_crossing_needed:
-		fleet_cap = maxi(fleet_cap, 1)
-	if _count_ships() - _count_merchant_cogs() >= fleet_cap:
+		fleet_cap = maxi(fleet_cap, 2)
+	if _count_ships() - _count_merchant_cogs() - _ai._count_transport_ships() >= fleet_cap:
 		return
 	if _ai._count_transport_ships() == 0 and _ai._naval_crossing_needed:
 		return

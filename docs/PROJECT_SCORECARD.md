@@ -5,6 +5,23 @@
 > olandan başla. kategori sayısını arttır ve daha detaylı analiz et." · always report the
 > FULL table; test rule: rerun only the failing test, never whole passing batches.
 
+## Revision 103 — AI freezes, naval transport and variety (2026-12-30)
+
+- **No score change: 96.9 / 100 (weighted 96.91); #37 stays 99 while 60 FPS is open.**
+- **Freezes:** the route block mask is updated incrementally (a felled tree or new building cost ~38 ms on an 8-player map, now ~4-7 ms), certified-clear cells skip exact blocker samples, ship reachability is answered from connected components instead of a full route, and long ship routes search 4x4 cell blocks first. AI decisions are a queue of small stages (one per live tick), the threat scan is sliced, building search and placement run on separate ticks, and route planning takes turns between AIs with deterministic back-off after expensive searches.
+- **HUD bug:** an enemy AI training a unit, finishing a building or specializing a worker rebuilt the local player's whole HUD. Only own events refresh it now; spectator refreshes are coalesced to one per frame.
+- **Naval:** `AiNavalCrossing` was rewritten around per-ship voyages: squads of 3-5 board together, up to three transports form a convoy, landings are spread out and avoid observed defences, damaged ships land early, lost ships are replaced and soldiers stranded on empty islands are picked up. `AiCrossingCombat` commands each island group separately, so home troops are never ordered across the sea. Warships escort loaded transports and only bombard buildings they can reach; Merchant Cogs keep trading.
+- **Unpredictability:** `AiVariety` (seeded) varies decision/attack/drill timing, wave size, style (frontal, flank, raid, siege), target choice and landing beach. The strategic planner seed now includes the match seed. Same seed replays identically; other seeds diverge.
+- **Equivalence:** land route results and simulation hashes were identical before/after the navigation changes (8p `1043023625`, 1000v1000 `767737354`, riverlands `1561016812`). AI behaviour changes intentionally alter later hashes; repeated `sea` runs with one seed match.
+
+| Scenario | Before (max AI tick) | After | Before p95/p99 | After p95/p99 |
+|---|---:|---:|---:|---:|
+| 2p `sea`, 900 s, seed 4242 | 692.6 ms | 27.0 ms | 8.8 / 32.1 ms | 1.7 / 3.1 ms |
+| 1000v1000, 25 s | 58.0 ms | 27.1 ms | 22.4 / 33.3 ms | 8.6 / 11.2 ms |
+| 8p, 240 s | 82.3 ms | 31.3 ms | 6.2 / 15.7 ms | 2.2 / 6.5 ms |
+
+**Validation:** full suite 87 suites / 736 tests / 20,637 assertions: 735 passed, 1 failed (code hygiene, a one-line wrapper); after removing the wrapper the hygiene suite (4/4), the naval and route-mask suites (10/10) and the content validator (226 `.tres`, 0/0) pass. The full suite was not rerun after that last edit.
+
 ## Revision 102 — 1.5.2 release packaging (2026-12-30)
 
 - **No score change: scoring snapshot remains Rev 101/94 — 96.9 / 100 (weighted 96.91, 40 categories); #37 stays 99 (60 FPS still open).** Rev 102 is release-metadata/packaging for the Rev 101 async/thread loading wave; strict 3D/limb animation and server authority unchanged.

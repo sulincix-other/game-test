@@ -1,15 +1,24 @@
 extends RefCounted
-## Timers, deterministic phase stagger/catch-up and per-tick decision
-## orchestration extracted from [SkirmishAiController]. Preserves the exact
-## opening delay, decision/attack/drill/conversion cadence and early returns.
+## Timers, phase stagger/catch-up and per-tick decision orchestration extracted
+## from [SkirmishAiController]. One decision is a queue of small stages; live
+## ticks run one stage each so no frame pays for a whole decision. Intervals
+## carry seeded jitter, so rivals cannot be timed yet replays stay identical.
 
 const ProfilerScript = preload("res://scripts/ai/ai_decision_profiler.gd")
+const StrategyDirectorScript = preload("res://scripts/ai/ai2_strategy_director.gd")
 
 ## Steps shorter than this (live fixed ticks) pipeline decision phases over
 ## consecutive ticks; coarser steps run them in the same call.
 const PIPELINE_MAX_DELTA: float = 0.1
 
+const STAGE_THREAT: StringName = &"threat"
+const STAGE_ATTACK: StringName = &"attack"
+const STAGE_PLACE: StringName = &"place"
+const CORE_STAGES: Array[StringName] = [&"plan_state", &"plan", &"naval", &"workers", &"upkeep", &"hero"]
+
 var _ai: SkirmishAiController = null
+## Remaining stages of the current decision, in execution order.
+var _stages: Array[StringName] = []
 
 
 func _init(ai: SkirmishAiController) -> void:
@@ -54,14 +63,15 @@ func reset_timers() -> void:
 	_ai._repair_timer = 0.0
 	_ai._cancel_prod_timer = 0.0
 	_ai._last_defend_point = Vector3.INF
-	_ai._reset_crossing_state()
+	_ai._naval_crossing.reset()
 	_ai._action_memory.reset()
 	_ai._order_gate().reset()
 	_ai._scan_gate().reset()
-	_ai._economy_optional_pending = false
-	_ai._attack_pending = false
-	_ai._decision_core_pending = false
-	_ai._threat_prefetched = false
+	_ai._strategy_director.reset()
+	_stages.clear()
+	_ai._construction_planner._queued_build = {}
+	_ai._wave_staging = Vector3.INF
+	_ai._wave_spent = false
 	_ai._placement_rotation.clear()
 	_ai._worker_stuck_state.clear()
 	_ai._worker_blocked_nodes.clear()
@@ -111,9 +121,8 @@ func _advance_impl(delta: float, prof: ProfilerScript) -> void:
 	_ai._attack_wave_cooldown = maxf(_ai._attack_wave_cooldown - active_delta, 0.0)
 	_ai._repair_timer = maxf(_ai._repair_timer - active_delta, 0.0)
 	_ai._cancel_prod_timer = maxf(_ai._cancel_prod_timer - active_delta, 0.0)
-	# Live 30 Hz ticks pipeline one decision over consecutive ticks (threat ->
-	# core economy/hero/drill -> optional spending -> attack) so no single
-	# frame pays the whole burst. Coarse steps (tests) keep same-call ordering.
+	# Live 30 Hz ticks run one decision stage per tick; coarse steps (tests) run
+	# a whole decision in the same call, in the same order.
 	if delta < PIPELINE_MAX_DELTA and _ai._order_gate().enabled:
 		_ai._order_gate().begin_tick()
 		if _advance_pipelined(prof):
@@ -123,7 +132,11 @@ func _advance_impl(delta: float, prof: ProfilerScript) -> void:
 		while _ai._decision_timer <= 0.0 and iterations < _ai.MAX_CATCHUP_DECISIONS:
 			iterations += 1
 			_ai._decision_timer += _ai.DECISION_INTERVAL_SECONDS
-			if _flush_pending_phases(prof) or _run_decision_core(prof) or _flush_pending_phases(prof):
+			if _flush_stages(prof):
+				return
+			_stages.append(STAGE_THREAT)
+			_stages.append_array(CORE_STAGES)
+			if _flush_stages(prof):
 				return
 		if _ai._decision_timer <= 0.0:
 			# The catch-up cap was reached (long hitch): drop the remaining backlog
@@ -148,98 +161,100 @@ func _advance_impl(delta: float, prof: ProfilerScript) -> void:
 			prof.lap(&"conversion", t2)
 
 
-## One pipelined tick: runs the next pending decision phase, or starts a due
-## decision with only the threat evaluation. Returns true when the match ended.
+## True while a decision is being worked off stage by stage.
+func has_pending_stages() -> bool:
+	return not _stages.is_empty()
+
+
+func pending_stages() -> Array[StringName]:
+	return _stages.duplicate()
+
+
+## One live tick: runs the next stage, or starts a due decision with its first
+## threat-scan slice. Returns true when the match ended.
 func _advance_pipelined(prof: ProfilerScript) -> bool:
-	if _ai._decision_core_pending or _ai._economy_optional_pending or _ai._attack_pending:
-		return _run_pipelined_phase(prof)
-	if _ai._decision_timer > 0.0:
-		return false
-	_ai._decision_timer = maxf(
-		_ai._decision_timer + _ai.DECISION_INTERVAL_SECONDS, _ai.DECISION_INTERVAL_SECONDS * 0.5
-	)
-	var t: int = prof.mark() if prof != null else 0
-	_ai._evaluate_home_threat()
-	_ai._threat_prefetched = true
-	_ai._decision_core_pending = true
-	if prof != null:
-		prof.lap(&"threat_phase", t)
-	return false
+	if _stages.is_empty():
+		if _ai._decision_timer > 0.0:
+			return false
+		var interval: float = _ai._variety.jitter(_ai.DECISION_INTERVAL_SECONDS, 0.85, 1.2)
+		_ai._decision_timer = maxf(_ai._decision_timer + interval, interval * 0.5)
+		_stages.append(STAGE_THREAT)
+		_stages.append_array(CORE_STAGES)
+	return _run_next_stage(prof, true)
 
 
-## Decision core: economy core half, hero posture, drill and attack cadence.
+## Runs one stage. [param sliced] lets the threat scan span several ticks.
 ## Returns true when the match ended.
-func _run_decision_core(prof: ProfilerScript) -> bool:
+func _run_next_stage(prof: ProfilerScript, sliced: bool) -> bool:
+	var stage: StringName = _stages.pop_front()
+	var director: StrategyDirectorScript = _ai._strategy_director
 	var t: int = prof.mark() if prof != null else 0
-	_ai._economy_optional_pending = _ai._strategy_director._run_economy_core()
+	match stage:
+		STAGE_THREAT:
+			if not sliced:
+				_ai._evaluate_home_threat()
+			elif not director.step_threat_scan():
+				_stages.push_front(STAGE_THREAT)
+		&"plan_state":
+			director.stage_plan_state()
+		&"plan":
+			director.stage_plan()
+		&"naval":
+			director.stage_naval()
+		&"workers":
+			director.stage_workers()
+		&"upkeep":
+			if director.stage_upkeep():
+				_stages.append(&"build")
+		&"hero":
+			_run_hero_and_timers()
+		&"build":
+			if director.stage_build():
+				_stages.push_front(&"train")
+				_stages.push_front(&"research")
+		&"research":
+			director.stage_research()
+		&"train":
+			director.stage_train()
+		STAGE_PLACE:
+			_ai._construction_planner.place_queued_building()
+		STAGE_ATTACK:
+			_ai._order_gate().prune()
+			_ai._run_attack_step()
+	if _ai._construction_planner.has_queued_building():
+		_stages.push_front(STAGE_PLACE)
 	if prof != null:
-		t = prof.lap(&"economy_core", t)
-	if _ai._world.is_match_over():
-		return true
+		prof.lap(StringName("stage.%s" % stage), t)
+	return _ai._world.is_match_over()
+
+
+## Hero posture, worker drill and the attack cadence.
+func _run_hero_and_timers() -> void:
 	_ai._update_hero_behavior()
-	if prof != null:
-		t = prof.lap(&"hero", t)
 	if _ai._world.is_match_over():
-		return true
-	var saving_for_age: bool = _ai._is_saving_for_age()
-	var holding_building: bool = (
-		not saving_for_age and _ai._is_post_outpost() and _ai._should_hold_for_building()
-	)
-	var holding_drill: bool = saving_for_age or holding_building
+		return
 	if _ai._drill_timer <= 0.0:
-		if holding_drill:
-			# Never convert a Worker away from an economy that is banking an
-			# age advance or a core structure: the lost gatherer and drill
-			# cost would delay the age bank.
-			_ai._drill_timer = _ai.DRILL_RETRY_SECONDS
-		elif (
-			not _ai._is_post_outpost()
-			and _ai._elapsed < _ai.DRILL_OPENING_DELAY_SECONDS
-		):
-			_ai._drill_timer = _ai.DRILL_RETRY_SECONDS
-		elif _ai._try_drill_worker():
-			_ai._drill_timer = _ai.DRILL_INTERVAL_SECONDS
-		else:
-			_ai._drill_timer = _ai.DRILL_RETRY_SECONDS
-	if _ai._attack_timer <= 0.0:
-		_ai._attack_timer = maxf(
-			_ai._attack_timer + _ai.ATTACK_INTERVAL_SECONDS,
-			_ai.ATTACK_INTERVAL_SECONDS
+		_ai._drill_timer = _ai.DRILL_RETRY_SECONDS
+		var saving_for_age: bool = _ai._is_saving_for_age()
+		# Never convert a Worker away from an economy that is banking an age
+		# advance or a core structure: the lost gatherer would delay the bank.
+		var holding: bool = saving_for_age or (
+			_ai._is_post_outpost() and _ai._should_hold_for_building()
 		)
-		_ai._attack_pending = true
-	if prof != null:
-		prof.lap(&"drill_gate", t)
-	return false
+		var opening: bool = (
+			not _ai._is_post_outpost() and _ai._elapsed < _ai.DRILL_OPENING_DELAY_SECONDS
+		)
+		if not holding and not opening and _ai._try_drill_worker():
+			_ai._drill_timer = _ai._variety.jitter(_ai.DRILL_INTERVAL_SECONDS, 0.75, 1.4)
+	if _ai._attack_timer <= 0.0:
+		_ai._attack_timer = _ai._variety.jitter(_ai.ATTACK_INTERVAL_SECONDS, 0.7, 1.35)
+		_stages.append(STAGE_ATTACK)
 
 
-## Runs exactly one deferred decision phase (core, then optional spending,
-## then the attack step). Returns true when the match ended.
-func _run_pipelined_phase(prof: ProfilerScript) -> bool:
-	var t: int = prof.mark() if prof != null else 0
-	if _ai._decision_core_pending:
-		_ai._decision_core_pending = false
-		return _run_decision_core(prof)
-	if _ai._economy_optional_pending:
-		_ai._economy_optional_pending = false
-		_ai._strategy_director._run_economy_optional()
-		if prof != null:
-			prof.lap(&"economy_optional", t)
-		return _ai._world.is_match_over()
-	if _ai._attack_pending:
-		_ai._attack_pending = false
-		_ai._order_gate().prune()
-		_ai._run_attack_step()
-		if prof != null:
-			prof.lap(&"attack_step", t)
-		return _ai._world.is_match_over()
-	return false
-
-
-## Runs every deferred phase now (coarse steps / before the next decision).
-## Returns true when the match ended.
-func _flush_pending_phases(prof: ProfilerScript) -> bool:
-	while _ai._decision_core_pending or _ai._economy_optional_pending or _ai._attack_pending:
-		if _run_pipelined_phase(prof):
+## Runs every remaining stage now. Returns true when the match ended.
+func _flush_stages(prof: ProfilerScript) -> bool:
+	while not _stages.is_empty():
+		if _run_next_stage(prof, false):
 			return true
 	return false
 

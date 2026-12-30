@@ -11,6 +11,14 @@ const BLOCKED: int = 2
 const SPATIAL_CELL_SIZE: float = 4.0
 const EPSILON: float = 0.00001
 const OBB_STRIDE: int = 8  # cx, cz, hx, hz, cos, sin, extent_x, extent_z
+## Cells at least this many cell sizes from a wavy island edge cannot contain
+## the edge (half diagonal x edge-function slope is below one cell).
+const CLEAR_CELL_SLACK: float = 2.0
+## Dead obstacle slots tolerated before the obstacle layer is rebuilt.
+const MAX_DEAD_OBSTACLE_SLOTS: int = 512
+## Slack above the largest margin river queries use (they shrink by 0.25).
+const RIVER_INDEX_MARGIN: float = 0.1
+const DIFF_CHUNK: int = 64
 const OBSTACLE_STRIDE: int = 3  # x, z, combined_radius
 
 var _map_def: MapDefinition = null
@@ -54,9 +62,17 @@ var _land_centers: PackedVector2Array = PackedVector2Array()
 var _land_radii: PackedFloat32Array = PackedFloat32Array()
 var _land_phases: PackedFloat32Array = PackedFloat32Array()
 var _river_points: PackedVector2Array = PackedVector2Array()
+var _river_buckets: Dictionary = {}
 var _river_half: float = 0.0
 var _river_ford_core: float = 0.0
 # Dynamic spatial indexes (rebuilt per version).
+## Static terrain + natural obstacles, updated incrementally: only obstacles
+## that changed since the previous version are re-rasterised.
+var _base_cells: PackedByteArray = PackedByteArray()
+var _base_active: PackedByteArray = PackedByteArray()
+var _base_obstacles: PackedFloat32Array = PackedFloat32Array()
+## Input obstacle index -> stable slot in _obs_flat (dead slots have radius 0).
+var _base_slots: PackedInt32Array = PackedInt32Array()
 var _obs_flat: PackedFloat32Array = PackedFloat32Array()
 var _obs_buckets: Dictionary = {}
 var _obb_flat: PackedFloat32Array = PackedFloat32Array()
@@ -87,6 +103,7 @@ func configure(
 	_domain = domain
 	_naval_margin = naval_margin
 	_static_ready = false
+	_base_cells = PackedByteArray()
 	_cells_version = -1
 	_safe_rect = bounds.grow(-inset)
 	_build_terrain_filters(_safe_rect)
@@ -141,6 +158,7 @@ func _build_terrain_filters(safe_rect: Rect2) -> void:
 		_river_points = pts
 		_river_half = _map_def.river_width * 0.5
 		_river_ford_core = maxf(_map_def.ford_radius - 0.2, 0.0)
+		_index_river_segments()
 		var extent: float = _map_def.river_width * 0.5 + 1.2
 		var min_p: Vector2 = pts[0]
 		var max_p: Vector2 = pts[0]
@@ -159,6 +177,23 @@ func _build_terrain_filters(safe_rect: Rect2) -> void:
 		var block_reach: float = core + _radius
 		_mountain_reach_sq.append(block_reach * block_reach)
 		_mountain_boxes.append(Rect2(_map_def.mountain_centers[i] - Vector2(reach, reach), Vector2(reach, reach) * 2.0))
+
+
+## Registers each river segment in every bucket its water can reach, so point
+## queries test the few nearby segments instead of the whole river.
+func _index_river_segments() -> void:
+	_river_buckets.clear()
+	var reach := Vector2.ONE * (maxf(_river_half, 0.0) + RIVER_INDEX_MARGIN)
+	for i: int in range(_river_points.size() - 1):
+		var low: Vector2 = _river_points[i].min(_river_points[i + 1]) - reach
+		var high: Vector2 = _river_points[i].max(_river_points[i + 1]) + reach
+		var b: Vector4i = _spatial_cell_range(low.x, low.y, high.x, high.y)
+		for cz: int in range(b.y, b.w + 1):
+			for cx: int in range(b.x, b.z + 1):
+				var key: int = _spatial_key(cx, cz)
+				var bucket: PackedInt32Array = _river_buckets.get(key, PackedInt32Array())
+				bucket.append(i)
+				_river_buckets[key] = bucket
 
 
 func _box_has(box: Rect2, x: float, z: float) -> bool:
@@ -223,8 +258,7 @@ func _land_inside(index: int, x: float, z: float, expand: float) -> bool:
 
 
 func _ocean_contains(x: float, z: float, expand: float) -> bool:
-	var count: int = _land_centers.size()
-	for i: int in range(count):
+	for i: int in range(_land_centers.size()):
 		if _land_inside(i, x, z, expand):
 			return false
 	return true
@@ -232,16 +266,18 @@ func _ocean_contains(x: float, z: float, expand: float) -> bool:
 
 func _river_contains(x: float, z: float, margin_value: float) -> bool:
 	var pts: PackedVector2Array = _river_points
-	var count: int = pts.size()
-	if count < 2:
-		return false
 	for ford: Vector2 in _map_def.ford_points:
 		var fdx: float = x - ford.x
 		var fdz: float = z - ford.y
 		if sqrt(fdx * fdx + fdz * fdz) <= _river_ford_core:
 			return false
+	var bucket: Variant = _river_buckets.get(
+		_spatial_key(floori(x * _inv_spatial), floori(z * _inv_spatial))
+	)
+	if bucket == null:
+		return false
 	var best: float = INF
-	for i: int in range(count - 1):
+	for i: int in bucket as PackedInt32Array:
 		var a: Vector2 = pts[i]
 		var b: Vector2 = pts[i + 1]
 		var abx: float = b.x - a.x
@@ -308,18 +344,14 @@ func prepare_static() -> void:
 	if _static_ready:
 		return
 	var start: int = Time.get_ticks_usec()
-	_col_x = PackedFloat64Array()
 	_col_x.resize(_cols)
 	for c: int in range(_cols):
 		_col_x[c] = _cell_center_x(c)
-	_row_z = PackedFloat64Array()
 	_row_z.resize(_rows)
 	for r: int in range(_rows):
 		_row_z[r] = _cell_center_z(r)
-	_static_cells = PackedByteArray()
 	_static_cells.resize(_cols * _rows)
 	_static_cells.fill(PASSABLE)
-	_static_active = PackedByteArray()
 	_static_active.resize(_cols * _rows)
 	_static_active.fill(0)
 	if _domain == &"naval":
@@ -349,62 +381,53 @@ func _cell_bounds_for_box(box: Rect2) -> Vector4i:
 	return Vector4i(c0, r0, c1, r1)
 
 
-func _mark_active_padded(b: Vector4i) -> void:
-	var a0: int = maxi(0, b.x - 1)
-	var a1: int = mini(_cols - 1, b.z + 1)
-	var r0: int = maxi(0, b.y - 1)
-	var r1: int = mini(_rows - 1, b.w + 1)
-	for r: int in range(r0, r1 + 1):
-		var row_base: int = r * _cols
-		for c: int in range(a0, a1 + 1):
-			_static_active[row_base + c] = 1
-
-
+## Blocks lake, pond, mountain and river cells. A cell is flagged only when a
+## blocked region can reach into it; everything else stays certified clear.
 func _build_static_land_features() -> void:
+	var clear_margin: float = -0.25 - _cell_size * CLEAR_CELL_SLACK
 	if _has_lake:
 		var lb: Vector4i = _cell_bounds_for_box(_lake_box)
-		if lb.x <= lb.z and lb.y <= lb.w:
-			_mark_active_padded(lb)
-			for r: int in range(lb.y, lb.w + 1):
-				var z: float = _row_z[r]
-				var row_base: int = r * _cols
-				for c: int in range(lb.x, lb.z + 1):
+		for r: int in range(lb.y, lb.w + 1):
+			var z: float = _row_z[r]
+			var row_base: int = r * _cols
+			for c: int in range(lb.x, lb.z + 1):
+				if _lake_contains(_col_x[c], z, clear_margin):
+					_static_active[row_base + c] = 1
 					if _lake_contains(_col_x[c], z, -0.25):
 						_static_cells[row_base + c] = BLOCKED
 	for i: int in range(_pond_boxes.size()):
 		var pb: Vector4i = _cell_bounds_for_box(_pond_boxes[i])
-		if pb.x > pb.z or pb.y > pb.w:
-			continue
-		_mark_active_padded(pb)
 		for r: int in range(pb.y, pb.w + 1):
 			var z: float = _row_z[r]
 			var row_base: int = r * _cols
 			for c: int in range(pb.x, pb.z + 1):
-				if _pond_contains(i, _col_x[c], z, -0.25):
-					_static_cells[row_base + c] = BLOCKED
+				if _pond_contains(i, _col_x[c], z, clear_margin):
+					_static_active[row_base + c] = 1
+					if _pond_contains(i, _col_x[c], z, -0.25):
+						_static_cells[row_base + c] = BLOCKED
 	for i: int in range(_mountain_boxes.size()):
 		var mb: Vector4i = _cell_bounds_for_box(_mountain_boxes[i])
-		if mb.x > mb.z or mb.y > mb.w:
-			continue
-		_mark_active_padded(mb)
 		var mcenter: Vector2 = _mountain_centers[i]
 		var reach_sq: float = _mountain_reach_sq[i]
+		var active_reach: float = sqrt(reach_sq) + _cell_size
+		var active_sq: float = active_reach * active_reach
 		for r: int in range(mb.y, mb.w + 1):
 			var dz: float = _row_z[r] - mcenter.y
 			var row_base: int = r * _cols
 			for c: int in range(mb.x, mb.z + 1):
 				var dx: float = _col_x[c] - mcenter.x
-				if dx * dx + dz * dz <= reach_sq:
-					_static_cells[row_base + c] = BLOCKED
+				var dist_sq: float = dx * dx + dz * dz
+				if dist_sq <= active_sq:
+					_static_active[row_base + c] = 1
+					if dist_sq <= reach_sq:
+						_static_cells[row_base + c] = BLOCKED
 	if _has_river:
 		_mark_river_candidates()
 
 
 func _mark_river_candidates() -> void:
 	var pts: PackedVector2Array = _river_points
-	if pts.size() < 2:
-		return
-	var active_reach: float = maxf(_river_half + 1.5, 2.0) + _cell_size * 2.0
+	var active_reach: float = maxf(_river_half, 0.0) + _cell_size * CLEAR_CELL_SLACK
 	var cols: int = _cols
 	var rows: int = _rows
 	var cs: float = _cell_size
@@ -487,6 +510,7 @@ func _build_static_land_ocean() -> void:
 	_static_cells.fill(BLOCKED)
 	_static_active.fill(1)
 	var expand_land: float = -0.25
+	var clear_slack: float = _cell_size * CLEAR_CELL_SLACK
 	var land_count: int = _land_centers.size()
 	for i: int in range(land_count):
 		var center: Vector2 = _land_centers[i]
@@ -510,14 +534,18 @@ func _build_static_land_ocean() -> void:
 					continue
 				var dist_sq: float = dx * dx + dz * dz
 				var inside: bool = inner_sq > 0.0 and dist_sq <= inner_sq
-				if not inside:
+				var depth: float = inner_r - sqrt(dist_sq)
+				if not inside or depth < clear_slack:
 					if dist_sq > max_sq:
 						continue
 					var angle: float = 0.0 if (dx == 0.0 and dz == 0.0) else atan2(dz, dx)
 					var edge: float = lr * (1.0 + 0.06 * sin(3.0 * angle + phase) + 0.035 * cos(5.0 * angle - phase * 0.7))
-					inside = sqrt(dist_sq) - edge - expand_land <= 0.0
+					depth = edge + expand_land - sqrt(dist_sq)
+					inside = inside or depth >= 0.0
 				if inside:
 					_static_cells[row_base + c] = PASSABLE
+					if depth >= clear_slack:
+						_static_active[row_base + c] = 0
 	_build_static_land_features()
 
 
@@ -529,6 +557,8 @@ func _build_static_naval() -> void:
 	var expand: float = _naval_margin
 	if _has_ocean:
 		_static_cells.fill(PASSABLE)
+		_static_active.fill(0)
+		var clear_slack: float = _cell_size * CLEAR_CELL_SLACK
 		for i: int in range(_land_centers.size()):
 			var center: Vector2 = _land_centers[i]
 			var lr: float = _land_radii[i]
@@ -537,19 +567,20 @@ func _build_static_naval() -> void:
 			var inner_r: float = lr * 0.905 + expand
 			var inner_sq: float = inner_r * inner_r if inner_r > 0.0 else -1.0
 			var phase: float = _land_phases[i]
-			var b: Vector4i = _land_sub_bounds(center, max_reach)
+			var active_reach: float = max_reach + clear_slack
+			var active_sq: float = active_reach * active_reach
+			var b: Vector4i = _land_sub_bounds(center, active_reach)
 			if b.x > b.z or b.y > b.w:
 				continue
 			for r: int in range(b.y, b.w + 1):
 				var dz: float = _row_z[r] - center.y
-				if absf(dz) > max_reach:
-					continue
 				var row_base: int = r * _cols
 				for c: int in range(b.x, b.z + 1):
 					var dx: float = _col_x[c] - center.x
-					if absf(dx) > max_reach:
-						continue
 					var dist_sq: float = dx * dx + dz * dz
+					if dist_sq > active_sq:
+						continue
+					_static_active[row_base + c] = 1
 					var inside: bool = inner_sq > 0.0 and dist_sq <= inner_sq
 					if not inside:
 						if dist_sq > max_sq:
@@ -562,25 +593,7 @@ func _build_static_naval() -> void:
 		_mark_naval_water_features()
 		return
 	_static_cells.fill(BLOCKED)
-	if _has_lake:
-		var lb: Vector4i = _cell_bounds_for_box(_lake_box)
-		if lb.x <= lb.z and lb.y <= lb.w:
-			for r: int in range(lb.y, lb.w + 1):
-				var z: float = _row_z[r]
-				var row_base: int = r * _cols
-				for c: int in range(lb.x, lb.z + 1):
-					if _lake_contains(_col_x[c], z, expand):
-						_static_cells[row_base + c] = PASSABLE
-	for i: int in range(_pond_boxes.size()):
-		var pb: Vector4i = _cell_bounds_for_box(_pond_boxes[i])
-		if pb.x > pb.z or pb.y > pb.w:
-			continue
-		for r: int in range(pb.y, pb.w + 1):
-			var z: float = _row_z[r]
-			var row_base: int = r * _cols
-			for c: int in range(pb.x, pb.z + 1):
-				if _pond_contains(i, _col_x[c], z, expand):
-					_static_cells[row_base + c] = PASSABLE
+	_mark_naval_water_features()
 
 
 func _mark_outside_safe_rect() -> void:
@@ -623,10 +636,6 @@ func _spatial_cell_range(min_x: float, min_z: float, max_x: float, max_z: float)
 	)
 
 
-func _obb_overlaps_flat(base: int, x: float, z: float, r: float) -> bool:
-	return _obb_overlaps_in(_obb_flat, base, x, z, r)
-
-
 func _obb_overlaps_in(flat: PackedFloat32Array, base: int, x: float, z: float, r: float) -> bool:
 	var cx: float = flat[base]
 	var cz: float = flat[base + 1]
@@ -651,8 +660,9 @@ func _obb_overlaps_in(flat: PackedFloat32Array, base: int, x: float, z: float, r
 	return ox * ox + oz * oz < r * r - EPSILON * 0.001
 
 
-func matches_version(version: int) -> bool:
-	return _cells_version == version
+## Per-cell blocker flags of the current version (0 = the whole cell is clear).
+func get_cell_flags() -> PackedByteArray:
+	return _active
 
 
 func get_cells(
@@ -664,8 +674,10 @@ func get_cells(
 		return _cells
 	prepare_static()
 	var start: int = Time.get_ticks_usec()
-	_cells = _static_cells.duplicate()
-	_active = _static_active.duplicate()
+	_sync_obstacle_layer(obstacle_xzr)
+	var has_ditch_water: bool = _domain == &"naval" and not ditch_water_obbs.is_empty()
+	_cells = (_static_cells if has_ditch_water else _base_cells).duplicate()
+	_active = (_static_active if has_ditch_water else _base_active).duplicate()
 	# Navigable filled-ditch channels (naval domain): carve passable water
 	# cells over land BEFORE dynamic OBB blockers are rasterised so walls,
 	# buildings and especially bridge footprints still block ships on top.
@@ -700,30 +712,10 @@ func get_cells(
 					var didx: int = drow_base + dcol
 					_cells[didx] = PASSABLE
 					_active[didx] = _active[didx] | 1
-	# Effective obstacle circles (obstacle radius + unit radius).
-	var count: int = obstacle_xzr.size() / 3
-	_obs_flat = PackedFloat32Array()
-	_obs_flat.resize(count * 3)
-	_obs_buckets.clear()
-	for i: int in range(count):
-		var x: float = obstacle_xzr[i * 3]
-		var z: float = obstacle_xzr[i * 3 + 1]
-		var r: float = obstacle_xzr[i * 3 + 2] + _radius
-		_obs_flat[i * 3] = x
-		_obs_flat[i * 3 + 1] = z
-		_obs_flat[i * 3 + 2] = r
-		var b: Vector4i = _spatial_cell_range(x - r, z - r, x + r, z + r)
-		for cz: int in range(b.y, b.w + 1):
-			for cx: int in range(b.x, b.z + 1):
-				var key: int = _spatial_key(cx, cz)
-				var bucket: Array = _obs_buckets.get(key, []) as Array
-				if not _obs_buckets.has(key):
-					_obs_buckets[key] = bucket
-				bucket.append(i)
-		var r_eff: float = r
-		if r_eff <= 0.0:
-			continue
-		_rasterize_circle(x, z, r_eff)
+	if has_ditch_water:
+		# Obstacles block carved channels, so they are rasterised on top.
+		for slot: int in range(_obs_flat.size() / OBSTACLE_STRIDE):
+			_rasterize_slot(slot)
 	# Building OBBs.
 	_obb_flat = obb_flat
 	_obb_buckets.clear()
@@ -787,29 +779,136 @@ func get_cells(
 	return _cells
 
 
-func _rasterize_circle(x: float, z: float, r: float) -> void:
-	var c0: int = maxi(0, floori((x - r - _origin.x) / _cell_size))
-	var c1: int = mini(_cols - 1, floori((x + r - _origin.x) / _cell_size))
-	var r0: int = maxi(0, floori((z - r - _origin.y) / _cell_size))
-	var r1: int = mini(_rows - 1, floori((z + r - _origin.y) / _cell_size))
-	if c0 > c1 or r0 > r1:
+## Brings the cached static + obstacle layer in line with [param obstacles]
+## (x, z, radius triples). The result equals a full rebuild cell for cell.
+func _sync_obstacle_layer(obstacles: PackedFloat32Array) -> void:
+	var rebuild: bool = (
+		_base_cells.is_empty()
+		or _obs_flat.size() / OBSTACLE_STRIDE - _base_slots.size() > MAX_DEAD_OBSTACLE_SLOTS
+	)
+	if not rebuild and obstacles == _base_obstacles:
 		return
-	var a0: int = maxi(0, c0 - 1)
-	var a1: int = mini(_cols - 1, c1 + 1)
-	var ar0: int = maxi(0, r0 - 1)
-	var ar1: int = mini(_rows - 1, r1 + 1)
-	for row: int in range(ar0, ar1 + 1):
-		var row_base: int = row * _cols
-		for col: int in range(a0, a1 + 1):
-			_active[row_base + col] = _active[row_base + col] | 2
+	if rebuild:
+		_base_cells = _static_cells.duplicate()
+		_base_active = _static_active.duplicate()
+		_base_obstacles = PackedFloat32Array()
+		_base_slots = PackedInt32Array()
+		_obs_flat = PackedFloat32Array()
+		_obs_buckets.clear()
+	# Moved into the working arrays so rasterising writes in place.
+	_cells = _base_cells
+	_active = _base_active
+	_base_cells = PackedByteArray()
+	_base_active = PackedByteArray()
+	var kept := PackedInt32Array()
+	var removed := PackedInt32Array()
+	var count: int = obstacles.size()
+	var cursor: int = 0
+	var index: int = 0
+	var chunk: int = DIFF_CHUNK * OBSTACLE_STRIDE
+	while index < _base_slots.size():
+		var base: int = index * OBSTACLE_STRIDE
+		if obstacles.slice(cursor, cursor + chunk) == _base_obstacles.slice(base, base + chunk):
+			kept.append_array(_base_slots.slice(index, index + DIFF_CHUNK))
+			index += DIFF_CHUNK
+			cursor = mini(cursor + chunk, count)
+			continue
+		if (
+			cursor < count and obstacles[cursor] == _base_obstacles[base]
+			and obstacles[cursor + 1] == _base_obstacles[base + 1]
+			and obstacles[cursor + 2] == _base_obstacles[base + 2]
+		):
+			kept.append(_base_slots[index])
+			cursor += OBSTACLE_STRIDE
+		else:
+			removed.append(_base_slots[index])
+		index += 1
+	_remove_obstacle_slots(removed)
+	while cursor < count:
+		var slot: int = _obs_flat.size() / OBSTACLE_STRIDE
+		_obs_flat.append(obstacles[cursor])
+		_obs_flat.append(obstacles[cursor + 1])
+		_obs_flat.append(obstacles[cursor + 2] + _radius)
+		for key: int in _slot_bucket_keys(slot):
+			if not _obs_buckets.has(key):
+				_obs_buckets[key] = []
+			(_obs_buckets[key] as Array).append(slot)
+		_rasterize_slot(slot)
+		kept.append(slot)
+		cursor += OBSTACLE_STRIDE
+	_base_obstacles = obstacles.duplicate()
+	_base_slots = kept
+	_base_cells = _cells
+	_base_active = _active
+
+
+func _slot_bucket_keys(slot: int) -> PackedInt64Array:
+	var base: int = slot * OBSTACLE_STRIDE
+	var x: float = _obs_flat[base]
+	var z: float = _obs_flat[base + 1]
+	var r: float = _obs_flat[base + 2]
+	var b: Vector4i = _spatial_cell_range(x - r, z - r, x + r, z + r)
+	var keys := PackedInt64Array()
+	for cz: int in range(b.y, b.w + 1):
+		for cx: int in range(b.x, b.z + 1):
+			keys.append(_spatial_key(cx, cz))
+	return keys
+
+
+func _rasterize_slot(slot: int) -> void:
+	var base: int = slot * OBSTACLE_STRIDE
+	if _obs_flat[base + 2] > 0.0:
+		_rasterize_circle(_obs_flat[base], _obs_flat[base + 1], _obs_flat[base + 2])
+
+
+## Unregisters [param slots], restores their cells from static terrain and
+## re-rasterises the surviving obstacles that touch the restored cells.
+func _remove_obstacle_slots(slots: PackedInt32Array) -> void:
+	var rects: Array[Rect2] = []
+	for slot: int in slots:
+		var base: int = slot * OBSTACLE_STRIDE
+		for key: int in _slot_bucket_keys(slot):
+			(_obs_buckets[key] as Array).erase(slot)
+		var reach: float = _obs_flat[base + 2] + _cell_size * 2.0
+		rects.append(Rect2(_obs_flat[base] - reach, _obs_flat[base + 1] - reach, reach * 2.0, reach * 2.0))
+		_obs_flat[base + 2] = 0.0
+	var touched: Dictionary = {}
+	for rect: Rect2 in rects:
+		var b: Vector4i = _cell_bounds_for_box(rect)
+		for row: int in range(b.y, b.w + 1):
+			for index: int in range(row * _cols + b.x, row * _cols + b.z + 1):
+				_cells[index] = _static_cells[index]
+				_active[index] = _static_active[index]
+		var grown: Rect2 = rect.grow(_cell_size * 2.0)
+		var s: Vector4i = _spatial_cell_range(grown.position.x, grown.position.y, grown.end.x, grown.end.y)
+		for cz: int in range(s.y, s.w + 1):
+			for cx: int in range(s.x, s.z + 1):
+				for raw_slot: Variant in _obs_buckets.get(_spatial_key(cx, cz), []) as Array:
+					touched[int(raw_slot)] = true
+	for raw_slot: Variant in touched.keys():
+		_rasterize_slot(int(raw_slot))
+
+
+## Blocks cells whose centre is inside the circle and flags every cell the
+## circle can touch (centre within r + half a cell diagonal, plus slack).
+func _rasterize_circle(x: float, z: float, r: float) -> void:
+	var reach: float = r + _cell_size * 0.75
+	var c0: int = maxi(0, floori((x - reach - _origin.x) / _cell_size))
+	var c1: int = mini(_cols - 1, floori((x + reach - _origin.x) / _cell_size))
+	var r0: int = maxi(0, floori((z - reach - _origin.y) / _cell_size))
+	var r1: int = mini(_rows - 1, floori((z + reach - _origin.y) / _cell_size))
 	var r_sq: float = r * r
+	var reach_sq: float = reach * reach
 	for row: int in range(r0, r1 + 1):
 		var dz: float = _cell_center_z(row) - z
 		var row_base: int = row * _cols
 		for col: int in range(c0, c1 + 1):
 			var dx: float = _cell_center_x(col) - x
-			if dx * dx + dz * dz < r_sq:
-				_cells[row_base + col] = BLOCKED
+			var dist_sq: float = dx * dx + dz * dz
+			if dist_sq <= reach_sq:
+				_active[row_base + col] = _active[row_base + col] | 2
+				if dist_sq < r_sq:
+					_cells[row_base + col] = BLOCKED
 
 
 func _rasterize_obb(base: int) -> void:
@@ -835,7 +934,7 @@ func _rasterize_obb(base: int) -> void:
 		var z: float = _cell_center_z(row)
 		var row_base: int = row * _cols
 		for col: int in range(c0, c1 + 1):
-			if _obb_overlaps_flat(base, _cell_center_x(col), z, _radius):
+			if _obb_overlaps_in(_obb_flat, base, _cell_center_x(col), z, _radius):
 				_cells[row_base + col] = BLOCKED
 
 
@@ -870,35 +969,7 @@ func is_point_blocked(x: float, z: float) -> bool:
 		return false
 	if (flags & 1) != 0 and terrain_blocked_at(x, z):
 		return true
-	if (flags & 2) == 0:
-		return false
-	var cx: int = floori(x * _inv_spatial)
-	var cz: int = floori(z * _inv_spatial)
-	if not _obb_buckets.is_empty():
-		var bucket: Variant = _obb_buckets.get(_spatial_key(cx, cz))
-		if bucket != null:
-			for raw_i: Variant in bucket as Array:
-				if _obb_overlaps_flat(int(raw_i) * OBB_STRIDE, x, z, _radius):
-					return true
-	if not _obs_buckets.is_empty():
-		var max_r: float = maxf(_radius + NaturalObstacleRules.MAX_BLOCKING_RADIUS, 0.1)
-		var b := Vector4i(
-			floori((x - max_r) * _inv_spatial), floori((z - max_r) * _inv_spatial),
-			floori((x + max_r) * _inv_spatial), floori((z + max_r) * _inv_spatial)
-		)
-		for bz: int in range(b.y, b.w + 1):
-			for bx: int in range(b.x, b.z + 1):
-				var bucket: Variant = _obs_buckets.get(_spatial_key(bx, bz))
-				if bucket == null:
-					continue
-				for raw_i: Variant in bucket as Array:
-					var idx: int = int(raw_i) * 3
-					var dx: float = x - _obs_flat[idx]
-					var dz: float = z - _obs_flat[idx + 1]
-					var r: float = _obs_flat[idx + 2]
-					if dx * dx + dz * dz < r * r:
-						return true
-	return false
+	return (flags & 2) != 0 and _point_hits_dynamic_blockers(x, z)
 
 
 ## Dynamic blocker-only check used for filled ditch channels (naval domain):
@@ -911,24 +982,18 @@ func _point_hits_dynamic_blockers(x: float, z: float) -> bool:
 		var obb_bucket: Variant = _obb_buckets.get(_spatial_key(cx, cz))
 		if obb_bucket != null:
 			for raw_i: Variant in obb_bucket as Array:
-				if _obb_overlaps_flat(int(raw_i) * OBB_STRIDE, x, z, _radius):
+				if _obb_overlaps_in(_obb_flat, int(raw_i) * OBB_STRIDE, x, z, _radius):
 					return true
-	if not _obs_buckets.is_empty():
-		var max_r: float = maxf(_radius + NaturalObstacleRules.MAX_BLOCKING_RADIUS, 0.1)
-		var b := Vector4i(
-			floori((x - max_r) * _inv_spatial), floori((z - max_r) * _inv_spatial),
-			floori((x + max_r) * _inv_spatial), floori((z + max_r) * _inv_spatial)
-		)
-		for bz: int in range(b.y, b.w + 1):
-			for bx: int in range(b.x, b.z + 1):
-				var bucket: Variant = _obs_buckets.get(_spatial_key(bx, bz))
-				if bucket == null:
-					continue
-				for raw_i: Variant in bucket as Array:
-					var idx: int = int(raw_i) * 3
-					var dx: float = x - _obs_flat[idx]
-					var dz: float = z - _obs_flat[idx + 1]
-					var r: float = _obs_flat[idx + 2]
-					if dx * dx + dz * dz < r * r:
-						return true
+	# Obstacles are registered in every bucket their radius-expanded circle
+	# touches, so the point's own bucket already holds each one covering it.
+	var bucket: Variant = _obs_buckets.get(_spatial_key(cx, cz))
+	if bucket == null:
+		return false
+	for raw_i: Variant in bucket as Array:
+		var idx: int = int(raw_i) * OBSTACLE_STRIDE
+		var dx: float = x - _obs_flat[idx]
+		var dz: float = z - _obs_flat[idx + 1]
+		var r: float = _obs_flat[idx + 2]
+		if dx * dx + dz * dz < r * r:
+			return true
 	return false

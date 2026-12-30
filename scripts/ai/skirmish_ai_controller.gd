@@ -9,6 +9,7 @@ extends "res://scripts/ai/ai2_controller_state.gd"
 
 const PlacementPlannerScript = preload("res://scripts/ai/ai_placement_planner.gd")
 const NavalCrossingScript = preload("res://scripts/ai/ai_naval_crossing.gd")
+const CrossingCombatScript = preload("res://scripts/ai/ai_crossing_combat.gd")
 const HeroBehaviorScript = preload("res://scripts/ai/ai_hero_behavior.gd")
 const CombatStrategyScript = preload("res://scripts/ai/ai_combat_strategy.gd")
 const EconomyPlannerScript = preload("res://scripts/ai/ai_economy_planner.gd")
@@ -27,6 +28,7 @@ const BUILD_PLAN: Array[Dictionary] = BUILD_PLAN_DATA
 # --- Extracted behavior modules (stateless over controller state) -----------
 var _placement_planner: PlacementPlannerScript = null
 var _naval_crossing: NavalCrossingScript = null
+var _crossing_combat: CrossingCombatScript = null
 var _hero_behavior: HeroBehaviorScript = null
 var _combat_strategy: CombatStrategyScript = null
 var _economy_planner: EconomyPlannerScript = null
@@ -41,6 +43,7 @@ var _decision_scheduler: DecisionSchedulerScript = null
 func _init() -> void:
 	_placement_planner = PlacementPlannerScript.new(self)
 	_naval_crossing = NavalCrossingScript.new(self)
+	_crossing_combat = CrossingCombatScript.new(self)
 	_hero_behavior = HeroBehaviorScript.new(self)
 	_combat_strategy = CombatStrategyScript.new(self)
 	_economy_planner = EconomyPlannerScript.new(self)
@@ -337,8 +340,8 @@ func _can_assault_town_center() -> bool:
 
 ## Warships prefer hostile ships; once the assault gate opens they strike the
 ## enemy Town Center, then the nearest other hostile building.
-func _pick_naval_attack_target() -> Node3D:
-	return _combat_strategy._pick_naval_attack_target()
+func _pick_naval_attack_target(ships: Array[int] = []) -> Node3D:
+	return _combat_strategy._pick_naval_attack_target(ships)
 
 
 ## True when every hostile player has only a Town Center (or nothing) left and
@@ -895,17 +898,8 @@ func _pick_repair_worker() -> SkirmishUnitEntity: return _asset_maintenance._pic
 
 func _try_cancel_unsafe_assets() -> void: return _asset_maintenance._try_cancel_unsafe_assets()
 
-func _reset_crossing_state() -> void:
-	return _naval_crossing._reset_crossing_state()
-
-
-## Primary hostile HQ position (Town Center first, then any building/unit).
-func _enemy_hq_position() -> Vector3:
-	return _naval_crossing._enemy_hq_position()
-
-
-## True when the map has ocean islands and the enemy HQ sits on a different
-## island than the AI Town Center (land armies need a naval transport).
+## True when every enemy settlement sits on another island than the AI Town
+## Center (land armies need naval transports).
 func _requires_naval_crossing() -> bool:
 	return _naval_crossing._requires_naval_crossing()
 
@@ -918,76 +912,10 @@ func _count_transport_ships() -> int:
 	return _naval_crossing._count_transport_ships()
 
 
-func _pick_transport_ship() -> SkirmishUnitEntity:
-	return _naval_crossing._pick_transport_ship()
-
-
-## Crossing transport policy: queues/saves for one transport ship regardless
-## of profile max_ships. Returns true while optional spending should be held.
+## Queues transports for the current army; true while optional spending should
+## be held for the first one.
 func _ensure_crossing_transport() -> bool:
 	return _naval_crossing._ensure_crossing_transport()
-
-
-## Resolves a reachable point in [param domain] nearest to [param desired].
-func _resolve_domain_point(desired: Vector3, domain: StringName) -> Vector3:
-	return _naval_crossing._resolve_domain_point(desired, domain)
-
-
-## Deterministic shore landing candidates on the enemy island facing home.
-func _build_crossing_candidates(home_water: Vector3) -> Array[Dictionary]:
-	return _naval_crossing._build_crossing_candidates(home_water)
-
-
-func _has_landed_attackers() -> bool:
-	return _naval_crossing._has_landed_attackers()
-
-
-func _apply_crossing_candidate() -> void:
-	return _naval_crossing._apply_crossing_candidate()
-
-
-func _crossing_advance_candidate() -> void:
-	return _naval_crossing._crossing_advance_candidate()
-
-
-func _crossing_eligible_fighters(exclude_landed: bool) -> Array[int]:
-	return _naval_crossing._crossing_eligible_fighters(exclude_landed)
-
-
-func _crossing_order_ship_move(ship: SkirmishUnitEntity, target: Vector3) -> void:
-	return _naval_crossing._crossing_order_ship_move(ship, target)
-
-
-func _track_crossing_ship_progress(ship: SkirmishUnitEntity, active: bool) -> void:
-	return _naval_crossing._track_crossing_ship_progress(ship, active)
-
-
-func _crossing_landing_for_ship(ship: SkirmishUnitEntity, fallback_land: Vector3) -> Vector3:
-	return _naval_crossing._crossing_landing_for_ship(ship, fallback_land)
-
-
-func _crossing_begin_sail(ship: SkirmishUnitEntity) -> void:
-	return _naval_crossing._crossing_begin_sail(ship)
-
-
-func _crossing_step_load(ship: SkirmishUnitEntity) -> void:
-	return _naval_crossing._crossing_step_load(ship)
-
-
-func _crossing_finish_or_next(ship: SkirmishUnitEntity) -> void:
-	return _naval_crossing._crossing_finish_or_next(ship)
-
-
-func _crossing_try_begin_unload(ship: SkirmishUnitEntity) -> bool:
-	return _naval_crossing._crossing_try_begin_unload(ship)
-
-
-func _crossing_step_sail(ship: SkirmishUnitEntity) -> void:
-	return _naval_crossing._crossing_step_sail(ship)
-
-
-func _crossing_step_unload(ship: SkirmishUnitEntity) -> void:
-	return _naval_crossing._crossing_step_unload(ship)
 
 
 func _run_naval_crossing_step() -> void:

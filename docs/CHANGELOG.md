@@ -2,6 +2,19 @@
 
 All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the Semantic Versioning policy in `docs/RELEASE.md` §2. Latest product release: **[1.5.2]** (build label `release`, tag `v1.5.2`; prior releases [1.5.1], [1.5.0], [1.4.0], [1.3.0], [1.2.2], [1.2.1], [1.2.0], [1.1.0] and [1.0.0] historical). Entries summarize verified wave commits; exact per-file details are in `git log` and `docs/integration/*.md`. Release docs are synced at scorecard Rev 101 — snapshot **96.9/100** (weighted 96.91); 1.5.2 packages the Rev 101 async/thread loading wave (`54bf64c`; release metadata Rev 102) on top of 1.5.1 (Rev 96–99 waves). Historical pre-1.0.0 wave sections are kept below as an audit trail.
 
+## [Unreleased] — Rev 103 AI freezes, naval transport and variety (2026-12-30)
+
+- **Freezes:** the route block mask is updated incrementally (a felled tree or new building cost ~38 ms on an 8-player map, now ~4-7 ms), certified-clear cells skip exact blocker samples, ship reachability is answered from connected components instead of a full route, and long ship routes search 4x4 cell blocks first. AI decisions are a queue of small stages (one per live tick), the threat scan is sliced, building search and placement run on separate ticks, and route planning takes turns between AIs with deterministic back-off after expensive searches.
+- **HUD bug:** an enemy AI training a unit, finishing a building or specializing a worker rebuilt the local player's whole HUD. Only own events refresh it now; spectator refreshes are coalesced to one per frame.
+- **Naval:** `AiNavalCrossing` was rewritten around per-ship voyages: squads of 3-5 board together, up to three transports form a convoy, landings are spread out and avoid observed defences, damaged ships land early, lost ships are replaced and soldiers stranded on empty islands are picked up. `AiCrossingCombat` commands each island group separately, so home troops are never ordered across the sea. Warships escort loaded transports and only bombard buildings they can reach; Merchant Cogs keep trading.
+- **Unpredictability:** `AiVariety` (seeded) varies decision/attack/drill timing, wave size, style (frontal, flank, raid, siege), target choice and landing beach. The strategic planner seed now includes the match seed. Same seed replays identically; other seeds diverge.
+
+| Scenario | Before (max AI tick) | After | Before p95/p99 | After p95/p99 |
+|---|---:|---:|---:|---:|
+| 2p `sea`, 900 s, seed 4242 | 692.6 ms | 27.0 ms | 8.8 / 32.1 ms | 1.7 / 3.1 ms |
+| 1000v1000, 25 s | 58.0 ms | 27.1 ms | 22.4 / 33.3 ms | 8.6 / 11.2 ms |
+| 8p, 240 s | 82.3 ms | 31.3 ms | 6.2 / 15.7 ms | 2.2 / 6.5 ms |
+
 ## [1.5.2] — 2026-12-30 (build label `release`; tag `v1.5.2`)
 
 ### Changed

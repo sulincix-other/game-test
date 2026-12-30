@@ -101,26 +101,27 @@ func test_live_ticks_pipeline_decision_phases() -> void:
 	if world == null:
 		return
 	var controller: SkirmishAiController = world.get_ai_controller(2)
-	var phases: Array[String] = []
-	for _tick: int in range(30 * 8):
+	var scheduler: RefCounted = controller._decision_scheduler
+	var seen: Array[StringName] = []
+	var longest_drop: int = 0
+	for _tick: int in range(30 * 12):
+		var before: Array[StringName] = scheduler.pending_stages()
 		world.advance(TICK)
 		if world.is_match_over():
 			break
-		if controller._decision_core_pending:
-			# Threat-only tick started a decision; the next ticks run the core,
-			# optional spending and (when due) the attack step one at a time.
-			for _step: int in range(3):
-				phases.append("%s/%s/%s" % [
-					controller._decision_core_pending, controller._economy_optional_pending,
-					controller._attack_pending,
-				])
-				world.advance(TICK)
-			break
-	assert_false(phases.is_empty(), "a pipelined decision started")
-	if not phases.is_empty():
-		assert_eq(phases[0], "true/false/false", "threat tick defers the decision core")
-		assert_true(phases[1].begins_with("false/"), "core ran on its own tick")
-	assert_false(controller._decision_core_pending, "pipeline progressed")
+		if before.is_empty():
+			continue
+		var after: Array[StringName] = scheduler.pending_stages()
+		# A stage may append follow-ups, but only the head may be consumed.
+		var consumed: int = 0
+		for stage: StringName in before:
+			if not after.has(stage):
+				consumed += 1
+				seen.append(stage)
+		longest_drop = maxi(longest_drop, consumed)
+	assert_eq(longest_drop, 1, "each live tick runs exactly one decision stage")
+	for stage: StringName in [&"plan", &"workers", &"upkeep", &"hero"]:
+		assert_true(seen.has(stage), "stage %s runs" % stage)
 	var gate: OrderGateScript = controller._order_gate()
 	assert_true(
 		gate.max_routes_per_tick <= maxi(OrderGateScript.ROUTE_BUDGET_PER_TICK, OrderGateScript.MAX_GROUP_CHUNK),
@@ -158,3 +159,25 @@ func test_same_seed_same_ai_actions() -> void:
 		world.queue_free()
 		await get_scene_tree().process_frame
 	assert_eq(prints[0], prints[1], "same seed => identical AI-driven state")
+
+
+func test_sliced_threat_scan_equals_full_scan() -> void:
+	var world: SkirmishWorld = await _make_world(false)
+	if world == null:
+		return
+	var center: Vector3 = world.get_ai_controller(2)._get_own_town_center_position()
+	for index: int in range(500):
+		var offset := Vector3(float(index % 25) * 0.9 - 11.0, 0.0, float(index / 25) * 0.9 - 9.0)
+		world._spawn_unit(1 + index % 2, &"unit.militia", center + offset)
+	var full := ThreatAssessor.new()
+	full.configure(2, {"publish_enabled": false})
+	var expected: Dictionary = full.evaluate_world(world, [1] as Array[int])
+	var sliced := ThreatAssessor.new()
+	sliced.configure(2, {"publish_enabled": false})
+	var scan: RefCounted = sliced.begin_world_scan(world, [1] as Array[int])
+	var steps: int = 1
+	while not scan.step():
+		steps += 1
+	assert_eq(scan.result, expected, "slices give the full result")
+	assert_true(steps >= 6, "work is spread over several ticks (%d)" % steps)
+	assert_true(int(expected["hotspot_count"]) > 0, "scenario has a real threat")

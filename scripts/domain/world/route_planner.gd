@@ -37,6 +37,11 @@ const UNREACHABLE_PARTIAL_EXPANSIONS: int = 512
 ## A* runs directly, with disconnected results capped to the same bounded
 ## partial path when the reachable component is exhausted.
 
+## Long searches on wide-open grids (ships) first run on blocks of this many
+## cells; only blocks whose cells are all passable are used.
+const COARSE_FACTOR: int = 4
+const COARSE_MIN_DISTANCE: int = 48
+
 const DIRS: Array[Vector2i] = [
 	Vector2i(-1, 0), Vector2i(1, 0), Vector2i(0, -1), Vector2i(0, 1),
 	Vector2i(-1, -1), Vector2i(1, -1), Vector2i(-1, 1), Vector2i(1, 1),
@@ -88,6 +93,13 @@ var _run_start: PackedInt32Array = PackedInt32Array()
 var _run_end: PackedInt32Array = PackedInt32Array()
 var _comp_parent: PackedInt32Array = PackedInt32Array()
 var last_component_build_ms: float = 0.0
+## Optional per-cell blocker flags from the exact block mask: 0 certifies that
+## every point of the cell is unblocked, so its samples skip the callback.
+var _cell_flags: PackedByteArray = PackedByteArray()
+var _coarse: RoutePlanner = null
+var _coarse_enabled: bool = false
+## Set on coarse grids: passable neighbours imply a clear edge.
+var _trust_cells: bool = false
 
 
 func configure(radius: float, domain: StringName, is_blocked: Callable) -> void:
@@ -157,6 +169,15 @@ func ensure_grid(
 		_closed_gen.resize(_cols * _rows)
 		_closed_gen.fill(0)
 		_search_gen = 0
+
+
+func set_coarse_search(enabled: bool) -> void:
+	_coarse_enabled = enabled
+
+
+## Supplies the exact mask's per-cell flags for the current grid version.
+func set_cell_flags(flags: PackedByteArray) -> void:
+	_cell_flags = flags if flags.size() == _cols * _rows else PackedByteArray()
 
 
 func get_cell_size() -> float:
@@ -259,15 +280,38 @@ func line_clear(from: Vector2, to: Vector2) -> bool:
 	var distance: float = delta.length()
 	var steps: int = maxi(1, ceili(distance / LINE_STEP))
 	var usable: bool = true
+	var flagged: bool = not _cell_flags.is_empty()
+	var inv_cell: float = 1.0 / _cell_size
 	for step: int in range(steps + 1):
 		var t: float = float(step) / float(steps)
 		var point: Vector2 = from + delta * t
+		if flagged:
+			var cell_x: int = floori((point.x - _origin.x) * inv_cell)
+			var cell_y: int = floori((point.y - _origin.y) * inv_cell)
+			if (
+				cell_x >= 0 and cell_y >= 0 and cell_x < _cols and cell_y < _rows
+				and _cell_flags[cell_y * _cols + cell_x] == 0
+			):
+				continue
 		# _safe_rect is convex and both endpoints were checked above.
 		callback_evaluations += 1
 		if bool(_is_blocked.call(point.x, point.y)):
 			usable = false
 			break
 	return usable
+
+
+## True when [method find_path] would reach [param to] (or its nearest passable
+## cell) from [param from], answered from connected components without a search.
+func can_connect(from: Vector2, to: Vector2) -> bool:
+	var start_cell: Vector2i = nearest_passable_cell(world_to_cell(from))
+	if start_cell.x < 0:
+		return false
+	var goal_cell: Vector2i = nearest_passable_cell(world_to_cell(to))
+	if goal_cell.x < 0:
+		return false
+	_ensure_components()
+	return _cells_connected(start_cell, goal_cell)
 
 
 ## Finds a deterministic route from [param from] to [param to].
@@ -290,8 +334,10 @@ func find_path(from: Vector2, to: Vector2) -> Dictionary:
 		return {"ok": false, "no_path": true, "adjusted": true, "target": Vector3(to.x, 0.0, to.y), "waypoints": [] as Array[Vector3]}
 	var desired_cell: Vector2i = world_to_cell(to)
 	var expansion_limit: int = maxi(max_expansions, 1)
-	var astar: Dictionary
-	if _goal_in_tiny_closed_pocket(start_cell, goal_cell):
+	var astar: Dictionary = _coarse_route(start_cell, goal_cell) if _coarse_enabled else {}
+	if not astar.is_empty():
+		pass
+	elif _goal_in_tiny_closed_pocket(start_cell, goal_cell):
 		expansion_limit = mini(expansion_limit, UNREACHABLE_PARTIAL_EXPANSIONS)
 		astar = _astar(start_cell, goal_cell, desired_cell, expansion_limit)
 	elif _cells_precomputed or _components_ready:
@@ -354,6 +400,50 @@ func find_path(from: Vector2, to: Vector2) -> Dictionary:
 		"target": Vector3(target_2d.x, 0.0, target_2d.y),
 		"waypoints": waypoints,
 	}
+
+
+## Route over fully passable cell blocks joined to both ends by short exact
+## searches, or {} when the ends are close or the blocks do not connect.
+func _coarse_route(start_cell: Vector2i, goal_cell: Vector2i) -> Dictionary:
+	if maxi(absi(start_cell.x - goal_cell.x), absi(start_cell.y - goal_cell.y)) < COARSE_MIN_DISTANCE:
+		return {}
+	if _coarse == null:
+		_coarse = RoutePlanner.new()
+		_coarse.configure(_radius, _domain, _is_block_blocked)
+		_coarse._trust_cells = true
+	_coarse.ensure_grid(
+		_version, Rect2(_origin, Vector2(_cols, _rows) * _cell_size), _cell_size * COARSE_FACTOR, _inset
+	)
+	var first: Vector2i = _coarse.nearest_passable_cell(start_cell / COARSE_FACTOR, 4)
+	var last: Vector2i = _coarse.nearest_passable_cell(goal_cell / COARSE_FACTOR, 4)
+	if first.x < 0 or last.x < 0:
+		return {}
+	var middle: Dictionary = _coarse._astar(first, last, last, max_expansions)
+	if bool(middle["partial"]):
+		return {}
+	var blocks: Array[Vector2i] = middle["cells"] as Array[Vector2i]
+	var entry: Vector2i = blocks[0] * COARSE_FACTOR + Vector2i.ONE
+	var exit: Vector2i = blocks[blocks.size() - 1] * COARSE_FACTOR + Vector2i.ONE
+	var lead_in: Dictionary = _astar(start_cell, entry, entry, UNREACHABLE_PARTIAL_EXPANSIONS)
+	var lead_in_expansions: int = last_expansions
+	var lead_out: Dictionary = _astar(exit, goal_cell, goal_cell, UNREACHABLE_PARTIAL_EXPANSIONS)
+	last_expansions += lead_in_expansions + _coarse.last_expansions
+	if bool(lead_in["partial"]) or bool(lead_out["partial"]):
+		return {}
+	var cells: Array[Vector2i] = lead_in["cells"] as Array[Vector2i]
+	for index: int in range(1, blocks.size() - 1):
+		cells.append(blocks[index] * COARSE_FACTOR + Vector2i.ONE)
+	cells.append_array(lead_out["cells"] as Array[Vector2i])
+	return {"cells": cells, "partial": false}
+
+
+func _is_block_blocked(x: float, z: float) -> bool:
+	var corner: Vector2i = (world_to_cell(Vector2(x, z)) / COARSE_FACTOR) * COARSE_FACTOR
+	for dy: int in range(COARSE_FACTOR):
+		for dx: int in range(COARSE_FACTOR):
+			if not is_cell_passable(corner + Vector2i(dx, dy)):
+				return true
+	return false
 
 
 func _in_grid(point: Vector2) -> bool:
@@ -442,13 +532,17 @@ func _ensure_components() -> void:
 	row_begin.resize(rows + 1)
 	var starts := PackedInt32Array()
 	var ends := PackedInt32Array()
+	var next_run: int = cells.find(_ACCESS_PASSABLE, 0)
 	for y: int in range(rows):
 		row_begin[y] = starts.size()
 		var row_base: int = y * cols
 		var row_end: int = row_base + cols
 		var pos: int = row_base
 		while pos < row_end:
-			var run_s: int = cells.find(_ACCESS_PASSABLE, pos)
+			# Reuse the last hit so empty rows never rescan the rest of the grid.
+			if next_run >= 0 and next_run < pos:
+				next_run = cells.find(_ACCESS_PASSABLE, pos)
+			var run_s: int = next_run
 			if run_s < 0 or run_s >= row_end:
 				break
 			var stop: int = cells.find(_ACCESS_BLOCKED, run_s)
@@ -702,6 +796,8 @@ func _cell_passable_index_or_blocked(index: int, cell_x: int, cell_y: int) -> bo
 func _edge_is_clear_idx(
 	cx: int, cy: int, nx: int, ny: int, dx: int, dy: int
 ) -> bool:
+	if _trust_cells:
+		return true
 	var base_x: int
 	var base_y: int
 	var dir_code: int
@@ -724,6 +820,15 @@ func _edge_is_clear_idx(
 		return true
 	if state == _EDGE_BLOCKED:
 		return false
+	if not _cell_flags.is_empty():
+		var row_a: int = cy * _cols
+		var row_b: int = ny * _cols
+		if (
+			_cell_flags[row_a + cx] == 0 and _cell_flags[row_b + nx] == 0
+			and _cell_flags[row_a + nx] == 0 and _cell_flags[row_b + cx] == 0
+		):
+			_edge_state[base_index] = _edge_state[base_index] | (_EDGE_CLEAR << shift)
+			return true
 	last_edge_checks += 1
 	var from: Vector2 = _origin + (Vector2(float(cx), float(cy)) + Vector2(0.5, 0.5)) * _cell_size
 	var to: Vector2 = _origin + (Vector2(float(nx), float(ny)) + Vector2(0.5, 0.5)) * _cell_size

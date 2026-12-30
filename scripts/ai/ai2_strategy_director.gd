@@ -5,8 +5,12 @@ extends RefCounted
 ## remain deterministic and server-authoritative.
 
 const ProfilerScript = preload("res://scripts/ai/ai_decision_profiler.gd")
+const ThreatScanScript = preload("res://scripts/ai/ai_threat_scan.gd")
 
 var _ai: SkirmishAiController = null
+var _threat_scan: ThreatScanScript = null
+## Planner snapshot built on the previous live tick, empty when none is due.
+var _pending_planner_state: Dictionary = {}
 
 
 func _init(ai: SkirmishAiController) -> void:
@@ -33,6 +37,10 @@ func _ensure_threat_assessor() -> ThreatAssessor:
 func _evaluate_home_threat() -> Dictionary:
 	if _ai._world == null:
 		return {}
+	if _ai._order_gate().is_live_tick() and not _ai._last_threat_evaluation.is_empty():
+		# Live ticks refresh the evaluation in slices (step_threat_scan); hero and
+		# combat queries between slices never trigger a full scan of their own.
+		return _ai._last_threat_evaluation
 	var key: String = "threat_scan"
 	if not _ai._scan_gate().try_begin(key, _ai._elapsed, _ai.THREAT_SCAN_COOLDOWN_SECONDS):
 		if not _ai._last_threat_evaluation.is_empty():
@@ -42,9 +50,30 @@ func _evaluate_home_threat() -> Dictionary:
 		# callers always receive a valid evaluation.
 		_ai._scan_gate().record_run(key, _ai._elapsed, _ai.THREAT_SCAN_COOLDOWN_SECONDS)
 	var assessor: ThreatAssessor = _ensure_threat_assessor()
+	_threat_scan = null
 	_ai._last_threat_evaluation = assessor.evaluate_world(_ai._world, _ai._hostile_player_ids())
 	_ai._threat_evaluation_fresh = true
 	return _ai._last_threat_evaluation
+
+
+## Advances the home threat scan by one bounded slice (live ticks). Returns true
+## when a fresh or still-valid evaluation is available for the decision.
+func step_threat_scan() -> bool:
+	if _threat_scan == null:
+		if not _ai._scan_gate().try_begin(
+			"threat_scan", _ai._elapsed, _ai.THREAT_SCAN_COOLDOWN_SECONDS
+		):
+			_ai._threat_evaluation_fresh = true
+			return true
+		_threat_scan = _ensure_threat_assessor().begin_world_scan(
+			_ai._world, _ai._hostile_player_ids()
+		)
+	if not _threat_scan.step():
+		return false
+	_ai._last_threat_evaluation = _threat_scan.result
+	_ai._threat_evaluation_fresh = true
+	_threat_scan = null
+	return true
 
 
 ## Builds the deterministic StrategicPlanner state snapshot from public world
@@ -181,10 +210,7 @@ func _refresh_strategic_plan() -> void:
 		return
 	var prof: ProfilerScript = _ai._profiler as ProfilerScript
 	var t: int = prof.mark() if prof != null else 0
-	if _ai._threat_prefetched:
-		_ai._threat_prefetched = false
-	else:
-		_evaluate_home_threat()
+	_evaluate_home_threat()
 	# The state build (full own/enemy army scan) + planner tick is a repeated
 	# request-driven scan; between refreshes reuse the cached plan.
 	if not _ai._scan_gate().try_begin(
@@ -201,29 +227,54 @@ func _refresh_strategic_plan() -> void:
 	prof.lap(&"plan.planner", t)
 
 
-## Full decision economy step (core then optional spending in one call).
-## The live scheduler runs the two halves on consecutive ticks instead.
+func reset() -> void:
+	_threat_scan = null
+	_pending_planner_state = {}
+
+
+## Live-tick halves of [method _refresh_strategic_plan]: snapshot, then planner.
+func stage_plan_state() -> void:
+	if _ai._planner == null or _ai._profile == null:
+		return
+	if _ai._scan_gate().try_begin("plan_refresh", _ai._elapsed, _ai.PLAN_REFRESH_COOLDOWN_SECONDS):
+		_pending_planner_state = _build_planner_state()
+
+
+func stage_plan() -> void:
+	if _pending_planner_state.is_empty():
+		return
+	_ai._last_plan = _ai._planner.plan_tick(_pending_planner_state)
+	_pending_planner_state = {}
+
+
+## Full decision economy step in one call (coarse steps and tests). The live
+## scheduler runs the same stages on consecutive ticks instead.
 func _run_economy_step() -> void:
-	if _run_economy_core():
-		_run_economy_optional()
-
-
-## Core half: plan refresh, workers, rebuild/repair, age, specialization and
-## early Worker training. Returns true when the optional spending half should
-## run (Town Center alive, no dock rush / crossing transport hold).
-func _run_economy_core() -> bool:
-	var prof: ProfilerScript = _ai._profiler as ProfilerScript
-	var t: int = prof.mark() if prof != null else 0
 	_refresh_strategic_plan()
-	t = _lap(prof, &"refresh_strategic_plan", t)
+	stage_naval()
+	stage_workers()
+	if stage_upkeep() and stage_build():
+		stage_research()
+		stage_train()
+
+
+func stage_naval() -> void:
 	_ai._update_naval_crossing_target()
 	_ai._run_naval_crossing_step()
-	t = _lap(prof, &"naval_crossing", t)
+
+
+func stage_workers() -> void:
 	_ai._assign_idle_workers()
-	t = _lap(prof, &"assign_idle_workers", t)
 	_ai._assign_idle_boats()
 	_ai._assign_builders_to_unfinished()
-	t = _lap(prof, &"assign_boats_builders", t)
+
+
+## Rebuild/repair, age, specialization and early Worker training. Returns true
+## when optional spending should run (Town Center alive, no dock rush, no
+## transport being saved for).
+func stage_upkeep() -> bool:
+	var prof: ProfilerScript = _ai._profiler as ProfilerScript
+	var t: int = prof.mark() if prof != null else 0
 	_ai._try_rebuild_town_center()
 	_ai._try_concede_if_hopeless()
 	_ai._try_repair_damaged_building()
@@ -246,19 +297,16 @@ func _run_economy_core() -> bool:
 	# economy reaches its 5-6 Worker target before optional buildings.
 	_ai._try_train_workers_early()
 	t = _lap(prof, &"try_train_workers_early", t)
-	# Ocean/island maps with the enemy HQ on another island: hold optional
-	# spending until a transport ship is queued/alive at the constructed Dock.
-	if _ai._naval_crossing_needed and _ai._ensure_crossing_transport():
-		return false
-	return true
+	# Enemies on another island: hold optional spending while a waiting squad
+	# still has no transport ship.
+	return not (_ai._naval_crossing_needed and _ai._ensure_crossing_transport())
 
 
-## Optional half: construction, research, upgrades, training and
-## fortifications. Re-checks the Town Center guard because it may run on the
-## tick after the core half.
-func _run_economy_optional() -> void:
+## Optional construction. Returns false when the first ships claim the budget
+## and the remaining optional stages must be skipped.
+func stage_build() -> bool:
 	if _ai._get_own_town_center() == null:
-		return
+		return false
 	var prof: ProfilerScript = _ai._profiler as ProfilerScript
 	var t: int = prof.mark() if prof != null else 0
 	# Construction stays active while banking for an age advance: age costs are
@@ -274,27 +322,31 @@ func _run_economy_optional() -> void:
 	if _ai._needs_first_ship() or _ai._is_saving_for_merchant_cog():
 		_ai._try_train_ships()
 		_lap(prof, &"try_train_ships", t)
+		return false
+	return true
+
+
+## Research runs every decision; [method _try_research] itself protects the
+## pending required building and the age bank per resource.
+func stage_research() -> void:
+	if _ai._get_own_town_center() == null:
 		return
-	var saving_required: bool = _is_saving_for_required_building()
-	t = _lap(prof, &"is_saving_for_required_building", t)
-	# Research runs every decision; _try_research itself protects the pending
-	# required building and the age bank per-resource instead of a coarse gate.
 	_ai._try_research()
-	t = _lap(prof, &"try_research", t)
-	if not saving_required:
+	if not _is_saving_for_required_building():
 		_ai._try_upgrade_production_buildings()
 		_ai._construction_planner._try_conversion_upgrades()
-		t = _lap(prof, &"production_upgrades_conversions", t)
+
+
+func stage_train() -> void:
+	if _ai._get_own_town_center() == null:
+		return
 	# Units/workers keep training while banking for a required building: its
 	# internal holding logic stops extra fighters once a small guard exists.
 	_ai._try_train_units()
-	t = _lap(prof, &"try_train_units", t)
-	if not saving_required:
+	if not _is_saving_for_required_building():
 		_ai._try_train_ships()
 		_ai._try_fortifications()
-		t = _lap(prof, &"ships_fortifications", t)
 		_ai._try_upgrade_economy_buildings()
-		t = _lap(prof, &"try_upgrade_economy_buildings", t)
 
 
 static func _lap(prof: ProfilerScript, phase: StringName, since: int) -> int:

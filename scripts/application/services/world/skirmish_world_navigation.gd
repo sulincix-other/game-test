@@ -56,6 +56,10 @@ var _route_obstacle_flat_version: int = -1
 var _natural_obstacle_grid: Dictionary = {}
 ## node entity_id -> Vector2i cell it is currently registered in.
 var _natural_obstacle_cells: Dictionary = {}
+## node entity_id -> Vector3(x, z, blocking radius) of each registered obstacle.
+var _natural_obstacle_entries: Dictionary = {}
+var _natural_obstacle_version: int = 0
+var last_route_expansions: int = 0
 ## Exact versioned flat obstacle data per cell: Vector2i -> PackedFloat32Array of
 ## (x, z, radius) triples. Rebuilt lazily when the blocker version changes so
 ## per-step blocker queries skip entity lookups and node method calls.
@@ -143,12 +147,14 @@ func find_unit_route(
 		elif domain == &"naval":
 			block_mask = _default_naval_route_mask
 		if block_mask != null and _fast_clear_route(planner, block_mask, from, to):
+			last_route_expansions = 0
 			return {
 				"ok": true, "no_path": false, "adjusted": false,
 				"target": Vector3(to.x, 0.0, to.y),
 				"waypoints": [] as Array[Vector3],
 			}
 	var route: Dictionary = planner.find_path(from, to)
+	last_route_expansions = planner.last_expansions
 	if domain == &"land" and bool(route.get("no_path", false)) and not _wall_portals.is_empty():
 		var via: Dictionary = WallPassageRules.find_stitched_route(planner, _wall_portals, from, to, radius)
 		if not via.is_empty():
@@ -247,18 +253,9 @@ func plan_naval_route(from: Vector2, to: Vector2) -> Array[Vector3]:
 
 
 ## True when a ship can reach [param to] from [param from] on navigable water
-## (connected lake/pond/ocean); used to reject orders to fish shoals in a
-## different pond before a boat gets stranded on a bank.
+## (connected lake/pond/ocean), answered without a route search.
 func can_naval_reach(from: Vector2, to: Vector2) -> bool:
-	if _world._map == null:
-		return false
-	var route: Dictionary = find_unit_route(from, to, SkirmishWorld.UNIT_BODY_RADIUS, &"naval")
-	return bool(route.get("ok", false)) and not bool(route.get("no_path", false))
-
-
-## Legacy wrapper kept for internal callers.
-func ford_via_points(from: Vector2, to: Vector2) -> Array[Vector3]:
-	return plan_land_route(from, to)
+	return _world._map != null and _get_route_planner(SkirmishWorld.UNIT_BODY_RADIUS, &"naval").can_connect(from, to)
 
 
 func _get_route_planner(radius: float, domain: StringName) -> RoutePlanner:
@@ -326,6 +323,7 @@ func _create_route_block_mask(radius: float, domain: StringName) -> RouteBlockMa
 func _create_route_planner(mask: RouteBlockMask, radius: float, domain: StringName) -> RoutePlanner:
 	var planner := RoutePlanner.new()
 	planner.configure(radius, domain, Callable(mask, "is_point_blocked"))
+	planner.set_coarse_search(domain == &"naval")
 	return planner
 
 
@@ -337,6 +335,7 @@ func _sync_route_planner(
 		_route_blocker_version, _world.get_bounds(), SkirmishWorld.ROUTE_CELL_SIZE,
 		SkirmishWorld.MOVE_BOUNDS_INSET, cells
 	)
+	planner.set_cell_flags(mask.get_cell_flags())
 
 
 func _ensure_route_block_mask(key: String, radius: float, domain: StringName) -> RouteBlockMask:
@@ -360,24 +359,14 @@ func _refresh_route_block_mask(
 
 
 func _ensure_route_obstacle_flat() -> void:
-	if _route_obstacle_flat_version == _route_blocker_version:
+	if _route_obstacle_flat_version == _natural_obstacle_version:
 		return
-	_route_obstacle_flat_version = _route_blocker_version
+	_route_obstacle_flat_version = _natural_obstacle_version
 	_route_obstacle_flat = PackedFloat32Array()
-	for raw_id: Variant in _natural_obstacle_cells.keys():
-		var node_id: int = int(raw_id)
-		var entity: Node3D = _world._entities.get(node_id) as Node3D
-		if entity == null or not is_instance_valid(entity) or not (entity is ResourceNodeEntity):
-			continue
-		var node: ResourceNodeEntity = entity as ResourceNodeEntity
-		if not node.blocks_land_movement():
-			continue
-		var obstacle_radius: float = node.get_blocking_radius()
-		if obstacle_radius <= 0.0:
-			continue
-		_route_obstacle_flat.append(node.global_position.x)
-		_route_obstacle_flat.append(node.global_position.z)
-		_route_obstacle_flat.append(obstacle_radius)
+	for raw_entry: Variant in _natural_obstacle_entries.values():
+		var entry: Vector3 = raw_entry as Vector3
+		if entry.z > 0.0:
+			_route_obstacle_flat.append_array([entry.x, entry.y, entry.z])
 
 
 ## Builds static terrain masks and the initial dynamic blocker grid at match
@@ -774,6 +763,8 @@ func is_mountain_blocked(x: float, z: float, radius: float = 0.0) -> bool:
 func clear_natural_obstacle_grid() -> void:
 	_natural_obstacle_grid.clear()
 	_natural_obstacle_cells.clear()
+	_natural_obstacle_entries.clear()
+	_natural_obstacle_version += 1
 
 
 ## Inserts, updates or removes [param node] in the spatial obstacle grid based
@@ -791,6 +782,8 @@ func sync_natural_obstacle_node(node: ResourceNodeEntity) -> void:
 		if old_bucket.is_empty():
 			_natural_obstacle_grid.erase(old_cell)
 		_natural_obstacle_cells.erase(node_id)
+		_natural_obstacle_entries.erase(node_id)
+		_natural_obstacle_version += 1
 	if not node.blocks_land_movement():
 		return
 	var cell: Vector2i = NaturalObstacleRules.cell_for(
@@ -801,6 +794,8 @@ func sync_natural_obstacle_node(node: ResourceNodeEntity) -> void:
 		_natural_obstacle_grid[cell] = bucket
 	bucket.append(node_id)
 	_natural_obstacle_cells[node_id] = cell
+	_natural_obstacle_entries[node_id] = Vector3(node.global_position.x, node.global_position.z, node.get_blocking_radius())
+	_natural_obstacle_version += 1
 
 
 func remove_natural_obstacle_node(node: ResourceNodeEntity) -> void:
@@ -816,6 +811,8 @@ func remove_natural_obstacle_node(node: ResourceNodeEntity) -> void:
 	if bucket.is_empty():
 		_natural_obstacle_grid.erase(old_cell)
 	_natural_obstacle_cells.erase(node_id)
+	_natural_obstacle_entries.erase(node_id)
+	_natural_obstacle_version += 1
 
 
 ## True when a land-unit circle of [param radius] centred at (x, z) overlaps a

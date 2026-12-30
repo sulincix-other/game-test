@@ -161,6 +161,12 @@ Skirmish unit/building collision and build-placement checks use gameplay-level t
 - **CI/workflows:** `.github/workflows/ci.yml` runs the fast gate (`tools/run_fast_checks.sh`: import → validator → 12 explicit fast unit suites → shared-HUD parity integration → hygiene last) on push/PR/dispatch plus a manual `release-smoke` job (Linux client/server export or PCK fallback exit 3). `.github/workflows/release.yml` (dispatch or `v*` tag) exports Linux + Windows + server artifacts on pinned Godot 4.8, generates/verifies `build/release/SHA256SUMS` + `BUILD_INFO.txt` (version 1.0.0, label `release`, note `unsigned portable release build; Windows runtime smoke is not run on Linux.`), uploads `wars-of-zurna-release` (14-day artifacts, not permanent publishing), runs packaged Linux/server smoke with `SMOKE_REBUILD=0`, and has an advisory `windows-latest` runtime smoke job (`continue-on-error`, untested locally/no hosted pass). Hosted GitHub runs are not verified in repo records yet; full-suite green at HEAD `b9aa354` is not claimed (366 committed suites before legacy-duel deletions). Product/perf/network/test gaps/limits: `docs/KNOWN_LIMITATIONS.md`.
 - `docs/TESTING.md` lists exact commands, the targeted `SUITES=` helper, coverage areas, current caveats and the manual checklist.
 
+## AI decision pipeline
+
+`ai2_decision_scheduler.gd` turns each decision into a queue of stages (threat, plan_state, plan, naval, workers, upkeep, hero, build, research, train, place, attack) and runs one per live 30 Hz tick; coarse test steps run them all in one call. `AiThreatScan` slices the threat scan by entity count, `ai_order_gate.gd` budgets route planning by units, ticks and A* expansions. Budgets never use wall-clock time, so equal seeds give equal matches.
+
+`AiNavalCrossing` owns transport voyages between islands, `AiCrossingCombat` commands each island group, and `AiVariety` is the only source of AI randomness besides the planner; both are seeded from the match planning seed.
+
 ## Authority boundaries
 
 - **Local skirmish:** `SkirmishWorld` is the sole authority for entities, ownership, economy, construction, production, research, ages, combat, visibility, hero skills/recall, territory/score, elapsed time and victory, even though it runs in the same process as presentation. UI/AI submit requests; `SkirmishWorld` validates and mutates. Pure modules never trust caller-supplied outcomes.

@@ -30,6 +30,11 @@ const ROUTE_BUDGET_PER_TICK: int = 1
 const MAX_GROUP_CHUNK: int = 1
 ## Hard cap on queued unit orders (oldest are dropped; callers re-issue).
 const MAX_PENDING_UNITS: int = 256
+## A long search is paid back with idle ticks: one per this many A* expansions.
+const EXPANSIONS_PER_DEBT_TICK: int = 350
+const MAX_DEBT_TICKS: int = 3
+## AI controllers allowed to plan a route on the same simulation tick.
+const ROUTE_LANES: int = 2
 
 var _ai: SkirmishAiController = null
 ## A/B switch for probes (tools/bench_ai_decisions.gd AI_BENCH_LEGACY=1): when
@@ -48,6 +53,8 @@ var _pending_units: Dictionary = {}
 ## entity_id -> queued destination (same-destination re-requests keep their slot).
 var _pending_dest: Dictionary = {}
 var _serial: int = 0
+var _tick: int = 0
+var _debt_ticks: int = 0
 ## Deterministic work counters (tests/probes): routes requested this tick and
 ## the max seen since reset.
 var routes_this_tick: int = 0
@@ -66,6 +73,8 @@ func reset() -> void:
 	_pending_dest.clear()
 	_budget_remaining = ROUTE_BUDGET_PER_TICK
 	_budget_active = false
+	_tick = 0
+	_debt_ticks = 0
 	routes_this_tick = 0
 	max_routes_per_tick = 0
 	deferred_total = 0
@@ -75,7 +84,8 @@ func reset() -> void:
 ## and drains queued moves (FIFO) within it.
 func begin_tick() -> void:
 	_budget_active = true
-	_budget_remaining = ROUTE_BUDGET_PER_TICK
+	_tick += 1
+	_budget_remaining = ROUTE_BUDGET_PER_TICK if _may_plan_this_tick() else 0
 	routes_this_tick = 0
 	if _pending.is_empty():
 		return
@@ -98,9 +108,28 @@ func begin_tick() -> void:
 			_issue_move(live, entry["dest"] as Vector3, String(entry.get("tag", "")))
 
 
+## Spreads route planning over ticks: controllers take turns when many AIs play
+## and an expensive search is followed by idle ticks. Counts only simulation
+## work (ticks, expansions), never wall-clock, so matches stay deterministic.
+func _may_plan_this_tick() -> bool:
+	var rivals: int = _ai._world.get_ai_controller_count()
+	var stride: int = maxi(ceili(float(rivals) / float(ROUTE_LANES)), 1)
+	if posmod(_tick + _ai._player_id, stride) != 0:
+		return false
+	if _debt_ticks > 0:
+		_debt_ticks -= 1
+		return false
+	return true
+
+
 ## Ends the budgeted window; later direct calls issue immediately.
 func end_tick() -> void:
 	_budget_active = false
+
+
+## True inside a live pipelined AI tick (false for coarse steps and tests).
+func is_live_tick() -> bool:
+	return _budget_active
 
 
 func pending_unit_count() -> int:
@@ -136,7 +165,7 @@ func request_move(ids: Array[int], destination: Vector3, tag: String = "") -> bo
 		var chunk: Array[int] = issue.slice(index, index + MAX_GROUP_CHUNK)
 		index += MAX_GROUP_CHUNK
 		if not queueing and (
-			_budget_remaining >= chunk.size() or _budget_remaining == ROUTE_BUDGET_PER_TICK
+			_budget_remaining >= chunk.size()
 		):
 			result = _issue_move(chunk, destination, tag) and result
 		else:
@@ -231,6 +260,7 @@ func _issue_move(ids: Array[int], destination: Vector3, tag: String) -> bool:
 		prof.record(&"world.request_move", ms)
 		if not tag.is_empty():
 			prof.record(StringName("world.request_move.%s" % tag), ms)
+	_debt_ticks = mini(_ai._world.get_last_route_expansions() / EXPANSIONS_PER_DEBT_TICK, MAX_DEBT_TICKS)
 	if ok:
 		_remember(ids, destination)
 	return ok

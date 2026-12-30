@@ -123,6 +123,25 @@ static func island_index_at(definition: MapDefinition, position: Vector3) -> int
 	return best_index
 
 
+## Island whose shoreline is relatively closest to [param position]. Unlike
+## [method island_index_at] it also resolves units standing on the outer beach.
+static func nearest_island_index(definition: MapDefinition, position: Vector3) -> int:
+	if definition == null or not definition.has_ocean() or not position.is_finite():
+		return -1
+	var best_index: int = -1
+	var best_ratio: float = INF
+	for index: int in range(mini(definition.land_centers.size(), definition.land_radii.size())):
+		var radius: float = definition.land_radii[index]
+		if radius <= 0.0:
+			continue
+		var center: Vector2 = definition.land_centers[index]
+		var ratio: float = Vector2(position.x - center.x, position.z - center.y).length() / radius
+		if ratio < best_ratio:
+			best_ratio = ratio
+			best_index = index
+	return best_index
+
+
 ## True when own and target positions sit on different ocean islands, so land
 ## units need a naval transport crossing (Dock + transport ship) to reach the
 ## enemy HQ. Always false on non-ocean maps and shared-main-island maps.

@@ -6,7 +6,18 @@ extends RefCounted
 
 const ProfilerScript = preload("res://scripts/ai/ai_decision_profiler.gd")
 
+const STAGING_MIN_SPEED: float = 2.0
+const STAGING_GRACE_SECONDS: float = 6.0
+const STAGING_ARRIVE_DISTANCE: float = 7.0
+const STAGING_BREAK_DISTANCE: float = 18.0
+const ESCORT_ENGAGE_RADIUS: float = 18.0
+const ESCORT_LEASH_RADIUS: float = 7.0
+## Shore bombardment reach (shortest warship range minus a safety margin).
+const COASTAL_REACH: float = 5.5
+
 var _ai: SkirmishAiController = null
+## building entity_id -> true when ships can bombard it from the water.
+var _coastal_buildings: Dictionary = {}
 
 
 func _init(ai: SkirmishAiController) -> void:
@@ -39,6 +50,11 @@ func _run_attack_step() -> void:
 		plan = _ai._last_plan
 	if prof != null:
 		t = prof.lap(&"attack.classify", t)
+	if _ai._naval_crossing_needed:
+		_ai._crossing_combat.run(hero_ids, ships)
+		if prof != null:
+			prof.lap(&"attack.crossing", t)
+		return
 	var home_position: Vector3 = _ai._get_own_town_center_position()
 	var threat_level: float = float(plan.get("threat_level", _ai.get_assessed_threat_level()))
 	var defend_threshold: float = _ai._profile.defend_threat_threshold if _ai._profile != null else 0.5
@@ -80,11 +96,6 @@ func _run_attack_step() -> void:
 			_ai._assign_hero_defense(hero_ids)
 	if prof != null:
 		t = prof.lap(&"attack.hero", t)
-	# Ocean/island maps: hold land attacks until a squad has actually landed on
-	# the enemy island; the crossing step embarks and ferries them via transport.
-	if _ai._naval_crossing_needed and not _ai._has_landed_attackers():
-		_handle_attack_ships(ships)
-		return
 	# Home defense: profile defend threshold / planner defend stance pulls the
 	# army to the threatened home hotspot (or the Town Center) instead of
 	# feeding an attack wave into an incursion.
@@ -127,6 +138,12 @@ func _run_attack_step() -> void:
 	var min_force: int = AiProgressionRules.min_attack_force(
 		_ai._own_age_order(), _ai._elapsed, _ai.MIN_ATTACK_ARMY, _ai._attack_failed_waves
 	)
+	# Each wave rolls its own style and force so its size, target and approach
+	# cannot be anticipated from the previous one.
+	if _ai._wave_spent and not _ai._assault_engaged:
+		_ai._wave_spent = false
+		_ai._variety.roll_wave()
+	min_force = maxi(min_force + _ai._variety.wave_force_offset, 3)
 	var commit_fighters: bool = fighters.size() >= min_force
 	if not commit_fighters and fighters.size() >= 1:
 		commit_fighters = _ai._assault_engaged or endgame_fallback
@@ -160,6 +177,8 @@ func _run_attack_step() -> void:
 		if target != null:
 			if not _ai._assault_engaged:
 				_ai._begin_attack_wave_composition()
+				_ai._wave_spent = true
+				_begin_wave_staging(_fighters_centroid(attack_group), target)
 			_ai._assault_engaged = true
 			_request_combat_stance(attack_group, CombatStance.AGGRESSIVE)
 			var target_id: int = int(target.get("entity_id"))
@@ -186,7 +205,9 @@ func _run_attack_step() -> void:
 					_ai._assault_engaged = false
 					_ai._attack_wave_cooldown = maxf(_ai._attack_wave_cooldown, 14.0)
 					target = null
-			if target != null:
+			if target != null and _hold_for_staging(attack_group, centroid, target):
+				attacked_this_step = true
+			elif target != null:
 				attacked_this_step = true
 				var same_target: bool = target_id == _ai._attack_last_target_id
 				var unmoved: bool = (
@@ -282,26 +303,67 @@ func _should_retarget_after_target_lost() -> bool:
 	)
 
 
+## Off-axis approach of a flanking wave: the squad first gathers at a seeded
+## point beside the direct line, then attacks from there.
+func _begin_wave_staging(centroid: Vector3, target: Node3D) -> void:
+	_ai._wave_staging = Vector3.INF
+	var point: Vector3 = _ai._variety.flank_point(centroid, target.global_position)
+	if not point.is_finite() or not _ai._world.get_bounds().has_point(Vector2(point.x, point.z)):
+		return
+	var flat := Vector2(point.x, point.z)
+	_ai._wave_staging = _ai._world.resolve_reachable_destination(flat, flat)
+	_ai._wave_staging_until = (
+		_ai._elapsed + _ai._planar_distance(centroid, point) / STAGING_MIN_SPEED + STAGING_GRACE_SECONDS
+	)
+
+
+func _hold_for_staging(ids: Array[int], centroid: Vector3, target: Node3D) -> bool:
+	if not _ai._wave_staging.is_finite():
+		return false
+	if (
+		_ai._elapsed >= _ai._wave_staging_until
+		or _ai._planar_distance(centroid, _ai._wave_staging) <= STAGING_ARRIVE_DISTANCE
+		or _ai._planar_distance(centroid, target.global_position) <= STAGING_BREAK_DISTANCE
+	):
+		_ai._wave_staging = Vector3.INF
+		return false
+	_move_ids_toward(ids, _ai._wave_staging, 0)
+	return true
+
+
+## Orders warships only: transports follow their voyages and Merchant Cogs keep
+## trading. Loaded transports get an escort before any other naval target.
 func _handle_attack_ships(ships: Array[int]) -> void:
 	if ships.is_empty() or _ai._world == null:
 		return
+	var warships: Array[int] = []
+	for ship_id: int in ships:
+		var ship: SkirmishUnitEntity = _ai._world.get_unit_by_id(ship_id)
+		if ship == null or ship.definition == null:
+			continue
+		if ship.definition.unit_id in [_ai.TRANSPORT_SHIP_ID, _ai.MERCHANT_COG_ID]:
+			continue
+		warships.append(ship_id)
+	if warships.is_empty():
+		return
+	var escort: Vector3 = Vector3.INF
 	if _ai._naval_crossing_needed:
-		# Transport ships are handled by the crossing state machine and should
-		# not be ordered to attack across the map.
-		var warships: Array[int] = []
-		for ship_id: int in ships:
+		escort = _ai._naval_crossing.get_escort_position()
+	var naval_target: Node3D = _pick_naval_attack_target(warships)
+	if escort.is_finite() and (
+		naval_target == null
+		or _ai._planar_distance(naval_target.global_position, escort) > ESCORT_ENGAGE_RADIUS
+	):
+		var late: Array[int] = []
+		for ship_id: int in warships:
 			var ship: SkirmishUnitEntity = _ai._world.get_unit_by_id(ship_id)
-			if ship == null or ship.definition == null:
-				continue
-			if ship.definition.unit_id == _ai.TRANSPORT_SHIP_ID:
-				continue
-			warships.append(ship_id)
-		ships = warships
-		if ships.is_empty():
-			return
-	var naval_target: Node3D = _pick_naval_attack_target()
+			if _ai._planar_distance(ship.global_position, escort) > ESCORT_LEASH_RADIUS:
+				late.append(ship_id)
+		if not late.is_empty():
+			_request_move(late, escort, "escort")
+		return
 	if naval_target != null:
-		_request_attack(ships, int(naval_target.get("entity_id")))
+		_request_attack(warships, int(naval_target.get("entity_id")))
 
 
 func _current_army_value() -> float:
@@ -459,13 +521,14 @@ func _pick_home_defense_target(hotspot: Dictionary) -> SkirmishUnitEntity:
 
 
 func _try_contest_capture_site(
-	fighter_ids: Array[int], home_position: Vector3, threat_level: float
+	fighter_ids: Array[int], home_position: Vector3, threat_level: float, island: int = -1
 ) -> void:
 	if _ai._world == null or not _ai._world.has_method("get_capture_sites"):
 		return
-	if _ai._naval_crossing_needed and not _ai._has_landed_attackers():
-		return
 	var raw_sites: Variant = _ai._world.call("get_capture_sites")
+	if island >= 0 and raw_sites is Array:
+		raw_sites = (raw_sites as Array).filter(func(site: Dictionary) -> bool:
+			return _ai._naval_crossing.island_of(site.get("position", Vector3.INF) as Vector3) == island)
 	if not (raw_sites is Array) or (raw_sites as Array).is_empty():
 		_ai._site_target_site_id = &""
 		_ai._site_target_position = Vector3.INF
@@ -620,7 +683,20 @@ func _can_assault_town_center() -> bool:
 	return fighters >= _ai.TOWN_CENTER_ASSAULT_MIN_FIGHTERS
 
 
-func _pick_naval_attack_target() -> Node3D:
+## True when some navigable water lies within bombardment reach of
+## [param building]; ordering ships at inland targets only strands them.
+func _is_coastal(building: BuildingEntity, ship_position: Vector3) -> bool:
+	if not _coastal_buildings.has(building.entity_id):
+		var water: Vector3 = _ai._world.find_nearest_naval_water_point(
+			building.global_position, COASTAL_REACH
+		)
+		_coastal_buildings[building.entity_id] = water != Vector3.INF and _ai._world.can_naval_reach(
+			Vector2(ship_position.x, ship_position.z), Vector2(water.x, water.z)
+		)
+	return bool(_coastal_buildings[building.entity_id])
+
+
+func _pick_naval_attack_target(ships: Array[int] = []) -> Node3D:
 	var best: Node3D = null
 	var best_distance: float = INF
 	var hostiles: Array[int] = _ai._hostile_player_ids()
@@ -642,22 +718,25 @@ func _pick_naval_attack_target() -> Node3D:
 		return best
 	if not _can_assault_town_center():
 		return null
-	var own_origin: Vector3 = _ai._get_own_town_center_position()
+	if ships.is_empty():
+		return null
+	var lead: SkirmishUnitEntity = _ai._world.get_unit_by_id(ships[0])
+	if lead == null:
+		return null
 	var nearest_building: BuildingEntity = null
 	var nearest_distance: float = INF
 	for hostile_id: int in hostiles:
 		for building: BuildingEntity in _ai._hostile_buildings(hostile_id):
-			if building.definition == null:
+			if building.definition == null or not _is_coastal(building, lead.global_position):
 				continue
-			if building.definition.building_id == &"building.town_center":
-				return building
-			var building_distance: float = _ai._planar_distance(building.global_position, own_origin)
-			if building_distance < nearest_distance:
-				nearest_distance = building_distance
+			var distance: float = (
+				_ai._planar_distance(building.global_position, lead.global_position)
+				* _ai._variety.target_bias(building.entity_id, hostile_id)
+			)
+			if distance < nearest_distance:
+				nearest_distance = distance
 				nearest_building = building
-	if nearest_building != null:
-		return nearest_building
-	return _pick_attack_target()
+	return nearest_building
 
 
 func _hostiles_defenseless(hostiles: Array[int]) -> bool:
@@ -718,7 +797,7 @@ func _target_is_usable(target: Node3D) -> bool:
 
 func _nearest_hostile_unit(
 	hostiles: Array[int], origin: Vector3, workers_only: bool, allow_workers: bool,
-	max_distance: float = INF
+	max_distance: float = INF, biased: bool = false
 ) -> Node3D:
 	var best: Node3D = null
 	var best_distance: float = maxf(max_distance, 0.0)
@@ -734,6 +813,8 @@ func _nearest_hostile_unit(
 			if not _target_is_usable(unit):
 				continue
 			var distance: float = _ai._planar_distance(unit.global_position, origin)
+			if biased:
+				distance *= _ai._variety.target_bias(unit.entity_id, hostile_id)
 			if distance < best_distance:
 				best_distance = distance
 				best = unit
@@ -762,7 +843,10 @@ func _nearest_hostile_building(
 				priority = 3
 			elif _is_military_production(building.definition.building_id):
 				priority = 0
-			var distance: float = _ai._planar_distance(building.global_position, origin)
+			var distance: float = (
+				_ai._planar_distance(building.global_position, origin)
+				* _ai._variety.target_bias(building.entity_id, hostile_id)
+			)
 			if priority < best_priority or (priority == best_priority and distance < best_distance):
 				best_priority = priority
 				best_distance = distance
@@ -786,17 +870,26 @@ func _pick_attack_target() -> Node3D:
 	var origin: Vector3 = _ai._get_own_town_center_position()
 	if not assaulting and not defenseless:
 		# Pre-gate: fight visible hostile military units only.
-		return _nearest_hostile_unit(hostiles, origin, false, false)
+		return _nearest_hostile_unit(hostiles, origin, false, false, INF, true)
+	# Raiding and siege waves slip past the field army for their objective.
+	if assaulting and _ai._variety.wave_style == AiVariety.STYLE_RAID:
+		var raid_target: Node3D = _nearest_hostile_unit(hostiles, origin, true, true, INF, true)
+		if raid_target != null:
+			return raid_target
+	elif assaulting and _ai._variety.wave_style == AiVariety.STYLE_SIEGE:
+		var siege_target: Node3D = _nearest_hostile_building(hostiles, origin, true, false)
+		if siege_target != null:
+			return siege_target
 	# Clear visible defenders first so workers/buildings are not attacked
 	# while the enemy army is still free to hit the wave.
-	var defender: Node3D = _nearest_hostile_unit(hostiles, origin, false, false)
+	var defender: Node3D = _nearest_hostile_unit(hostiles, origin, false, false, INF, true)
 	if defender != null:
 		return defender
 	if assaulting:
 		# Post-gate: cut economy workers first, then soft production/economy
 		# buildings; only hit the Town Center when the wave can actually hurt
 		# it (or it is the last remaining target and not on no-progress cooldown).
-		var worker_target: Node3D = _nearest_hostile_unit(hostiles, origin, true, true)
+		var worker_target: Node3D = _nearest_hostile_unit(hostiles, origin, true, true, INF, true)
 		if worker_target != null:
 			return worker_target
 	var soft_building: Node3D = _nearest_hostile_building(hostiles, origin, true, false)

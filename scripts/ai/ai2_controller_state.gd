@@ -226,14 +226,11 @@ const REPAIR_SAFE_THREAT_FACTOR: float = 0.75
 const CANCEL_RETRY_SECONDS: float = 2.0
 const ENEMY_MILITARY_NEAR_RADIUS: float = 6.5
 const TRANSPORT_SHIP_ID: StringName = &"unit.transport_ship"
-const TRANSPORT_CAPACITY_FALLBACK: int = 5
 const CROSSING_LANDING_INSET: float = 1.4
 const CROSSING_LANDING_ANGLE_STEPS: int = 24
 const CROSSING_ARRIVE_DISTANCE: float = 1.8
 const CROSSING_LOAD_WAIT_SECONDS: float = 10.0
 const CROSSING_STUCK_SECONDS: float = 7.0
-const CROSSING_STUCK_RESET_SECONDS: float = 18.0
-const CROSSING_MAX_CANDIDATE_TRIES: int = 6
 
 var _world: SkirmishWorld = null
 var _player_id: int = 2
@@ -292,18 +289,12 @@ var _cancel_prod_timer: float = 0.0
 var _last_defend_point: Vector3 = Vector3.INF
 ## Island/sea crossing state machine (Dock -> transport -> embark -> land).
 var _naval_crossing_needed: bool = false
-var _crossing_phase: StringName = &""
-var _crossing_ship_id: int = 0
-var _crossing_phase_time: float = 0.0
-var _crossing_stuck_time: float = 0.0
-var _crossing_last_ship_position: Vector3 = Vector3.INF
-var _crossing_home_water: Vector3 = Vector3.INF
-var _crossing_home_land: Vector3 = Vector3.INF
-var _crossing_target_water: Vector3 = Vector3.INF
-var _crossing_target_land: Vector3 = Vector3.INF
-var _crossing_candidate_index: int = 0
-var _crossing_target_island: int = -1
-var _crossing_candidates: Array[Dictionary] = []
+## Seeded timing/target/style variety (see ai_variety.gd).
+var _variety: AiVariety = AiVariety.new()
+## Off-axis staging point of the current flanking wave (INF when direct).
+var _wave_staging: Vector3 = Vector3.INF
+var _wave_staging_until: float = 0.0
+var _wave_spent: bool = false
 
 # --- Per-tick world query cache (invalidated on tick start and mutations) ---
 var _world_cache_valid: bool = false
@@ -346,13 +337,6 @@ var _saving_research_age_order: int = -1
 ## Optional measurement-only decision profiler (ai_decision_profiler.gd);
 ## null in gameplay. Never influences decisions.
 var _profiler: RefCounted = null
-## Decision pipeline flags: deferred optional-spending half / attack step.
-var _decision_core_pending: bool = false
-var _economy_optional_pending: bool = false
-var _attack_pending: bool = false
-## True when the pipelined threat phase already evaluated home threat for the
-## pending decision core (consumed by the next strategic plan refresh).
-var _threat_prefetched: bool = false
 ## Route-cost gate for move intents (lazy, see _order_gate()).
 var _order_gate_instance: OrderGateScript = null
 ## Minimum-interval gate for repeated scan requests (lazy, see _scan_gate()).
@@ -406,6 +390,9 @@ func _reset_planning_variety_state() -> void:
 	_wave_composition_index = 0
 	_wave_composition = {}
 	_placement_angle_offset = posmod(_army_selection_seed, PLACEMENT_ANGLE_STEPS)
+	_variety.reset(_army_selection_seed)
+	if _planner != null:
+		_planner.reset(_army_selection_seed & 0x7fffffff)
 
 
 func _planning_seed() -> int:

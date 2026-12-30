@@ -1238,6 +1238,15 @@ func get_ai_controller(player_id: int = ENEMY_ID) -> SkirmishAiController:
 	return _ai_controllers.get(player_id) as SkirmishAiController
 
 
+func get_ai_controller_count() -> int:
+	return _ai_controllers.size()
+
+
+## A* cells expanded by the latest route search (deterministic work measure).
+func get_last_route_expansions() -> int:
+	return _navigation.last_route_expansions
+
+
 func get_ai_controllers() -> Dictionary:
 	return _ai_controllers.duplicate()
 
@@ -3546,7 +3555,7 @@ func can_naval_reach(from: Vector2, to: Vector2) -> bool:
 
 ## Legacy wrapper kept for internal callers.
 func _ford_via_points(from: Vector2, to: Vector2) -> Array[Vector3]:
-	return _navigation.ford_via_points(from, to)
+	return _navigation.plan_land_route(from, to)
 
 
 func request_stop(player_id: int, entity_ids: Array[int]) -> bool:

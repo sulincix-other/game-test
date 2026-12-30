@@ -1,542 +1,762 @@
 class_name AiNavalCrossing
 extends RefCounted
-## Island/sea crossing state machine extracted from [SkirmishAiController].
-## Operates only on controller state/world queries and intent-only world
-## requests; all decisions remain deterministic and server-authoritative.
+## Island crossing logistics for [SkirmishAiController]: every transport runs
+## its own voyage (load -> sail -> unload) between islands. Operates only on
+## world queries and intent-only world requests, so the server still validates
+## each embark, move and landing. Deterministic for a given planning seed.
+
+const PHASE_LOAD: StringName = &"load"
+const PHASE_SAIL: StringName = &"sail"
+const PHASE_UNLOAD: StringName = &"unload"
+const MAX_TRANSPORTS: int = 3
+const WAVE_MIN: int = 3
+const WAVE_MAX: int = 5
+## A smaller squad may still sail after waiting this long (seeded per wave).
+const PATIENCE_MIN_SECONDS: float = 40.0
+const PATIENCE_MAX_SECONDS: float = 75.0
+const PATIENT_WAVE_MIN: int = 2
+## Seconds an assigned soldier may need to reach the ship before being dropped.
+const BOARDING_TIMEOUT_SECONDS: float = 30.0
+const CONVOY_WAIT_SECONDS: float = 12.0
+const BERTH_SPACING: float = 5.0
+const BERTH_ARRIVE_DISTANCE: float = 0.9
+const BEACH_ANGLES_PER_STEP: int = 4
+const HOT_BEACH_RADIUS: float = 11.0
+const RETARGET_SECONDS: float = 120.0
+const UNLOAD_SPOT_RADII: Array[float] = [0.0, 0.8, 1.4]
+
+
+class Voyage extends RefCounted:
+	var ship_id: int = 0
+	var phase: StringName = PHASE_LOAD
+	var phase_time: float = 0.0
+	var ready_time: float = 0.0
+	var stuck_time: float = 0.0
+	var last_position: Vector3 = Vector3.INF
+	var origin_island: int = -1
+	var berth: Dictionary = {}
+	var beach: Dictionary = {}
+	var beaches_tried: Array[int] = []
+	## unit entity_id -> seconds since it was ordered to board.
+	var boarding: Dictionary = {}
+
+	func enter(next_phase: StringName) -> void:
+		phase = next_phase
+		phase_time = 0.0
+		stuck_time = 0.0
+		last_position = Vector3.INF
+
 
 var _ai: SkirmishAiController = null
+var _voyages: Dictionary = {}
+var _target_island: int = -1
+var _target_since: float = 0.0
+var _last_step_time: float = 0.0
+var _last_landing_time: float = -INF
+var _wave_goal: int = WAVE_MIN
+var _wave_patience: float = PATIENCE_MIN_SECONDS
+var _wave_wait: float = 0.0
+## Units that failed to board: entity_id -> simulated time they are eligible.
+var _boarding_blocked: Dictionary = {}
+var _beaches: Array[Dictionary] = []
+var _beach_island: int = -1
+var _beach_step: int = 0
+## "island:slot" -> {land, water} shoreline pairs used for loading.
+var _berths: Dictionary = {}
 
 
 func _init(ai: SkirmishAiController) -> void:
 	_ai = ai
 
 
-func _reset_crossing_state() -> void:
-	_ai._crossing_phase = &""
-	_ai._crossing_ship_id = 0
-	_ai._crossing_phase_time = 0.0
-	_ai._crossing_stuck_time = 0.0
-	_ai._crossing_last_ship_position = Vector3.INF
-	_ai._crossing_home_water = Vector3.INF
-	_ai._crossing_home_land = Vector3.INF
-	_ai._crossing_target_water = Vector3.INF
-	_ai._crossing_target_land = Vector3.INF
-	_ai._crossing_candidates.clear()
-	_ai._crossing_candidate_index = 0
-	_ai._crossing_target_island = -1
+func reset() -> void:
+	_voyages.clear()
+	_target_island = -1
+	_target_since = 0.0
+	_last_step_time = 0.0
+	_last_landing_time = -INF
+	_wave_wait = 0.0
+	_boarding_blocked.clear()
+	_berths.clear()
+	_clear_beaches()
+	_roll_wave()
+	_ai._naval_crossing_needed = false
 
 
-func _enemy_hq_position() -> Vector3:
-	if _ai._world == null:
-		return Vector3.INF
-	var hostiles: Array[int] = _ai._hostile_player_ids()
-	for hostile_id: int in hostiles:
+func _roll_wave() -> void:
+	_wave_goal = _ai._variety.range_int(WAVE_MIN, WAVE_MAX)
+	_wave_patience = _ai._variety.jitter(1.0, PATIENCE_MIN_SECONDS, PATIENCE_MAX_SECONDS)
+	_wave_wait = 0.0
+
+
+func get_target_island() -> int:
+	return _target_island
+
+
+func seconds_since_landing() -> float:
+	return _ai._elapsed - _last_landing_time
+
+
+## Read-only voyage summary for probes and tests.
+func get_voyage_snapshot() -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	for raw_voyage: Variant in _voyages.values():
+		var voyage: Voyage = raw_voyage as Voyage
+		result.append({
+			"ship_id": voyage.ship_id, "phase": voyage.phase,
+			"passengers": _ai._world.get_ship_passenger_count(voyage.ship_id),
+			"boarding": voyage.boarding.keys(), "origin_island": voyage.origin_island,
+		})
+	return result
+
+
+# --- Island queries ----------------------------------------------------------
+
+func _map() -> MapDefinition:
+	return _ai._world.get_map_definition() if _ai._world != null else null
+
+
+func island_of(position: Vector3) -> int:
+	return AiTacticsRules.nearest_island_index(_map(), position)
+
+
+func home_island() -> int:
+	return island_of(_ai._get_own_town_center_position())
+
+
+## True while [param entity_id] is walking to a transport; other AI behaviour
+## must not give it conflicting orders.
+func is_boarding(entity_id: int) -> bool:
+	for raw_voyage: Variant in _voyages.values():
+		if (raw_voyage as Voyage).boarding.has(entity_id):
+			return true
+	return false
+
+
+## Living land fighters grouped by the island they stand on.
+func fighters_by_island() -> Dictionary:
+	var groups: Dictionary = {}
+	for unit: SkirmishUnitEntity in _ai._query_cache._own_fighter_units():
+		if not unit.is_alive():
+			continue
+		var island: int = island_of(unit.global_position)
+		if not groups.has(island):
+			groups[island] = [] as Array[int]
+		(groups[island] as Array[int]).append(unit.entity_id)
+	return groups
+
+
+## Hostile islands -> best representative position (Town Centers first, then
+## other buildings, then units).
+func _hostile_islands() -> Dictionary:
+	var by_center: Dictionary = {}
+	var by_building: Dictionary = {}
+	var by_unit: Dictionary = {}
+	for hostile_id: int in _ai._hostile_player_ids():
 		for building: BuildingEntity in _ai._hostile_buildings(hostile_id):
-			if building != null and building.is_alive() and building.definition != null:
-				if building.definition.building_id == &"building.town_center":
-					return building.global_position
-	for hostile_id: int in hostiles:
-		for building: BuildingEntity in _ai._hostile_buildings(hostile_id):
-			if building != null and building.is_alive() and building.definition != null:
-				return building.global_position
-	for hostile_id: int in hostiles:
-		for unit: SkirmishUnitEntity in _ai._hostile_units(hostile_id):
-			if unit != null and unit.is_alive():
-				return unit.global_position
-	return Vector3.INF
+			if building == null or not building.is_alive() or building.definition == null:
+				continue
+			var island: int = island_of(building.global_position)
+			if building.definition.building_id == &"building.town_center":
+				if not by_center.has(island):
+					by_center[island] = building.global_position
+			elif not by_building.has(island):
+				by_building[island] = building.global_position
+		if by_center.is_empty() and by_building.is_empty():
+			for unit: SkirmishUnitEntity in _ai._hostile_units(hostile_id):
+				if unit != null and unit.is_alive() and not unit.is_naval():
+					by_unit[island_of(unit.global_position)] = unit.global_position
+					break
+	if not by_center.is_empty():
+		return by_center
+	return by_building if not by_building.is_empty() else by_unit
 
 
 func _requires_naval_crossing() -> bool:
 	if _ai._world == null or not _ai._world.has_water():
 		return false
-	var definition: MapDefinition = _ai._world.get_map_definition()
-	if definition == null or not definition.has_ocean():
+	var definition: MapDefinition = _map()
+	if definition == null or not definition.has_ocean() or definition.land_centers.size() < 2:
 		return false
-	var target: Vector3 = _enemy_hq_position()
-	if not target.is_finite():
-		return false
-	var home: Vector3 = _ai._get_own_town_center_position()
-	return AiTacticsRules.requires_naval_crossing(definition, home, target)
+	var hostile: Dictionary = _hostile_islands()
+	return not hostile.is_empty() and not hostile.has(home_island())
 
 
+## Picks the island to invade. A chosen target is kept while enemies remain
+## there; between waves it may be re-rolled so free-for-all raids vary.
 func _update_naval_crossing_target() -> void:
-	var definition: MapDefinition = null
-	var target: Vector3 = Vector3.INF
-	var needed: bool = false
-	if _ai._world != null and _ai._world.has_water():
-		definition = _ai._world.get_map_definition()
-		if definition != null and definition.has_ocean():
-			target = _enemy_hq_position()
-			if target.is_finite():
-				needed = AiTacticsRules.requires_naval_crossing(
-					definition, _ai._get_own_town_center_position(), target
-				)
-	if not needed:
-		if _ai._naval_crossing_needed:
-			_reset_crossing_state()
+	var definition: MapDefinition = _map()
+	if (
+		definition == null or not definition.has_ocean() or definition.land_centers.size() < 2
+		or not _ai._world.has_water()
+	):
 		_ai._naval_crossing_needed = false
 		return
+	var hostile: Dictionary = _hostile_islands()
+	var home: int = home_island()
+	var groups: Dictionary = fighters_by_island()
+	var abroad: bool = groups.size() > (1 if groups.has(home) else 0)
+	if hostile.has(home) or hostile.is_empty():
+		# Enemies share the home island (or none are left): bring troops back.
+		_set_target_island(home)
+		_ai._naval_crossing_needed = abroad or _any_passengers()
+		return
 	_ai._naval_crossing_needed = true
-	var target_island: int = AiTacticsRules.island_index_at(definition, target)
-	if target_island != _ai._crossing_target_island:
-		_ai._crossing_target_island = target_island
-		_ai._crossing_candidates.clear()
-		_ai._crossing_candidate_index = 0
-		_ai._crossing_target_water = Vector3.INF
-		_ai._crossing_target_land = Vector3.INF
-		_ai._crossing_phase = &""
-		_ai._crossing_phase_time = 0.0
-		_ai._crossing_stuck_time = 0.0
-		_ai._crossing_last_ship_position = Vector3.INF
+	var keep: bool = hostile.has(_target_island)
+	if keep and not abroad and not _any_passengers():
+		keep = _ai._elapsed - _target_since < RETARGET_SECONDS
+	if keep:
+		return
+	var best: int = -1
+	var best_score: float = INF
+	var origin: Vector3 = _ai._get_own_town_center_position()
+	for raw_island: Variant in hostile.keys():
+		var score: float = (
+			_ai._planar_distance(origin, hostile[raw_island] as Vector3) * _ai._variety.jitter(1.0, 0.7, 1.4)
+		)
+		if score < best_score:
+			best_score = score
+			best = int(raw_island)
+	_set_target_island(best)
+	_target_since = _ai._elapsed
+
+
+func _set_target_island(island: int) -> void:
+	if island == _target_island:
+		return
+	_target_island = island
+	_target_since = _ai._elapsed
+	_clear_beaches()
+	for raw_voyage: Variant in _voyages.values():
+		(raw_voyage as Voyage).beach = {}
+		(raw_voyage as Voyage).beaches_tried.clear()
+
+
+func _clear_beaches() -> void:
+	_beaches.clear()
+	_beach_island = -1
+	_beach_step = 0
+
+
+# --- Transport production ----------------------------------------------------
+
+func _transports() -> Array[SkirmishUnitEntity]:
+	var ships: Array[SkirmishUnitEntity] = []
+	for unit: SkirmishUnitEntity in _ai._query_cache._own_ship_units():
+		if unit.is_alive() and unit.definition != null and unit.definition.unit_id == _ai.TRANSPORT_SHIP_ID:
+			ships.append(unit)
+	return ships
 
 
 func _count_transport_ships() -> int:
-	var count: int = 0
-	if _ai._world == null:
-		return 0
-	for unit: SkirmishUnitEntity in _ai._own_units():
-		if unit == null or not unit.is_alive() or unit.definition == null:
-			continue
-		if unit.definition.unit_id == _ai.TRANSPORT_SHIP_ID:
-			count += 1
-	return count
+	return _transports().size() if _ai._world != null else 0
 
 
-func _pick_transport_ship() -> SkirmishUnitEntity:
-	if _ai._world == null:
-		return null
-	for unit: SkirmishUnitEntity in _ai._own_units():
-		if unit == null or not unit.is_alive() or unit.definition == null:
-			continue
-		if unit.definition.unit_id == _ai.TRANSPORT_SHIP_ID:
-			return unit
-	return null
+func _any_passengers() -> bool:
+	for ship: SkirmishUnitEntity in _transports():
+		if _ai._world.get_ship_passenger_count(ship.entity_id) > 0:
+			return true
+	return false
 
 
+func _transport_goal() -> int:
+	var fighters: int = _ai._count_fighters()
+	if fighters >= 13:
+		return MAX_TRANSPORTS
+	return 2 if fighters >= 8 else 1
+
+
+## Trains transports for the current army. Returns true while optional spending
+## must wait so the first transport becomes affordable; it only waits once there
+## is a squad to carry, otherwise ships would starve the army they should move.
 func _ensure_crossing_transport() -> bool:
 	if _ai._world == null or not _ai._naval_crossing_needed:
 		return false
 	var dock: BuildingEntity = _ai._constructed_dock_or_shipyard()
-	if dock == null or dock.definition == null:
-		return false
-	if _count_transport_ships() > 0:
-		return false
-	var queued: Array[StringName] = _ai._world.get_production_queue(dock.entity_id)
-	if queued.has(_ai.TRANSPORT_SHIP_ID):
-		return false
-	if not dock.definition.trains.has(_ai.TRANSPORT_SHIP_ID):
+	if dock == null or dock.definition == null or not dock.definition.trains.has(_ai.TRANSPORT_SHIP_ID):
 		return false
 	if not _ai._world.is_unit_unlocked(_ai._player_id, _ai.TRANSPORT_SHIP_ID):
 		return false
-	if _ai._queue_length(dock) >= _ai.MAX_QUEUE_PER_BUILDING:
+	var queue: Array[StringName] = _ai._world.get_production_queue(dock.entity_id)
+	var owned: int = _count_transport_ships() + queue.count(_ai.TRANSPORT_SHIP_ID)
+	if owned >= _transport_goal() or _ai._queue_length(dock) >= _ai.MAX_QUEUE_PER_BUILDING:
 		return false
-	var definition: UnitDefinition = _ai._world.get_unit_definition(_ai.TRANSPORT_SHIP_ID)
-	if definition == null:
+	var has_squad: bool = _ai._count_fighters() >= _wave_goal - 1
+	if owned == 0 and not has_squad:
 		return false
 	var cost: Dictionary = _ai._unit_cost(_ai.TRANSPORT_SHIP_ID)
 	if not _ai._can_afford_cost(cost, _ai._world.get_player_resources(_ai._player_id)):
-		return true
-	var result: Dictionary = _ai._world.request_train(_ai._player_id, dock.entity_id, _ai.TRANSPORT_SHIP_ID)
+		return owned == 0
+	var result: Dictionary = _ai._world.request_train(
+		_ai._player_id, dock.entity_id, _ai.TRANSPORT_SHIP_ID
+	)
 	return bool(result.get("ok", false))
 
 
+# --- Shoreline search --------------------------------------------------------
+
 func _resolve_domain_point(desired: Vector3, domain: StringName) -> Vector3:
-	if _ai._world == null or not desired.is_finite():
+	if not desired.is_finite():
 		return Vector3.INF
-	if not _ai._world.has_method("resolve_reachable_destination"):
-		return Vector3.INF
+	var flat := Vector2(desired.x, desired.z)
 	var resolved: Vector3 = _ai._world.resolve_reachable_destination(
-		Vector2(desired.x, desired.z), Vector2(desired.x, desired.z),
-		SkirmishWorld.UNIT_BODY_RADIUS, domain
+		flat, flat, SkirmishWorld.UNIT_BODY_RADIUS, domain
 	)
-	if not resolved.is_finite():
+	if _ai._world.is_position_blocked_for_unit(
+		resolved.x, resolved.z, SkirmishWorld.UNIT_BODY_RADIUS, domain
+	):
 		return Vector3.INF
-	if domain == &"naval":
-		if not _ai._world.is_naval_water_position(resolved.x, resolved.z, 0.1):
-			return Vector3.INF
-		return Vector3(resolved.x, _ai._world.get_water_level(), resolved.z)
-	return Vector3(resolved.x, 0.0, resolved.z)
+	resolved.y = _ai._world.get_water_level() if domain == &"naval" else 0.0
+	return resolved
 
 
-func _build_crossing_candidates(home_water: Vector3) -> Array[Dictionary]:
-	var result: Array[Dictionary] = []
-	if _ai._world == null:
-		return result
-	var definition: MapDefinition = _ai._world.get_map_definition()
-	if definition == null or not definition.has_ocean():
-		return result
-	if _ai._crossing_target_island < 0 or _ai._crossing_target_island >= definition.land_centers.size():
-		return result
-	var center: Vector2 = definition.land_centers[_ai._crossing_target_island]
-	if _ai._crossing_target_island >= definition.land_radii.size():
-		return result
-	var radius: float = definition.land_radii[_ai._crossing_target_island]
-	if radius <= 0.0:
-		return result
-	var own_home: Vector3 = _ai._get_own_town_center_position()
-	var base_angle: float = atan2(own_home.z - center.y, own_home.x - center.x)
-	if not is_finite(base_angle):
-		base_angle = 0.0
-	var bounds: Rect2 = _ai._world.get_bounds()
-	for step_index: int in range(_ai.CROSSING_LANDING_ANGLE_STEPS):
-		var offset: int = 0
-		if step_index > 0:
-			var half: int = (step_index + 1) / 2
-			offset = half if step_index % 2 == 1 else -half
-		var angle: float = base_angle + TAU * float(offset) / float(_ai.CROSSING_LANDING_ANGLE_STEPS)
-		var ring: float = maxf(radius - _ai.CROSSING_LANDING_INSET, 1.0)
-		var lx: float = center.x + cos(angle) * ring
-		var lz: float = center.y + sin(angle) * ring
-		if not bounds.has_point(Vector2(lx, lz)):
-			continue
-		if _ai._world.is_water_position(lx, lz, 0.05):
-			continue
-		var land_desired := Vector3(lx, 0.0, lz)
-		var land_point: Vector3 = _resolve_domain_point(land_desired, &"land")
-		if not land_point.is_finite() or _ai._planar_distance(land_point, land_desired) > 0.8:
-			continue
-		var water_point: Vector3 = _resolve_domain_point(land_point, &"naval")
-		if not water_point.is_finite():
-			continue
-		if _ai._planar_distance(water_point, land_point) > AmphibiousRules.DEFAULT_MAX_LANDING_DISTANCE - 0.1:
-			continue
-		if home_water.is_finite() and _ai._world.has_method("can_naval_reach"):
-			if not _ai._world.can_naval_reach(
-				Vector2(home_water.x, home_water.z), Vector2(water_point.x, water_point.z)
-			):
-				continue
-		result.append({"land": land_point, "water": water_point})
-		if result.size() >= _ai.CROSSING_MAX_CANDIDATE_TRIES:
-			break
-	return result
+## Land/water pair close enough for boarding and landing near the shoreline of
+## [param island] at [param angle], or {} when the coast is unusable there.
+func _shore_pair(island: int, angle: float) -> Dictionary:
+	var definition: MapDefinition = _map()
+	if island < 0 or island >= mini(definition.land_centers.size(), definition.land_radii.size()):
+		return {}
+	var center: Vector2 = definition.land_centers[island]
+	var ring: float = maxf(definition.land_radii[island] - _ai.CROSSING_LANDING_INSET, 1.0)
+	var desired := Vector3(center.x + cos(angle) * ring, 0.0, center.y + sin(angle) * ring)
+	if not _ai._world.get_bounds().has_point(Vector2(desired.x, desired.z)):
+		return {}
+	var water: Vector3 = _resolve_domain_point(desired, &"naval")
+	if not water.is_finite():
+		return {}
+	var land: Vector3 = _resolve_domain_point(
+		water + (desired - water).normalized() * 1.6 if desired.distance_to(water) > 0.1 else desired, &"land"
+	)
+	if not land.is_finite() or island_of(land) != island:
+		return {}
+	if _ai._planar_distance(water, land) > AmphibiousRules.DEFAULT_MAX_LANDING_DISTANCE - 0.2:
+		return {}
+	return {"land": land, "water": water, "angle": angle}
 
 
-func _has_landed_attackers() -> bool:
-	if _ai._world == null:
-		return false
-	if not _ai._naval_crossing_needed:
-		return true
-	var definition: MapDefinition = _ai._world.get_map_definition()
-	if definition == null:
-		return true
-	var target_island: int = AiTacticsRules.island_index_at(definition, _enemy_hq_position())
-	if target_island < 0:
-		return true
-	for unit: SkirmishUnitEntity in _ai._own_units():
-		if unit == null or not unit.is_alive() or unit.is_worker() or unit.is_naval():
+func _angle_from_island(island: int, position: Vector3) -> float:
+	var center: Vector2 = _map().land_centers[island]
+	return atan2(position.z - center.y, position.x - center.x)
+
+
+## Loading berth number [param slot] on [param island], spread along the coast
+## next to the dock (home) or next to the waiting squad (other islands).
+func _berth_for(island: int, slot: int, ship: SkirmishUnitEntity) -> Dictionary:
+	var key: String = "%d:%d" % [island, slot]
+	if _berths.has(key):
+		return _berths[key] as Dictionary
+	var anchor: Vector3 = ship.global_position
+	if island == home_island():
+		var dock: BuildingEntity = _ai._constructed_dock_or_shipyard()
+		if dock != null:
+			anchor = dock.global_position
+	else:
+		var squad: Array = fighters_by_island().get(island, []) as Array
+		if not squad.is_empty():
+			anchor = _ai._world.get_unit_by_id(int(squad[0])).global_position
+	var definition: MapDefinition = _map()
+	var step: float = BERTH_SPACING / maxf(definition.land_radii[island], 1.0)
+	var base: float = _angle_from_island(island, anchor)
+	var ship_point := Vector2(ship.global_position.x, ship.global_position.z)
+	for attempt: int in range(12):
+		var index: int = slot + attempt
+		var offset: float = float((index + 1) / 2) * (1.0 if index % 2 == 1 else -1.0)
+		var pair: Dictionary = _shore_pair(island, base + offset * step)
+		if pair.is_empty() or _berth_taken(pair):
 			continue
-		if _ai._is_hero_unit(unit):
+		var water: Vector3 = pair["water"] as Vector3
+		if not _ai._world.can_naval_reach(ship_point, Vector2(water.x, water.z)):
 			continue
-		if AiTacticsRules.island_index_at(definition, unit.global_position) == target_island:
+		_berths[key] = pair
+		return pair
+	return {}
+
+
+func _berth_taken(pair: Dictionary) -> bool:
+	for raw_other: Variant in _berths.values():
+		var other: Dictionary = raw_other as Dictionary
+		if _ai._planar_distance(other["water"] as Vector3, pair["water"] as Vector3) < BERTH_SPACING * 0.5:
 			return true
 	return false
 
 
-func _apply_crossing_candidate() -> void:
-	if _ai._crossing_candidates.is_empty():
-		_ai._crossing_target_land = Vector3.INF
-		_ai._crossing_target_water = Vector3.INF
+func _forget_berth(voyage: Voyage) -> void:
+	for raw_key: Variant in _berths.keys():
+		if _berths[raw_key] == voyage.berth:
+			_berths.erase(raw_key)
+	voyage.berth = {}
+
+
+## Scans a few coast angles per decision so finding beaches never costs a frame.
+func _extend_beaches(reference_water: Vector3) -> void:
+	if _beach_island != _target_island:
+		_clear_beaches()
+		_beach_island = _target_island
+	if _beach_island < 0 or not reference_water.is_finite():
 		return
-	var index: int = clampi(_ai._crossing_candidate_index, 0, _ai._crossing_candidates.size() - 1)
-	var candidate: Dictionary = _ai._crossing_candidates[index]
-	_ai._crossing_target_land = candidate.get("land", Vector3.INF) as Vector3
-	_ai._crossing_target_water = candidate.get("water", Vector3.INF) as Vector3
-
-
-func _crossing_advance_candidate() -> void:
-	if not _ai._crossing_candidates.is_empty():
-		_ai._crossing_candidate_index = (_ai._crossing_candidate_index + 1) % _ai._crossing_candidates.size()
-		_apply_crossing_candidate()
-	_ai._crossing_phase_time = 0.0
-	_ai._crossing_stuck_time = 0.0
-	_ai._crossing_last_ship_position = Vector3.INF
-
-
-func _crossing_eligible_fighters(exclude_landed: bool) -> Array[int]:
-	var result: Array[int] = []
-	if _ai._world == null:
-		return result
-	var definition_map: MapDefinition = _ai._world.get_map_definition()
-	for unit: SkirmishUnitEntity in _ai._own_units():
-		if unit == null or not unit.is_alive() or unit.is_worker() or unit.is_naval():
+	var steps: int = _ai.CROSSING_LANDING_ANGLE_STEPS
+	var base: float = _angle_from_island(_beach_island, _ai._get_own_town_center_position())
+	for _index: int in range(BEACH_ANGLES_PER_STEP):
+		if _beach_step >= steps:
+			return
+		var pair: Dictionary = _shore_pair(_beach_island, base + TAU * float(_beach_step) / float(steps))
+		_beach_step += 1
+		if pair.is_empty():
 			continue
-		if _ai._is_hero_unit(unit):
+		var water: Vector3 = pair["water"] as Vector3
+		if _ai._world.can_naval_reach(
+			Vector2(reference_water.x, reference_water.z), Vector2(water.x, water.z)
+		):
+			_beaches.append(pair)
+
+
+## Observed hostile strength around a beach (defensive buildings count triple).
+func _beach_danger(position: Vector3) -> float:
+	var danger: float = 0.0
+	for hostile_id: int in _ai._hostile_player_ids():
+		for unit: SkirmishUnitEntity in _ai._hostile_units(hostile_id):
+			if (
+				unit != null and unit.is_alive() and not unit.is_worker()
+				and _ai._planar_distance(unit.global_position, position) <= HOT_BEACH_RADIUS
+				and _ai._combat_strategy._is_target_observable(unit)
+			):
+				danger += 1.0
+		for building: BuildingEntity in _ai._hostile_buildings(hostile_id):
+			if (
+				building != null and building.is_alive() and building.definition != null
+				and building.definition.attack_damage > 0.0
+				and _ai._planar_distance(building.global_position, position) <= HOT_BEACH_RADIUS
+				and _ai._combat_strategy._is_target_observable(building)
+			):
+				danger += 3.0
+	return danger
+
+
+## Chooses a landing beach: short trips and quiet coasts are preferred, a seeded
+## share keeps the place unpredictable, and a convoy lands close together.
+func _pick_beach(voyage: Voyage, ship: SkirmishUnitEntity) -> void:
+	var convoy_beach := Vector3.INF
+	for raw_other: Variant in _voyages.values():
+		var other: Voyage = raw_other as Voyage
+		if other != voyage and other.phase != PHASE_LOAD and not other.beach.is_empty():
+			convoy_beach = other.beach["water"] as Vector3
+	var best: int = -1
+	var best_score: float = INF
+	for index: int in range(_beaches.size()):
+		if voyage.beaches_tried.has(index):
 			continue
-		if unit.definition == null or not TransportRules.can_embark_unit(unit.definition):
+		var water: Vector3 = _beaches[index]["water"] as Vector3
+		var score: float = _ai._planar_distance(ship.global_position, water) * _ai._variety.jitter(1.0, 0.6, 1.5)
+		score += _beach_danger(_beaches[index]["land"] as Vector3) * 12.0
+		if convoy_beach.is_finite():
+			var gap: float = _ai._planar_distance(convoy_beach, water)
+			score = gap * 4.0 + (1000.0 if gap < 2.0 else 0.0)
+		if score < best_score:
+			best_score = score
+			best = index
+	if best < 0:
+		voyage.beaches_tried.clear()
+		voyage.beach = {}
+		return
+	voyage.beaches_tried.append(best)
+	voyage.beach = _beaches[best]
+
+
+# --- Voyage steps ------------------------------------------------------------
+
+func _run_naval_crossing_step() -> void:
+	var delta: float = clampf(_ai._elapsed - _last_step_time, 0.0, 5.0)
+	_last_step_time = _ai._elapsed
+	if _ai._world == null or not _ai._naval_crossing_needed or _target_island < 0:
+		_voyages.clear()
+		return
+	var ships: Array[SkirmishUnitEntity] = _transports()
+	var alive: Dictionary = {}
+	for ship: SkirmishUnitEntity in ships:
+		alive[ship.entity_id] = true
+	for raw_id: Variant in _voyages.keys():
+		if not alive.has(raw_id):
+			_voyages.erase(raw_id)
+	if ships.is_empty():
+		return
+	_extend_beaches(ships[0].global_position)
+	var origin: int = _choose_origin()
+	for slot: int in range(ships.size()):
+		var ship: SkirmishUnitEntity = ships[slot]
+		var voyage: Voyage = _voyages.get(ship.entity_id) as Voyage
+		if voyage == null:
+			voyage = Voyage.new()
+			voyage.ship_id = ship.entity_id
+			if _ai._world.get_ship_passenger_count(ship.entity_id) > 0:
+				voyage.enter(PHASE_SAIL)
+			_voyages[ship.entity_id] = voyage
+		voyage.phase_time += delta
+		match voyage.phase:
+			PHASE_LOAD:
+				_step_load(voyage, ship, slot, origin, delta)
+			PHASE_SAIL:
+				_step_sail(voyage, ship, delta)
+			PHASE_UNLOAD:
+				_step_unload(voyage, ship)
+
+
+## Island troops are collected from: home first; when home has no full squad,
+## soldiers stranded on an island without enemies are picked up instead.
+func _choose_origin() -> int:
+	var home: int = home_island()
+	var groups: Dictionary = fighters_by_island()
+	if home != _target_island and _embarkable(home).size() >= _wave_goal:
+		return home
+	var hostile: Dictionary = _hostile_islands()
+	for raw_island: Variant in groups.keys():
+		var island: int = int(raw_island)
+		if island == home or island == _target_island or hostile.has(island):
+			continue
+		if not _embarkable(island).is_empty():
+			return island
+	return home
+
+
+func _embarkable(island: int) -> Array[SkirmishUnitEntity]:
+	var result: Array[SkirmishUnitEntity] = []
+	for unit: SkirmishUnitEntity in _ai._query_cache._own_fighter_units():
+		if not unit.is_alive() or unit.definition == null:
+			continue
+		if not TransportRules.can_embark_unit(unit.definition):
 			continue
 		if unit.definition.can_convert and _ai._world.is_priest_channeling(unit.entity_id):
 			continue
-		if exclude_landed and definition_map != null and _ai._crossing_target_island >= 0:
-			if AiTacticsRules.island_index_at(definition_map, unit.global_position) == _ai._crossing_target_island:
-				continue
-		result.append(unit.entity_id)
+		if float(_boarding_blocked.get(unit.entity_id, -1.0)) > _ai._elapsed:
+			continue
+		if island_of(unit.global_position) == island:
+			result.append(unit)
 	return result
 
 
-func _crossing_order_ship_move(ship: SkirmishUnitEntity, target: Vector3) -> void:
-	if ship == null or not target.is_finite():
+func _step_load(
+	voyage: Voyage, ship: SkirmishUnitEntity, slot: int, origin: int, delta: float
+) -> void:
+	var aboard: int = _ai._world.get_ship_passenger_count(ship.entity_id)
+	if voyage.origin_island != origin and aboard == 0:
+		voyage.origin_island = origin
+		voyage.berth = {}
+		voyage.boarding.clear()
+	if voyage.origin_island == _target_island:
+		voyage.boarding.clear()
 		return
-	if (
-		ship.get_task() == SkirmishUnitEntity.TASK_MOVE
-		and _ai._planar_distance(ship.get_move_target(), target) <= 2.0
-	):
+	if voyage.berth.is_empty():
+		voyage.berth = _berth_for(voyage.origin_island, slot, ship)
+		if voyage.berth.is_empty():
+			return
+	var water: Vector3 = voyage.berth["water"] as Vector3
+	var docked: bool = _ai._planar_distance(ship.global_position, water) <= BERTH_ARRIVE_DISTANCE
+	if not docked:
+		_order_ship(ship, water)
+		if _is_stuck(voyage, ship, delta):
+			_forget_berth(voyage)
+			return
+	_prune_boarding(voyage, delta)
+	var waiting: Array[SkirmishUnitEntity] = []
+	for unit: SkirmishUnitEntity in _embarkable(voyage.origin_island):
+		if not is_boarding(unit.entity_id):
+			waiting.append(unit)
+	if aboard == 0 and voyage.boarding.is_empty() and not _wave_is_ready(waiting.size(), slot, delta):
 		return
-	_ai._world.request_move(_ai._player_id, [ship.entity_id], target)
-
-
-func _track_crossing_ship_progress(ship: SkirmishUnitEntity, active: bool) -> void:
-	if ship == null:
-		return
-	if not active:
-		_ai._crossing_stuck_time = 0.0
-		_ai._crossing_last_ship_position = ship.global_position
-		return
-	if _ai._crossing_last_ship_position.is_finite():
-		if _ai._planar_distance(ship.global_position, _ai._crossing_last_ship_position) < 0.2:
-			_ai._crossing_stuck_time += _ai.DECISION_INTERVAL_SECONDS
-		else:
-			_ai._crossing_stuck_time = 0.0
-	else:
-		_ai._crossing_stuck_time = 0.0
-	_ai._crossing_last_ship_position = ship.global_position
-	if _ai._crossing_stuck_time >= _ai.CROSSING_STUCK_SECONDS:
-		var threshold: int = int(_ai.CROSSING_STUCK_SECONDS)
-		if threshold > 0 and int(_ai._crossing_stuck_time) % threshold == 0:
-			var retry_target: Vector3 = (
-				_ai._crossing_target_water if _ai._crossing_phase == &"sail" else _ai._crossing_home_water
-			)
-			if retry_target.is_finite():
-				_ai._world.request_move(_ai._player_id, [ship.entity_id], retry_target)
-
-
-func _crossing_landing_for_ship(ship: SkirmishUnitEntity, fallback_land: Vector3) -> Vector3:
-	if ship == null or _ai._world == null:
-		return Vector3.INF
-	if _ai._world.has_method("get_ship_landing_target") and _ai._world.has_method("validate_ship_landing"):
-		var raw: Variant = _ai._world.call(
-			"get_ship_landing_target", ship.entity_id, {"max_distance": 3.0}
-		)
-		if raw is Dictionary and bool((raw as Dictionary).get("ok", false)):
-			var raw_position: Variant = (raw as Dictionary).get("position", null)
-			if raw_position is Vector3 and (raw_position as Vector3).is_finite():
-				var check: Variant = _ai._world.call("validate_ship_landing", ship.entity_id, raw_position)
-				if check is Dictionary and bool((check as Dictionary).get("ok", false)):
-					return raw_position as Vector3
-		if fallback_land.is_finite():
-			var fallback_check: Variant = _ai._world.call("validate_ship_landing", ship.entity_id, fallback_land)
-			if fallback_check is Dictionary and bool((fallback_check as Dictionary).get("ok", false)):
-				return fallback_land
-	return Vector3.INF
-
-
-func _crossing_begin_sail(ship: SkirmishUnitEntity) -> void:
-	_ai._crossing_phase = &"sail"
-	_ai._crossing_phase_time = 0.0
-	_ai._crossing_stuck_time = 0.0
-	_ai._crossing_last_ship_position = ship.global_position if ship != null else Vector3.INF
-
-
-func _crossing_step_load(ship: SkirmishUnitEntity) -> void:
-	var home_water: Vector3 = _ai._crossing_home_water
-	if home_water.is_finite() and _ai._planar_distance(ship.global_position, home_water) > 0.7:
-		_crossing_order_ship_move(ship, home_water)
-		_track_crossing_ship_progress(ship, true)
-		if _ai._crossing_stuck_time >= _ai.CROSSING_STUCK_RESET_SECONDS:
-			_ai._crossing_home_land = Vector3.INF
-			_ai._crossing_home_water = Vector3.INF
-			_ai._crossing_candidates.clear()
-			_ai._crossing_stuck_time = 0.0
-			_ai._crossing_last_ship_position = Vector3.INF
-		return
-	_track_crossing_ship_progress(ship, false)
-	var passenger_count: int = _ai._world.get_ship_passenger_count(ship.entity_id)
-	if passenger_count == 0:
-		# Travel time to the loading shore does not count against the embark
-		# wait timeout; the timer starts once the first passenger is aboard.
-		_ai._crossing_phase_time = 0.0
 	var capacity: int = _ai._world.get_ship_transport_capacity(ship.entity_id)
-	if capacity <= 0:
-		capacity = _ai.TRANSPORT_CAPACITY_FALLBACK
-	if passenger_count >= capacity:
-		_crossing_begin_sail(ship)
+	_assign_boarding(voyage, waiting, capacity - aboard - voyage.boarding.size())
+	if docked:
+		aboard += _board_units(voyage, ship)
+	_call_boarding_units(voyage)
+	voyage.ready_time = voyage.ready_time + delta if aboard > 0 else 0.0
+	if aboard <= 0 or not docked:
 		return
-	var eligible: Array[int] = _crossing_eligible_fighters(true)
-	if eligible.is_empty():
-		if passenger_count > 0:
-			_crossing_begin_sail(ship)
-		return
-	var landing_pos: Vector3 = _crossing_landing_for_ship(ship, _ai._crossing_home_land)
-	if not landing_pos.is_finite():
-		# Ship needs a tighter shoreline anchor before troops can board.
-		var fallback_water: Vector3 = _ai._crossing_home_water
-		if fallback_water.is_finite() and _ai._planar_distance(ship.global_position, fallback_water) > 0.2:
-			_crossing_order_ship_move(ship, fallback_water)
-		return
-	var origin: Vector3 = landing_pos
-	eligible.sort_custom(func(a: int, b: int) -> bool:
-		var unit_a: SkirmishUnitEntity = _ai._world.get_unit_by_id(a)
-		var unit_b: SkirmishUnitEntity = _ai._world.get_unit_by_id(b)
-		var da: float = _ai._planar_distance(unit_a.global_position, origin) if unit_a != null else INF
-		var db: float = _ai._planar_distance(unit_b.global_position, origin) if unit_b != null else INF
-		if absf(da - db) > 0.0001:
-			return da < db
-		return a < b)
-	var free_slots: int = capacity - passenger_count
-	for entity_id: int in eligible:
-		if free_slots <= 0:
-			break
-		var unit: SkirmishUnitEntity = _ai._world.get_unit_by_id(entity_id)
+	var complete: bool = aboard >= capacity or voyage.boarding.is_empty()
+	if voyage.ready_time >= BOARDING_TIMEOUT_SECONDS or (complete and not _convoy_still_loading(voyage)):
+		voyage.boarding.clear()
+		voyage.ready_time = 0.0
+		voyage.beach = {}
+		voyage.beaches_tried.clear()
+		voyage.enter(PHASE_SAIL)
+		_roll_wave()
+
+
+## A wave starts boarding once it has enough soldiers, or after its seeded
+## patience ran out with a smaller squad. Threatened homes keep their army.
+func _wave_is_ready(waiting: int, slot: int, delta: float) -> bool:
+	if slot == 0:
+		_wave_wait = _wave_wait + delta if waiting >= PATIENT_WAVE_MIN else 0.0
+	if waiting <= 0 or _beaches.is_empty():
+		return false
+	if _ai._home_defending and _ai._get_own_town_center() != null:
+		return false
+	if waiting >= _wave_goal or _ai._get_own_town_center() == null:
+		return true
+	return waiting >= PATIENT_WAVE_MIN and _wave_wait >= _wave_patience
+
+
+func _prune_boarding(voyage: Voyage, delta: float) -> void:
+	for raw_id: Variant in voyage.boarding.keys():
+		var unit: SkirmishUnitEntity = _ai._world.get_unit_by_id(int(raw_id))
 		if unit == null or not unit.is_alive():
+			voyage.boarding.erase(raw_id)
 			continue
-		if _ai._planar_distance(unit.global_position, ship.global_position) <= AmphibiousRules.DEFAULT_DOCK_INTERACTION_RADIUS - 0.15:
-			if _ai._world.request_embark_unit(_ai._player_id, ship.entity_id, entity_id):
-				_ai._invalidate_world_cache()
-				free_slots -= 1
-			continue
+		voyage.boarding[raw_id] = float(voyage.boarding[raw_id]) + delta
+		if float(voyage.boarding[raw_id]) > BOARDING_TIMEOUT_SECONDS:
+			voyage.boarding.erase(raw_id)
+			_boarding_blocked[int(raw_id)] = _ai._elapsed + BOARDING_TIMEOUT_SECONDS
+
+
+func _assign_boarding(voyage: Voyage, waiting: Array[SkirmishUnitEntity], free_slots: int) -> void:
+	if free_slots <= 0 or waiting.is_empty():
+		return
+	var land: Vector3 = voyage.berth["land"] as Vector3
+	waiting.sort_custom(func(a: SkirmishUnitEntity, b: SkirmishUnitEntity) -> bool:
+		var da: float = _ai._planar_distance(a.global_position, land)
+		var db: float = _ai._planar_distance(b.global_position, land)
+		return da < db if absf(da - db) > 0.0001 else a.entity_id < b.entity_id)
+	for index: int in range(mini(free_slots, waiting.size())):
+		voyage.boarding[waiting[index].entity_id] = 0.0
+
+
+func _board_units(voyage: Voyage, ship: SkirmishUnitEntity) -> int:
+	var boarded: int = 0
+	for raw_id: Variant in voyage.boarding.keys():
+		var unit: SkirmishUnitEntity = _ai._world.get_unit_by_id(int(raw_id))
 		if (
-			unit.get_task() == SkirmishUnitEntity.TASK_MOVE
-			and _ai._planar_distance(unit.get_move_target(), landing_pos) <= 1.5
+			unit == null
+			or _ai._planar_distance(unit.global_position, ship.global_position)
+			> AmphibiousRules.DEFAULT_DOCK_INTERACTION_RADIUS
 		):
 			continue
-		_ai._world.request_move(_ai._player_id, [entity_id], landing_pos)
-	passenger_count = _ai._world.get_ship_passenger_count(ship.entity_id)
-	var remaining: Array[int] = _crossing_eligible_fighters(true)
-	if passenger_count >= capacity or (
-		passenger_count > 0
-		and (remaining.is_empty() or _ai._crossing_phase_time >= _ai.CROSSING_LOAD_WAIT_SECONDS)
-	):
-		_crossing_begin_sail(ship)
+		if _ai._world.request_embark_unit(_ai._player_id, ship.entity_id, int(raw_id)):
+			voyage.boarding.erase(raw_id)
+			boarded += 1
+	if boarded > 0:
+		_ai._invalidate_world_cache()
+	return boarded
 
 
-func _crossing_finish_or_next(ship: SkirmishUnitEntity) -> void:
-	_ai._crossing_phase_time = 0.0
-	_ai._crossing_stuck_time = 0.0
-	_ai._crossing_last_ship_position = ship.global_position if ship != null else Vector3.INF
-	if _enemy_hq_position().is_finite() and not _crossing_eligible_fighters(true).is_empty():
-		_ai._crossing_phase = &"load"
-	else:
-		_ai._crossing_phase = &"done"
+func _call_boarding_units(voyage: Voyage) -> void:
+	var land: Vector3 = voyage.berth["land"] as Vector3
+	for raw_id: Variant in voyage.boarding.keys():
+		var unit: SkirmishUnitEntity = _ai._world.get_unit_by_id(int(raw_id))
+		if unit == null or _ai._planar_distance(unit.global_position, land) <= 0.8:
+			continue
+		_ai._order_gate().request_move([unit.entity_id] as Array[int], land, "board")
 
 
-func _crossing_try_begin_unload(ship: SkirmishUnitEntity) -> bool:
-	if _ai._planar_distance(ship.global_position, _ai._crossing_target_water) <= _ai.CROSSING_ARRIVE_DISTANCE:
-		_ai._crossing_phase = &"unload"
-		_ai._crossing_phase_time = 0.0
-		_ai._crossing_stuck_time = 0.0
-		_ai._crossing_last_ship_position = ship.global_position
-		return true
-	if _ai._crossing_target_land.is_finite():
-		var check: Variant = _ai._world.call("validate_ship_landing", ship.entity_id, _ai._crossing_target_land)
-		if check is Dictionary and bool((check as Dictionary).get("ok", false)):
-			_ai._crossing_phase = &"unload"
-			_ai._crossing_phase_time = 0.0
-			_ai._crossing_stuck_time = 0.0
-			_ai._crossing_last_ship_position = ship.global_position
+func _convoy_still_loading(voyage: Voyage) -> bool:
+	if voyage.ready_time >= CONVOY_WAIT_SECONDS:
+		return false
+	for raw_other: Variant in _voyages.values():
+		var other: Voyage = raw_other as Voyage
+		if other != voyage and other.phase == PHASE_LOAD and not other.boarding.is_empty():
 			return true
 	return false
 
 
-func _crossing_step_sail(ship: SkirmishUnitEntity) -> void:
+func _step_sail(voyage: Voyage, ship: SkirmishUnitEntity, delta: float) -> void:
 	if _ai._world.get_ship_passenger_count(ship.entity_id) <= 0:
-		_ai._crossing_phase = &"load"
-		_ai._crossing_phase_time = 0.0
-		_ai._crossing_stuck_time = 0.0
-		_ai._crossing_last_ship_position = ship.global_position
+		voyage.enter(PHASE_LOAD)
 		return
-	if not _ai._crossing_target_water.is_finite():
-		_crossing_advance_candidate()
-		return
-	if _crossing_try_begin_unload(ship):
-		return
-	_crossing_order_ship_move(ship, _ai._crossing_target_water)
-	_track_crossing_ship_progress(ship, true)
-	if _ai._crossing_stuck_time >= _ai.CROSSING_STUCK_RESET_SECONDS:
-		_crossing_advance_candidate()
-
-
-func _crossing_step_unload(ship: SkirmishUnitEntity) -> void:
-	if _ai._world.get_ship_passenger_count(ship.entity_id) <= 0:
-		_crossing_finish_or_next(ship)
-		return
-	var landing_pos: Vector3 = _crossing_landing_for_ship(ship, _ai._crossing_target_land)
-	if not landing_pos.is_finite():
-		if _ai._crossing_phase_time >= _ai.CROSSING_LOAD_WAIT_SECONDS:
-			_crossing_advance_candidate()
-			_ai._crossing_phase = &"sail"
-			_ai._crossing_phase_time = 0.0
-			_ai._crossing_last_ship_position = Vector3.INF
-		return
-	var landed_any: bool = false
-	for _attempt: int in range(12):
-		if _ai._world.get_ship_passenger_count(ship.entity_id) <= 0:
-			break
-		var raw: Variant = _ai._world.request_ship_landing(_ai._player_id, ship.entity_id, landing_pos)
-		if not (raw is Dictionary) or not bool((raw as Dictionary).get("ok", false)):
-			break
-		_ai._invalidate_world_cache()
-		landed_any = true
-	if _ai._world.get_ship_passenger_count(ship.entity_id) <= 0:
-		_crossing_finish_or_next(ship)
-	elif not landed_any and _ai._crossing_phase_time >= _ai.CROSSING_LOAD_WAIT_SECONDS:
-		_crossing_advance_candidate()
-		_ai._crossing_phase = &"sail"
-		_ai._crossing_phase_time = 0.0
-		_ai._crossing_last_ship_position = Vector3.INF
-
-
-func _run_naval_crossing_step() -> void:
-	if _ai._world == null or not _ai._naval_crossing_needed or _ai._crossing_target_island < 0:
-		return
-	if not _ai._world.has_method("request_embark_unit") or not _ai._world.has_method("request_ship_landing"):
-		return
-	var ship: SkirmishUnitEntity = _pick_transport_ship()
-	if ship == null:
-		_ai._crossing_ship_id = 0
-		_ai._crossing_phase = &"waiting_ship"
-		_ai._crossing_phase_time = 0.0
-		_ai._crossing_stuck_time = 0.0
-		_ai._crossing_last_ship_position = Vector3.INF
-		return
-	if ship.entity_id != _ai._crossing_ship_id:
-		_ai._crossing_ship_id = ship.entity_id
-		_ai._crossing_phase = &"load"
-		_ai._crossing_phase_time = 0.0
-		_ai._crossing_stuck_time = 0.0
-		_ai._crossing_last_ship_position = Vector3.INF
-	if _ai._crossing_phase == &"" or _ai._crossing_phase == &"waiting_ship":
-		_ai._crossing_phase = &"load"
-		_ai._crossing_phase_time = 0.0
-		_ai._crossing_stuck_time = 0.0
-	var dock: BuildingEntity = _ai._constructed_dock_or_shipyard()
-	var anchor_source: Vector3 = dock.global_position if dock != null else ship.global_position
-	if _ai._crossing_home_land == Vector3.INF or _ai._crossing_phase == &"load":
-		var land_anchor: Vector3 = _resolve_domain_point(anchor_source, &"land")
-		if not land_anchor.is_finite():
-			land_anchor = _resolve_domain_point(ship.global_position, &"land")
-		if land_anchor.is_finite():
-			var water_anchor: Vector3 = _resolve_domain_point(land_anchor, &"naval")
-			if water_anchor.is_finite():
-				_ai._crossing_home_land = land_anchor
-				_ai._crossing_home_water = water_anchor
-	if _ai._crossing_candidates.is_empty():
-		var home_water: Vector3 = _ai._crossing_home_water if _ai._crossing_home_water.is_finite() else ship.global_position
-		_ai._crossing_candidates = _build_crossing_candidates(home_water)
-		if _ai._crossing_candidates.is_empty():
+	if voyage.beach.is_empty():
+		_pick_beach(voyage, ship)
+		if voyage.beach.is_empty():
 			return
-		_ai._crossing_candidate_index = clampi(_ai._crossing_candidate_index, 0, _ai._crossing_candidates.size() - 1)
-		_apply_crossing_candidate()
-	_ai._crossing_phase_time += _ai.DECISION_INTERVAL_SECONDS
-	match _ai._crossing_phase:
-		&"load":
-			_crossing_step_load(ship)
-		&"sail":
-			_crossing_step_sail(ship)
-		&"unload":
-			_crossing_step_unload(ship)
-		&"done":
-			if _ai._world.get_ship_passenger_count(ship.entity_id) <= 0 and _enemy_hq_position().is_finite():
-				if not _crossing_eligible_fighters(true).is_empty():
-					_ai._crossing_phase = &"load"
-					_ai._crossing_phase_time = 0.0
-					_ai._crossing_stuck_time = 0.0
-					_ai._crossing_last_ship_position = Vector3.INF
+	var water: Vector3 = voyage.beach["water"] as Vector3
+	var distance: float = _ai._planar_distance(ship.global_position, water)
+	if distance <= _ai.CROSSING_ARRIVE_DISTANCE:
+		voyage.enter(PHASE_UNLOAD)
+		_step_unload(voyage, ship)
+		return
+	# A badly damaged transport lands at once if it already reached the island.
+	if ship.get_health() < ship.get_max_health() * 0.4 and _land_passengers(ship, Vector3.INF) > 0:
+		return
+	if (
+		distance <= HOT_BEACH_RADIUS * 1.6 and voyage.beaches_tried.size() < 3
+		and _beach_danger(voyage.beach["land"] as Vector3)
+		> float(_ai._world.get_ship_passenger_count(ship.entity_id))
+	):
+		_pick_beach(voyage, ship)
+		return
+	_order_ship(ship, water)
+	if _is_stuck(voyage, ship, delta):
+		_pick_beach(voyage, ship)
+
+
+func _step_unload(voyage: Voyage, ship: SkirmishUnitEntity) -> void:
+	_land_passengers(ship, voyage.beach.get("land", Vector3.INF) as Vector3)
+	if _ai._world.get_ship_passenger_count(ship.entity_id) <= 0:
+		voyage.enter(PHASE_LOAD)
+	elif voyage.phase_time >= _ai.CROSSING_LOAD_WAIT_SECONDS:
+		voyage.enter(PHASE_SAIL)
+		_pick_beach(voyage, ship)
+
+
+## Lands every passenger it can, spread over nearby valid spots so a squad does
+## not appear stacked on one point. Never lands outside the target island.
+func _land_passengers(ship: SkirmishUnitEntity, preferred: Vector3) -> int:
+	var center: Vector3 = preferred
+	if not center.is_finite():
+		var nearest: Dictionary = _ai._world.get_ship_landing_target(ship.entity_id)
+		if not bool(nearest.get("ok", false)):
+			return 0
+		center = nearest["position"] as Vector3
+	var spots: Array[Vector3] = []
+	for radius: float in UNLOAD_SPOT_RADII:
+		for step: int in range(1 if radius <= 0.0 else 8):
+			var angle: float = TAU * float(step) / 8.0
+			var spot := Vector3(center.x + cos(angle) * radius, center.y, center.z + sin(angle) * radius)
+			if island_of(spot) != _target_island:
+				continue
+			if bool(_ai._world.validate_ship_landing(ship.entity_id, spot).get("ok", false)):
+				spots.append(spot)
+	if spots.is_empty():
+		return 0
+	var landed: int = 0
+	while _ai._world.get_ship_passenger_count(ship.entity_id) > 0:
+		var result: Dictionary = _ai._world.request_ship_landing(
+			_ai._player_id, ship.entity_id, spots[landed % spots.size()]
+		)
+		if not bool(result.get("ok", false)):
+			break
+		landed += 1
+	if landed > 0:
+		_last_landing_time = _ai._elapsed
+		_ai._invalidate_world_cache()
+	return landed
+
+
+func _order_ship(ship: SkirmishUnitEntity, target: Vector3) -> void:
+	if (
+		ship.get_task() == SkirmishUnitEntity.TASK_MOVE
+		and _ai._planar_distance(ship.get_move_target(), target) <= 0.8
+	):
+		return
+	_ai._order_gate().request_move([ship.entity_id] as Array[int], target, "ferry")
+
+
+## Accumulates time without progress; true once the ship should try elsewhere.
+func _is_stuck(voyage: Voyage, ship: SkirmishUnitEntity, delta: float) -> bool:
+	var moved: bool = (
+		not voyage.last_position.is_finite()
+		or _ai._planar_distance(ship.global_position, voyage.last_position) >= 0.2
+	)
+	voyage.last_position = ship.global_position
+	voyage.stuck_time = 0.0 if moved else voyage.stuck_time + delta
+	if voyage.stuck_time < _ai.CROSSING_STUCK_SECONDS:
+		return false
+	voyage.stuck_time = 0.0
+	return true
+
+
+## Position warships should cover: the lead loaded transport, or INF.
+func get_escort_position() -> Vector3:
+	for raw_voyage: Variant in _voyages.values():
+		var voyage: Voyage = raw_voyage as Voyage
+		if voyage.phase == PHASE_LOAD:
+			continue
+		var ship: SkirmishUnitEntity = _ai._world.get_unit_by_id(voyage.ship_id)
+		if ship != null and ship.is_alive():
+			return ship.global_position
+	return Vector3.INF

@@ -1,6 +1,7 @@
 class_name ThreatAssessor
 extends RefCounted
 
+const ThreatScanScript = preload("res://scripts/ai/ai_threat_scan.gd")
 const NearestPointIndexScript = preload("res://scripts/ai/ai_nearest_point_index.gd")
 ## Real-time threat assessment for one AI player.
 ##
@@ -67,6 +68,10 @@ func configure(player_id: int, options: Dictionary = {}) -> void:
 
 func get_player_id() -> int:
 	return _player_id
+
+
+func get_threat_radius() -> float:
+	return _threat_radius if is_finite(_threat_radius) and _threat_radius >= 0.0 else DEFAULT_THREAT_RADIUS
 
 
 func get_threat_level() -> float:
@@ -263,9 +268,21 @@ func _evaluate_prepared(
 	own_inv_cell: float, own_cell: float, own_bounds: PackedInt32Array,
 	candidates: Array[Dictionary], raw_total: float
 ) -> Dictionary:
-	var clusters: Array[Dictionary] = _cluster_enemies(candidates, own_points)
+	return _finish_evaluation(_cluster_enemies(candidates, own_points), own_points, {
+		"positions": own_positions, "grid": own_grid, "inv_cell": own_inv_cell,
+		"cell": own_cell, "bounds": own_bounds,
+	}, candidates, raw_total)
+
+
+## Turns clusters into the published hotspots and global threat level.
+func _finish_evaluation(
+	clusters: Array[Dictionary], own_points: Array[Dictionary], own_index: Dictionary,
+	candidates: Array[Dictionary], raw_total: float
+) -> Dictionary:
 	var hotspots: Array[Dictionary] = _finalize_hotspots(
-		clusters, own_points, own_positions, own_grid, own_inv_cell, own_cell, own_bounds
+		clusters, own_points, own_index["positions"] as PackedVector3Array,
+		own_index["grid"] as Dictionary, float(own_index["inv_cell"]),
+		float(own_index["cell"]), own_index["bounds"] as PackedInt32Array
 	)
 	_apply_global_threat(hotspots)
 	_evaluation_count += 1
@@ -427,134 +444,17 @@ func evaluate_world(world: Object, enemy_player_ids: Array[int] = []) -> Diction
 		return evaluate({})
 	if not (world is SkirmishWorld):
 		return _evaluate_world_snapshot(world, enemy_player_ids)
-	# Fast path for SkirmishWorld: builds own points and enemy candidates in a
-	# single pass each instead of allocating intermediate snapshot dictionaries
-	# and re-walking every entity (same ordering/threat math as evaluate()).
-	var own_points: Array[Dictionary] = []
-	var base_position: Variant = null
-	var min_x: float = INF
-	var max_x: float = -INF
-	var min_z: float = INF
-	var max_z: float = -INF
-	var has_own: bool = false
-	for raw: Variant in _world_list(world, "get_units", _player_id):
-		if not (raw is SkirmishUnitEntity):
-			continue
-		var typed_own: SkirmishUnitEntity = raw as SkirmishUnitEntity
-		var own_pos: Vector3 = typed_own.global_position
-		var own_value: float = DEFAULT_OWN_UNIT_VALUE
-		if typed_own._is_worker_cached:
-			own_value = _cached_definition_value(typed_own.definition) * WORKER_VALUE_FACTOR
-		own_points.append({
-			"id": typed_own.entity_id, "position": own_pos, "kind": &"unit", "value": own_value,
-		})
-		if own_pos.x < min_x: min_x = own_pos.x
-		if own_pos.x > max_x: max_x = own_pos.x
-		if own_pos.z < min_z: min_z = own_pos.z
-		if own_pos.z > max_z: max_z = own_pos.z
-		has_own = true
-	for raw_building: Variant in _world_list(world, "get_buildings", _player_id):
-		if not (raw_building is BuildingEntity):
-			continue
-		var typed_building: BuildingEntity = raw_building as BuildingEntity
-		var building_pos: Vector3 = typed_building.global_position
-		own_points.append({
-			"id": typed_building.entity_id, "position": building_pos,
-			"kind": &"building", "value": DEFAULT_OWN_BUILDING_VALUE,
-		})
-		if (
-			typed_building.definition != null
-			and typed_building.definition.building_id == &"building.campfire"
-			and base_position == null
-		):
-			base_position = building_pos
-		if building_pos.x < min_x: min_x = building_pos.x
-		if building_pos.x > max_x: max_x = building_pos.x
-		if building_pos.z < min_z: min_z = building_pos.z
-		if building_pos.z > max_z: max_z = building_pos.z
-		has_own = true
-	if own_points.is_empty() and base_position is Vector3:
-		own_points.append({
-			"id": 0, "position": base_position as Vector3, "kind": &"base", "value": 0.0,
-		})
-	var index: Dictionary = _build_own_index(own_points)
-	var own_positions: PackedVector3Array = index["positions"] as PackedVector3Array
-	var own_grid: Dictionary = index["grid"] as Dictionary
-	var own_inv_cell: float = float(index["inv_cell"])
-	var own_cell: float = float(index["cell"])
-	var own_bounds: PackedInt32Array = index["bounds"] as PackedInt32Array
-	var threat_radius: float = _threat_radius
-	if not is_finite(threat_radius) or threat_radius < 0.0:
-		threat_radius = DEFAULT_THREAT_RADIUS
-	var threat_sq: float = threat_radius * threat_radius
-	var reach_min_x: float = min_x - threat_radius
-	var reach_max_x: float = max_x + threat_radius
-	var reach_min_z: float = min_z - threat_radius
-	var reach_max_z: float = max_z + threat_radius
-	var candidates: Array[Dictionary] = []
-	var raw_total: float = 0.0
-	var sorted_ok: bool = true
-	var previous_id: int = -1
-	var previous_unit_id: StringName = &""
-	var empty_tags: Array[StringName] = []
-	for enemy_player_id: int in enemy_player_ids:
-		if enemy_player_id == _player_id:
-			continue
-		for raw: Variant in _world_list(world, "get_units", enemy_player_id):
-			if not (raw is SkirmishUnitEntity):
-				continue
-			var typed_enemy: SkirmishUnitEntity = raw as SkirmishUnitEntity
-			var enemy_def: UnitDefinition = typed_enemy.definition
-			var base_value: float = _cached_definition_value(enemy_def)
-			raw_total += base_value
-			if not has_own:
-				continue
-			var enemy_pos: Vector3 = typed_enemy.global_position
-			if (
-				enemy_pos.x < reach_min_x or enemy_pos.x > reach_max_x
-				or enemy_pos.z < reach_min_z or enemy_pos.z > reach_max_z
-			):
-				continue
-			var nearest_sq: float = _query_nearest_sq(
-				enemy_pos.x, enemy_pos.z, own_positions, own_grid, own_inv_cell, own_cell,
-				own_bounds
-			)
-			if nearest_sq > threat_sq:
-				continue
-			var nearest_distance: float = sqrt(nearest_sq)
-			var proximity: float = (
-				clampf(1.0 - nearest_distance / threat_radius, 0.0, 1.0)
-				if threat_radius > 0.0 else 0.0
-			)
-			var value: float = base_value
-			if typed_enemy._is_worker_cached:
-				value *= WORKER_VALUE_FACTOR
-			var tags: Array[StringName] = empty_tags
-			if enemy_def != null and not enemy_def.tags.is_empty():
-				tags = enemy_def.tags
-			var unit_id: StringName = enemy_def.unit_id if enemy_def != null else &""
-			var role: StringName = enemy_def.role if enemy_def != null else &""
-			var candidate_id: int = typed_enemy.entity_id
-			if candidate_id < previous_id or (
-				candidate_id == previous_id and String(unit_id) < String(previous_unit_id)
-			):
-				sorted_ok = false
-			previous_id = candidate_id
-			previous_unit_id = unit_id
-			candidates.append({
-				"id": candidate_id, "unit_id": unit_id, "role": role, "tags": tags,
-				"position": enemy_pos, "value": value, "proximity": proximity,
-				"nearest_distance": nearest_distance,
-			})
-	if not sorted_ok:
-		candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-			if int(a["id"]) != int(b["id"]):
-				return int(a["id"]) < int(b["id"])
-			return String(a["unit_id"]) < String(b["unit_id"]))
-	return _evaluate_prepared(
-		own_points, own_positions, own_grid, own_inv_cell, own_cell, own_bounds,
-		candidates, raw_total
-	)
+	var scan: ThreatScanScript = begin_world_scan(world as SkirmishWorld, enemy_player_ids)
+	while not scan.step():
+		pass
+	return scan.result
+
+
+## Starts a sliced evaluation of [param world]: call step() on the returned
+## scan until it returns true. Running every slice at once gives the same
+## result as [method evaluate_world].
+func begin_world_scan(world: SkirmishWorld, enemy_player_ids: Array[int]) -> ThreatScanScript:
+	return ThreatScanScript.new(self, world, enemy_player_ids)
 
 
 func _evaluate_world_snapshot(world: Object, enemy_player_ids: Array[int] = []) -> Dictionary:

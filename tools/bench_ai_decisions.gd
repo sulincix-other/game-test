@@ -9,6 +9,7 @@ extends SceneTree
 ##   AI_BENCH_PLAYERS=8 AI_BENCH_SECONDS=600 godot --headless --path . \
 ##     --script res://tools/bench_ai_decisions.gd
 ## Env: AI_BENCH_PLAYERS (2..8), AI_BENCH_SECONDS, AI_BENCH_SEED,
+##      AI_BENCH_MAP_TYPE (e.g. sea, island; default lobby map type),
 ##      AI_BENCH_HUMAN=1 (seat 1 idle human, fog on), AI_BENCH_SIZE (map size id),
 ##      AI_BENCH_LABEL, AI_BENCH_NO_PROFILE=1 (fingerprint-only, no timers).
 
@@ -64,6 +65,9 @@ func _prepare_plan() -> bool:
 	var model := LocalLobbyModel.new()
 	if not model.set_map_size(_size_id) or not model.set_player_count(_players):
 		return false
+	var map_type: String = OS.get_environment("AI_BENCH_MAP_TYPE").strip_edges()
+	if not map_type.is_empty() and not model.set_map_type(StringName(map_type)):
+		return false
 	model.set_team_mode(MatchRoster.TEAM_MODE_FFA)
 	var nations: Array[StringName] = NationRegistry.get_nation_ids()
 	for slot: int in range(1, _players + 1):
@@ -88,6 +92,9 @@ func _run() -> void:
 		print("AI_BENCH_FAIL reason=scene")
 		quit(1)
 		return
+	# Boot frames must not advance the simulation: their physics tick count
+	# depends on wall-clock load time and would make the fingerprint drift.
+	Engine.time_scale = 0.0
 	root.add_child(match_scene)
 	for _index: int in range(BOOT_SETTLE_FRAMES):
 		await process_frame
@@ -97,6 +104,7 @@ func _run() -> void:
 		quit(1)
 		return
 	world.set_physics_process(false)
+	Engine.time_scale = 1.0
 	# Stop presentation work: the probe only measures the authoritative tick.
 	match_scene.process_mode = Node.PROCESS_MODE_DISABLED
 	world.process_mode = Node.PROCESS_MODE_ALWAYS

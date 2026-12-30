@@ -15,6 +15,7 @@ const ROLE_NEED_BUILDINGS: Dictionary = {
 }
 
 var _ai: SkirmishAiController = null
+var _queued_build: Dictionary = {}
 
 
 func _init(ai: SkirmishAiController) -> void:
@@ -397,7 +398,7 @@ func _try_start_building(
 	builder: SkirmishUnitEntity, building_id: StringName, preferred_position: Vector3 = Vector3.INF
 ) -> bool:
 	var resolved_id: StringName = _resolve_prerequisite_building(building_id)
-	if resolved_id == &"":
+	if resolved_id == &"" or has_queued_building():
 		return false
 	var definition: BuildingDefinition = _ai._world.get_building_definition(resolved_id)
 	if definition == null:
@@ -413,7 +414,34 @@ func _try_start_building(
 		placement = _ai._find_placement(resolved_id)
 	if not is_finite(placement.x):
 		return false
-	var ids: Array[int] = [builder.entity_id]
+	if _ai._order_gate().is_live_tick():
+		# Searching a spot and raising the site are both expensive: live ticks
+		# place the building on the next tick (see place_queued_building).
+		_queued_build = {
+			"builder_id": builder.entity_id, "building_id": resolved_id, "placement": placement,
+		}
+		return true
+	return _place_building(builder.entity_id, resolved_id, placement)
+
+
+func has_queued_building() -> bool:
+	return not _queued_build.is_empty()
+
+
+## Places the site chosen on the previous live tick; the world re-validates it.
+func place_queued_building() -> void:
+	var order: Dictionary = _queued_build
+	_queued_build = {}
+	if not order.is_empty():
+		_place_building(
+			int(order["builder_id"]), order["building_id"] as StringName, order["placement"] as Vector3
+		)
+
+
+func _place_building(builder_id: int, resolved_id: StringName, placement: Vector3) -> bool:
+	var definition: BuildingDefinition = _ai._world.get_building_definition(resolved_id)
+	var memory_key: String = "build:%s" % String(resolved_id)
+	var ids: Array[int] = [builder_id]
 	_ai._action_memory.record_attempt(memory_key)
 	var result: Dictionary = _ai._world.request_build(_ai._player_id, ids, resolved_id, placement)
 	var ok: bool = bool(result.get("ok", false))
