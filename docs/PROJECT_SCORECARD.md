@@ -5,6 +5,12 @@
 > olandan başla. kategori sayısını arttır ve daha detaylı analiz et." · always report the
 > FULL table; test rule: rerun only the failing test, never whole passing batches.
 
+## Revision 100 — 1.5.1 release packaging (2026-12-30)
+
+- **No score change: scoring snapshot remains Rev 99 — 96.9 / 100 (weighted 96.91, 40 categories); table below unchanged.** Rev 100 is release-metadata/packaging only; 60 FPS target still open, #37 stays 99.
+- **1.5.1 patch release trigger:** SemVer patch on top of 1.5.0 (Rev 96–99 performance/stability fixes; no gameplay/content/protocol changes). `project.godot` `config/version="1.5.1"`, Windows preset `file_version`/`product_version="1.5.1.0"`, Android `version/code=9` / `version/name="1.5.1"`, main menu stamp `RELEASE  ·  v1.5.1` (`Release 1.5` subtitle), `BuildInfo` doc examples; finalized `docs/RELEASE_NOTES_1.5.1.md`; README/RELEASE/RELEASE_ARTIFACTS/RELEASE_CHECKLIST/KNOWN_LIMITATIONS/CHANGELOG/GAME_DESIGN/TECHNICAL_DESIGN/HANDOFF/NEXT_TODO/LEAD_CHECKLIST/github_release_pages synced; `CODEBASE_MAP` `b13460c-rev100`.
+- **Validation:** inherited Rev 99 gate on `b13460c` — full suite **81 suites / 714 tests / 714 passed / 0 failed / 18,819 assertions PASS**; validator 226 `.tres` 0/0; hygiene 4/4; deterministic hashes unchanged (`1588333385`, `855348440`); version-string greps + `git diff --check` + CODEBASE_MAP `--check` clean. Push to `master` triggers `release.yml` auto-tag/release `v1.5.1` + CI + Pages; hosted result recorded in `docs/integration/github_release_pages.md` + `RELEASE_CHECKLIST.md` after completion. Historical hosted v1.5.0 verified: release run 52619689642, CI 52619689751, Pages 52619689759, target `91fc1a6`, 8 assets.
+
 ## Revision 99 — Picking/culling/controller frame cuts + world micro (2026-12-30)
 
 - **No score change: snapshot remains 96.9 / 100 (weighted 96.91, 40 categories); #37 stays 99 (60 FPS still open).** Base HEAD `7183777` (Rev 98) + uncommitted Rev 99 wave; no version bump. Strict full-3D/limb-animation preserved.

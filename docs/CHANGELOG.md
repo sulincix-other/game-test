@@ -1,8 +1,20 @@
 # Changelog — Wars of Zurna
 
-All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the Semantic Versioning policy in `docs/RELEASE.md` §2. Latest product release: **[1.5.0]** (build label `release`, tag `v1.5.0`; prior releases [1.4.0], [1.3.0], [1.2.2], [1.2.1], [1.2.0], [1.1.0] and [1.0.0] historical). Entries summarize verified wave commits; exact per-file details are in `git log` and `docs/integration/*.md`. Release docs are synced at scorecard Rev 94 — snapshot **96.9/100** (weighted 96.91); 1.5.0 packages the post-1.4.0 Rev 94 wave (`2bb2869`; release metadata Rev 95). Historical pre-1.0.0 wave sections are kept below as an audit trail.
+All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the Semantic Versioning policy in `docs/RELEASE.md` §2. Latest product release: **[1.5.1]** (build label `release`, tag `v1.5.1`; prior releases [1.5.0], [1.4.0], [1.3.0], [1.2.2], [1.2.1], [1.2.0], [1.1.0] and [1.0.0] historical). Entries summarize verified wave commits; exact per-file details are in `git log` and `docs/integration/*.md`. Release docs are synced at scorecard Rev 99 — snapshot **96.9/100** (weighted 96.91); 1.5.1 packages the post-1.5.0 Rev 96–99 performance waves (`2a16bee`, `73bb57d`, `7183777`, `b13460c`; release metadata Rev 100). Historical pre-1.0.0 wave sections are kept below as an audit trail.
 
-## [Unreleased] — Rev 99 prediction/culling/controller frame cuts + world micro (2026-12-30)
+## [1.5.1] — 2026-12-30 (build label `release`; tag `v1.5.1`)
+
+### Changed
+
+- **Performance/stability patch release** packaging Rev 96–99 on top of 1.5.0: AI scan-request cooldowns + 1000v1000 AI/threat/planner cuts; presentation frame-pipeline cuts (FogGrid bitset commit/diff, animation stagger/idle fast paths/4-phase LOD, marker parallel caches, VFX/health visibility stagger, multimesh entry cache); world-tick spike fixes (threat fine grid, spacing bounds-only pass, solid pushout typed scan, mass-death HUD coalescing, death cleanup without duplicate); verified idle animation advance + cached attack pose keys, hover-pick visibility revalidation, picking pixel-radius broadphase, fog-filtered culling fast path + frustum-version/position cache, spacing grid fill reset, typed auto-attack validation, and fog out-of-grid/edge parity fix.
+- **No gameplay/content/protocol changes:** same Skirmish-only modes, rules, 49 buildings/69 units/8 heroes/15 map types, 38-action network allowlist, and strict full-3D/limb-animation fidelity. Deterministic hashes unchanged: X11 1000v1000 `1588333385`, AI bench `855348440`.
+- **Release metadata:** `project.godot` `config/version="1.5.1"`, Windows preset `file_version`/`product_version="1.5.1.0"`, Android `version/code=9` / `version/name="1.5.1"`, main menu stamp `RELEASE  ·  v1.5.1` (`Release 1.5` subtitle unchanged), `BuildInfo` doc examples, finalized `docs/RELEASE_NOTES_1.5.1.md`; docs synced.
+
+### Verification
+
+- Full suite `tests/run_tests.gd`: **81 suites / 714 tests / 714 passed / 0 failed / 18,819 assertions PASS**; validator **226 `.tres` 0/0**; code hygiene **4/4 PASS**; deterministic hashes unchanged; X11 1000v1000 probe and screenshots inspected in Rev 97/98/99 logs. 60 FPS target remains open (`#37` stays 99). Hosted `v1.5.1` release/CI/Pages result recorded in `docs/integration/github_release_pages.md` and `RELEASE_CHECKLIST.md` after push.
+
+### Rev 99 — Picking/culling/controller frame cuts + world micro (2026-12-30)
 
 ### Changed
 
@@ -11,7 +23,7 @@ All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](
 - **Culling:** RTS 6-plane fast path now covers fog-filtered matches (filter hoisted, called only after frustum test) and caches no-filter frustum results by frustum version + entity position; short cull probe avg 7.52/p50 6.68 vs 8.22/7.23.
 - **World/fog:** spacing grid fill reset + typed auto-attack target validation (hashes unchanged 855348440 / 1588333385); fog union skips wholly out-of-grid radius boxes and clamps edge intervals to match `FogGrid.reveal_circle` exactly (new multiword/out-of-grid/shrink parity test). Targeted 60 tests PASS; validator 226 `.tres` 0/0; hygiene 4/4; full suite **81 suites / 714 tests / 714 passed / 0 failed / 18,819 assertions PASS**. 60 FPS still open; report `docs/performance/post_1_3_0_optimization.md` Rev 99.
 
-## [Unreleased] — Rev 98 world-tick spikes + threat scan + death/HUD storm cuts (2026-12-30)
+### Rev 98 — World-tick spikes + threat scan + death/HUD storm cuts (2026-12-30)
 
 ### Changed
 
@@ -20,7 +32,7 @@ All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](
 - **World tick:** alternating large-battle spacing pass updates bounds only (skips grid/scatter; live-list rect fallback) 3.05→1.30 ms; solid-building pushout typed loop + packed int cell key 1.5→1.22 ms; X11 probe world_tick_units avg 41.25→18.49 ms / p95 98.85→24.79 / max 111→26.1; world_advance probe 87.5→54.2; state_hash 1588333385 unchanged.
 - **Animation/health:** idle animation fast path covers mass-battle idle settle blends; health bar mass candidate refresh 0.3→1.0 s with signal wakeups. Targeted 131 tests PASS; validator 226 `.tres` 0/0; hygiene 4/4; full suite **81 suites / 712 tests / 712 passed / 0 failed / 18,804 assertions PASS**. 60 FPS still open; report `docs/performance/post_1_3_0_optimization.md` Rev 98.
 
-## [Unreleased] — Rev 97 presentation frame-pipeline optimization (2026-12-30)
+### Rev 97 — Presentation frame-pipeline optimization (2026-12-30)
 
 ### Changed
 
@@ -30,7 +42,7 @@ All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](
 - **UnitMultiMeshBatch:** cached `_Entry.multimesh` pointer, removed redundant active-count checks from hot write loops, `LOD_PHASES = 4`.
 - X11 1000v1000 evidence (state_hash 1588333385 identical): same-env probe frame 161.6→117.8 ms best (6.54→9.11 FPS), process_span 108.1→77.8 ms, animation 28.4→17.7 ms, animation+multimesh 37.4→27.4 ms, markers node 10.9→5.4 ms, world_advance 42.0→30.9 ms; clean default runs 128.0/8.38 and 134.6/7.93 FPS (shared-host noise). New `tests/unit/test_frame_pipeline_optimizations.gd` 3 PASS. 60 FPS still open; report `docs/performance/post_1_3_0_optimization.md` Rev 97.
 
-## [Unreleased] — Rev 96 AI scan-request cooldowns + 1000v1000 AI optimization (2026-12-30)
+### Rev 96 — AI scan-request cooldowns + 1000v1000 AI optimization (2026-12-30)
 
 ### Added
 

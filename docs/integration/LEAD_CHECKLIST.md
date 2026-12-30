@@ -772,3 +772,10 @@ Pending wiring tasks collected from agent reports; do them when the owning files
 - [x] **World/fog:** spacing `PackedInt32Array.fill(-1)` reset; typed auto-attack validation; fog union exact out-of-grid/edge clamp fix (+multiword/out-of-grid/shrink parity test; row-saturation experiment dropped as slower 16.1 vs 12.9 ms on real 72×66 packed grid).
 - [x] **Evidence/validation:** valid X11 `rev99_after1` (windowed 1280×720, state_hash **1588333385** same, node profile 72.38→68.34, world_tick_units 18.99 avg / p95 24.47; host load high frame 173.4 ms / 7.03 FPS vs 137.1 ms, not scored); screenshot `/tmp/opencode/rev99_1000_after1.png` inspected; AI bench hash **855348440** same, decision avg 8.165 / p95 23.325 / p99 34.050; targeted 9 suites / 60 tests PASS; validator 226 `.tres` 0/0; hygiene 4/4; full suite **81 suites / 714 tests / 714 passed / 0 failed / 18,819 assertions PASS**; docs synced; CODEBASE_MAP `7183777-rev99`.
 - [ ] Remaining: 60 FPS target (animation/multimesh/world tick/fog cadence/AI scan/minimap/culling/health/VFX/render residual), hosted v1.5.0 release result recording.
+
+## Rev 100 — 1.5.1 release packaging + async/thread freeze strategy (2026-12-30)
+
+- [x] **1.5.1 release metadata:** `project.godot` 1.5.1, Windows preset 1.5.1.0, Android code 9 / name 1.5.1, menu stamp `RELEASE  ·  v1.5.1`, `BuildInfo` examples, `docs/RELEASE_NOTES_1.5.1.md`, README/RELEASE/RELEASE_ARTIFACTS/RELEASE_CHECKLIST/KNOWN_LIMITATIONS/CHANGELOG/GAME_DESIGN/TECHNICAL_DESIGN/PROJECT_SCORECARD Rev 100/github_release_pages/HANDOFF/NEXT_TODO/LEAD_CHECKLIST synced; CODEBASE_MAP `b13460c-rev100`.
+- [x] **Validation inherited from Rev 99 `b13460c`:** full suite 81 suites / 714 tests / 714 passed / 0 failed / 18,819 assertions PASS; validator 226 `.tres` 0/0; hygiene 4/4; version greps + diff/check + map check clean.
+- [x] **Hosted v1.5.0 historical verification recorded:** release run 52619689642, CI 52619689751, Pages 52619689759, target 91fc1a6, 8 assets.
+- [ ] Hosted v1.5.1 release/CI/Pages result recorded after push; 60 FPS target and thread/async freeze strategy work remain open.

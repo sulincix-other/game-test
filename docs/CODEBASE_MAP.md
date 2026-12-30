@@ -1,7 +1,7 @@
 # Wars of Zurna — Codebase Map (variables, scripts, scenes, data)
 
 > Auto-generated from the live filesystem by `tools/generate_codebase_map.py`; do not edit by hand. Regenerate after structural changes.
-> Generated: 2026-12-30 | Revision: `7183777-rev99` | Scope: live tree scan (785 `.gd`, 19 `.tscn`, 226 `.tres`).
+> Generated: 2026-12-30 | Revision: `b13460c-rev100` | Scope: live tree scan (785 `.gd`, 19 `.tscn`, 226 `.tres`).
 > Structural inventory only; runtime wiring, rules and limitations live in `docs/TECHNICAL_DESIGN.md`, `docs/GAME_DESIGN.md`, `docs/integration/*.md` and `docs/KNOWN_LIMITATIONS.md`.
 > Reproducible refresh: `python3 tools/generate_codebase_map.py --date YYYY-MM-DD --revision REV`; verify with `--check`.
 
@@ -15,12 +15,12 @@
 | `.github/` | 3 | 0 | 0 | 0 | 0 | 0 |
 | `assets/` | 87 | 0 | 0 | 0 | 0 | 0 |
 | `data/` | 228 | 0 | 0 | 226 | 0 | 0 |
-| `docs/` | 67 | 0 | 0 | 0 | 0 | 0 |
+| `docs/` | 68 | 0 | 0 | 0 | 0 | 0 |
 | `scenes/` | 19 | 0 | 19 | 0 | 0 | 0 |
 | `scripts/` | 688 | 681 | 0 | 0 | 0 | 250,027 |
 | `tests/` | 85 | 85 | 0 | 0 | 81 | 20,315 |
 | `tools/` | 32 | 19 | 0 | 0 | 0 | 8,115 |
-| **Total** | 1,214 | 785 | 19 | 226 | 81 | 278,457 |
+| **Total** | 1,215 | 785 | 19 | 226 | 81 | 278,457 |
 
 ## 2. Scenes (`.tscn`) inventory
 
@@ -551,23 +551,23 @@
 
 ## 7. Docs inventory (`docs/**`)
 
-> 67 files in 5 folders.
+> 68 files in 5 folders.
 
 | Folder | Files | Extensions |
 |---|---:|---|
-| `docs/` | 29 | `.json` 1, `.md` 28 |
+| `docs/` | 30 | `.json` 1, `.md` 29 |
 | `docs/adr/` | 6 | `.md` 6 |
 | `docs/images/readme/` | 9 | `(none)` 1, `.webp` 8 |
 | `docs/integration/` | 8 | `.md` 8 |
 | `docs/performance/` | 15 | `.json` 4, `.md` 11 |
 
-### `docs/` (29 files)
+### `docs/` (30 files)
 
 ```text
 ASSET_CREDITS.md · CATEGORY_8_COMBAT_MODIFIERS_FINAL.md · CHANGELOG.md · CODEBASE_MAP.md · CONTRIBUTING.md · DEDICATED_SERVER.md · GAME_DESIGN.md · HANDOFF.md
 KNOWN_LIMITATIONS.md · NETWORKING.md · NEXT_TODO.md · PROJECT_SCORECARD.md · RELEASE.md · RELEASE_ARTIFACTS.md · RELEASE_CHECKLIST.md · RELEASE_NOTES_1.0.0.md
 RELEASE_NOTES_1.1.0.md · RELEASE_NOTES_1.2.0.md · RELEASE_NOTES_1.2.1.md · RELEASE_NOTES_1.2.2.md · RELEASE_NOTES_1.3.0.md · RELEASE_NOTES_1.4.0.md · RELEASE_NOTES_1.5.0.md
-SCREENSHOT_EVALUATION_2026.md · STANCE_MORALE_SYSTEM.md · TECHNICAL_DESIGN.md · TESTING.md · balance_loop_latest.json · economy_improvements_rev86.md
+RELEASE_NOTES_1.5.1.md · SCREENSHOT_EVALUATION_2026.md · STANCE_MORALE_SYSTEM.md · TECHNICAL_DESIGN.md · TESTING.md · balance_loop_latest.json · economy_improvements_rev86.md
 ```
 
 ### `docs/adr/` (6 files)
@@ -598,4 +598,4 @@ bench_fast_rev77.json · bench_fast_rev80.json · bench_latest.json · environme
 post_1_3_0_optimization.md · wall_upgrade_economics_report.md · webgl_report.md
 ```
 
-<!-- summary: 681 scripts/250027 lines/620 class_names; 19 scenes; 226 resources; 81 suites/85 test .gd; 32 tool files; 67 docs -->
+<!-- summary: 681 scripts/250027 lines/620 class_names; 19 scenes; 226 resources; 81 suites/85 test .gd; 32 tool files; 68 docs -->
