@@ -50,3 +50,5 @@ The authoritative list is [`KNOWN_LIMITATIONS.md`](KNOWN_LIMITATIONS.md); highli
 - **60 FPS target still open:** 1000v1000 X11 GUI remains far from 60 FPS (~7–9 FPS on the noisy shared host); optimization continues under the strict full-3D/limb-animation rule.
 - **AI/route spikes:** a single long 8-player navigation route search can still reach ~117 ms; 1000v1000 threat evaluation is ~38–44 ms every 2 s per AI.
 - **Gameplay boundaries from 1.5.0:** wooden walls have no gate; one Blacksmith takes one conversion; network HUD does not pre-check footprint-growing conversions; carried sheep are not auto-delivered; AI builds no walls; enemy health bars combat-only filtering; distribution is unsigned desktop binaries + debug Android APK (no installer, signing, stores); LAN/self-hosted trust model (no accounts/TLS/anti-cheat).
+
+- Hosted release: `.github/workflows/release.yml` run 52713225660 **success** published `v1.5.1` (target `c5fb509`, 2026-12-30T08:38:57Z, 8 assets); Linux/server packaged smoke and advisory Windows smoke passed. CI run 52713225757 success; Pages run 52713225772 success + deploy 52713394129 success.

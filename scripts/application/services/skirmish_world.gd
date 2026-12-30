@@ -1065,11 +1065,35 @@ func get_combat_resolver() -> SkirmishCombatResolver:
 
 
 func start_match() -> void:
-	if _match_started:
+	if not _begin_start_match():
 		return
+	_spawn_resource_layout()
+	_finish_start_match()
+
+
+## Cooperative loading-screen variant of [method start_match]: authoritative
+## reset is identical, resource-node spawning is time-sliced (<=8 ms per frame)
+## while physics is paused, then the finish phase runs atomically. The final
+## world state/spawn order is identical to [method start_match].
+func start_match_staged(progress: Callable = Callable()) -> void:
+	if not _begin_start_match():
+		return
+	var was_physics_processing: bool = is_physics_processing()
+	set_physics_process(false)
+	await _spawn_resource_layout_staged(progress)
+	if not is_inside_tree():
+		set_physics_process(was_physics_processing)
+		return
+	_finish_start_match()
+	set_physics_process(was_physics_processing)
+
+
+func _begin_start_match() -> bool:
+	if _match_started:
+		return false
 	if _map == null:
 		push_error("SkirmishWorld.start_match requires configure(map) first.")
-		return
+		return false
 	_refresh_map_cache()
 	_match_started = true
 	_match_over = false
@@ -1153,7 +1177,10 @@ func start_match() -> void:
 		_economies[player_id] = inventory
 		_technology_service.configure_player(player_id)
 		_age_service.configure_player(player_id)
-	_spawn_resource_layout()
+	return true
+
+
+func _finish_start_match() -> void:
 	for player_id: int in _active_player_ids:
 		_spawn_starting_force(player_id, _spawn_position_for_player(player_id))
 	if is_heroes_enabled():
@@ -1177,6 +1204,7 @@ func start_match() -> void:
 	_prewarm_route_blockers()
 	_refresh_eliminations_and_victory()
 	_invalidate_passive_income()
+
 
 
 func _spawn_position_for_player(player_id: int) -> Vector3:
@@ -1444,25 +1472,56 @@ func _resolve_building_stats_for(player_id: int, definition: BuildingDefinition)
 	return _world3_nation_tech._resolve_building_stats_for(player_id, definition)
 
 
-func _spawn_resource_layout() -> void:
+func _collect_resource_layout() -> Array[Dictionary]:
 	var layout: Array[Dictionary] = []
 	var definition: MapDefinition = get_map_definition()
 	if definition != null:
 		layout = MapGenerator.build_resource_layout(definition)
 	if layout.is_empty():
 		layout = NODE_LAYOUT
-	for entry: Dictionary in layout:
-		var kind: StringName = entry["kind"] as StringName
-		var raw_pos: Vector2 = entry["pos"] as Vector2
-		var adjusted: Vector2 = _animal_spawn_position(kind, raw_pos)
-		if not is_finite(adjusted.x) or not is_finite(adjusted.y):
-			continue
-		_spawn_resource_node(
-			kind,
-			int(entry["amount"]),
-			adjusted,
-			entry.get("variant", &"") as StringName
-		)
+	return layout
+
+
+func _spawn_layout_entry(entry: Dictionary) -> void:
+	var kind: StringName = entry["kind"] as StringName
+	var raw_pos: Vector2 = entry["pos"] as Vector2
+	var adjusted: Vector2 = _animal_spawn_position(kind, raw_pos)
+	if not is_finite(adjusted.x) or not is_finite(adjusted.y):
+		return
+	_spawn_resource_node(
+		kind,
+		int(entry["amount"]),
+		adjusted,
+		entry.get("variant", &"") as StringName
+	)
+
+
+func _spawn_resource_layout() -> void:
+	for entry: Dictionary in _collect_resource_layout():
+		_spawn_layout_entry(entry)
+	_spawn_ghost_player_economy()
+
+
+func _spawn_resource_layout_staged(progress: Callable = Callable()) -> void:
+	var layout: Array[Dictionary] = _collect_resource_layout()
+	var total: int = maxi(layout.size(), 1)
+	var index: int = 0
+	var frame_start_usec: int = Time.get_ticks_usec()
+	var last_percent: int = -1
+	while index < layout.size():
+		if not is_inside_tree():
+			return
+		_spawn_layout_entry(layout[index])
+		index += 1
+		var percent: int = int((index * 10) / total)
+		if progress.is_valid() and percent != last_percent:
+			last_percent = percent
+			progress.call(float(index) / float(total))
+		if Time.get_ticks_usec() - frame_start_usec >= 8000:
+			await get_tree().process_frame
+			frame_start_usec = Time.get_ticks_usec()
+	if progress.is_valid():
+		progress.call(1.0)
 	_spawn_ghost_player_economy()
 
 

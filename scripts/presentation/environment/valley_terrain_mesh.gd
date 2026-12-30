@@ -22,6 +22,15 @@ const LEGACY_OPPOSING_DISTANCE_FROM_CENTER: float = 5.0
 
 
 static func build_visual_mesh(definition: MapDefinition) -> ArrayMesh:
+	var arrays: Array = build_visual_arrays(definition)
+	var terrain_mesh := ArrayMesh.new()
+	terrain_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return terrain_mesh
+
+
+## Pure terrain mesh array computation (safe on an [AsyncJob] worker): returns
+## the exact SurfaceTool-equivalent arrays consumed by [method build_visual_mesh].
+static func build_visual_arrays(definition: MapDefinition) -> Array:
 	var subdivisions: int = ValleyMountains.terrain_grid_subdivisions(definition)
 	var half: Vector2 = definition.ground_size * 0.5
 	var cell: Vector2 = Vector2(
@@ -88,9 +97,76 @@ static func build_visual_mesh(definition: MapDefinition) -> ArrayMesh:
 	arrays[Mesh.ARRAY_VERTEX] = vertices
 	arrays[Mesh.ARRAY_NORMAL] = normals
 	arrays[Mesh.ARRAY_COLOR] = colors
+	return arrays
+
+
+## Cooperative staged terrain build for loading screens: computes mesh arrays +
+## collision faces on a worker [AsyncJob], then creates the main-thread nodes.
+## Falls back to the synchronous path if the job cannot run or fails.
+static func build_terrain_staged(
+	map: Node3D, definition: MapDefinition, terrain_material: Material,
+	navigation_region: NavigationRegion3D, collision_subdivision: int
+) -> StaticBody3D:
+	if map == null or not is_instance_valid(map) or not map.is_inside_tree():
+		return _build_terrain_nodes(
+			build_visual_arrays(definition),
+			build_collision_faces(definition, collision_subdivision),
+			terrain_material, navigation_region
+		)
+	var job: AsyncJob = AsyncJob.new()
+	var started: bool = job.start(func() -> Dictionary:
+		return {
+			"arrays": build_visual_arrays(definition),
+			"faces": build_collision_faces(definition, collision_subdivision),
+		}
+	, "terrain_mesh_build")
+	var arrays: Array = []
+	var faces := PackedVector3Array()
+	if started:
+		while not job.poll():
+			if not is_instance_valid(map) or not map.is_inside_tree():
+				job.cancel()
+				return null
+			await map.get_tree().process_frame
+		var raw: Variant = job.get_result()
+		if raw is Dictionary:
+			var bundle: Dictionary = raw as Dictionary
+			var raw_arrays: Variant = bundle.get("arrays")
+			if raw_arrays is Array:
+				arrays = raw_arrays as Array
+			var raw_faces: Variant = bundle.get("faces")
+			if raw_faces is PackedVector3Array:
+				faces = raw_faces as PackedVector3Array
+	if arrays.is_empty() or faces.is_empty():
+		arrays = build_visual_arrays(definition)
+		faces = build_collision_faces(definition, collision_subdivision)
+	return _build_terrain_nodes(arrays, faces, terrain_material, navigation_region)
+
+
+static func _build_terrain_nodes(
+	arrays: Array, faces: PackedVector3Array, terrain_material: Material,
+	navigation_region: NavigationRegion3D
+) -> StaticBody3D:
 	var terrain_mesh := ArrayMesh.new()
 	terrain_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	return terrain_mesh
+	var terrain_body := StaticBody3D.new()
+	terrain_body.name = "TerrainBody"
+	terrain_body.collision_layer = CollisionLayers.WORLD
+	terrain_body.collision_mask = 0
+	var mesh_instance := MeshInstance3D.new()
+	mesh_instance.name = "TerrainMesh"
+	mesh_instance.mesh = terrain_mesh
+	mesh_instance.material_override = terrain_material
+	terrain_body.add_child(mesh_instance)
+	var collision := CollisionShape3D.new()
+	collision.name = "TerrainCollision"
+	var collision_shape := ConcavePolygonShape3D.new()
+	collision_shape.set_faces(faces)
+	collision.shape = collision_shape
+	terrain_body.add_child(collision)
+	if navigation_region != null:
+		navigation_region.add_child(terrain_body)
+	return terrain_body
 
 
 static func _emit_triangle(

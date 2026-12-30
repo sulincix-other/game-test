@@ -2,6 +2,21 @@
 
 All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the Semantic Versioning policy in `docs/RELEASE.md` §2. Latest product release: **[1.5.1]** (build label `release`, tag `v1.5.1`; prior releases [1.5.0], [1.4.0], [1.3.0], [1.2.2], [1.2.1], [1.2.0], [1.1.0] and [1.0.0] historical). Entries summarize verified wave commits; exact per-file details are in `git log` and `docs/integration/*.md`. Release docs are synced at scorecard Rev 99 — snapshot **96.9/100** (weighted 96.91); 1.5.1 packages the post-1.5.0 Rev 96–99 performance waves (`2a16bee`, `73bb57d`, `7183777`, `b13460c`; release metadata Rev 100). Historical pre-1.0.0 wave sections are kept below as an audit trail.
 
+## [Unreleased] — Rev 101 async/thread loading freeze prevention (2026-12-30)
+
+### Added
+
+- `scripts/infrastructure/async_job.gd` (`AsyncJob`): pure worker-thread job runner with main-thread poll/wait/cancel/restart lifecycle, `completed` signal, elapsed/thread diagnostics, defensive predelete join, and deferred main-thread fallback for single-threaded Web (`set_force_main_thread_for_tests` test hook).
+- `tests/unit/test_async_job.gd` (4 tests: worker result, fallback deferral, cancel/restart/wait lifecycle, MapGenerator worker/sync key parity) and `tests/unit/test_async_loading_paths.gd` (staged world start matches sync unit/resource/building snapshots).
+- `docs/ASYNC_AND_THREADING.md`: freeze taxonomy, purity/authority/determinism rules, `AsyncJob` contract, applied wave evidence, remaining hitch inventory and ordered roadmap (fog configure, dressing stages, menu/prewarm, runtime AI/fog slices, Web cooperative chunking).
+
+### Changed
+
+- **Staged map loading:** `match3_lifecycle.stage_build_map_staged` runs deterministic `MapGenerator.generate_for_match` off the main thread while the loading overlay keeps animating (4p riverlands generation 1123 ms block → 309 frames / 2123 ms wall, max frame gap 6.9 ms; black_forest first-call sync 12.3 s no longer freezes the main loop); sync fallback retained.
+- **Terrain + navigation:** `ValleyTerrainMesh.build_visual_arrays`/`build_terrain_staged` computes mesh arrays + collision faces on a worker and creates identical `TerrainBody`/`TerrainMesh`/`TerrainCollision` nodes on main (780 ms frame → 104 frames / 773 ms max gap 6.9 ms); `TestValleyMap._bake_navigation_async` uses `bake_navigation_mesh(true)` + `bake_finished` (25 frames / 162 ms max gap 10.2 ms).
+- **World start:** `SkirmishWorld.start_match` split into `_begin_start_match`/`_finish_start_match`; `start_match_staged` time-slices resource-layout spawning at an ~8 ms/frame budget with physics paused until atomic finish (1590 ms start frame → 138 frames / 1964 ms); staged vs sync snapshots identical. Whole staged-load max single-frame gap 1751.5→649.4 ms (remaining fog configure ~669 ms documented as next slice).
+- **Hosted v1.5.1 verification recorded:** release run 52713225660 success (target `c5fb509`, 8 assets, Linux/server smoke + advisory Windows smoke PASS), CI 52713225757 success, Pages 52713225772 success, pages deploy 52713394129 success.
+
 ## [1.5.1] — 2026-12-30 (build label `release`; tag `v1.5.1`)
 
 ### Changed

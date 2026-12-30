@@ -779,3 +779,11 @@ Pending wiring tasks collected from agent reports; do them when the owning files
 - [x] **Validation inherited from Rev 99 `b13460c`:** full suite 81 suites / 714 tests / 714 passed / 0 failed / 18,819 assertions PASS; validator 226 `.tres` 0/0; hygiene 4/4; version greps + diff/check + map check clean.
 - [x] **Hosted v1.5.0 historical verification recorded:** release run 52619689642, CI 52619689751, Pages 52619689759, target 91fc1a6, 8 assets.
 - [ ] Hosted v1.5.1 release/CI/Pages result recorded after push; 60 FPS target and thread/async freeze strategy work remain open.
+
+## Rev 101 — Async/thread loading freeze prevention (2026-12-30)
+
+- [x] `scripts/infrastructure/async_job.gd` (`AsyncJob`) + `tests/unit/test_async_job.gd` (4) + `tests/unit/test_async_loading_paths.gd` (staged/sync world snapshot parity).
+- [x] Staged loading: worker map gen (max gap 6.9 ms over 2123 ms vs 1123 ms sync block; black_forest 12.3 s sync), worker terrain arrays/collision faces + main nodes (max gap 6.9 ms over 773 ms vs 780 ms frame), async nav bake (max gap 10.2 ms over 25 frames), `SkirmishWorld.start_match_staged` resource spawn ~8 ms chunks (1590 ms start frame → 138 frames; physics paused, atomic finish); whole staged load max gap **1751.5→649.4 ms** (next: fog configure ~669 ms).
+- [x] Deterministic parity exact (map key 4289475639; 16 units / 1014 resources / 1077 nav polys; staged vs sync snapshots identical); `docs/ASYNC_AND_THREADING.md` strategy/roadmap + TECH DESIGN/SCORECARD Rev 101/CHANGELOG [Unreleased]/KNOWN_LIMITATIONS/HANDOFF/NEXT_TODO synced; CODEBASE_MAP `c5fb509-rev101`.
+- [x] Hosted v1.5.1 release success recorded (release 52713225660, CI 52713225757, Pages 52713225772, deploy 52713394129, 8 assets target c5fb509); local gate full suite 83 suites/719 tests/719 passed/18,867 assertions, validator 226 `.tres` 0/0, hygiene 4/4.
+- [ ] Remain: loading freeze stages (fog configure/dressing/menus/prewarm/cache pack), runtime AI/fog spikes, presentation heavy passes, Web cooperative chunking, 60 FPS target.

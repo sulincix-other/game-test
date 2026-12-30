@@ -5,6 +5,14 @@
 > olandan başla. kategori sayısını arttır ve daha detaylı analiz et." · always report the
 > FULL table; test rule: rerun only the failing test, never whole passing batches.
 
+## Revision 101 — Async/thread loading freeze prevention (2026-12-30)
+
+- **No score change: snapshot remains Rev 99 — 96.9 / 100 (weighted 96.91, 40 categories); #37 stays 99 (60 FPS still open).** Post-1.5.1 wave; no version bump. Strict full-3D/limb-animation and server authority/determinism preserved.
+- **New `AsyncJob` + staged loading:** worker-thread pure jobs (`scripts/infrastructure/async_job.gd`) with poll/wait/cancel/restart/teardown join and Web single-thread deferred fallback; staged local match loading now runs `MapGenerator.generate_for_match` in `AsyncJob` (with synchronous fallback), computes terrain mesh arrays + collision faces on a worker (`ValleyTerrainMesh.build_terrain_staged`, exact same node/array output), bakes navigation via `NavigationRegion3D.bake_navigation_mesh(true)` + `bake_finished`, and time-slices `SkirmishWorld.start_match_staged` resource-node spawning at an ~8 ms/frame budget (physics paused during staged start; finish phase atomic; identical spawn order/state).
+- **Measured staged-load probe (4p riverlands seed 4242, headless):** map stage 1123 ms sync block → 309 frames / 2123 ms wall with **max gap 6.9 ms**; terrain 780 ms sync frame → 104 frames / 773 ms wall with **max gap 6.9 ms**; nav bake → 25 frames / 162 ms **max gap 10.2 ms**; resource spawn 1590 ms start_match frame → 138 frames / 1964 ms (8 ms chunks); whole staged load max single-frame gap **1751.5→649.4 ms** (remaining largest is first fog-of-war configure ~669 ms; roadmap in `docs/ASYNC_AND_THREADING.md`). Parity: map key `4289475639` equal sync/worker, nav polygons 1077, staged vs sync units/resources/buildings positions/ids identical (`test_async_loading_paths.gd`).
+- **Hosted v1.5.1:** release run 52713225660 success (8 assets, target `c5fb509`, published 2026-12-30T08:38:57Z; Linux/server packaged smoke + advisory Windows smoke PASS), CI 52713225757 success, Pages 52713225772 success, deploy 52713394129 success.
+- **Validation:** new `test_async_job.gd` (4) + `test_async_loading_paths.gd` (1) PASS; targeted async/map/wiring/determinism 23 PASS; validator 226 `.tres` 0/0; hygiene 4/4; full suite **83 suites / 719 tests / 719 passed / 0 failed / 18,867 assertions PASS**; strategy doc `docs/ASYNC_AND_THREADING.md`; CODEBASE_MAP `c5fb509-rev101`.
+
 ## Revision 100 — 1.5.1 release packaging (2026-12-30)
 
 - **No score change: scoring snapshot remains Rev 99 — 96.9 / 100 (weighted 96.91, 40 categories); table below unchanged.** Rev 100 is release-metadata/packaging only; 60 FPS target still open, #37 stays 99.

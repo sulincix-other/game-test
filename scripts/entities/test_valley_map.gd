@@ -150,14 +150,27 @@ func rebuild_for_definition_stepped(new_definition: MapDefinition, report: Calla
 		_clear_generated()
 	_clear_generated()
 	_terrain_material = _make_material(Color.WHITE, true)
-	var steps: Array[Callable] = [Callable(self, "_build_terrain"), Callable(self, "_build_water"), Callable(self, "_build_props"), Callable(self, "_build_forests"), Callable(self, "_build_ridge_dressing"), Callable(self, "_build_mountains_step"), Callable(self, "_build_backdrop_step"), Callable(self, "_build_dressing_step"), Callable(self, "_build_water_polish"), Callable(self, "_bake_navigation"), Callable(self, "_apply_biome_ground"), Callable(self, "_store_prepared_step")]
-	var labels: Array[String] = ["Raising terrain", "Filling rivers and fords", "Scattering rocks and timber", "Planting forests", "Sculpting ridges", "Raising mountains", "Painting the horizon", "Dressing the valley", "Polishing water", "Charting paths", "Tinting the ground", "Caching the battlefield"]
+	var steps: Array[Callable] = [Callable(self, "_build_water"), Callable(self, "_build_props"), Callable(self, "_build_forests"), Callable(self, "_build_ridge_dressing"), Callable(self, "_build_mountains_step"), Callable(self, "_build_backdrop_step"), Callable(self, "_build_dressing_step"), Callable(self, "_build_water_polish")]
+	var labels: Array[String] = ["Filling rivers and fords", "Scattering rocks and timber", "Planting forests", "Sculpting ridges", "Raising mountains", "Painting the horizon", "Dressing the valley", "Polishing water"]
+	var total_steps: int = steps.size() + 4
+	_report_build_step(report, 1.0 / float(total_steps), "Raising terrain…")
+	await _yield_build_frame()
+	await _build_terrain_async()
 	for index: int in range(steps.size()):
-		_report_build_step(report, float(index + 1) / float(steps.size() + 1), "%s…" % labels[index])
+		_report_build_step(report, float(index + 2) / float(total_steps), "%s…" % labels[index])
 		await _yield_build_frame()
 		var step: Callable = steps[index]
 		if step.is_valid():
 			step.call()
+	_report_build_step(report, float(steps.size() + 2) / float(total_steps), "Charting paths…")
+	await _yield_build_frame()
+	await _bake_navigation_async()
+	_report_build_step(report, float(steps.size() + 3) / float(total_steps), "Tinting the ground…")
+	await _yield_build_frame()
+	_apply_biome_ground()
+	_report_build_step(report, 1.0, "Caching the battlefield…")
+	await _yield_build_frame()
+	_store_prepared_step()
 	_attach_terrain_presentation()
 	_report_build_step(report, 1.0, "Battlefield ready")
 	map_ready.emit()
@@ -396,7 +409,6 @@ func _localize_cached_materials() -> void:
 			target = copy
 		mesh_node.material_override = target
 
-
 func _apply_cached_ground() -> void:
 	if not ResourceLoader.exists(GROUND_SCRIPT_PATH):
 		return
@@ -405,7 +417,6 @@ func _apply_cached_ground() -> void:
 		return
 	if ground_script.has_method("apply_cached_presentation"):
 		ground_script.call("apply_cached_presentation", self, definition)
-
 
 ## Replaces the flat legacy lake/river/ford/ridge meshes with the polished
 ## presentation-only `WaterPolish` container when ValleyWater is available.
@@ -421,7 +432,6 @@ func _build_water_polish() -> void:
 		if legacy is Node3D:
 			(legacy as Node3D).visible = false
 
-
 ## Applies the presentation-only biome restyle when ValleyGround is present.
 func _apply_biome_ground() -> void:
 	if not ResourceLoader.exists(GROUND_SCRIPT_PATH):
@@ -433,7 +443,6 @@ func _apply_biome_ground() -> void:
 		if String(entry.get("name", "")) == "apply_to_map":
 			ground_script.call("apply_to_map", self, definition)
 			return
-
 
 ## Additive presentation hook after terrain/biome build: procedural grass/rock
 ## ground cover and building ground patches (visual only, not cached, no
@@ -458,7 +467,6 @@ func _attach_terrain_presentation() -> void:
 	# The controller owns the static resource-model MultiMesh batcher
 	# (EnvironmentResourceBatcher) and reconciles it against SkirmishWorld.
 
-
 # --- Terrain ----------------------------------------------------------------
 
 func _build_terrain() -> void:
@@ -482,6 +490,10 @@ func _build_terrain() -> void:
 	_terrain_body.add_child(collision)
 	_navigation_region.add_child(_terrain_body)
 
+func _build_terrain_async() -> void:
+	_terrain_body = await ValleyTerrainMesh.build_terrain_staged(
+		self, definition, _terrain_material, _navigation_region, COLLISION_SUBDIVISION
+	)
 
 # --- Water surfaces & ford markers -----------------------------------------
 
@@ -497,7 +509,6 @@ func _make_water_material(color: Color, emission: Color) -> StandardMaterial3D:
 	material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	return material
 
-
 func _build_water() -> void:
 	_water_material = _make_water_material(Color(0.16, 0.44, 0.56, 0.72), Color(0.05, 0.18, 0.24))
 	_ford_material = _make_water_material(Color(0.68, 0.6, 0.44, 0.52), Color(0.1, 0.09, 0.06))
@@ -506,7 +517,6 @@ func _build_water() -> void:
 	if definition.river_points.size() >= 2:
 		_add_river_surface()
 	_add_ford_markers()
-
 
 func _add_lake_surface() -> void:
 	var y: float = definition.water_level
@@ -528,7 +538,6 @@ func _add_lake_surface() -> void:
 	instance.material_override = _water_material
 	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(instance)
-
 
 func _add_river_surface() -> void:
 	var points: PackedVector2Array = definition.river_points
@@ -568,7 +577,6 @@ func _add_river_surface() -> void:
 	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(instance)
 
-
 func _add_ford_markers() -> void:
 	var container := Node3D.new()
 	container.name = "FordMarkers"
@@ -593,7 +601,6 @@ func _add_ford_markers() -> void:
 	# Small ford pebbles were removed as non-gameplay ground clutter; the ford
 	# patch disc carries the gameplay-readable shallow crossing cue.
 
-
 ## Adds a triangle with guaranteed upward-facing winding (+Y normal).
 func _add_up_triangle(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3) -> void:
 	var ab := Vector2(b.x - a.x, b.z - a.z)
@@ -607,7 +614,6 @@ func _add_up_triangle(surface: SurfaceTool, a: Vector3, b: Vector3, c: Vector3) 
 	surface.add_vertex(b)
 	surface.add_vertex(c)
 
-
 # --- Props (kept as 18 named static bodies incl. TerrainBody) ---------------
 
 func _build_props() -> void:
@@ -618,7 +624,6 @@ func _build_props() -> void:
 		maxf(definition.playable_bounds.size.y / 66.0, 1.0)
 	)
 	_add_spawn_banner(_safe_prop_position(Vector2(-10.8, -4.4) * prop_scale, 1.2))
-
 
 ## Moves a prop away from lake/river/fords/pass pinch when its preferred spot
 ## is wet on the active map definition; the original spot wins when dry.
@@ -633,7 +638,6 @@ func _safe_prop_position(preferred: Vector2, prop_radius: float) -> Vector2:
 			if _prop_spot_ok(candidate):
 				return candidate
 	return preferred
-
 
 func _prop_spot_ok(point: Vector2) -> bool:
 	if not definition.playable_bounds.grow(-PROP_SAFE_INSET).has_point(point):
@@ -654,7 +658,6 @@ func _prop_spot_ok(point: Vector2) -> bool:
 		return false
 	return true
 
-
 func _add_rock(serial: int, map_position: Vector2, size: float, yaw: float) -> void:
 	var body := StaticBody3D.new()
 	body.name = "Rock_%02d" % serial
@@ -672,7 +675,6 @@ func _add_rock(serial: int, map_position: Vector2, size: float, yaw: float) -> v
 	collision.position = Vector3(0.0, 0.36, 0.0)
 	body.add_child(collision)
 	_navigation_region.add_child(body)
-
 
 func _add_pine(serial: int, map_position: Vector2, size: float, yaw: float) -> void:
 	var body := StaticBody3D.new()
@@ -692,7 +694,6 @@ func _add_pine(serial: int, map_position: Vector2, size: float, yaw: float) -> v
 	collision.position = Vector3(0.0, 1.2, 0.0)
 	body.add_child(collision)
 	_navigation_region.add_child(body)
-
 
 func _add_spawn_banner(map_position: Vector2) -> void:
 	var root := Node3D.new()
@@ -724,7 +725,6 @@ func _add_spawn_banner(map_position: Vector2) -> void:
 	add_child(root)
 	StaticModelBatcher.merge_model(root, "map|spawn_banner")
 
-
 func _attach_mesh(parent: Node3D, mesh: Mesh, material: Material, local_position: Vector3) -> MeshInstance3D:
 	var instance := MeshInstance3D.new()
 	instance.mesh = mesh
@@ -733,7 +733,6 @@ func _attach_mesh(parent: Node3D, mesh: Mesh, material: Material, local_position
 	parent.add_child(instance)
 	return instance
 
-
 # --- Forests (presentation-only container) ---------------------------------
 
 func _build_forests() -> void:
@@ -741,7 +740,6 @@ func _build_forests() -> void:
 	# choppable ResourceNodeEntity spawned by SkirmishWorld. Keep an empty
 	# container so external layer lookups stay stable.
 	_ensure_clean_layer("Forests")
-
 
 func _ensure_clean_layer(layer_name: String) -> Node3D:
 	var existing: Node = get_node_or_null(layer_name)
@@ -814,7 +812,6 @@ func _is_forest_forbidden(map_def: MapDefinition, x: float, z: float) -> bool:
 		if near_mountain and TerrainShape.mountain_distance(map_def, x, z) < 0.8:
 			return true
 	return false
-
 
 ## Minimal non-colliding forest container used only when ValleyForests is absent.
 func _build_fallback_forests(zones: Array[Dictionary], choppables: Array[Vector2]) -> void:
@@ -891,7 +888,6 @@ func _build_fallback_forests(zones: Array[Dictionary], choppables: Array[Vector2
 	container.set_meta("zone_count", zones.size())
 	container.set_meta("tree_count", total_trees)
 
-
 func _make_fallback_tree_visual(species: StringName) -> Node3D:
 	var root := Node3D.new()
 	var crown_color: Color = PINE_DARK
@@ -932,7 +928,6 @@ func _make_fallback_tree_visual(species: StringName) -> Node3D:
 		crown_node.name = "Canopy"
 	return root
 
-
 # --- Ridge rocks & navigation ----------------------------------------------
 
 func _build_ridge_dressing() -> void:
@@ -942,7 +937,7 @@ func _build_ridge_dressing() -> void:
 		return
 	_ensure_clean_layer("RidgeRocks")
 
-func _bake_navigation() -> void:
+func _new_navigation_mesh() -> NavigationMesh:
 	var nav_mesh := NavigationMesh.new()
 	nav_mesh.agent_radius = definition.nav_agent_radius
 	nav_mesh.agent_height = definition.nav_agent_height
@@ -953,8 +948,9 @@ func _bake_navigation() -> void:
 	nav_mesh.geometry_parsed_geometry_type = NavigationMesh.PARSED_GEOMETRY_STATIC_COLLIDERS
 	nav_mesh.geometry_source_geometry_mode = NavigationMesh.SOURCE_GEOMETRY_ROOT_NODE_CHILDREN
 	nav_mesh.geometry_collision_mask = CollisionLayers.NAVIGATION_SOURCE_MASK
-	_navigation_region.navigation_mesh = nav_mesh
-	_navigation_region.bake_navigation_mesh(false)
+	return nav_mesh
+
+func _finalize_navigation_mesh(nav_mesh: NavigationMesh) -> void:
 	# Mountains are blocked by TerrainShape predicates (not only by steep
 	# slopes); drop nav polygons whose centroid sits inside an impassable core.
 	if definition.has_mountains():
@@ -962,6 +958,31 @@ func _bake_navigation() -> void:
 	if nav_mesh.get_polygon_count() == 0:
 		push_error("Navigation bake produced no polygons. Check map colliders and navigation masks.")
 
+func _bake_navigation() -> void:
+	var nav_mesh: NavigationMesh = _new_navigation_mesh()
+	_navigation_region.navigation_mesh = nav_mesh
+	_navigation_region.bake_navigation_mesh(false)
+	_finalize_navigation_mesh(nav_mesh)
+
+## Cooperative threaded navigation bake for staged loading: Godot bakes the nav
+## mesh on a NavigationServer worker thread while loading frames keep painting.
+func _bake_navigation_async() -> void:
+	if not is_inside_tree():
+		_bake_navigation()
+		return
+	var nav_mesh: NavigationMesh = _new_navigation_mesh()
+	_navigation_region.navigation_mesh = nav_mesh
+	var done: Array[bool] = [false]
+	var on_done: Callable = func() -> void: done[0] = true
+	_navigation_region.bake_finished.connect(on_done, CONNECT_ONE_SHOT)
+	_navigation_region.bake_navigation_mesh(true)
+	while not done[0]:
+		if not is_inside_tree():
+			if _navigation_region.bake_finished.is_connected(on_done):
+				_navigation_region.bake_finished.disconnect(on_done)
+			return
+		await get_tree().process_frame
+	_finalize_navigation_mesh(nav_mesh)
 
 func _ground_point(map_position: Vector2) -> Vector3:
 	return Vector3(
@@ -969,8 +990,6 @@ func _ground_point(map_position: Vector2) -> Vector3:
 		TerrainShape.height_at(definition, map_position.x, map_position.y),
 		map_position.y
 	)
-
-
 func _make_material(color: Color, use_vertex_color: bool) -> StandardMaterial3D:
 	var material := StandardMaterial3D.new()
 	material.albedo_color = color

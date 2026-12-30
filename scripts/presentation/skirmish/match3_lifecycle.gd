@@ -55,7 +55,7 @@ func bootstrap_staged() -> void:
 	await stage_build_map_staged()
 	LoadingScreen.set_stage("Mustering armies…", 0.72)
 	await _match.get_tree().process_frame
-	_match._stage_hud_and_world()
+	await stage_hud_and_world_staged()
 	await stage_presentation_group("Summoning the chroniclers…", 0.78, [Callable(_match, "_setup_providers")])
 	await stage_presentation_group("Waking the world…", 0.80, [Callable(_match, "_configure_animations")])
 	await stage_presentation_group("Kindling battlefield effects…", 0.82, [Callable(_match, "_configure_vfx")])
@@ -117,13 +117,35 @@ func stage_build_map_staged() -> void:
 		return
 	var map: TestValleyMap = _match._map as TestValleyMap
 	var camera_rig: RtsCameraController = _match._camera_rig as RtsCameraController
-	var match_definition: MapDefinition = MapGenerator.generate_for_match(
-		int(_match._generated_map_seed),
-		_map_size_id_for_generation(),
-		_active_player_count_for_map(),
-		map.definition,
-		StringName(_match._generated_map_type_id)
+	var seed_value: int = int(_match._generated_map_seed)
+	var size_id: StringName = _map_size_id_for_generation()
+	var player_count: int = _active_player_count_for_map()
+	var base_definition: MapDefinition = map.definition
+	var map_type_id: StringName = StringName(_match._generated_map_type_id)
+	LoadingScreen.set_stage("Shaping the land…", 0.18)
+	# Pure deterministic map generation runs off the main thread so the loading
+	# overlay keeps animating instead of freezing for seconds on heavy 4p maps.
+	var job: AsyncJob = AsyncJob.new()
+	var started: bool = job.start(
+		func() -> Variant:
+			return MapGenerator.generate_for_match(
+				seed_value, size_id, player_count, base_definition, map_type_id
+			),
+		"match_map_generation"
 	)
+	var match_definition: MapDefinition = null
+	if started:
+		while not job.poll():
+			if not is_instance_valid(_match) or not _match.is_inside_tree():
+				job.cancel()
+				return
+			await _match.get_tree().process_frame
+		match_definition = job.get_result() as MapDefinition
+	if match_definition == null:
+		# Thread failure/fallback keeps match startup reliable and deterministic.
+		match_definition = MapGenerator.generate_for_match(
+			seed_value, size_id, player_count, base_definition, map_type_id
+		)
 	await map.rebuild_for_definition_stepped(match_definition, Callable(_match, "_on_map_build_progress"))
 	camera_rig.configure_bounds(map.get_playable_bounds())
 	camera_rig.set_focus_immediate(map.get_spawn_position())
@@ -133,7 +155,7 @@ func on_map_build_progress(fraction: float, label: String) -> void:
 	LoadingScreen.set_stage(label, lerpf(0.22, 0.68, clampf(fraction, 0.0, 1.0)))
 
 
-func stage_hud_and_world() -> void:
+func _prepare_hud_and_world() -> Node3D:
 	var hud: SkirmishHud = _match._hud as SkirmishHud
 	hud.set_map_name(_hud_map_name())
 	var world: Node3D = _match._world as Node3D
@@ -155,10 +177,13 @@ func stage_hud_and_world() -> void:
 			_match._match_roster,
 			_match._ai_profile_id
 		)
-		world.call("start_match")
 	else:
 		push_warning("SkirmishMatch: SkirmishWorld backend is unavailable; running in presentation-only mode.")
 		hud.show_feedback("Skirmish backend is unavailable.", true)
+	return world
+
+
+func _finish_hud_and_world_setup() -> void:
 	if bool(_match._spectator_mode):
 		_match._apply_spectator_mode()
 		_match._tutorial_mode = &"inactive"
@@ -167,6 +192,32 @@ func stage_hud_and_world() -> void:
 	# Attached after map generation/rebuild and world configure so the void
 	# always matches the active playable bounds for any map size/seed.
 	_match._configure_map_edge_void()
+
+
+func stage_hud_and_world() -> void:
+	var world: Node3D = _prepare_hud_and_world()
+	if bool(_match._backend_ready):
+		world.call("start_match")
+	_finish_hud_and_world_setup()
+
+
+func stage_hud_and_world_staged() -> void:
+	var world: Node3D = _prepare_hud_and_world()
+	if bool(_match._backend_ready):
+		LoadingScreen.set_stage("Raising resource nodes…", 0.72)
+		await _match.get_tree().process_frame
+		var skirmish_world: SkirmishWorld = world as SkirmishWorld
+		if skirmish_world != null:
+			await skirmish_world.start_match_staged(Callable(self, "_on_world_start_progress"))
+		else:
+			world.call("start_match")
+		if not is_instance_valid(_match) or not _match.is_inside_tree():
+			return
+	_finish_hud_and_world_setup()
+
+
+func _on_world_start_progress(fraction: float) -> void:
+	LoadingScreen.set_stage("Raising resource nodes…", lerpf(0.72, 0.78, clampf(fraction, 0.0, 1.0)))
 
 
 func _hud_map_name() -> String:

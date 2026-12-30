@@ -1,5 +1,7 @@
-# NEXT TODO — Wars of Zurna (Rev 100, 1.5.1 release packaging + async/thread freeze strategy)
+# NEXT TODO — Wars of Zurna (Rev 101, async/thread loading freeze prevention)
 
+> **Rev 101 (2026-12-30): async/thread loading freeze prevention on top of 1.5.1 `c5fb509` — no score change (snapshot remains 96.9/100 weighted 96.91; #37 stays 99, 60 FPS open).** `AsyncJob` worker runner + Web fallback; staged map generation worker (309 frames, max gap 6.9 ms vs 1123 ms block), terrain arrays worker (104 frames max gap 6.9 ms vs 780 ms), nav bake async (25 frames max gap 10.2 ms), `start_match_staged` resource time-slicing (~8 ms/frame, 1590 ms block → 138 frames); whole staged load max gap **1751.5→649.4 ms** (remaining fog configure ~669 ms); deterministic parity key 4289475639 + staged/sync snapshot exact; full suite **83 suites / 719 tests / 719 passed / 0 failed / 18,867 assertions PASS**; validator 226 `.tres` 0/0; hygiene 4/4; hosted v1.5.1 release/CI/Pages success. Details `docs/ASYNC_AND_THREADING.md`.
+>
 > **Rev 100 (2026-12-30): 1.5.1 patch release metadata on top of Rev 99 `b13460c` — no score change (snapshot remains 96.9/100 weighted 96.91; #37 stays 99, 60 FPS open).** Version 1.5.1 across project/presets/menu/BuildInfo/Android code 9; `docs/RELEASE_NOTES_1.5.1.md`; CHANGELOG `[1.5.1]`; README/RELEASE/ARTIFACTS/CHECKLIST/KNOWN_LIMITATIONS/GAME_DESIGN/TECHNICAL_DESIGN/SCORECARD Rev 100/github_release_pages synced; hosted v1.5.0 verified (52619689642/52619689751/52619689759, 8 assets); local gate inherited from Rev 99: **81 suites / 714 tests / 714 passed / 0 failed / 18,819 assertions PASS**, validator 226 `.tres` 0/0, hygiene 4/4, hashes unchanged; push triggers `release.yml` auto-tag/release `v1.5.1`. Next: thread/async freeze-prevention strategy.
 >
 > **Rev 99 (2026-12-30): prediction/culling/controller frame cuts + world micro on top of Rev 98 `7183777` — no score change (snapshot remains 96.9/100 weighted 96.91; #37 stays 99, 60 FPS open).** Animation verified idle/blend fast path + cached attack pose keys (`animation_advance` 20.38→17.19 ms, controller overhead 3.88→2.42 in valid X11 probe); hover pick visibility revalidation + picking pixel-radius broadphase (input_pick max 7.24→5.97 ms); fog-filtered culling fast path + frustum-version/position cache (short cull probe avg 7.52 / p50 6.68 vs 8.22/7.23); spacing grid fill reset + auto-attack typed validation; fog out-of-grid/edge parity fix + multiword parity test. Hashes identical (`1588333385`, `855348440`); screenshot `/tmp/opencode/rev99_1000_after1.png` inspected. Targeted 60 tests PASS; validator 0/0; hygiene 4/4; full suite **81 suites / 714 tests / 714 passed / 0 failed / 18,819 assertions PASS**. Details `docs/performance/post_1_3_0_optimization.md` Rev 99.
@@ -16,12 +18,21 @@
 >
 > Previous: **1.4.0 release (`f905fdf`, hosted verified: release run 52607971457, CI 52607971505, Pages 52607971465/52608168537, 8 assets) — Rev 92 wave + Rev 93 release metadata (2026-12-29).** Rev 92 snapshot 96.8 / weighted 96.78; full suite 70 suites / 655 tests / 17,296 assertions PASS.
 
+### Rev 101 completed checklist
+
+- [x] `AsyncJob` + Web main-thread fallback + lifecycle/cancel/predelete join + tests (`test_async_job.gd` 4).
+- [x] Threaded staged map generation (`match3_lifecycle`), worker terrain arrays/collision faces + main-thread node creation (`ValleyTerrainMesh.build_terrain_staged`), async nav bake (`bake_navigation_mesh(true)` + `bake_finished`), cooperative `start_match_staged` resource spawning (~8 ms/frame budget; physics paused; `_begin_start_match`/`_finish_start_match` split; staged/sync parity test + probe).
+- [x] Staged-load probe evidence: map gap 6.9 ms / terrain gap 6.9 ms / nav gap 10.2 ms / max single-frame gap 1751.5→649.4 ms; map key + world snapshots identical; remaining fog configure ~669 ms + roadmap documented in `docs/ASYNC_AND_THREADING.md`.
+- [x] Release: 1.5.1 pushed `c5fb509`, hosted latest v1.5.1 published (release run 52713225660 success, CI 52713225757, Pages 52713225772, deploy 52713394129, 8 assets); all release/docs verified.
+- [x] Full suite **83 suites / 719 tests / 719 passed / 0 failed / 18,867 assertions PASS**; validator 226 `.tres` 0/0; hygiene 4/4; CODEBASE_MAP `c5fb509-rev101`.
+- [ ] Next roadmap: fog configure ~669 ms; mountains/backdrop/ground/water dressing 77–116 ms; menus 162 ms + prewarm 115 ms; prepared cache pack 48 ms; runtime AI threat/route slices; fog union worker; presentation heavy passes; Web chunking; 60 FPS target.
+
 ### Rev 100 completed checklist
 
 - [x] **1.5.1 release metadata:** project.godot 1.5.1, Windows preset 1.5.1.0, Android code 9 / name 1.5.1, menu stamp `RELEASE  ·  v1.5.1`, BuildInfo examples, `docs/RELEASE_NOTES_1.5.1.md`, CHANGELOG `[1.5.1]`, docs synced; CODEBASE_MAP `b13460c-rev100`.
 - [x] **Local gate (inherited Rev 99 `b13460c`):** full suite **81 suites / 714 tests / 714 passed / 0 failed / 18,819 assertions PASS**; validator **226 `.tres` 0/0**; hygiene **4/4**; version greps + diff/check + CODEBASE_MAP `--check` clean.
 - [x] **Hosted v1.5.0 hierarchy verified:** release run 52619689642 success, CI 52619689751 success, Pages 52619689759 success, target 91fc1a6, 8 assets; recorded in github_release_pages/RELEASE_CHECKLIST/SCORECARD.
-- [ ] Hosted `v1.5.1` release/CI/Pages + advisory Windows smoke result recorded after push.
+- [x] Hosted `v1.5.1` release/CI/Pages + advisory Windows smoke recorded: release run 52713225660 success (8 assets, Linux/server packaged smoke + advisory Windows smoke PASS), CI 52713225757 success, Pages 52713225772 success, deploy 52713394129 success, target c5fb509, published 2026-12-30T08:38:57Z.
 - [ ] **Next:** thread/async freeze-prevention strategy for heavy main-thread tasks (design + safe vertical slice + probes/tests; preserve server authority/determinism/strict 3D).
 
 ### Rev 99 completed checklist
