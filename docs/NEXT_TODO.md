@@ -1,5 +1,7 @@
-# NEXT TODO — Wars of Zurna (Rev 101, async/thread loading freeze prevention)
+# NEXT TODO — Wars of Zurna (Rev 102, 1.5.2 release packaging)
 
+> **Rev 102 (2026-12-30): 1.5.2 patch release metadata on top of Rev 101 `54bf64c` — no score change (snapshot remains 96.9/100 weighted 96.91; #37 stays 99, 60 FPS open).** Version 1.5.2 across project/presets/menu/BuildInfo/Android code 10; `docs/RELEASE_NOTES_1.5.2.md`; CHANGELOG `[1.5.2]`; README/RELEASE/ARTIFACTS/CHECKLIST/KNOWN_LIMITATIONS/GAME_DESIGN/TECHNICAL_DESIGN/SCORECARD Rev 102/github_release_pages synced; hosted v1.5.1 verified (52713225660/52713225757/52713225772, 8 assets); local gate inherited from Rev 101: **83 suites / 719 tests / 719 passed / 0 failed / 18,867 assertions PASS**, validator 226 `.tres` 0/0, hygiene 4/4, staged-load max gap 1751.5→649.4 ms; push triggers `release.yml` auto-tag/release `v1.5.2`.
+>
 > **Rev 101 (2026-12-30): async/thread loading freeze prevention on top of 1.5.1 `c5fb509` — no score change (snapshot remains 96.9/100 weighted 96.91; #37 stays 99, 60 FPS open).** `AsyncJob` worker runner + Web fallback; staged map generation worker (309 frames, max gap 6.9 ms vs 1123 ms block), terrain arrays worker (104 frames max gap 6.9 ms vs 780 ms), nav bake async (25 frames max gap 10.2 ms), `start_match_staged` resource time-slicing (~8 ms/frame, 1590 ms block → 138 frames); whole staged load max gap **1751.5→649.4 ms** (remaining fog configure ~669 ms); deterministic parity key 4289475639 + staged/sync snapshot exact; full suite **83 suites / 719 tests / 719 passed / 0 failed / 18,867 assertions PASS**; validator 226 `.tres` 0/0; hygiene 4/4; hosted v1.5.1 release/CI/Pages success. Details `docs/ASYNC_AND_THREADING.md`.
 >
 > **Rev 100 (2026-12-30): 1.5.1 patch release metadata on top of Rev 99 `b13460c` — no score change (snapshot remains 96.9/100 weighted 96.91; #37 stays 99, 60 FPS open).** Version 1.5.1 across project/presets/menu/BuildInfo/Android code 9; `docs/RELEASE_NOTES_1.5.1.md`; CHANGELOG `[1.5.1]`; README/RELEASE/ARTIFACTS/CHECKLIST/KNOWN_LIMITATIONS/GAME_DESIGN/TECHNICAL_DESIGN/SCORECARD Rev 100/github_release_pages synced; hosted v1.5.0 verified (52619689642/52619689751/52619689759, 8 assets); local gate inherited from Rev 99: **81 suites / 714 tests / 714 passed / 0 failed / 18,819 assertions PASS**, validator 226 `.tres` 0/0, hygiene 4/4, hashes unchanged; push triggers `release.yml` auto-tag/release `v1.5.1`. Next: thread/async freeze-prevention strategy.
@@ -17,6 +19,13 @@
 > **Rev 94 (2026-12-30, wave commit `2bb2869` pushed; packaged as 1.5.0; 1.4.0 released `f905fdf`).** Snapshot **96.9 / 100**, weighted **96.91** (#1 97→98, #4 98→99, #13 96→97, #16 96→97, #19 97→98; #34 and #37 stay 99 — 60 FPS open). Full suite **79 suites / 703 tests / 703 passed / 0 failed / 18,724 assertions PASS**; validator 0 errors/0 warnings; hygiene 4/4. Wave: wall→gate conversion fix, upgrade-only building lineage (Command Post/Siege Foundry/Forgehold/Grand Armory, Reinforced/Great Wall), building-edge stuck fix, cannon/artillery projectile VFX, AI decision spike gate + AI conversions, merged Worker tab, sheep carry controls (`carry_sheep` C; network allowlist **38 actions**). Details `docs/PROJECT_SCORECARD.md` Rev 94 + `docs/performance/post_1_3_0_optimization.md` "AI decision spike wave".
 >
 > Previous: **1.4.0 release (`f905fdf`, hosted verified: release run 52607971457, CI 52607971505, Pages 52607971465/52608168537, 8 assets) — Rev 92 wave + Rev 93 release metadata (2026-12-29).** Rev 92 snapshot 96.8 / weighted 96.78; full suite 70 suites / 655 tests / 17,296 assertions PASS.
+
+### Rev 102 completed checklist
+
+- [x] **1.5.2 release metadata:** project.godot 1.5.2, Windows preset 1.5.2.0, Android code 10 / name 1.5.2, menu stamp `RELEASE  ·  v1.5.2`, BuildInfo examples, `docs/RELEASE_NOTES_1.5.2.md`, CHANGELOG `[1.5.2]`, docs synced; CODEBASE_MAP `54bf64c-rev102`.
+- [x] **Local gate (inherited Rev 101 `54bf64c`):** full suite **83 suites / 719 tests / 719 passed / 0 failed / 18,867 assertions PASS**; validator **226 `.tres` 0/0**; hygiene **4/4**; staged-load max gap 1751.5→649.4 ms + deterministic parity; version greps + diff/check + CODEBASE_MAP `--check` clean.
+- [ ] Hosted `v1.5.2` release/CI/Pages + advisory Windows smoke result recorded after push.
+- [ ] Async roadmap: fog configure ~669 ms; dressing/menus/prewarm/cache pack; runtime AI/fog slices; presentation heavy passes; Web chunking; 60 FPS target.
 
 ### Rev 101 completed checklist
 

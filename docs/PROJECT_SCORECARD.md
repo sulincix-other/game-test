@@ -5,6 +5,12 @@
 > olandan başla. kategori sayısını arttır ve daha detaylı analiz et." · always report the
 > FULL table; test rule: rerun only the failing test, never whole passing batches.
 
+## Revision 102 — 1.5.2 release packaging (2026-12-30)
+
+- **No score change: scoring snapshot remains Rev 101/94 — 96.9 / 100 (weighted 96.91, 40 categories); #37 stays 99 (60 FPS still open).** Rev 102 is release-metadata/packaging for the Rev 101 async/thread loading wave; strict 3D/limb animation and server authority unchanged.
+- **1.5.2 patch release trigger:** `project.godot` `config/version="1.5.2"`, Windows preset `file_version`/`product_version="1.5.2.0"`, Android `version/code=10` / `version/name="1.5.2"`, main menu `RELEASE  ·  v1.5.2` (`Release 1.5` subtitle), `BuildInfo` examples; finalized `docs/RELEASE_NOTES_1.5.2.md`; README/RELEASE/RELEASE_ARTIFACTS/RELEASE_CHECKLIST/KNOWN_LIMITATIONS/CHANGELOG/GAME_DESIGN/TECHNICAL_DESIGN/HANDOFF/NEXT_TODO/LEAD_CHECKLIST/github_release_pages synced; `CODEBASE_MAP` `54bf64c-rev102`.
+- **Validation:** inherited Rev 101 gate on `54bf64c` — full suite **83 suites / 719 tests / 719 passed / 0 failed / 18,867 assertions PASS**; validator 226 `.tres` 0/0; hygiene 4/4; staged-load probe max gap 1751.5→649.4 ms with deterministic parity (map key 4289475639, staged/sync snapshots identical); version greps + diff/check + map check clean. Push triggers `release.yml` auto-tag/release `v1.5.2` + CI + Pages; hosted result recorded after completion. Hosted v1.5.1 verified: release 52713225660, CI 52713225757, Pages 52713225772, deploy 52713394129, 8 assets, target c5fb509.
+
 ## Revision 101 — Async/thread loading freeze prevention (2026-12-30)
 
 - **No score change: snapshot remains Rev 99 — 96.9 / 100 (weighted 96.91, 40 categories); #37 stays 99 (60 FPS still open).** Post-1.5.1 wave; no version bump. Strict full-3D/limb-animation and server authority/determinism preserved.

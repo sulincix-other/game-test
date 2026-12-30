@@ -787,3 +787,9 @@ Pending wiring tasks collected from agent reports; do them when the owning files
 - [x] Deterministic parity exact (map key 4289475639; 16 units / 1014 resources / 1077 nav polys; staged vs sync snapshots identical); `docs/ASYNC_AND_THREADING.md` strategy/roadmap + TECH DESIGN/SCORECARD Rev 101/CHANGELOG [Unreleased]/KNOWN_LIMITATIONS/HANDOFF/NEXT_TODO synced; CODEBASE_MAP `c5fb509-rev101`.
 - [x] Hosted v1.5.1 release success recorded (release 52713225660, CI 52713225757, Pages 52713225772, deploy 52713394129, 8 assets target c5fb509); local gate full suite 83 suites/719 tests/719 passed/18,867 assertions, validator 226 `.tres` 0/0, hygiene 4/4.
 - [ ] Remain: loading freeze stages (fog configure/dressing/menus/prewarm/cache pack), runtime AI/fog spikes, presentation heavy passes, Web cooperative chunking, 60 FPS target.
+
+## Rev 102 — 1.5.2 release packaging (2026-12-30)
+
+- [x] **1.5.2 release metadata:** `project.godot` 1.5.2, Windows preset 1.5.2.0, Android code 10 / name 1.5.2, menu `RELEASE  ·  v1.5.2`, `BuildInfo` examples, `docs/RELEASE_NOTES_1.5.2.md`, CHANGELOG `[1.5.2]`; README/RELEASE/RELEASE_ARTIFACTS/RELEASE_CHECKLIST/KNOWN_LIMITATIONS/GAME_DESIGN/TECHNICAL_DESIGN/PROJECT_SCORECARD Rev 102/HANDOFF/NEXT_TODO/LEAD_CHECKLIST/github_release_pages synced; CODEBASE_MAP `54bf64c-rev102`.
+- [x] **Validation inherited from Rev 101 `54bf64c`:** full suite 83 suites / 719 tests / 719 passed / 0 failed / 18,867 assertions PASS; validator 226 `.tres` 0/0; hygiene 4/4; staged-load max gap 1751.5→649.4 ms + parity; version greps + diff/check + map check clean.
+- [ ] Hosted v1.5.2 release/CI/Pages result recorded after push; async roadmap + 60 FPS target remain open.

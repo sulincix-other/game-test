@@ -18,7 +18,7 @@ Describes the current architecture and the rules that keep it testable, server-a
 | Base viewport | 1600×900, stretch mode `canvas_items`, aspect `expand` |
 | Physics tick rate | 30 ticks/s |
 | Main scene | `res://scenes/menus/main_menu.tscn` |
-| Version | `1.5.1`, build label `release` (`BuildInfo`, `scripts/infrastructure/build_info.gd`; menu stamp `RELEASE  ·  v1.5.1`; package includes the post-1.5.0 Rev 96–99 performance/stability waves + 1.5.0 Rev 94 content) |
+| Version | `1.5.2`, build label `release` (`BuildInfo`, `scripts/infrastructure/build_info.gd`; menu stamp `RELEASE  ·  v1.5.2`; package includes the Rev 101 async/thread loading wave + 1.5.1 Rev 96–99 performance/stability waves + 1.5.0 Rev 94 content) |
 | Product scope | Skirmish-only: Local Skirmish lobby (human vs AI / teams / Watch AI vs AI spectator) + dedicated-server 2–8 seat skirmish rooms; legacy 1v1 duel mode/scenes/UI/tests removed in 1.0.0 productization |
 | InputMap | 44 entries in `project.godot` = 42 managed/rebindable game actions (camera, select/command, modifiers, orders incl. `attack_move`/`patrol`/`queue_order`, control groups, build/cancel/focus/stance/HUD, hero mode/sprint/attack/aim/skills, combat log, idle/all-army, help, restart, garrison_alarm) + built-in `ui_accept`/`ui_cancel` gamepad menu actions; managed actions rebindable via `KeyBindingService` |
 | Persisted settings | 21 `GameSettings` keys in `user://settings.cfg` + per-action keybinds in `user://keybinds.cfg` |

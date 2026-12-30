@@ -1,8 +1,20 @@
 # Changelog — Wars of Zurna
 
-All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the Semantic Versioning policy in `docs/RELEASE.md` §2. Latest product release: **[1.5.1]** (build label `release`, tag `v1.5.1`; prior releases [1.5.0], [1.4.0], [1.3.0], [1.2.2], [1.2.1], [1.2.0], [1.1.0] and [1.0.0] historical). Entries summarize verified wave commits; exact per-file details are in `git log` and `docs/integration/*.md`. Release docs are synced at scorecard Rev 99 — snapshot **96.9/100** (weighted 96.91); 1.5.1 packages the post-1.5.0 Rev 96–99 performance waves (`2a16bee`, `73bb57d`, `7183777`, `b13460c`; release metadata Rev 100). Historical pre-1.0.0 wave sections are kept below as an audit trail.
+All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the Semantic Versioning policy in `docs/RELEASE.md` §2. Latest product release: **[1.5.2]** (build label `release`, tag `v1.5.2`; prior releases [1.5.1], [1.5.0], [1.4.0], [1.3.0], [1.2.2], [1.2.1], [1.2.0], [1.1.0] and [1.0.0] historical). Entries summarize verified wave commits; exact per-file details are in `git log` and `docs/integration/*.md`. Release docs are synced at scorecard Rev 101 — snapshot **96.9/100** (weighted 96.91); 1.5.2 packages the Rev 101 async/thread loading wave (`54bf64c`; release metadata Rev 102) on top of 1.5.1 (Rev 96–99 waves). Historical pre-1.0.0 wave sections are kept below as an audit trail.
 
-## [Unreleased] — Rev 101 async/thread loading freeze prevention (2026-12-30)
+## [1.5.2] — 2026-12-30 (build label `release`; tag `v1.5.2`)
+
+### Changed
+
+- **Loading-responsiveness/freeze-prevention patch** packaging Rev 101 (`54bf64c`) on top of 1.5.1: `AsyncJob` worker map generation (4p riverlands 1123 ms block → 309 frames / 2123 ms wall, max gap 6.9 ms; black_forest 12.3 s sync no longer blocks), worker terrain mesh arrays/collision faces + main-thread node creation (780 ms frame → 104 frames / 773 ms, max gap 6.9 ms), threaded navigation bake (`bake_navigation_mesh(true)` + `bake_finished`, 25 frames max gap 10.2 ms), time-sliced `SkirmishWorld.start_match_staged` resource spawning (~8 ms/frame, 1590 ms start frame → 138 frames; physics paused, atomic finish). Whole staged-load max single-frame gap **1751.5→649.4 ms**; deterministic parity preserved (map key 4289475639, staged/sync snapshots identical); Web single-thread deferred fallback; roadmap in `docs/ASYNC_AND_THREADING.md`.
+- **No gameplay/content/protocol changes:** same Skirmish-only modes, rules, 49 buildings/69 units/8 heroes/15 map types, 38-action network allowlist, strict full-3D/limb-animation fidelity, deterministic hashes unchanged (`1588333385`, `855348440`).
+- **Release metadata:** `project.godot` `config/version="1.5.2"`, Windows preset `file_version`/`product_version="1.5.2.0"`, Android `version/code=10` / `version/name="1.5.2"`, main menu `RELEASE  ·  v1.5.2`, `BuildInfo` examples, finalized `docs/RELEASE_NOTES_1.5.2.md`; docs synced.
+
+### Verification
+
+- Full suite `tests/run_tests.gd`: **83 suites / 719 tests / 719 passed / 0 failed / 18,867 assertions PASS**; new `test_async_job.gd` (4) + `test_async_loading_paths.gd` (1); validator **226 `.tres` 0/0**; hygiene **4/4 PASS**; staged-load probe max gap 1751.5→649.4 ms with parity. 60 FPS target remains open (#37 99). Hosted `v1.5.2` release/CI/Pages result recorded in `docs/integration/github_release_pages.md` and `RELEASE_CHECKLIST.md` after push.
+
+### Rev 101 — Async/thread loading freeze prevention (2026-12-30)
 
 ### Added
 
