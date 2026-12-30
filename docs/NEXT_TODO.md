@@ -24,6 +24,13 @@
 >
 > Previous: **1.4.0 release (`f905fdf`, hosted verified: release run 52607971457, CI 52607971505, Pages 52607971465/52608168537, 8 assets) — Rev 92 wave + Rev 93 release metadata (2026-12-29).** Rev 92 snapshot 96.8 / weighted 96.78; full suite 70 suites / 655 tests / 17,296 assertions PASS.
 
+### Rev 108 checklist
+
+- [x] **1.5.4 release metadata:** project.godot 1.5.4, Windows preset 1.5.4.0, Android code 12 / name 1.5.4, menu `RELEASE  ·  v1.5.4`, BuildInfo examples, `docs/RELEASE_NOTES_1.5.4.md`, CHANGELOG `[1.5.4]`, README/RELEASE/RELEASE_ARTIFACTS/RELEASE_CHECKLIST/KNOWN_LIMITATIONS/GAME_DESIGN/TECHNICAL_DESIGN/SCORECARD Rev 108/HANDOFF/NEXT_TODO/LEAD_CHECKLIST/github_release_pages synced.
+- [x] Local gate inherited from Rev 107: targeted suites PASS; validator 227 `.tres` 0/0; hygiene 4/4; clean X11 1000v1000 91.670 ms/11.882 FPS + repeat 85.645 ms/12.849 FPS; 8p AI burst p99 6.317 ms.
+- [ ] Hosted `release.yml` auto-tag/release `v1.5.4` + CI + Pages + advisory Windows smoke result recorded after push.
+- [ ] Remaining: 60 FPS target; final full suite rerun.
+
 ### Rev 107 checklist
 
 - [x] **Fixed graphics quality:** removed `AdaptiveQualityGovernor`; `AtmosphereDirector` applies the persisted Low/Medium/High preset only (no FPS-driven scale/shadow/glow/fog/MSAA/contact-shadow reduction); tests updated with 120 slow-frame guard.

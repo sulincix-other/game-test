@@ -827,3 +827,8 @@ Pending wiring tasks collected from agent reports; do them when the owning files
 - [x] 2,000-unit FPS wave: camera-distance Animation/MultiMesh LOD (2–4 phases, full 3D/limbs preserved), health-bar direct-field fast path, VFX 4-phase mass scan, culling 16-pass node refresh + fog-off filter bypass, spacing massive 1/3 apply cadence, pushout every-2nd-tick massive cadence, squared reach/leash checks.
 - [x] Evidence: clean X11 1000v1000 112.850→91.670 ms / 9.336→11.882 FPS (-18.8% frame, +27.3% FPS), repeat 85.645 ms / 12.849 FPS, state_hash `1027909240` identical across repeats; animation_advance 18.14→10.27–12.59 ms, VFX node 13.25→4.76–12.08 (noise), spacing 5.24→3.96–4.36 ms, process_span 79.0→~52.6–62.2 ms; validator 227 `.tres` 0/0; hygiene 4/4; full suite 88 suites / 715 tests / 714 passed / 1 transient line-budget failure fixed (hygiene + filtered rerun 2/2 PASS); CODEBASE_MAP `5d4cb6d-rev107`.
 - [ ] Remaining: 60 FPS open (render/GPU, markers ~5.5–7 ms, cursor pick spikes, visibility cadence spikes, AI stage.place ~17 ms / stage.research ~12.6 ms max).
+
+## Rev 108 — 1.5.4 release packaging (2026-12-30)
+
+- [x] 1.5.4 metadata + `RELEASE_NOTES_1.5.4.md` + docs synced; version 1.5.4 (Android code 12), CHANGELOG `[1.5.4]`, SCORECARD Rev 108; local gate inherited from Rev 107 (targeted suites PASS, validator 227 `.tres` 0/0, hygiene 4/4, full suite 88/715 with one transient line-budget failure fixed + filtered rerun 2/2 PASS).
+- [ ] Hosted `v1.5.4` release/CI/Pages verified after version-bump push (auto tag/release via `release.yml`; record runs/assets in github_release_pages + RELEASE_CHECKLIST).

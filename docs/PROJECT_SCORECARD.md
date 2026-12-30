@@ -5,6 +5,12 @@
 > olandan başla. kategori sayısını arttır ve daha detaylı analiz et." · always report the
 > FULL table; test rule: rerun only the failing test, never whole passing batches.
 
+## Revision 108 — 1.5.4 release packaging (2026-12-30)
+
+- **No score change: snapshot 96.9 / 100 (weighted 96.91, 40 categories); #37 stays 99 while 60 FPS is open.** 1.5.4 packages Rev 106–107 (`26d6d98`, `5d4cb6d`, `30c1701`) on top of 1.5.3: fixed manual graphics quality (adaptive governor removed), AI runtime config/central time-slicing/spatial grid + legacy cleanup, 2,000-unit Animation/MultiMesh LOD + health-bar/VFX/culling/world-tick FPS wave. Full 3D/limb animation and server authority unchanged.
+- **Release metadata:** `project.godot` `config/version="1.5.4"`, Windows preset `file_version`/`product_version="1.5.4.0"`, Android `version/code=12` / `version/name="1.5.4"`, main menu `RELEASE  ·  v1.5.4`, `BuildInfo` examples, finalized `docs/RELEASE_NOTES_1.5.4.md`; README/RELEASE/RELEASE_ARTIFACTS/RELEASE_CHECKLIST/KNOWN_LIMITATIONS/CHANGELOG/GAME_DESIGN/TECHNICAL_DESIGN/HANDOFF/NEXT_TODO/LEAD_CHECKLIST/github_release_pages synced.
+- **Validation (inherited from Rev 107):** targeted suites PASS; validator **227 `.tres` 0 errors/0 warnings**; hygiene **4/4**; full suite 88 suites / 715 tests / 714 passed / 1 transient line-budget failure fixed afterward + filtered rerun 2/2 PASS (final full suite not rerun); clean X11 1000v1000 112.850→91.670 ms / 11.882 FPS first, repeat 85.645 ms / 12.849 FPS (state_hash 1027909240 identical); 8p AI burst p99 15.672→6.317 ms. Hosted `v1.5.4` release/CI/Pages result recorded after push.
+
 ## Revision 107 — AI runtime core, fixed graphics quality & 2,000-unit FPS wave (2026-12-30)
 
 - **No score change: snapshot 96.9 / 100 (weighted 96.91, 40 categories); #37 stays 99 while 60 FPS is open.** Post-1.5.3 wave on `5d4cb6d`; no version bump; strict full-3D/limb animation and server authority preserved.
@@ -575,7 +581,7 @@
   100 only when every listed criterion is implemented, verified and documented with no
   material known limitation. Current total: **96.9 / 100** (Rev 94; 40 categories; weighted 96.91).
 
-## Score at Rev 107 — 40 categories (weighted total 96.91; snapshot 96.9; scores unchanged from Rev 94)
+## Score at Rev 108 — 40 categories (weighted total 96.91; snapshot 96.9; scores unchanged from Rev 94)
 
 | # | Category | Weight | Score | Wtd | Detailed analysis (evidence → gaps to 100) |
 |---:|---|---:|---:|---:|---|
