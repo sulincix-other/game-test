@@ -118,12 +118,21 @@ static func pick_entity(
 	for entity: Variant in selectables:
 		if not _is_valid_object(entity):
 			continue
+		# Off-frustum entities are never clickable: reject them before the
+		# selection-radius lookup or any screen unprojection.
+		var base_pos: Vector3 = (
+			(entity as Node3D).global_position if entity is Node3D
+			else entity.global_position
+		)
+		if not camera.is_position_in_frustum(base_pos) \
+				and not camera.is_position_in_frustum(base_pos + Vector3(0.0, PICK_MAX_HEIGHT_OFFSET, 0.0)):
+			continue
 		# Geometric broadphase runs before the expensive readability/selection/
 		# fog callbacks: at 1,000+ units only entities near the cursor pay them.
 		# Coordinates use the same pick point/radius formulas as pick_point().
 		var radius: float = _selection_radius(entity)
 		var center: Vector3 = _pick_center_with_radius(entity, radius)
-		if camera.is_position_behind(center):
+		if not camera.is_position_in_frustum(center):
 			continue
 		var screen: Vector2 = camera.unproject_position(center)
 		var pixel_distance: float = screen.distance_to(screen_position)
@@ -341,9 +350,16 @@ static func units_in_screen_rect(
 	for unit: Variant in own_units:
 		if not _is_valid_object(unit):
 			continue
+		var base_pos: Vector3 = (
+			(unit as Node3D).global_position if unit is Node3D
+			else unit.global_position
+		)
+		if not camera.is_position_in_frustum(base_pos) \
+				and not camera.is_position_in_frustum(base_pos + Vector3(0.0, PICK_MAX_HEIGHT_OFFSET, 0.0)):
+			continue
 		var radius: float = _selection_radius(unit)
 		var center: Vector3 = _pick_center_with_radius(unit, radius)
-		if camera.is_position_behind(center):
+		if not camera.is_position_in_frustum(center):
 			continue
 		if not rect.has_point(camera.unproject_position(center)):
 			continue
@@ -367,9 +383,16 @@ static func buildings_in_screen_rect(
 	for building: Variant in own_buildings:
 		if not _is_valid_object(building):
 			continue
+		var base_pos: Vector3 = (
+			(building as Node3D).global_position if building is Node3D
+			else building.global_position
+		)
+		if not camera.is_position_in_frustum(base_pos) \
+				and not camera.is_position_in_frustum(base_pos + Vector3(0.0, PICK_MAX_HEIGHT_OFFSET, 0.0)):
+			continue
 		var radius: float = _selection_radius(building)
 		var center: Vector3 = _pick_center_with_radius(building, radius)
-		if camera.is_position_behind(center):
+		if not camera.is_position_in_frustum(center):
 			continue
 		if not rect.has_point(camera.unproject_position(center)):
 			continue

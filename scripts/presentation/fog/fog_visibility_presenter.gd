@@ -43,7 +43,6 @@ const SKIP_WATER_POLISH_CHILDREN: Array[StringName] = [
 ## Containers whose direct children are zones (recurse one extra level).
 const ZONE_CONTAINERS: Array[StringName] = [&"Forests"]
 
-
 class SceneryGroup:
 	extends RefCounted
 	var anchor: Vector3 = Vector3.ZERO
@@ -51,14 +50,12 @@ class SceneryGroup:
 	var original_visible: Array[bool] = []
 	var hidden: bool = false
 
-
 class SceneryMultiMesh:
 	extends RefCounted
 	var node: MultiMeshInstance3D = null
 	var anchors: PackedVector3Array = PackedVector3Array()
 	var original_visible: bool = true
 	var hidden_indices: Dictionary = {}
-
 
 class BuildingSnapshot:
 	extends RefCounted
@@ -85,7 +82,6 @@ class BuildingSnapshot:
 			"max_health": max_health,
 			"transform": transform,
 		}
-
 
 var _world: Node3D = null
 var _map: Node3D = null
@@ -114,6 +110,7 @@ var _signal_driven: bool = false
 var _elapsed: float = 0.0
 var _world_connections: Array = []
 var _map_signal_connected: bool = false
+var _defer_signal_refresh: bool = false
 
 func _ready() -> void:
 	_ensure_ghosts_root()
@@ -128,11 +125,12 @@ func _process(delta: float) -> void:
 	_elapsed = 0.0
 	update_now()
 
+func set_deferred_signal_refresh(enabled: bool) -> void: _defer_signal_refresh = enabled
+
 func _exit_tree() -> void:
 	_restore_all_scenery()
 	_clear_ghosts_and_seen()
 	_disconnect_signals()
-
 
 ## Binds the presenter to [param world], [param map] and local [param player_id].
 ## Idempotent; safe when fog is disabled (everything stays restored).
@@ -199,7 +197,6 @@ func has_snapshot(entity_id: int) -> bool:
 func is_snapshot_destroyed_unseen(entity_id: int) -> bool:
 	var snapshot: BuildingSnapshot = _seen.get(entity_id, null) as BuildingSnapshot
 	return snapshot != null and snapshot.destroyed_unseen
-
 
 func get_seen_count() -> int:
 	return _seen.size()
@@ -563,6 +560,9 @@ func _on_entity_spawned(entity: Variant) -> void:
 
 func _on_visibility_updated(viewer_id: int) -> void:
 	if viewer_id != 0 and viewer_id != _player_id: return
+	if _defer_signal_refresh:
+		if _auto_process: _elapsed = SIGNAL_FALLBACK_INTERVAL
+		return
 	if _auto_process and is_active():
 		update_now()
 

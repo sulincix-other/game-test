@@ -96,6 +96,52 @@ func test_order_gate_caps_routes_per_tick_and_drains_fifo() -> void:
 	assert_eq(gate.routes_this_tick, 0, "same order is a no-op while executing")
 
 
+func test_order_gate_drains_priority_queue_defend_attack_site_regroup() -> void:
+	var world: SkirmishWorld = await _make_world(false)
+	if world == null:
+		return
+	var controller: SkirmishAiController = world.get_ai_controller(2)
+	var ids: Array[int] = _spawn_fighters(world, 4)
+	assert_eq(ids.size(), 4, "spawned 4 AI fighters")
+	var gate: OrderGateScript = controller._order_gate()
+	gate.reset()
+	var home: Vector3 = controller._get_own_town_center_position()
+	var tags: Array[String] = ["regroup", "site", "attack", "defend"]
+	var destinations: Dictionary = {}
+	for index: int in range(tags.size()):
+		destinations[tags[index]] = Vector3(home.x + float(index + 1) * 3.0, 0.0, home.z + 4.0)
+	# Budget 0 so every request is queued with its tag priority.
+	gate.begin_tick(false)
+	for index: int in range(tags.size()):
+		assert_true(
+			gate.request_move([ids[index]] as Array[int], destinations[tags[index]] as Vector3, tags[index]),
+			"queued move %s" % tags[index]
+		)
+	assert_eq(gate.pending_unit_count(), 4, "all four queued")
+	gate.end_tick()
+	var expected_order: Array[String] = ["defend", "attack", "site", "regroup"]
+	for expected_tag: String in expected_order:
+		gate.begin_tick()
+		assert_eq(gate.routes_this_tick, 1, "one route drained per tick")
+		var expected_dest: Vector3 = destinations[expected_tag] as Vector3
+		var matched_id: int = 0
+		for entity_id: int in ids:
+			var unit: SkirmishUnitEntity = world.get_unit_by_id(entity_id)
+			if unit == null or unit.get_task() != SkirmishUnitEntity.TASK_MOVE:
+				continue
+			var target: Vector3 = unit.get_move_target()
+			if Vector2(target.x - expected_dest.x, target.z - expected_dest.z).length() <= 2.5:
+				matched_id = entity_id
+				break
+		assert_true(matched_id > 0, "%s drained first among remaining" % expected_tag)
+		gate.end_tick()
+	assert_eq(gate.pending_unit_count(), 0, "priority queue drained")
+	assert_eq(gate.deferred_total, 4, "deferred counters track queued orders")
+	gate.reset()
+	gate.begin_tick()
+	assert_eq(gate.pending_unit_count(), 0, "reset clears queue")
+
+
 func test_live_ticks_pipeline_decision_phases() -> void:
 	var world: SkirmishWorld = await _make_world(true)
 	if world == null:

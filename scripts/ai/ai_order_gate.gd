@@ -81,16 +81,22 @@ func reset() -> void:
 
 
 ## Called once at the start of every live AI tick: refills the route budget
-## and drains queued moves (FIFO) within it.
-func begin_tick() -> void:
+## and drains queued moves (highest priority first, FIFO within priority)
+## within it. Returns the number of unit routes planned this tick. When
+## [param can_drain] is false (shared AI tick budget exhausted) queued moves
+## stay pending for the next tick.
+func begin_tick(can_drain: bool = true) -> int:
 	_budget_active = true
 	_tick += 1
-	_budget_remaining = _configured_route_budget() if _may_plan_this_tick() else 0
+	_budget_remaining = (
+		_configured_route_budget()
+		if can_drain and _may_plan_this_tick() else 0
+	)
 	routes_this_tick = 0
-	if _pending.is_empty():
-		return
+	if _pending.is_empty() or _budget_remaining <= 0:
+		return 0
 	while not _pending.is_empty() and _budget_remaining > 0:
-		var entry: Dictionary = _pending.pop_front()
+		var entry: Dictionary = _pop_next_pending()
 		var ids: Array[int] = []
 		for entity_id: int in entry["ids"] as Array[int]:
 			if int(_pending_units.get(entity_id, -1)) == int(entry["serial"]):
@@ -106,6 +112,34 @@ func begin_tick() -> void:
 				live.append(entity_id)
 		if not live.is_empty():
 			_issue_move(live, entry["dest"] as Vector3, String(entry.get("tag", "")))
+	return routes_this_tick
+
+
+## Pops the highest-priority queued move (stable FIFO within equal priority).
+func _pop_next_pending() -> Dictionary:
+	var best_index: int = 0
+	var best_priority: int = int((_pending[0] as Dictionary).get("priority", 0))
+	for index: int in range(1, _pending.size()):
+		var candidate_priority: int = int((_pending[index] as Dictionary).get("priority", 0))
+		if candidate_priority > best_priority:
+			best_priority = candidate_priority
+			best_index = index
+	return _pending.pop_at(best_index)
+
+
+## Deterministic order-class priority: defence/retreat first, then attacks,
+## objective contests, colony/naval moves, then routine regroup/economy moves.
+static func _priority_for_tag(tag: String) -> int:
+	var clean: String = tag.strip_edges().to_lower()
+	if clean.begins_with("retreat") or clean.begins_with("defend") or clean.begins_with("home"):
+		return 30
+	if clean.begins_with("attack") or clean.begins_with("assault"):
+		return 20
+	if clean.begins_with("site") or clean.begins_with("contest") or clean.begins_with("objective"):
+		return 10
+	if clean.begins_with("colony") or clean.begins_with("naval") or clean.begins_with("settle"):
+		return 5
+	return 0
 
 
 ## Spreads route planning over ticks: controllers take turns when many AIs play
@@ -262,7 +296,10 @@ func _enqueue(ids: Array[int], destination: Vector3, tag: String) -> void:
 	for entity_id: int in queued:
 		_pending_units[entity_id] = _serial
 		_pending_dest[entity_id] = destination
-	_pending.append({"ids": queued, "dest": destination, "tag": tag, "serial": _serial})
+	_pending.append({
+		"ids": queued, "dest": destination, "tag": tag, "serial": _serial,
+		"priority": _priority_for_tag(tag),
+	})
 	deferred_total += queued.size()
 	while _pending_units.size() > MAX_PENDING_UNITS and not _pending.is_empty():
 		var dropped: Dictionary = _pending.pop_front()

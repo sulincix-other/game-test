@@ -512,7 +512,6 @@ func _update_canvas_visibility() -> void:
 func _viewport_size() -> Vector2:
 	var viewport: Viewport = get_viewport()
 	return viewport.get_visible_rect().size if viewport != null else Vector2.ZERO
-
 func _resolve_camera() -> Camera3D:
 	if _camera_provider.is_valid():
 		var raw: Variant = _camera_provider.call()
@@ -527,7 +526,6 @@ func _resolve_camera() -> Camera3D:
 	if active != null and is_instance_valid(active):
 		return active
 	return null
-
 func _drop_entry(entity_id: int) -> void:
 	var entry: Entry = _entries.get(entity_id) as Entry
 	if entry != null:
@@ -599,6 +597,10 @@ func _collect_observations(
 			_drop_entry(entity_id)
 			continue
 		if mass and entry.kind == HealthBarRules.KIND_UNIT \
+				and HEALTH_BAR_CANDIDATES.is_offscreen_calm_unit(entry, entity, self):
+			entry.seen_token = token
+			continue
+		if mass and entry.kind == HealthBarRules.KIND_UNIT \
 				and entry.static_cached and not entry.is_worker and not entry.is_hero \
 				and not entry.needed and entry.alpha <= 0.0 and entry.hostile_owner != -2:
 			if HEALTH_BAR_CANDIDATES.try_skip_calm_unit(entry, entity, _clock):
@@ -614,7 +616,6 @@ func _collect_observations(
 		entry.needed = HealthBarRules.is_bar_needed(obs)
 		if entry.needed:
 			observations.append(obs)
-
 func _finalize_new_entry(entry: Entry, obs: HealthBarRules.Observation, kind: StringName) -> void:
 	entry.last_ratio = obs.health_ratio
 	entry.last_health = obs.health
@@ -633,7 +634,6 @@ func _finalize_new_entry(entry: Entry, obs: HealthBarRules.Observation, kind: St
 	obs.elapsed_since_completed = _elapsed_since(entry.last_completed_time)
 	entry.needed = HealthBarRules.is_bar_needed(obs)
 	_refresh_entry_anchor(entry, obs, entry.entity)
-
 func _refresh_entry_anchor(entry: Entry, obs: HealthBarRules.Observation, entity: Node3D) -> void:
 	if obs.kind == HealthBarRules.KIND_BUILDING:
 		var footprint: Vector2 = entry.footprint if entry.footprint.x > 0.0 and entry.footprint.y > 0.0 else FALLBACK_FOOTPRINT

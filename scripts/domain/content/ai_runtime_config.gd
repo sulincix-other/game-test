@@ -17,7 +17,7 @@ const DEFAULT_PATH: String = "res://data/ai_runtime/default.tres"
 ## Maximum number of AI decision stages executed across ALL AI controllers on one
 ## live simulation tick (time-sliced round-robin). 1-3 keeps 8-player bursts flat;
 ## a single AI controller still runs at most one stage per tick.
-@export_range(1, 16, 1) var max_ai_stages_per_tick: int = 3
+@export_range(1, 16, 1) var max_ai_stages_per_tick: int = 2
 ## AI controllers allowed to plan a route on the same simulation tick (route
 ## planning is the most expensive synchronous AI action).
 @export_range(1, 8, 1) var max_ai_route_lanes: int = 1
@@ -25,6 +25,10 @@ const DEFAULT_PATH: String = "res://data/ai_runtime/default.tres"
 @export_range(1, 8, 1) var route_budget_per_tick: int = 1
 ## Maximum units per AI move chunk (group moves split into deterministic chunks).
 @export_range(1, 8, 1) var max_group_chunk: int = 1
+## Deterministic budget units charged when an AI tick drains one queued route
+## plan. A route costs 3 by default (the full 3-unit tick budget), so route
+## planning never stacks with other AI stages in the same tick.
+@export_range(1, 8, 1) var route_plan_cost_units: int = 3
 ## Target number of units processed per AI threat-scan slice (own and enemy
 ## slices). 100-150 spreads a 2,000-unit scan across multiple live ticks.
 @export_range(32, 512, 1) var max_ai_units_per_frame: int = 128
@@ -63,6 +67,7 @@ func sanitized_copy() -> AiRuntimeConfig:
 	copy.max_ai_route_lanes = clampi(max_ai_route_lanes, 1, 8)
 	copy.route_budget_per_tick = clampi(route_budget_per_tick, 1, 8)
 	copy.max_group_chunk = clampi(max_group_chunk, 1, 8)
+	copy.route_plan_cost_units = clampi(route_plan_cost_units, 1, 8)
 	copy.max_ai_units_per_frame = clampi(max_ai_units_per_frame, 32, 512)
 	copy.decision_interval_seconds = clampf(
 		decision_interval_seconds if is_finite(decision_interval_seconds) else 1.0, 0.25, 5.0
@@ -85,6 +90,8 @@ func validate() -> PackedStringArray:
 		errors.append("route_budget_per_tick must be within 1..8.")
 	if max_group_chunk < 1 or max_group_chunk > 8:
 		errors.append("max_group_chunk must be within 1..8.")
+	if route_plan_cost_units < 1 or route_plan_cost_units > 8:
+		errors.append("route_plan_cost_units must be within 1..8.")
 	if max_ai_units_per_frame < 32 or max_ai_units_per_frame > 512:
 		errors.append("max_ai_units_per_frame must be within 32..512.")
 	if not is_finite(decision_interval_seconds) or decision_interval_seconds < 0.25 or decision_interval_seconds > 5.0:

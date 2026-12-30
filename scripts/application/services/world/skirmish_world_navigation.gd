@@ -14,6 +14,7 @@ var _ditch: SkirmishDitchNavigation = SkirmishDitchNavigation.new()
 ## the dynamic blocker version changes.
 var _land_route_cache: Dictionary = {}
 var _naval_route_cache: Dictionary = {}
+var _move_route_cache: SkirmishMoveRouteCache = SkirmishMoveRouteCache.new()
 ## RoutePlanner per "domain:radius" key; grids rebuild lazily on version bump.
 var _route_planners: Dictionary = {}
 ## Last blocker version each cached generic planner grid was refreshed for, so
@@ -105,6 +106,7 @@ func reset_for_configure() -> void:
 	_route_planner_versions.clear()
 	_land_route_cache.clear()
 	_naval_route_cache.clear()
+	_move_route_cache.clear()
 	_default_land_route_planner = null
 	_default_land_route_mask = null
 	_default_land_route_version = -1
@@ -134,6 +136,13 @@ func invalidate_routes() -> void:
 	_route_blocker_version += 1
 	_land_route_cache.clear()
 	_naval_route_cache.clear()
+	_move_route_cache.clear()
+
+func find_move_route_cached(
+	from: Vector2, to: Vector2, radius: float = SkirmishWorld.UNIT_BODY_RADIUS,
+	domain: StringName = &"land"
+) -> Dictionary:
+	return _move_route_cache.find_cached(self, from, to, radius, domain)
 
 func find_unit_route(
 	from: Vector2, to: Vector2, radius: float = SkirmishWorld.UNIT_BODY_RADIUS,
@@ -243,22 +252,18 @@ func _fast_clear_route(
 func plan_land_route(from: Vector2, to: Vector2) -> Array[Vector3]:
 	return _plan_cached_route("land", &"land", from, to)
 
-
 ## Same as [method plan_land_route] for ships: never crosses land or river beds.
 func plan_naval_route(from: Vector2, to: Vector2) -> Array[Vector3]:
 	return _plan_cached_route("naval", &"naval", from, to)
-
 
 ## True when a ship can reach [param to] from [param from] on navigable water
 ## (connected lake/pond/ocean), answered without a route search.
 func can_naval_reach(from: Vector2, to: Vector2) -> bool:
 	return _world._map != null and _get_route_planner(SkirmishWorld.UNIT_BODY_RADIUS, &"naval").can_connect(from, to)
 
-
 func can_land_reach(from: Vector2, to: Vector2) -> bool:
 	var map: MapDefinition = _world.get_map_definition()
 	return map == null or map.land_centers.size() < 2 or _get_route_planner(SkirmishWorld.UNIT_BODY_RADIUS, &"land").can_connect(from, to)
-
 
 func _get_route_planner(radius: float, domain: StringName) -> RoutePlanner:
 	var safe_radius: float = maxf(radius, 0.0)
@@ -315,19 +320,16 @@ func _get_route_planner(radius: float, domain: StringName) -> RoutePlanner:
 	_route_planner_versions[key] = _route_blocker_version
 	return planner
 
-
 func _create_route_block_mask(radius: float, domain: StringName) -> RouteBlockMask:
 	var mask := RouteBlockMask.new()
 	mask.configure(_world.get_map_definition(), _world.get_bounds(), SkirmishWorld.ROUTE_CELL_SIZE, SkirmishWorld.MOVE_BOUNDS_INSET, radius, domain, SkirmishWorld.SHIP_WATER_MARGIN)
 	return mask
-
 
 func _create_route_planner(mask: RouteBlockMask, radius: float, domain: StringName) -> RoutePlanner:
 	var planner := RoutePlanner.new()
 	planner.configure(radius, domain, Callable(mask, "is_point_blocked"))
 	planner.set_coarse_search(domain == &"naval")
 	return planner
-
 
 func _sync_route_planner(
 	planner: RoutePlanner, mask: RouteBlockMask, radius: float, domain: StringName
@@ -338,7 +340,6 @@ func _sync_route_planner(
 		SkirmishWorld.MOVE_BOUNDS_INSET, cells
 	)
 	planner.set_cell_flags(mask.get_cell_flags())
-
 
 func _ensure_route_block_mask(key: String, radius: float, domain: StringName) -> RouteBlockMask:
 	var mask: RouteBlockMask = _route_block_masks.get(key) as RouteBlockMask

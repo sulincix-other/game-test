@@ -62,11 +62,14 @@ func pick(
 			if not _visibility_dirty:
 				return _result
 			_visibility_dirty = false
-			if _result != null:
-				# Fog revision changed: one cheap visibility query on the cached
-				# target avoids rescanning all selectables while it stays visible.
-				if not visible_check.is_valid() or bool(visible_check.call(_result)):
-					return _result
+			if _result == null:
+				# Empty-ground hover stays empty; fog changes never invalidate it
+				# and rescanning 2,000+ selectables here spiked cursor polling.
+				return null
+			# Fog revision changed: one cheap visibility query on the cached
+			# target avoids rescanning all selectables while it stays visible.
+			if not visible_check.is_valid() or bool(visible_check.call(_result)):
+				return _result
 			clear()
 		else:
 			clear()

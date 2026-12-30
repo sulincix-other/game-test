@@ -346,8 +346,11 @@ func _on_building_signal(_arg: Variant = null, _arg2: Variant = null, _arg3: Var
 	_workers_dirty = true
 
 
-func _on_entity_spawned(_entity: Variant = null) -> void:
-	_reconcile_elapsed = 999.0
+func _on_entity_spawned(entity: Variant = null) -> void:
+	# Smoke emitters only belong to buildings; unit spawns dirty the worker dust
+	# cache but must not schedule a full selectable smoke reconcile next frame.
+	if entity is BuildingEntity:
+		_reconcile_elapsed = 999.0
 	_workers_dirty = true
 
 

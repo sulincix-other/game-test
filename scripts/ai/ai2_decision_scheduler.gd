@@ -148,10 +148,19 @@ func _advance_impl(delta: float, prof: ProfilerScript, stage_budget: int = -1) -
 	_ai._cancel_prod_timer = maxf(_ai._cancel_prod_timer - active_delta, 0.0)
 	# Live 30 Hz ticks run one decision stage per tick; coarse steps (tests) run
 	# a whole decision in the same call, in the same order.
+	var live_gate: Variant = null
+	var routes_seen: int = 0
 	if delta < PIPELINE_MAX_DELTA and _ai._order_gate().enabled:
-		_ai._order_gate().begin_tick()
+		live_gate = _ai._order_gate()
+		var can_drain_routes: bool = _has_stage_budget()
+		routes_seen = live_gate.begin_tick(can_drain_routes)
+		if routes_seen > 0:
+			_consume_stage_budget_units(routes_seen * _route_plan_cost_units())
 		if _has_stage_budget() and _advance_pipelined(prof):
+			_charge_new_routes(live_gate, routes_seen)
 			return _stages_used
+		if live_gate != null:
+			routes_seen = _charge_new_routes(live_gate, routes_seen)
 	else:
 		var iterations: int = 0
 		while _ai._decision_timer <= 0.0 and iterations < _ai.MAX_CATCHUP_DECISIONS:
@@ -177,6 +186,8 @@ func _advance_impl(delta: float, prof: ProfilerScript, stage_budget: int = -1) -
 		_ai._run_attack_step()
 		if prof != null:
 			t2 = prof.lap(&"retarget_attack", t2)
+		if live_gate != null:
+			routes_seen = _charge_new_routes(live_gate, routes_seen)
 		if _ai._world.is_match_over():
 			return _stages_used
 	_ai._conversion_timer -= active_delta
@@ -186,6 +197,8 @@ func _advance_impl(delta: float, prof: ProfilerScript, stage_budget: int = -1) -
 		_ai._run_conversion_step()
 		if prof != null:
 			prof.lap(&"conversion", t2)
+		if live_gate != null:
+			routes_seen = _charge_new_routes(live_gate, routes_seen)
 	return _stages_used
 
 
@@ -193,10 +206,30 @@ func _has_stage_budget() -> bool:
 	return _stage_budget != 0
 
 
+## Charges routes issued inside a stage/action to the shared tick budget so a
+## synchronous route plan never stacks with another AI's work in the same tick.
+func _charge_new_routes(gate: Variant, charged_so_far: int) -> int:
+	var current: int = gate.routes_this_tick
+	var new_routes: int = maxi(current - charged_so_far, 0)
+	if new_routes > 0:
+		_consume_stage_budget_units(new_routes * _route_plan_cost_units())
+	return current
+
+
 func _consume_stage_budget() -> void:
+	_consume_stage_budget_units(1)
+
+
+func _consume_stage_budget_units(units: int) -> void:
+	var cost: int = maxi(units, 1)
 	if _stage_budget > 0:
-		_stage_budget -= 1
-	_stages_used += 1
+		_stage_budget = maxi(_stage_budget - cost, 0)
+	_stages_used += cost
+
+
+func _route_plan_cost_units() -> int:
+	var config: AiRuntimeConfig = _runtime_config()
+	return config.route_plan_cost_units if config != null else 3
 
 
 func _runtime_config() -> AiRuntimeConfig:

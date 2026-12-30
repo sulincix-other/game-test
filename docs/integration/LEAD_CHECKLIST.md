@@ -832,3 +832,12 @@ Pending wiring tasks collected from agent reports; do them when the owning files
 
 - [x] 1.5.4 metadata + `RELEASE_NOTES_1.5.4.md` + docs synced; version 1.5.4 (Android code 12), CHANGELOG `[1.5.4]`, SCORECARD Rev 108; local gate inherited from Rev 107 (targeted suites PASS, validator 227 `.tres` 0/0, hygiene 4/4, full suite 88/715 with one transient line-budget failure fixed + filtered rerun 2/2 PASS).
 - [x] Hosted `v1.5.4`: release run 52766538291 published latest (8 assets, target `2caaa08`, 2026-12-30T14:10:38Z; export + Linux/server smoke success, Windows advisory smoke in_progress), CI 52766538234 success, Pages 52766538262 success; recorded in github_release_pages + RELEASE_CHECKLIST.
+
+## Rev 109 — 8p AI/fog burst cuts + 2,000-unit world/presentation wave (2026-12-30)
+
+- [x] AI budget/queue/routes: `route_plan_cost_units=3`, `max_ai_stages_per_tick=2`; scheduler charges drained/stage-issued routes to shared tick budget; deterministic priority queue in `AiOrderGate.begin_tick(can_drain)`; `SkirmishMoveRouteCache` helper shares line-clear-validated A* routes per start cell + destination and clears on `invalidate_routes()`.
+- [x] Fog/time-slicing + presentation: 5 Hz viewer schedule with shared 384 source-circle tick budget; deferred fog signal refresh; no forced culler/minimap on visibility; coalesced minimap event wake (`MinimapEventBridge`); markers/health bars/picking frustum guards before unproject; hover pick empty-ground cache; staggered culling refresh; animation/ambient spawn rescans removed; bench p99 + 8p subsystem probes.
+- [x] World tick: auto-attack/spacing touched-cell grid resets; massive idle auto-attack 3-tick cadence; revision-cached static resource bounds (`world_enforce_bounds` 0.613→0.065 ms 8p probe).
+- [x] Paired X11 evidence: 8p 19.89→17.30 ms / 59.44→71.91 FPS (p95 37.28→37.37, p99 58.40→58.42, world 10.29→8.76, AI/frame 2.68→1.77); 1000v1000 90.00→83.30 ms / 12.106→12.627 FPS (p95 136.11→119.52, p99 157.31→124.84, max 158.19→125.91, world_advance 25.52→21.34, visibility 7.89→2.89). State hashes changed intentionally; same-seed determinism tests pass.
+- [x] Validation: full suite 88 suites / 717 tests / 717 passed / 0 failed / 21,146 assertions; validator 227 `.tres` 0/0; hygiene 4/4; diff check clean; CODEBASE_MAP refreshed.
+- [ ] Remaining: 60 FPS open (1000v1000 avg 83 ms: animation ~10.4, multimesh ~4.9, culling ~6.4, health ~4.6, VFX ~3.9, world ~21 ms); `stage.place` building spawn ~15 ms; 8p `world_tick_units` probe stalled replan spike 25 ms max.

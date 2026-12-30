@@ -270,10 +270,11 @@ func _run() -> void:
 		_run_node_process_profile(match_scene, float(frame_summary["avg_ms"]) / 1000.0)
 	var fps_summary: Dictionary = BenchLib.summarize(fps_samples)
 	var advance_summary: Dictionary = BenchLib.summarize(advance_ms)
-	print("X11_BENCH_FRAME avg_ms=%.3f p50_ms=%.3f p95_ms=%.3f min_ms=%.3f max_ms=%.3f avg_fps=%.3f p50_fps=%.3f p95_fps=%.3f low_fps=%.3f" % [
+	print("X11_BENCH_FRAME avg_ms=%.3f p50_ms=%.3f p95_ms=%.3f p99_ms=%.3f min_ms=%.3f max_ms=%.3f avg_fps=%.3f p50_fps=%.3f p95_fps=%.3f low_fps=%.3f" % [
 		float(frame_summary["avg_ms"]), float(frame_summary["p50_ms"]),
-		float(frame_summary["p95_ms"]), float(frame_summary["min_ms"]),
-		float(frame_summary["max_ms"]), float(fps_summary["avg_ms"]),
+		float(frame_summary["p95_ms"]), float(frame_summary["p99_ms"]),
+		float(frame_summary["min_ms"]), float(frame_summary["max_ms"]),
+		float(fps_summary["avg_ms"]),
 		float(fps_summary["p50_ms"]), float(fps_summary["p95_ms"]),
 		1000.0 / maxf(float(frame_summary["p95_ms"]), 0.0001),
 	])

@@ -100,6 +100,9 @@ func _on_world_event() -> void:
 	_blips_dirty = true
 	_event_bridge.wake()
 
+func set_immediate_event_refresh(enabled: bool) -> void:
+	_event_bridge.set_immediate_wake(enabled)
+
 func is_idle_waiting() -> bool:
 	return _event_bridge.is_idle_waiting()
 
@@ -143,7 +146,6 @@ func set_map_name(map_name: String) -> void:
 
 func get_map_title() -> String:
 	return _map_title
-
 
 ## Pause-aware process toggle: when disabled neither refresh nor marker pulse
 ## advances until re-enabled.
@@ -244,10 +246,8 @@ func get_objective_markers() -> Array[Dictionary]:
 func get_objective_marker_count() -> int:
 	return _last_objective_markers.size()
 
-
 func has_contested_objective() -> bool:
 	return _contested_objective_active
-
 
 ## Adds a fading under-attack ping ring at [param world_position]. Pings in the
 ## same minimap area merge (refresh the timer) instead of stacking; returns

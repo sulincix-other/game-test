@@ -109,7 +109,6 @@ func _process(delta: float) -> void:
 func _exit_tree() -> void:
 	detach_all()
 
-
 ## Enables or disables frame-driven playback. Manual [method advance] still works.
 func set_auto_process(enabled: bool) -> void:
 	_auto_process = enabled
@@ -273,8 +272,9 @@ func _connect_world_signal(signal_name: StringName, callback: Callable) -> void:
 func _on_entity_spawned(entity: Variant) -> void:
 	if entity is Node3D and is_instance_valid(entity as Node3D):
 		_ensure_tracked(entity as Node3D)
-	_animal_refresh_elapsed = ANIMAL_REFRESH_INTERVAL
-	_reconcile_elapsed = 999.0
+	if entity is ResourceNodeEntity:
+		_animal_refresh_elapsed = ANIMAL_REFRESH_INTERVAL
+		_reconcile_elapsed = 999.0
 
 func _on_entity_removed(entity_id: int) -> void:
 	_get_sheep_tracker().retire(entity_id)

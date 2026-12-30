@@ -269,3 +269,30 @@ No version bump; strict full-3D/limb-animation and server authority preserved. B
 ### Validation
 
 Targeted suites (AI config/spatial/decision/scan/strength, graphics fixed-quality, animation continuity, presentation event-driven, HUD perf/anchors, pushout, ditch edge, cannon VFX, local wiring) PASS; content validator **227 `.tres` 0 errors / 0 warnings**; hygiene **4/4**; full suite run during final helper extraction: **88 suites / 715 tests / 714 passed / 1 failed** (`test_script_size_budget` for transient >1000-line files before extracting `skirmish_animation_lod.gd`); after extraction hygiene 4/4 + filtered `test_script_size_budget` / `test_public_functions_are_fully_typed` 2/2 PASS; final full suite not rerun (only failing method/affected suites rerun). CODEBASE_MAP regenerated `5d4cb6d-rev107`.
+
+## Rev 109 — 8p AI/fog burst cuts + 2,000-unit world/presentation wave (2026-12-30)
+
+Base `5434218` (v1.5.4); no version bump; strict full-3D/limb animation, server authority, deterministic `RoutePlanner`, 5 AI profiles, naval/age systems and fixed manual graphics quality preserved. Paired baseline (clean HEAD worktree + same updated bench tools) and after runs were executed back-to-back in a low-load window (logs `/tmp/opencode/rev109_paired_base_8p.log`, `rev109_paired_after_8p.log`, `rev109_paired_base_1000.log`, `rev109_paired_after_1000.log`).
+
+### Changes
+
+- **AI budget/queue/routes:** `AiRuntimeConfig.route_plan_cost_units=3`, `max_ai_stages_per_tick=2` (`data/ai_runtime/default.tres`); `Ai2DecisionScheduler` charges routes drained by `AiOrderGate.begin_tick(can_drain)` and any routes issued inside stages/retarget/conversion against the shared tick budget; `AiOrderGate` drains highest-priority queued move first (defend/retreat > attack > site/objective > colony/naval > routine regroup; FIFO ties). New `SkirmishMoveRouteCache` (`skirmish_move_route_cache.gd`) maps 2 m start cell + exact destination to a route, validates cached first leg from caller's actual start with `RoutePlanner.line_clear`, caps 512 entries and clears with `invalidate_routes()`.
+- **Fog/time-slicing:** `SkirmishVisibilityRuntime.tick_cadence` runs per-viewer due timers at the 5 Hz cadence with a shared `SOURCE_SLICE_BUDGET=384` source-circle tick budget; unchanged source snapshots skipped; active job cancelled by forced `update_visibility()`. Fog controller/presenter defer production signal refreshes to the next presentation frame; match visibility flush no longer forces culler or minimap; minimap world events coalesce into the unit-scaled cadence via `MinimapEventBridge`.
+- **Presentation/world:** out-of-frustum guards before unproject in behind-building markers, health bars and picking; empty-ground hover pick cached across fog revisions; health candidate scan skips resource nodes; culling late-node refresh staggered by entity id across 16 passes; animation/ambient FX unit/building spawns no longer force full selectable rescans; auto-attack/spacing grids reset only touched cells; massive idle auto-attack acquisition every 3rd tick; static resource bounds validated once per resource revision.
+- **Tools:** `bench_lib.summarize` adds `p99_ms`; both X11 benches print frame p99; `bench_8p_ai_x11.gd` adds world probes (advance, tick_units, spacing, auto-attack, bounds, workers, resources, route cached/uncached, fog cadence, AI manager).
+
+### Evidence
+
+| Metric | 8p base | 8p after | 1000v1000 base | 1000v1000 after |
+|---|---:|---:|---:|---:|
+| Frame avg ms / FPS | 19.89 / 59.44 | **17.30 / 71.91** | 90.00 / 12.106 | **83.30 / 12.627** |
+| Frame p50 / p95 / p99 / max ms | 16.33 / 37.28 / 58.40 / 62.57 | 12.95 / 37.37 / 58.42 / 62.66 | 77.44 / 136.11 / 157.31 / 158.19 | 80.98 / **119.52 / 124.84 / 125.91** |
+| `world.advance` avg / p95 / max ms | 10.29 / 18.87 / 40.91 | **8.76** / 21.02 / 51.57 | 25.52 / 55.64 / 74.62 | **21.34 / 30.32 / 28.39** |
+| `process_span` avg / p95 ms | 5.47 / 12.15 | **4.47 / 11.21** | 55.98 / 81.28 | 54.00 / 83.15 |
+| AI per frame ms / non-AI world ms | 2.68 / 7.61 | **1.77 / 7.00** | — | — |
+| `world_visibility_cadence` avg / p95 / max ms | — | — | 7.89 / 30.65 / 37.95 | **2.89 / 3.81 / 3.83** |
+| `world_tick_auto_attack` / spacing avg ms | 0.137 / 0.182 | 0.103 / 0.160 | 3.66 / 5.31 | 3.30 / 5.30 |
+| `health_bars_advance` / animation / culling ms | — | — | 5.62 / 10.90 / 6.83 | **4.56** / 10.40 / 6.42 |
+
+- **Residuals (honest):** 8p p95/p99 frame unchanged (top spike is `stage.place` building spawn 15.23 ms over 2 placements; `stage.research` 5.82, `stage.workers` 5.08); baseline 8p `world.request_move` 12.52/11.54 ms spikes are gone from the phase table. 1000v1000 is still far from 60 FPS (avg 83 ms; animation ~10.4, multimesh ~4.9, culling ~6.4, health ~4.6, VFX ~3.9, world ~21 ms). Spacing grid touched-cell reset is flat at 1000v1000 because pair resolution dominates; 8p `world_tick_units` probe 6.3 avg / 25 max includes one stalled-unit replan with changed AI timing state. State hashes changed intentionally (`1027909240→654926454`; 8p 67/25/1762→66/23/1765) from route/queue/cadence changes; same-seed determinism tests pass. Input pick probe 0.65→0.80 ms (noise/frustum guard); screenshots `/tmp/opencode/rev109_paired_*.png` saved (not manually inspected).
+- **Validation:** full suite **88 suites / 717 tests / 717 passed / 0 failed / 21,146 assertions PASS**; validator **227 `.tres` 0 errors / 0 warnings**; hygiene **4/4**; `git diff --check` clean.

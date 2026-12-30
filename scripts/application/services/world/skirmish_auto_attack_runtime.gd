@@ -32,6 +32,10 @@ const SPATIAL_CELL_SIZE: float = 2.0
 ## target validation still runs every tick); bounds the acquisition delay to
 ## one tick while halving idle scan/spatial-query cost in large battles.
 const IDLE_ACQUIRE_INTERVAL_TICKS: int = 2
+## Massive battles spread idle target acquisition to every 3rd tick (10 Hz at
+## 30 Hz simulation); small/medium games keep the 2-tick cadence (tests intact).
+const MASS_IDLE_ACQUIRE_INTERVAL_TICKS: int = 3
+const MASS_UNIT_ACQUIRE_THRESHOLD: int = 256
 const SPATIAL_CELL_MASK: int = 0xffff
 const SPATIAL_OWNER_SHIFT: int = 32
 var _spatial_buckets: Dictionary = {}
@@ -46,6 +50,10 @@ var _grid_cache: Dictionary = {}
 ## lookups in the hot build/query paths). Reused across acquisition ticks.
 var _flat_heads: PackedInt32Array = PackedInt32Array()
 var _flat_tails: PackedInt32Array = PackedInt32Array()
+## Flat cell indices touched by the last acquisition build; only these need
+## resetting next time instead of filling the whole owner*map-cell grid.
+var _flat_touched: PackedInt32Array = PackedInt32Array()
+var _flat_touched_count: int = 0
 var _flat_next: PackedInt32Array = PackedInt32Array()
 var _flat_owner_min_cx: PackedInt32Array = PackedInt32Array()
 var _flat_owner_max_cx: PackedInt32Array = PackedInt32Array()
@@ -80,6 +88,8 @@ func reset() -> void:
 	_grid_z.clear()
 	_grid_ids.clear()
 	_grid_cache.clear()
+	_flat_touched = PackedInt32Array()
+	_flat_touched_count = 0
 	_owner_world = PackedFloat32Array()
 
 
@@ -107,7 +117,11 @@ func tick(units: Array[SkirmishUnitEntity]) -> void:
 		conversion_service != null and not conversion_service._channels.is_empty()
 	)
 	_visibility_tick += 1
-	var acquire_idle: bool = (_visibility_tick % IDLE_ACQUIRE_INTERVAL_TICKS) == 0
+	var acquire_interval: int = (
+		MASS_IDLE_ACQUIRE_INTERVAL_TICKS
+		if units.size() >= MASS_UNIT_ACQUIRE_THRESHOLD else IDLE_ACQUIRE_INTERVAL_TICKS
+	)
+	var acquire_idle: bool = (_visibility_tick % acquire_interval) == 0
 	if not acquire_idle:
 		_validate_running_only(
 			fog_enabled, has_conversion, conversion_service
@@ -125,6 +139,10 @@ func tick(units: Array[SkirmishUnitEntity]) -> void:
 	var flat_heads: PackedInt32Array = _flat_heads
 	var flat_tails: PackedInt32Array = _flat_tails
 	var flat_next: PackedInt32Array = _flat_next
+	var flat_touched_arr: PackedInt32Array = _flat_touched
+	if flat_touched_arr.size() < units.size():
+		flat_touched_arr.resize(units.size())
+	var flat_touched_count: int = 0
 	var flat_min_cx: PackedInt32Array = _flat_owner_min_cx
 	var flat_max_cx: PackedInt32Array = _flat_owner_max_cx
 	var flat_min_cz: PackedInt32Array = _flat_owner_min_cz
@@ -153,8 +171,16 @@ func tick(units: Array[SkirmishUnitEntity]) -> void:
 		if flat_heads.size() != flat_total:
 			flat_heads.resize(flat_total)
 			flat_tails.resize(flat_total)
-		flat_heads.fill(-1)
-		flat_tails.fill(-1)
+			flat_heads.fill(-1)
+			flat_tails.fill(-1)
+			_flat_touched_count = 0
+		else:
+			var touched: PackedInt32Array = _flat_touched
+			for touched_i: int in range(_flat_touched_count):
+				var cell_slot: int = touched[touched_i]
+				flat_heads[cell_slot] = -1
+				flat_tails[cell_slot] = -1
+			_flat_touched_count = 0
 		if flat_min_cx.size() != flat_owner_slots:
 			flat_min_cx.resize(flat_owner_slots)
 			flat_max_cx.resize(flat_owner_slots)
@@ -219,6 +245,8 @@ func tick(units: Array[SkirmishUnitEntity]) -> void:
 			var tail: int = flat_tails[flat_index]
 			if tail < 0:
 				flat_heads[flat_index] = unit_index
+				flat_touched_arr[flat_touched_count] = flat_index
+				flat_touched_count += 1
 			else:
 				flat_next[tail] = unit_index
 			flat_tails[flat_index] = unit_index
@@ -286,6 +314,8 @@ func tick(units: Array[SkirmishUnitEntity]) -> void:
 	_flat_heads = flat_heads
 	_flat_tails = flat_tails
 	_flat_next = flat_next
+	_flat_touched = flat_touched_arr
+	_flat_touched_count = flat_touched_count
 	_flat_owner_min_cx = flat_min_cx
 	_flat_owner_max_cx = flat_max_cx
 	_flat_owner_min_cz = flat_min_cz

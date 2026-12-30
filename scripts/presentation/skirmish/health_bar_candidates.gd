@@ -38,6 +38,10 @@ static func collect_candidates(
 		if not (item is Node3D) or not is_instance_valid(item as Node3D):
 			continue
 		var node: Node3D = item as Node3D
+		# Resource nodes never render health bars; skip thousands of them before
+		# the instance-id/meta dictionary lookup.
+		if node is ResourceNodeEntity:
+			continue
 		var instance_key: int = node.get_instance_id()
 		var node_meta: Variant = meta.get(instance_key)
 		var node_id: int = 0
@@ -77,6 +81,23 @@ static func collect_candidates(
 ## Returns true when a calm full-health unit needed no observation bookkeeping
 ## this tick (updates its cached health baselines in place). Typed hot path:
 ## damaged/attacking/selected units exit early before polling extra callables.
+## True for a calm unselected unit outside the camera frustum or draw range:
+## it needs no observation or projection this pass.
+static func is_offscreen_calm_unit(
+	entry: WorldHealthBarLayer.Entry, entity: Node3D, layer: WorldHealthBarLayer
+) -> bool:
+	var camera: Camera3D = layer._last_camera
+	if camera == null or not is_instance_valid(camera):
+		return false
+	if entry.needed or entry.alpha > 0.0 or entry.unit_entity == null or entry.unit_entity._selected:
+		return false
+	var unit_pos: Vector3 = entity.global_position
+	if camera.is_position_behind(unit_pos):
+		return true
+	var max_draw: float = WorldHealthBarLayer.MAX_DRAW_DISTANCE
+	return camera.global_position.distance_squared_to(unit_pos) > max_draw * max_draw
+
+
 static func try_skip_calm_unit(entry: WorldHealthBarLayer.Entry, entity: Node3D, clock: float) -> bool:
 	# Typed direct-field fast path for mass skirmish armies (avoids 4 Callable
 	# dispatches per candidate per quarter-pass); callable fallback for others.
@@ -168,6 +189,8 @@ static func refresh_candidates(layer: WorldHealthBarLayer) -> void:
 			continue
 		var node: Node3D = item as Node3D
 		if not is_instance_valid(node):
+			continue
+		if node is ResourceNodeEntity:
 			continue
 		var instance_key: int = node.get_instance_id()
 		var node_meta: Variant = meta.get(instance_key)

@@ -393,21 +393,24 @@ func _refresh_entity_cache(step: float) -> void:
 			if not (item is Node3D) or not is_instance_valid(item as Node3D):
 				continue
 			var node: Node3D = item as Node3D
-			_entity_cache.append(node)
+			# Only markers for units and buildings are ever emitted/occluding;
+			# skip the thousands of resource-node selectables entirely.
 			if node is SkirmishUnitEntity:
 				var unit: SkirmishUnitEntity = node as SkirmishUnitEntity
+				_entity_cache.append(node)
 				ids.append(unit.entity_id)
 				kinds.append(1)
 				if unit.entity_id < previous_id:
 					ascending = false
 				previous_id = unit.entity_id
-			else:
-				var item_id: int = _entity_id(node)
-				ids.append(item_id)
-				kinds.append(2 if _entity_kind(node) == &"building" else 0)
-				if item_id < previous_id:
+			elif node is BuildingEntity:
+				var building: BuildingEntity = node as BuildingEntity
+				_entity_cache.append(node)
+				ids.append(building.entity_id)
+				kinds.append(2)
+				if building.entity_id < previous_id:
 					ascending = false
-				previous_id = item_id
+				previous_id = building.entity_id
 	if not ascending and _entity_cache.size() > 1:
 		var count: int = _entity_cache.size()
 		var order: Array[int] = []
@@ -573,7 +576,9 @@ func _collect_marks(camera: Camera3D) -> void:
 		if unit_state == null or not unit_state._is_alive:
 			continue
 		var unit_position: Vector3 = unit_entity.global_position
-		if camera.is_position_behind(unit_position):
+		# Skip out-of-frustum units before any unprojection or occluder test:
+		# markers are only painted on-screen.
+		if not camera.is_position_in_frustum(unit_position):
 			continue
 		var probe: Vector2 = camera.unproject_position(
 			unit_position + Vector3(0.0, OCCLUSION_CENTER_HEIGHT, 0.0)

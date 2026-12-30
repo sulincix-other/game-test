@@ -62,6 +62,10 @@ var _overlay_rows: int = 0
 var _overlay_visible: bool = false
 var _world_connections: Array = []
 var _map_signal_connected: bool = false
+## Match binding defers signal-driven overlay rebuilds to the next presentation
+## frame so world.advance() never pays fog texture work inside the sim tick.
+var _defer_signal_refresh: bool = false
+var _signal_refresh_pending: bool = false
 
 
 func _ready() -> void:
@@ -71,11 +75,31 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if not _auto_process:
 		return
+	if _signal_refresh_pending:
+		_signal_refresh_pending = false
+		_elapsed = 0.0
+		if is_active():
+			update_now()
+		return
 	_elapsed += maxf(delta, 0.0)
 	if _elapsed < _effective_refresh_interval():
 		return
 	_elapsed = 0.0
 	update_now()
+
+
+## When true, visibility_updated only marks the overlay dirty and the rebuild
+## runs on the next presentation frame (production match binding).
+func set_deferred_signal_refresh(enabled: bool) -> void:
+	_defer_signal_refresh = enabled
+
+
+func flush_deferred_refresh() -> void:
+	if not _signal_refresh_pending:
+		return
+	_signal_refresh_pending = false
+	if _auto_process and is_active():
+		update_now()
 
 
 func _exit_tree() -> void:
@@ -103,6 +127,8 @@ func configure(world: Node3D, map: Node3D, player_id: int = 1) -> void:
 
 func set_auto_process(enabled: bool) -> void:
 	_auto_process = enabled
+	if not enabled:
+		_signal_refresh_pending = false
 	set_process(enabled and _auto_process)
 
 
@@ -457,6 +483,10 @@ func _disconnect_signals() -> void:
 ## Immediate overlay refresh when the bound viewer's fog grid revision changes.
 func _on_visibility_updated(viewer_id: int) -> void:
 	if viewer_id != _player_id:
+		return
+	if _defer_signal_refresh:
+		if _auto_process:
+			_signal_refresh_pending = true
 		return
 	if _auto_process and is_active():
 		update_now()

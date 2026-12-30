@@ -5,6 +5,11 @@ extends RefCounted
 ## authoritative world keeps simulating independently of these nodes.
 
 var _match: Node3D = null
+## Coalesces visibility presentation work (fog overlay/presenter, culling,
+## selection fog flush, minimap) to the next presentation frame instead of
+## running it synchronously inside SkirmishWorld.advance().
+var _visibility_presentation_pending: bool = false
+var _visibility_pending_player_id: int = -1
 
 
 func setup(match_node: Node3D) -> void:
@@ -177,8 +182,10 @@ func configure_fog_of_war() -> void:
 	if not same_binding:
 		if fog_controller != null and is_instance_valid(fog_controller):
 			fog_controller.configure(world, map, local_player_id)
+			fog_controller.set_deferred_signal_refresh(true)
 		if fog_presenter != null and is_instance_valid(fog_presenter):
 			fog_presenter.configure(world, map, local_player_id)
+			fog_presenter.set_deferred_signal_refresh(true)
 		_match._fog_bound_world = world
 		_match._fog_bound_map = map
 		_match._fog_bound_player_id = local_player_id
@@ -225,15 +232,34 @@ func on_world_visibility_updated(player_id: int) -> void:
 		return
 	if bool(_match._menu_paused) or player_id != int(_match.LOCAL_PLAYER_ID):
 		return
+	# Runs inside the simulation tick (world.advance emits visibility_updated):
+	# only mark pending here; all scans/rebuilds run once on the next frame.
+	_visibility_presentation_pending = true
+	_visibility_pending_player_id = player_id
+
+
+## Next-frame flush of the deferred visibility presentation pass (called from
+## SkirmishMatch._process before the regular lifecycle presentation tick).
+func flush_visibility_presentation() -> void:
+	if not _visibility_presentation_pending:
+		return
+	_visibility_presentation_pending = false
+	if _match == null or not is_instance_valid(_match):
+		return
+	if bool(_match._spectator_mode) or bool(_match._menu_paused):
+		return
+	if _visibility_pending_player_id != int(_match.LOCAL_PLAYER_ID):
+		return
 	var fog_controller: FogOfWarController = _match._fog_controller as FogOfWarController
 	if fog_controller != null and is_instance_valid(fog_controller):
-		fog_controller.update_now()
-	var culler: VisibilityCullingController = _match._visibility_culler as VisibilityCullingController
-	if culler != null and is_instance_valid(culler):
-		culler.update_now()
+		fog_controller.flush_deferred_refresh()
+	# Frustum culling stays on its own cadence (0.25 s in mass battles) instead
+	# of being forced on every fog update; foreground visibility changes still
+	# arrive through entity_spawned/removed and the culler's _process pass.
 	if _match._selection != null:
 		_match._selection.flush_hidden()
-	refresh_minimap()
+	# Minimap refresh stays on its own unit-scaled cadence (0.3-1 s); forcing it
+	# here caused an ~11 ms spike on every visibility update in 8-player matches.
 
 
 func setup_providers() -> void:
@@ -270,6 +296,8 @@ func configure_minimap() -> void:
 	var feedback_callback: Callable = Callable(_match, "_on_feedback")
 	if not minimap.feedback.is_connected(feedback_callback):
 		minimap.feedback.connect(feedback_callback)
+	if minimap.has_method("set_immediate_event_refresh"):
+		minimap.set_immediate_event_refresh(false)
 	minimap.refresh()
 
 

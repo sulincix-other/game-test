@@ -5,10 +5,11 @@
 [resource]
 script = ExtResource("1_config")
 config_id = &"ai_runtime.default"
-max_ai_stages_per_tick = 3
+max_ai_stages_per_tick = 2
 max_ai_route_lanes = 1
 route_budget_per_tick = 1
 max_group_chunk = 1
+route_plan_cost_units = 3
 max_ai_units_per_frame = 128
 decision_interval_seconds = 1.0
 attack_interval_seconds = 4.0

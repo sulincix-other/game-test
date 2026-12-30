@@ -52,6 +52,27 @@ func test_hover_pick_cache_visibility_change_revalidates_without_rescan() -> voi
 	assert_eq(visibility_checks[0], 3, "hidden target check then fresh pick visibility")
 
 
+func test_hover_pick_cache_empty_ground_stays_cached_on_visibility_change() -> void:
+	var camera := Camera3D.new()
+	add_root_node(camera)
+	camera.position = Vector3(0.0, 6.0, 8.0)
+	camera.look_at(Vector3.ZERO, Vector3.UP)
+	await get_scene_tree().process_frame
+	var screen: Vector2 = Vector2(640.0, 360.0)
+	var cache := SkirmishHoverPickCache.new()
+	var scans: Array[int] = [0]
+	var provider := func() -> Array:
+		scans[0] += 1
+		return [] as Array
+	var visible := func(_entity: Variant) -> bool: return true
+	assert_null(cache.pick(camera, screen, provider, visible), "empty ground pick")
+	assert_null(cache.pick(camera, screen, provider, visible), "empty pick cached")
+	assert_eq(scans[0], 1, "first pick scans once")
+	cache.notify_visibility_changed()
+	assert_null(cache.pick(camera, screen, provider, visible), "empty pick survives fog revision")
+	assert_eq(scans[0], 1, "fog change never rescans an empty hover")
+
+
 func _make_sources() -> RuntimeScript.ViewerSourceCache:
 	var cache: RuntimeScript.ViewerSourceCache = RuntimeScript.ViewerSourceCache.new()
 	cache.ids = PackedInt32Array([11, 22])

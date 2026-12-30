@@ -164,7 +164,7 @@ static func summarize(samples_ms: Array) -> Dictionary:
 	if samples_ms.is_empty():
 		return {
 			"count": 0, "avg_ms": 0.0, "min_ms": 0.0, "p50_ms": 0.0,
-			"p95_ms": 0.0, "max_ms": 0.0, "total_ms": 0.0,
+			"p95_ms": 0.0, "p99_ms": 0.0, "max_ms": 0.0, "total_ms": 0.0,
 		}
 	var sorted: Array[float] = _sorted_floats(samples_ms)
 	var total: float = 0.0
@@ -176,6 +176,7 @@ static func summarize(samples_ms: Array) -> Dictionary:
 		"min_ms": sorted[0],
 		"p50_ms": percentile_sorted(sorted, 0.5),
 		"p95_ms": percentile_sorted(sorted, 0.95),
+		"p99_ms": percentile_sorted(sorted, 0.99),
 		"max_ms": sorted[sorted.size() - 1],
 		"total_ms": total,
 	}

@@ -5,9 +5,10 @@ extends "res://tests/framework/test_case.gd"
 func test_default_runtime_config_loads_and_validates() -> void:
 	var config: AiRuntimeConfig = AiRuntimeConfig.load_default()
 	assert_not_null(config, "default runtime config resource loads")
-	assert_eq(config.max_ai_stages_per_tick, 3, "8p decision stage budget")
+	assert_eq(config.max_ai_stages_per_tick, 2, "8p decision stage budget")
 	assert_eq(config.max_ai_route_lanes, 1, "one route lane default")
 	assert_eq(config.max_ai_units_per_frame, 128, "100-150 unit slice budget")
+	assert_eq(config.route_plan_cost_units, 3, "one route plan consumes the full stage budget")
 	assert_eq(config.attack_army_threshold, 0, "0 uses profile/progression threshold")
 	assert_eq(config.target_workers, 0, "0 uses selected profile workers")
 	assert_true(config.validate().is_empty(), "default config is valid")

@@ -534,6 +534,10 @@ var _passive_income_version: int = 0
 ## Bumped whenever a resource node registers/unregisters or changes dynamic
 ## category (e.g. sapling matures) so wildlife tick buffers rebuild lazily.
 var _resource_node_revision: int = 0
+## Bounds-check cache: static resource nodes are validated once per resource
+## revision while only living animals are rechecked each simulation tick.
+var _bounds_resource_revision: int = -1
+var _bounds_dynamic_resource_nodes: Array[ResourceNodeEntity] = []
 var _field_depletion_notified: Dictionary = {}
 var _food_income_accumulators: Dictionary = {}
 var _unit_gold_income_accumulators: Dictionary = {}
@@ -3601,7 +3605,7 @@ func _order_unit_move_with_route(
 	var desired2 := Vector2(clamped.x, clamped.z)
 	var resolved: Vector3 = resolve_reachable_destination(from2, desired2, radius, domain)
 	var goal2 := Vector2(resolved.x, resolved.z)
-	var route: Dictionary = _find_unit_route(from2, goal2, radius, domain)
+	var route: Dictionary = _navigation.find_move_route_cached(from2, goal2, radius, domain)
 	var no_path: bool = bool(route.get("no_path", false))
 	var final_target: Vector3 = _route_target_vector(route, resolved)
 	final_target.y = (
@@ -6683,32 +6687,75 @@ func enforce_world_bounds(use_spacing_bounds: bool = false) -> int:
 	var node_max_x: float = bounds.end.x - node_inset
 	var node_min_z: float = bounds.position.y + node_inset
 	var node_max_z: float = bounds.end.y - node_inset
-	for node: ResourceNodeEntity in _resource_node_entities:
-		if node == null:
-			continue
-		if node.resource_kind == &"sheep" and node.is_carried():
-			continue
-		var node_pos: Vector3 = node.global_position
-		if not is_finite(node_pos.x) or not is_finite(node_pos.z):
-			node.global_position = _clamp_to_bounds(
-				Vector3(bounds.position.x + bounds.size.x * 0.5, node_pos.y, bounds.position.y + bounds.size.y * 0.5),
-				node_inset
+	var revision_changed: bool = _bounds_resource_revision != _resource_node_revision
+	var scan_all_nodes: bool = revision_changed
+	if revision_changed:
+		_bounds_resource_revision = _resource_node_revision
+		_bounds_dynamic_resource_nodes.clear()
+	if scan_all_nodes:
+		# Trees/rocks/berry/fish/logs never move: validate each static node once
+		# per resource revision and keep only moving animals for per-tick checks.
+		for node: ResourceNodeEntity in _resource_node_entities:
+			if node == null:
+				continue
+			var node_kind: StringName = node.resource_kind
+			var node_is_dynamic: bool = (
+				node_kind == &"sheep" or node_kind == &"deer" or node_kind == &"boar"
 			)
-		elif (
-			node_pos.x < node_min_x or node_pos.x > node_max_x
-			or node_pos.z < node_min_z or node_pos.z > node_max_z
+			if node_is_dynamic:
+				_bounds_dynamic_resource_nodes.append(node)
+				continue
+			if node.has_meta(&"world_bounds_checked"):
+				continue
+			if _enforce_resource_node_bounds(
+				node, bounds, node_kind,
+				node_inset, node_min_x, node_max_x, node_min_z, node_max_z
+			):
+				moved += 1
+			node.set_meta(&"world_bounds_checked", true)
+	var dynamic_count: int = _bounds_dynamic_resource_nodes.size()
+	for dynamic_index: int in range(dynamic_count):
+		var dynamic_node: ResourceNodeEntity = _bounds_dynamic_resource_nodes[dynamic_index]
+		if dynamic_node == null or not is_instance_valid(dynamic_node):
+			continue
+		var dynamic_kind: StringName = dynamic_node.resource_kind
+		if dynamic_kind == &"sheep" and dynamic_node.is_carried():
+			continue
+		if _enforce_resource_node_bounds(
+			dynamic_node, bounds, dynamic_kind,
+			node_inset, node_min_x, node_max_x, node_min_z, node_max_z
 		):
-			node.global_position = Vector3(
-				clampf(node_pos.x, node_min_x, node_max_x), node_pos.y, clampf(node_pos.z, node_min_z, node_max_z)
-			)
-		else:
-			continue
-		var node_y: float = get_water_level() if node.resource_kind == &"fish" else _ground_height_at(node.global_position.x, node.global_position.z)
-		node.global_position = Vector3(node.global_position.x, node_y, node.global_position.z)
-		if node.resource_kind == &"sheep":
-			node.set_home_position(node.global_position)
-		moved += 1
+			moved += 1
 	return moved
+
+
+## Clamps one resource node into the playable bounds, re-grounds moved nodes
+## and returns true when its position changed.
+func _enforce_resource_node_bounds(
+	node: ResourceNodeEntity, bounds: Rect2, node_kind: StringName,
+	node_inset: float, node_min_x: float, node_max_x: float,
+	node_min_z: float, node_max_z: float
+) -> bool:
+	var node_pos: Vector3 = node.global_position
+	if not is_finite(node_pos.x) or not is_finite(node_pos.z):
+		node.global_position = _clamp_to_bounds(
+			Vector3(bounds.position.x + bounds.size.x * 0.5, node_pos.y, bounds.position.y + bounds.size.y * 0.5),
+			node_inset
+		)
+	elif (
+		node_pos.x < node_min_x or node_pos.x > node_max_x
+		or node_pos.z < node_min_z or node_pos.z > node_max_z
+	):
+		node.global_position = Vector3(
+			clampf(node_pos.x, node_min_x, node_max_x), node_pos.y, clampf(node_pos.z, node_min_z, node_max_z)
+		)
+	else:
+		return false
+	var node_y: float = get_water_level() if node_kind == &"fish" else _ground_height_at(node.global_position.x, node.global_position.z)
+	node.global_position = Vector3(node.global_position.x, node_y, node.global_position.z)
+	if node_kind == &"sheep":
+		node.set_home_position(node.global_position)
+	return true
 
 
 func _formation_offsets(count: int, spacing: float = FORMATION_SPACING) -> Array[Vector3]:

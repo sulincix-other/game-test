@@ -169,6 +169,7 @@ func _stage_presentation_ready() -> void:
 	_lifecycle.stage_presentation_ready()
 
 func _process(delta: float) -> void:
+	_presentation_bindings.flush_visibility_presentation()
 	_lifecycle.process(delta)
 
 func _unhandled_input(event: InputEvent) -> void:

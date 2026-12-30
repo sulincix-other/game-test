@@ -2,6 +2,16 @@
 
 All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the Semantic Versioning policy in `docs/RELEASE.md` §2. Latest product release: **[1.5.3]** (build label `release`, tag `v1.5.3`; prior releases [1.5.2], [1.5.1], [1.5.0], [1.4.0], [1.3.0], [1.2.2], [1.2.1], [1.2.0], [1.1.0] and [1.0.0] historical). Entries summarize verified wave commits; exact per-file details are in `git log` and `docs/integration/*.md`. Release docs are synced at scorecard Rev 101 — snapshot **96.9/100** (weighted 96.91); 1.5.2 packages the Rev 101 async/thread loading wave (`54bf64c`; release metadata Rev 102) on top of 1.5.1 (Rev 96–99 waves). Historical pre-1.0.0 wave sections are kept below as an audit trail.
 
+## [Unreleased] — 2026-12-30 (Rev 109 performance wave, no version bump)
+
+### Changed
+
+- **AI burst/queue/routes:** `AiRuntimeConfig` route-plan cost 3 + max 2 stages/tick; route plans issued inside stages/retarget/conversion are charged to the shared deterministic tick budget (no stacking with another AI stage); `AiOrderGate.begin_tick(can_drain)` drains queued moves by deterministic priority (defend/retreat > attack > site/objective > colony/naval > regroup, FIFO within priority); new `SkirmishMoveRouteCache` shares line-clear-validated A* routes for nearby units with the same destination and invalidates with the navigation blocker version.
+- **Fog/time-slicing/presentation:** visibility cadence runs at 5 Hz with a shared 384 source-circle tick budget across viewers and per-viewer scheduling; fog overlay/presenter defer signal refreshes to the next presentation frame; culler/minimap no longer forced on every visibility update; minimap world events coalesce into the unit-scaled idle cadence; behind-building markers, health bars and picking reject off-frustum entities before unproject; empty-ground hover pick stays cached across fog revisions; culling late-node refresh staggered across 16 passes; animation/ambient FX unit/building spawns no longer force full selectable rescans.
+- **World tick:** auto-attack and spacing grids clear only touched cells; massive idle auto-attack acquisition every 3rd tick; static resource bounds validated once per resource revision (living animals per tick).
+- **Benchmarks/tools:** `tools/bench_lib.gd` summarizes p99; `bench_1000v1000_x11.gd`/`bench_8p_ai_x11.gd` report p99 and 8p world micro probes (tick_units, spacing, auto-attack, bounds, worker/resource ticks, route planner cached/uncached, fog cadence, AI manager).
+- **Evidence:** paired X11 8p frame avg 19.89→17.30 ms (59.44→71.91 FPS), p95 37.28→37.37, p99 58.40→58.42; 1000v1000 90.00→83.30 ms (12.106→12.627 FPS), p95 136.11→119.52, p99 157.31→124.84, max 158.19→125.91, `world_advance` 25.52→21.34 avg (p95 55.64→30.32), visibility cadence 7.89→2.89 avg (p95 30.65→3.81). Full suite 88 suites / 717 tests / 717 passed / 21,146 assertions; validator 227 `.tres` 0/0; hygiene 4/4. Details `docs/HANDOFF.md` Rev 109.
+
 ## [1.5.4] — 2026-12-30 (build label `release`; tag `v1.5.4`)
 
 ### Changed

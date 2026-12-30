@@ -50,6 +50,10 @@ var _unit_cell_ids: PackedInt32Array = PackedInt32Array()
 var _unit_cell_indices: PackedInt32Array = PackedInt32Array()
 ## Flat cell index -> cell_id grid (-1 = empty). Reused across ticks.
 var _cell_id_grid: PackedInt32Array = PackedInt32Array()
+## Cell indices written last tick; cleared next tick instead of filling the
+## whole map-area grid when only a few dozen units are alive.
+var _grid_touched: PackedInt32Array = PackedInt32Array()
+var _grid_touched_count: int = 0
 var _cell_starts: PackedInt32Array = PackedInt32Array()
 var _cell_ends: PackedInt32Array = PackedInt32Array()
 var _cell_cursor: PackedInt32Array = PackedInt32Array()
@@ -98,6 +102,8 @@ func configure(world: SkirmishWorld) -> void:
 ## Clears reusable buffers at match/configure boundaries.
 func reset() -> void:
 	_cell_id_grid = PackedInt32Array()
+	_grid_touched = PackedInt32Array()
+	_grid_touched_count = 0
 	_dirty_indices.clear()
 	_land_units.clear()
 	_naval_units.clear()
@@ -342,9 +348,19 @@ func _resolve_spacing_domain(domain: StringName, list: Array[SkirmishUnitEntity]
 	var grid: PackedInt32Array = _cell_id_grid
 	if grid.size() != total_cells:
 		grid.resize(total_cells)
-	grid.fill(-1)
+		grid.fill(-1)
+		_grid_touched_count = 0
+	else:
+		var prev_touched: PackedInt32Array = _grid_touched
+		for prev_i: int in range(_grid_touched_count):
+			grid[prev_touched[prev_i]] = -1
+		_grid_touched_count = 0
 	_cell_count = 0
 	_cell_id_grid = grid
+	var grid_touched: PackedInt32Array = _grid_touched
+	if grid_touched.size() < count:
+		grid_touched.resize(maxi(count, 64))
+	var grid_touched_count: int = 0
 	var neighbour_offsets: PackedInt32Array = _neighbour_offsets
 	if neighbour_offsets.size() != 4:
 		neighbour_offsets.resize(4)
@@ -448,6 +464,8 @@ func _resolve_spacing_domain(domain: StringName, list: Array[SkirmishUnitEntity]
 			cell_id = cell_count
 			cell_count += 1
 			grid[cell_index] = cell_id
+			grid_touched[grid_touched_count] = cell_index
+			grid_touched_count += 1
 			if cell_id >= head_limit:
 				head_limit = cell_id + 64
 				cell_starts.resize(head_limit)
@@ -461,6 +479,8 @@ func _resolve_spacing_domain(domain: StringName, list: Array[SkirmishUnitEntity]
 	_cell_count = cell_count
 	_unit_cell_indices = unit_cell_indices
 	_cell_id_grid = grid
+	_grid_touched = grid_touched
+	_grid_touched_count = grid_touched_count
 	# Prefix sum cell offsets, then scatter unit indices into contiguous buckets.
 	var running: int = 0
 	for cell_id: int in range(cell_count):

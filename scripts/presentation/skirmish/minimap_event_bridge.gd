@@ -8,7 +8,7 @@ extends RefCounted
 ## unit-scaled interval; hidden/paused state stops both timer and processing.
 
 const WORLD_SIGNALS: Array[StringName] = [
-	&"entity_spawned", &"entity_removed", &"visibility_updated",
+	&"entity_spawned", &"entity_removed",
 	&"building_completed", &"building_upgraded", &"building_construction_canceled",
 	&"hero_relic_picked_up", &"hero_relic_dropped",
 	&"unit_converted", &"unit_conversion_reverted", &"unit_trained",
@@ -24,6 +24,13 @@ var _timer: Timer = null
 var _visibility_connected: bool = false
 var _selection: Object = null
 var _selection_callback: Callable = Callable()
+## Production matches disable immediate event wakes so dirty refreshes coalesce
+## into the unit-scaled idle cadence instead of a full minimap rebuild per event.
+var _immediate_wake: bool = true
+
+
+func set_immediate_wake(enabled: bool) -> void:
+	_immediate_wake = enabled
 
 
 ## Binds world/selection signals and the minimap visibility_changed signal.
@@ -114,7 +121,7 @@ func sync(layer: SkirmishMinimap) -> void:
 
 ## Event-driven wake: process the next frame immediately (dirty refresh).
 func wake() -> void:
-	if _layer == null or not is_instance_valid(_layer):
+	if not _immediate_wake or _layer == null or not is_instance_valid(_layer):
 		return
 	if not _layer._auto_process or not _layer.is_visible_in_tree():
 		return
