@@ -37,7 +37,7 @@ The GitHub Release for `v1.5.2` publishes fresh builds from the version-bump pus
 - **Android APK:** `WarsOfZurna-debug.apk` (or owner-signed `WarsOfZurna.apk` when release keystore secrets are configured), arm64-v8a + x86_64, version 1.5.2 / code 10
 - **Integrity manifests:** `SHA256SUMS`, `RELEASE_ASSETS_SHA256SUMS`, `BUILD_INFO.txt` (records `version: 1.5.2`)
 
-Release metadata (version strings in `project.godot`, export presets, main-menu stamp `RELEASE  ·  v1.5.2`) is updated in the version-bump commit. Hosted v1.5.2 release/CI/Pages result is recorded in `docs/integration/github_release_pages.md` and `RELEASE_CHECKLIST.md` after push.
+Release metadata (version strings in `project.godot`, export presets, main-menu stamp `RELEASE  ·  v1.5.2`) is updated in the version-bump commit. Hosted release verified: `.github/workflows/release.yml` run 52718020417 **success** published `v1.5.2` (target `9f3d973`, published 2026-12-30T09:10:25Z, 8 assets); Linux/server packaged smoke + advisory Windows smoke PASS; CI run 52718020221 success; Pages run 52718020203 success + deploy 52718198735 success.
 
 ## Known limitations
 

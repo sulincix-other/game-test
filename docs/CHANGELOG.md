@@ -12,7 +12,7 @@ All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](
 
 ### Verification
 
-- Full suite `tests/run_tests.gd`: **83 suites / 719 tests / 719 passed / 0 failed / 18,867 assertions PASS**; new `test_async_job.gd` (4) + `test_async_loading_paths.gd` (1); validator **226 `.tres` 0/0**; hygiene **4/4 PASS**; staged-load probe max gap 1751.5→649.4 ms with parity. 60 FPS target remains open (#37 99). Hosted `v1.5.2` release/CI/Pages result recorded in `docs/integration/github_release_pages.md` and `RELEASE_CHECKLIST.md` after push.
+- Full suite `tests/run_tests.gd`: **83 suites / 719 tests / 719 passed / 0 failed / 18,867 assertions PASS**; new `test_async_job.gd` (4) + `test_async_loading_paths.gd` (1); validator **226 `.tres` 0/0**; hygiene **4/4 PASS**; staged-load probe max gap 1751.5→649.4 ms with parity. 60 FPS target remains open (#37 99). Hosted `v1.5.2` verified: release run 52718020417 success (8 assets, target `9f3d973`, Linux/server packaged smoke + advisory Windows smoke PASS), CI 52718020221 success, Pages 52718020203 success, deploy 52718198735 success; recorded in github_release_pages/RELEASE_CHECKLIST.
 
 ### Rev 101 — Async/thread loading freeze prevention (2026-12-30)
 

@@ -24,7 +24,7 @@
 
 - [x] **1.5.2 release metadata:** project.godot 1.5.2, Windows preset 1.5.2.0, Android code 10 / name 1.5.2, menu stamp `RELEASE  ·  v1.5.2`, BuildInfo examples, `docs/RELEASE_NOTES_1.5.2.md`, CHANGELOG `[1.5.2]`, docs synced; CODEBASE_MAP `54bf64c-rev102`.
 - [x] **Local gate (inherited Rev 101 `54bf64c`):** full suite **83 suites / 719 tests / 719 passed / 0 failed / 18,867 assertions PASS**; validator **226 `.tres` 0/0**; hygiene **4/4**; staged-load max gap 1751.5→649.4 ms + deterministic parity; version greps + diff/check + CODEBASE_MAP `--check` clean.
-- [ ] Hosted `v1.5.2` release/CI/Pages + advisory Windows smoke result recorded after push.
+- [x] Hosted `v1.5.2` verified: release run 52718020417 success (8 assets, target 9f3d973, Linux/server packaged smoke + advisory Windows smoke PASS), CI 52718020221 success, Pages 52718020203 success, deploy 52718198735 success.
 - [ ] Async roadmap: fog configure ~669 ms; dressing/menus/prewarm/cache pack; runtime AI/fog slices; presentation heavy passes; Web chunking; 60 FPS target.
 
 ### Rev 101 completed checklist
