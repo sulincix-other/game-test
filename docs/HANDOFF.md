@@ -3,7 +3,8 @@
 ## Rev 108 — 1.5.4 release packaging (2026-12-30)
 
 - **1.5.4 patch release:** packages Rev 106–107 (`26d6d98`, `5d4cb6d`, `30c1701`) on top of 1.5.3. Version strings 1.5.4 (Android code 12), `RELEASE_NOTES_1.5.4.md`, CHANGELOG `[1.5.4]`, docs synced. Local gate inherited from Rev 107: targeted suites PASS; validator 227 `.tres` 0/0; hygiene 4/4; full suite 88/715 (714 passed, 1 transient line-budget failure fixed afterward + filtered rerun 2/2 PASS; final full suite not rerun); clean X11 1000v1000 112.850→91.670 ms / 11.882 FPS, repeat 85.645 ms / 12.849 FPS (state_hash 1027909240 identical); 8p AI burst p99 15.672→6.317 ms.
-- **Kalan:** hosted `v1.5.4` release/CI/Pages result recorded after push (version-bump push auto-tags/releases via `release.yml`); 60 FPS open; full final suite rerun optional.
+- **Hosted `v1.5.4` verified:** `release.yml` run 52766538291 published latest release `v1.5.4` (target `2caaa08`, 2026-12-30T14:10:38Z, 8 assets: x86_64 88,108,656 B, server 88,108,720 B, exe 116,825,456 B, web zip 20,415,287 B, debug APK 66,338,487 B code 12, SHA256SUMS 440 B, RELEASE_ASSETS_SHA256SUMS 432 B, BUILD_INFO 788 B); export + Linux/server packaged smoke success; Windows advisory smoke still in_progress at verification. CI run 52766538234 success, Pages run 52766538262 success.
+- **Kalan:** Windows advisory smoke completion, 60 FPS open, full final suite rerun optional.
 
 ## Rev 107 — AI runtime config, fixed graphics quality & 2,000-unit FPS wave (2026-12-30, no version bump)
 

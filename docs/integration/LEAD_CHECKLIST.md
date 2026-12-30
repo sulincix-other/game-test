@@ -831,4 +831,4 @@ Pending wiring tasks collected from agent reports; do them when the owning files
 ## Rev 108 — 1.5.4 release packaging (2026-12-30)
 
 - [x] 1.5.4 metadata + `RELEASE_NOTES_1.5.4.md` + docs synced; version 1.5.4 (Android code 12), CHANGELOG `[1.5.4]`, SCORECARD Rev 108; local gate inherited from Rev 107 (targeted suites PASS, validator 227 `.tres` 0/0, hygiene 4/4, full suite 88/715 with one transient line-budget failure fixed + filtered rerun 2/2 PASS).
-- [ ] Hosted `v1.5.4` release/CI/Pages verified after version-bump push (auto tag/release via `release.yml`; record runs/assets in github_release_pages + RELEASE_CHECKLIST).
+- [x] Hosted `v1.5.4`: release run 52766538291 published latest (8 assets, target `2caaa08`, 2026-12-30T14:10:38Z; export + Linux/server smoke success, Windows advisory smoke in_progress), CI 52766538234 success, Pages 52766538262 success; recorded in github_release_pages + RELEASE_CHECKLIST.

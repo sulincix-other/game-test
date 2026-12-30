@@ -46,6 +46,8 @@ The GitHub Release for `v1.5.4` publishes fresh builds from the version-bump pus
 - **Android APK:** `WarsOfZurna-debug.apk` (or owner-signed when keystore secrets are configured), arm64-v8a + x86_64, version 1.5.4 / code 12
 - **Integrity manifests:** `SHA256SUMS`, `RELEASE_ASSETS_SHA256SUMS`, `BUILD_INFO.txt` (records `version: 1.5.4`)
 
+Hosted release verified: `.github/workflows/release.yml` run 52766538291 published **v1.5.4** (target `2caaa08`, published 2026-12-30T14:10:38Z, 8 assets); export, checksum/manifest and Linux client + dedicated server packaged smoke succeeded; Windows advisory smoke was still in progress at verification time; CI run 52766538234 and Pages run 52766538262 succeeded.
+
 ## Known limitations
 
 Authoritative list: [`KNOWN_LIMITATIONS.md`](KNOWN_LIMITATIONS.md). Highlights: 60 FPS target still open (~12–13 FPS at 1000v1000 on the noisy shared host); render/GPU residual, markers, cursor pick spikes, visibility cadence spikes; full suite not rerun after final helper extraction; unsigned portable desktop binaries + debug Android APK; LAN/self-hosted trust model; no resource exchange for zero-gold island AIs.

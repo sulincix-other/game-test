@@ -28,7 +28,7 @@
 
 - [x] **1.5.4 release metadata:** project.godot 1.5.4, Windows preset 1.5.4.0, Android code 12 / name 1.5.4, menu `RELEASE  ·  v1.5.4`, BuildInfo examples, `docs/RELEASE_NOTES_1.5.4.md`, CHANGELOG `[1.5.4]`, README/RELEASE/RELEASE_ARTIFACTS/RELEASE_CHECKLIST/KNOWN_LIMITATIONS/GAME_DESIGN/TECHNICAL_DESIGN/SCORECARD Rev 108/HANDOFF/NEXT_TODO/LEAD_CHECKLIST/github_release_pages synced.
 - [x] Local gate inherited from Rev 107: targeted suites PASS; validator 227 `.tres` 0/0; hygiene 4/4; clean X11 1000v1000 91.670 ms/11.882 FPS + repeat 85.645 ms/12.849 FPS; 8p AI burst p99 6.317 ms.
-- [ ] Hosted `release.yml` auto-tag/release `v1.5.4` + CI + Pages + advisory Windows smoke result recorded after push.
+- [x] Hosted `release.yml` run 52766538291 published latest `v1.5.4` (8 assets, target `2caaa08`, 2026-12-30T14:10:38Z; export + Linux/server packaged smoke success; Windows advisory smoke in_progress), CI 52766538234 success, Pages 52766538262 success.
 - [ ] Remaining: 60 FPS target; final full suite rerun.
 
 ### Rev 107 checklist
