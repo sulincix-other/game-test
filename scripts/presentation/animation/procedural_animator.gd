@@ -118,12 +118,12 @@ var _stance_aim_r: Vector3 = Vector3.ZERO
 var _stance_request_l: bool = false
 var _stance_request_r: bool = false
 var _sync_hook: Callable = Callable()
+var _attack_pose_model_key: String = ""
+var _attack_pose_equip_key: String = ""
 var _root_pos_offset: Vector3 = Vector3.ZERO
 var _root_rot_offset: Vector3 = Vector3.ZERO
 var _idle_off_cache: Array[Vector3] = []
 var _idle_off_valid: bool = false
-static var _attack_pose_cache: Dictionary = {}
-static var _attack_pose_cache_count: int = 0
 var _off: Array[Vector3] = []
 var _limb_mask: int = 0
 var _arm_l_base: Vector3 = Vector3.ZERO
@@ -212,6 +212,8 @@ func configure(host: Node, visual_root: Node3D = null, base_scale_override: Vect
 		resolved = _resolve_visual_root(host)
 	_visual_root = resolved
 	_idle_off_valid = false
+	_attack_pose_model_key = ""
+	_attack_pose_equip_key = ""
 	_limbs.clear()
 	_limb_list.clear()
 	_limb_mask = 0
@@ -423,6 +425,8 @@ func trigger_spawn_pop() -> void:
 func reset() -> void:
 	_idle_cache_valid = false
 	_idle_off_valid = false
+	_attack_pose_model_key = ""
+	_attack_pose_equip_key = ""
 	_blender.clear()
 	_last_wrist_euler_l = Vector3.ZERO
 	_last_wrist_euler_r = Vector3.ZERO
@@ -553,11 +557,17 @@ func get_stride_phase() -> float:
 # --- Equipment kind state (weapon / offhand / worker tool) -------------------
 ## Sets the weapon kind that selects the ATTACK pose family. &"" or &"generic"
 ## keeps the legacy single swing used by dummy models without equipment.
+func invalidate_attack_pose_key() -> void:
+	_attack_pose_model_key = ""
+	_attack_pose_equip_key = ""
+
+
 func set_weapon_kind(kind: StringName) -> void:
 	var normalized: StringName = _normalize_kind(kind, &"generic")
 	if normalized != _weapon_kind:
 		_capture_pose_for_transition()
 		_idle_off_valid = false
+		_attack_pose_equip_key = ""
 	_weapon_kind = normalized
 	_stance_valid = false
 	_move_factors = ProceduralAnimatorPoses.move_swing_factors(_weapon_kind, _offhand_kind, _tool_kind)
@@ -572,6 +582,7 @@ func set_offhand_kind(kind: StringName) -> void:
 	if normalized != _offhand_kind:
 		_capture_pose_for_transition()
 		_idle_off_valid = false
+		_attack_pose_equip_key = ""
 	_offhand_kind = normalized
 	_stance_valid = false
 	_move_factors = ProceduralAnimatorPoses.move_swing_factors(_weapon_kind, _offhand_kind, _tool_kind)
@@ -588,6 +599,7 @@ func set_tool_kind(kind: StringName) -> void:
 	if normalized != _tool_kind:
 		_capture_pose_for_transition()
 		_idle_off_valid = false
+		_attack_pose_equip_key = ""
 	_tool_kind = normalized
 	_stance_valid = false
 	_move_factors = ProceduralAnimatorPoses.move_swing_factors(_weapon_kind, _offhand_kind, _tool_kind)
@@ -778,7 +790,7 @@ func _apply_pose(allow_idle_fast: bool = false) -> void:
 		Mode.BUILD:
 			_pose_build(_mode_time)
 		Mode.ATTACK:
-			_apply_attack_pose_cached()
+			ProceduralAnimatorPoses.apply_attack_pose_cached(self)
 		Mode.DEAD:
 			ProceduralAnimatorPoses.pose_dead(self, _mode_time)
 	if _attack_timer > 0.0 and _mode != Mode.ATTACK and _mode != Mode.DEAD:
@@ -824,49 +836,6 @@ func _cache_idle_target() -> void:
 	for slot_index: int in range(SLOT_COUNT):
 		_idle_off_cache[slot_index] = _off[slot_index]
 	_idle_off_valid = true
-## Shared per-(model, equipment, cycle phase) attack pose cache: synchronized
-## formations replay identical pose math; wrists still solve per animator.
-func _apply_attack_pose_cached() -> void:
-	var model_key: String = String(get_meta(&"procedural_animation_model_key", &""))
-	var p: float = fmod(_mode_time, ATTACK_CYCLE) / ATTACK_CYCLE
-	if model_key.is_empty():
-		WeaponStancePoses.apply_ready_stance(self, _weapon_kind, _offhand_kind, _tool_kind, 0.0)
-		_add_attack_pose(p)
-		return
-	var equip_key: String = "%s|%s|%s" % [String(_weapon_kind), String(_offhand_kind), String(_tool_kind)]
-	var by_equip: Dictionary = _attack_pose_cache.get(model_key, {}) as Dictionary
-	if by_equip.is_empty():
-		_attack_pose_cache[model_key] = by_equip
-	var entries: Dictionary = by_equip.get(equip_key, {}) as Dictionary
-	if entries.is_empty():
-		by_equip[equip_key] = entries
-	var cached: Variant = entries.get(p)
-	if cached != null:
-		var entry: Array = cached as Array
-		_root_pos_offset = entry[0] as Vector3
-		_root_rot_offset = entry[1] as Vector3
-		var cached_off: Array = entry[2] as Array
-		for slot_index: int in range(SLOT_COUNT):
-			_off[slot_index] = cached_off[slot_index] as Vector3
-		_weapon_aim_l = entry[3] as Vector3
-		_weapon_aim_l_requested = bool(entry[4])
-		_weapon_aim_r = entry[5] as Vector3
-		_weapon_aim_r_requested = bool(entry[6])
-		return
-	WeaponStancePoses.apply_ready_stance(self, _weapon_kind, _offhand_kind, _tool_kind, 0.0)
-	_add_attack_pose(p)
-	var off_copy: Array = []
-	off_copy.resize(SLOT_COUNT)
-	for slot_index: int in range(SLOT_COUNT):
-		off_copy[slot_index] = _off[slot_index]
-	entries[p] = [
-		_root_pos_offset, _root_rot_offset, off_copy,
-		_weapon_aim_l, _weapon_aim_l_requested, _weapon_aim_r, _weapon_aim_r_requested,
-	]
-	_attack_pose_cache_count += 1
-	if _attack_pose_cache_count > 8192:
-		_attack_pose_cache.clear()
-		_attack_pose_cache_count = 0
 func _pose_idle(t: float) -> void:
 	# Subtracting the phase baseline keeps t=0 at the exact base pose so
 	# reset() restores authored transforms even with a unit variation offset.

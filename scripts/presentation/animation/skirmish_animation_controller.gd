@@ -669,10 +669,11 @@ func _try_advance_steady_idle(record: TrackedEntity, step: float) -> bool:
 		return false
 	if record.seen_hit_count != animator._hit_pulse_count:
 		return false
+	if not ProceduralAnimatorPoses.try_advance_idle_controller(animator, step):
+		return false
 	record.last_health = health_now
 	record.last_task = unit._task
 	record.last_cooldown = unit._attack_cooldown
-	animator.advance(step)
 	return true
 
 

@@ -516,6 +516,7 @@ func _validate_running_only(
 ) -> void:
 	var last_owner_id: int = -1
 	var last_owner_cache: Dictionary = {}
+	var entities: Dictionary = _world._entities
 	for raw_id: Variant in _state:
 		var unit_id: int = int(raw_id)
 		var record: Record = _state[raw_id] as Record
@@ -531,10 +532,10 @@ func _validate_running_only(
 		var target_id: int = record.target_id
 		var target: SkirmishUnitEntity = record.target
 		var owner_id: int = unit.owner_player_id
+		var target_state: UnitState = target._state if target != null and is_instance_valid(target) else null
 		var still_valid: bool = (
-			target != null and is_instance_valid(target)
-			and _world._entities.get(target_id) == target
-			and target.is_alive()
+			target_state != null and target_state._is_alive
+			and entities.get(target_id) == target
 			and target.owner_player_id > 0 and target.owner_player_id != owner_id
 			and _world.is_hostile(owner_id, target.owner_player_id)
 			and unit._task == SkirmishUnitEntity.TASK_ATTACK

@@ -78,6 +78,8 @@ class EntityRecord:
 	var radius: float = 2.0
 	var manual: bool = false
 	var list_index: int = 0
+	var last_frustum_version: int = 0
+	var last_position: Vector3 = Vector3.INF
 
 
 class VolumeRecord:
@@ -115,6 +117,7 @@ const MASS_BATTLE_CULL_INTERVAL: float = 0.25
 var _last_camera_xf: Transform3D = Transform3D()
 var _camera_xf_valid: bool = false
 var _planes_valid: bool = false
+var _frustum_version: int = 0
 var _last_update_msec: float = 0.0
 var _update_count: int = 0
 var _visibility_provider: Callable = Callable()
@@ -346,7 +349,6 @@ func _apply_hero_scene_profile(active: bool) -> void:
 	_elapsed = 0.0
 	_hero_scene_profile.apply(_map, active, HERO_SHADOW_MAX_DISTANCE)
 
-
 # --- Deterministic update -----------------------------------------------------
 
 ## Performs one visibility pass: refreshes frustum planes, reconciles tracked
@@ -389,6 +391,7 @@ func _refresh_frustum() -> void:
 	_frustum_planes.clear()
 	_last_camera_xf = _camera.global_transform
 	_camera_xf_valid = true
+	_frustum_version += 1
 	var raw: Array[Plane] = _camera.get_frustum()
 	var count: int = raw.size()
 	_plane_normals.resize(count)
@@ -415,7 +418,6 @@ func _sphere_outside_planes(cx: float, cy: float, cz: float, radius: float) -> b
 			return true
 	return false
 
-
 ## True when the sphere is not fully outside any (margin-expanded) frustum
 ## plane. Godot's frustum planes point outward (inside is the negative side),
 ## so a sphere is outside when its signed distance exceeds its radius.
@@ -423,7 +425,6 @@ func _is_sphere_visible(center: Vector3, radius: float) -> bool:
 	if _frustum_planes.is_empty():
 		return true
 	return not _sphere_outside_planes(center.x, center.y, center.z, maxf(radius, 0.0))
-
 
 ## World-space visibility query for presentation hooks (animations, VFX).
 ## Disabled controllers and missing/invalid cameras treat everything as visible.
@@ -448,7 +449,6 @@ func is_position_visible(world_position: Vector3, radius: float = 1.5) -> bool:
 	if _frustum_planes.is_empty():
 		return true
 	return _is_sphere_visible(world_position, r)
-
 
 # --- Entity tracking ----------------------------------------------------------
 func get_tracked_count() -> int:
@@ -478,7 +478,6 @@ func get_update_count() -> int:
 
 func get_volume_count() -> int:
 	return _volumes.size()
-
 
 ## Directly tracks [param entity] that has no world registry entry. Returns the
 ## entity id used; manual records survive periodic
@@ -615,7 +614,7 @@ func _drop_entity(entity_id: int) -> void:
 
 func _apply_entity_visibility() -> void:
 	var plane_count: int = _frustum_planes.size()
-	if plane_count == 6 and _view_mode == VIEW_MODE_RTS and not _visibility_provider.is_valid() and not _entity_filter.is_valid():
+	if plane_count == 6 and _view_mode == VIEW_MODE_RTS and not _visibility_provider.is_valid():
 		_apply_entity_visibility_fast()
 		return
 	var index: int = _entity_records.size() - 1
@@ -637,6 +636,8 @@ func _apply_entity_visibility_fast() -> void:
 	var d3: float = p3.d; var d4: float = p4.d; var d5: float = p5.d
 	var offset: Vector3 = ENTITY_CENTER_OFFSET
 	var refresh_pass: bool = (_update_count & 3) == 0
+	var has_filter: bool = _entity_filter.is_valid()
+	var entity_filter: Callable = _entity_filter
 	var index: int = _entity_records.size() - 1
 	while index >= 0:
 		var record: EntityRecord = _entity_records[index]
@@ -647,7 +648,15 @@ func _apply_entity_visibility_fast() -> void:
 			continue
 		if refresh_pass or record.culled or record.visual_root == null:
 			_refresh_entity_nodes(record)
-		var c: Vector3 = entity.global_position + offset
+		var position: Vector3 = entity.global_position
+		if not has_filter and not refresh_pass and record.visual_root != null \
+				and record.last_frustum_version == _frustum_version \
+				and record.last_position == position:
+			if record.culled: _enforce_culled(record)
+			continue
+		record.last_position = position
+		record.last_frustum_version = _frustum_version
+		var c: Vector3 = position + offset
 		var cx: float = c.x
 		var cy: float = c.y
 		var cz: float = c.z
@@ -660,6 +669,10 @@ func _apply_entity_visibility_fast() -> void:
 			or n4.x * cx + n4.y * cy + n4.z * cz - d4 > r
 			or n5.x * cx + n5.y * cy + n5.z * cz - d5 > r
 		)
+		if visible_now and has_filter:
+			var filtered: Variant = entity_filter.call(entity)
+			if filtered is bool and not bool(filtered):
+				visible_now = false
 		if not visible_now:
 			if not record.culled:
 				_enter_culled(record)
@@ -709,6 +722,7 @@ func _refresh_entity_nodes(record: EntityRecord) -> void:
 				record.indicator = null
 				record.indicator_resolved = false
 				record.radius = QUERIES.compute_entity_radius(entity)
+				record.last_frustum_version = 0
 				_apply_entity_detail_lod(entity, late_root)
 				if record.culled:
 					record.visual_prev_visible = late_root.visible
@@ -722,6 +736,7 @@ func _refresh_entity_nodes(record: EntityRecord) -> void:
 			record.indicator = null
 			record.indicator_resolved = false
 			record.radius = QUERIES.compute_entity_radius(entity)
+			record.last_frustum_version = 0
 			_apply_entity_detail_lod(entity, fresh_root)
 			if record.culled and fresh_root != null:
 				record.visual_prev_visible = fresh_root.visible
@@ -764,7 +779,6 @@ func _enforce_culled(record: EntityRecord) -> void:
 		if record.indicator.visible:
 			record.indicator.visible = false
 
-
 func _restore_entity_record(record: EntityRecord) -> void:
 	record.culled = false
 	_culled_ids.erase(record.entity_id)
@@ -785,12 +799,10 @@ func _restore_entity_record(record: EntityRecord) -> void:
 		if record.indicator.visible != want:
 			record.indicator.visible = want
 
-
 func _restore_entity_hidden() -> void:
 	for record: EntityRecord in _entity_records:
 		if record != null and record.culled:
 			_restore_entity_record(record)
-
 
 func _refresh_counts() -> void:
 	_culled_count = _culled_ids.size()
@@ -798,7 +810,6 @@ func _refresh_counts() -> void:
 	if _culled_count > total:
 		_culled_count = total
 	_visible_count = total - _culled_count
-
 
 func _test_sphere(center: Vector3, radius: float) -> bool:
 	if not _within_hero_view_distance(center, radius):
@@ -809,7 +820,6 @@ func _test_sphere(center: Vector3, radius: float) -> bool:
 			return bool(provided)
 	return _is_sphere_visible(center, radius)
 
-
 ## True in RTS mode; in hero mode requires the sphere to stay inside the
 ## bounded view bubble around the hero camera.
 func _within_hero_view_distance(center: Vector3, radius: float) -> bool:
@@ -819,7 +829,6 @@ func _within_hero_view_distance(center: Vector3, radius: float) -> bool:
 		return true
 	var safe_radius: float = maxf(radius, 0.0) if is_finite(radius) else 0.0
 	return center.distance_to(_camera.global_position) <= HERO_VIEW_DISTANCE + safe_radius
-
 
 # --- Environment volumes ------------------------------------------------------
 
@@ -840,7 +849,6 @@ func register_volume_node(node: Node3D, center: Vector3, radius: float) -> void:
 	record.radius = maxf(radius, 0.0) if is_finite(radius) else 0.0
 	_volumes.append(record)
 
-
 ## Rebuilds environment culling for [param map]: forest zone volumes from
 ## `get_forest_zones()` + `Forests/Forest_<i>` nodes, and distance visibility
 ## ranges on decorative MultiMesh scenery. Idempotent; safe with null maps.
@@ -860,7 +868,6 @@ func auto_register_environment(map: Node3D) -> void:
 	else:
 		_detail_lod_parts = 0
 
-
 ## Tree resource entities share the dense placeholder tree models: stamp the
 ## same size-based detail ranges on their VisualRoot (cached per root).
 func _apply_entity_detail_lod(entity: Node3D, visual_root: Node3D) -> void:
@@ -879,7 +886,6 @@ func _apply_entity_detail_lod(entity: Node3D, visual_root: Node3D) -> void:
 		_entity_lod_roots.clear()
 	SceneryDetailLod.apply_to_subtree(visual_root)
 	_entity_lod_roots[root_id] = true
-
 
 func _register_forest_zones(map: Node3D) -> void:
 	if not map.has_method("get_forest_zones"):
@@ -922,10 +928,8 @@ func _register_forest_zones(map: Node3D) -> void:
 			world_center = map.global_transform * local_center
 		register_volume_node(zone_node as Node3D, world_center, radius + ZONE_MARGIN)
 
-
 func _configure_multimesh_ranges(map: Node3D) -> void:
 	VisibilityCullingRanges.configure_multimesh_ranges(map)
-
 
 func _apply_volume_visibility() -> void:
 	if _volumes.is_empty():
@@ -957,24 +961,20 @@ func _apply_volume_visibility() -> void:
 		elif record.culled:
 			_restore_volume(record)
 
-
 func _restore_volume(record: VolumeRecord) -> void:
 	record.culled = false
 	if record.node != null and is_instance_valid(record.node):
 		if record.node.visible != record.prev_visible:
 			record.node.visible = record.prev_visible
 
-
 func _restore_volume_hidden() -> void:
 	for record: VolumeRecord in _volumes:
 		if record != null and record.culled:
 			_restore_volume(record)
 
-
 func _restore_all_hidden() -> void:
 	_restore_entity_hidden()
 	_restore_volume_hidden()
-
 
 # --- Signal plumbing ----------------------------------------------------------
 
@@ -985,7 +985,6 @@ func _connect_world_signal(signal_name: StringName, callback: Callable) -> void:
 	if not sig.is_connected(callback):
 		sig.connect(callback)
 		_world_connections.append([sig, callback])
-
 
 func _disconnect_world_signals() -> void:
 	for entry: Variant in _world_connections:

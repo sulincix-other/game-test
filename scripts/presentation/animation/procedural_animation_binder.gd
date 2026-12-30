@@ -208,6 +208,7 @@ static func sync_equipment_kinds(animator: ProceduralAnimator, entity: Node) -> 
 	if weapon_kind.is_empty():
 		return false
 	animator.set_meta(META_MODEL_KEY, key)
+	animator.invalidate_attack_pose_key()
 	animator.set_weapon_kind(weapon_kind)
 	animator.set_offhand_kind(offhand_kind)
 	if tool_bearer and EquipmentProfiles.is_tool_kind(tool_kind):

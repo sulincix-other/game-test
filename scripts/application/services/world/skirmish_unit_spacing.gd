@@ -45,7 +45,6 @@ var _unit_cell_ids: PackedInt32Array = PackedInt32Array()
 var _unit_cell_indices: PackedInt32Array = PackedInt32Array()
 ## Flat cell index -> cell_id grid (-1 = empty). Reused across ticks.
 var _cell_id_grid: PackedInt32Array = PackedInt32Array()
-var _touched_cells: Array[int] = []
 var _cell_starts: PackedInt32Array = PackedInt32Array()
 var _cell_ends: PackedInt32Array = PackedInt32Array()
 var _cell_cursor: PackedInt32Array = PackedInt32Array()
@@ -94,7 +93,6 @@ func configure(world: SkirmishWorld) -> void:
 ## Clears reusable buffers at match/configure boundaries.
 func reset() -> void:
 	_cell_id_grid = PackedInt32Array()
-	_touched_cells.clear()
 	_dirty_indices.clear()
 	_land_units.clear()
 	_naval_units.clear()
@@ -382,11 +380,7 @@ func _resolve_spacing_domain(domain: StringName, list: Array[SkirmishUnitEntity]
 	var grid: PackedInt32Array = _cell_id_grid
 	if grid.size() != total_cells:
 		grid.resize(total_cells)
-		grid.fill(-1)
-	else:
-		for cell_index: int in _touched_cells:
-			grid[cell_index] = -1
-	_touched_cells.clear()
+	grid.fill(-1)
 	_cell_count = 0
 	_cell_id_grid = grid
 	var neighbour_offsets: PackedInt32Array = _neighbour_offsets
@@ -441,7 +435,6 @@ func _resolve_spacing_domain(domain: StringName, list: Array[SkirmishUnitEntity]
 	var cell_cursor: PackedInt32Array = _cell_cursor
 	var cell_indices: PackedInt32Array = _cell_indices_by_id
 	var unit_cell_indices: PackedInt32Array = _unit_cell_indices
-	var touched_cells: Array[int] = _touched_cells
 	var cell_count: int = 0
 	var cols_m3: int = cols - 3
 	var rows_m3: int = rows - 3
@@ -493,7 +486,6 @@ func _resolve_spacing_domain(domain: StringName, list: Array[SkirmishUnitEntity]
 			cell_id = cell_count
 			cell_count += 1
 			grid[cell_index] = cell_id
-			touched_cells.append(cell_index)
 			if cell_id >= head_limit:
 				head_limit = cell_id + 64
 				cell_starts.resize(head_limit)

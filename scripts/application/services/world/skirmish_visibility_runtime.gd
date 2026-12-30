@@ -321,6 +321,10 @@ func _commit_viewer_sources(
 ## FogGrid.reveal_circle exactly: same bounds/dz math and exact boundary
 ## predicate checks. Returns -1 when the grid has no cells or every source was
 ## invalid, 0 when committed with no revision change, 1 when cells changed.
+##
+## Circles whose radius box lies wholly outside the grid are skipped before
+## clamping (clamping min/max independently would fake edge coverage), and row
+## intervals clamp to grid columns so edge cells match reveal_circle exactly.
 func _apply_sources_union(grid: FogGrid, cache: ViewerSourceCache) -> int:
 	var cols: int = grid._cols
 	var rows: int = grid._rows
@@ -354,36 +358,27 @@ func _apply_sources_union(grid: FogGrid, cache: ViewerSourceCache) -> int:
 		var radius_sq: float = radius * radius
 		var center_x: float = center.x
 		var center_z: float = center.z
-		var min_cx: int = int(floor((center_x - radius - bx) * inv_cell))
-		if min_cx < 0:
-			min_cx = 0
-		elif min_cx > max_col:
-			min_cx = max_col
-		var max_cx: int = int(floor((center_x + radius - bx) * inv_cell))
-		if max_cx < 0:
-			max_cx = 0
-		elif max_cx > max_col:
-			max_cx = max_col
-		var min_cz: int = int(floor((center_z - radius - bz) * inv_cell))
-		if min_cz < 0:
-			min_cz = 0
-		elif min_cz > max_row:
-			min_cz = max_row
-		var max_cz: int = int(floor((center_z + radius - bz) * inv_cell))
-		if max_cz < 0:
-			max_cz = 0
-		elif max_cz > max_row:
-			max_cz = max_row
+		var raw_min_cx: int = floori((center_x - radius - bx) * inv_cell)
+		var raw_max_cx: int = floori((center_x + radius - bx) * inv_cell)
+		if raw_max_cx < 0 or raw_min_cx > max_col:
+			continue
+		var raw_min_cz: int = floori((center_z - radius - bz) * inv_cell)
+		var raw_max_cz: int = floori((center_z + radius - bz) * inv_cell)
+		if raw_max_cz < 0 or raw_min_cz > max_row:
+			continue
+		var min_cx: int = 0 if raw_min_cx < 0 else raw_min_cx
+		var max_cx: int = max_col if raw_max_cx > max_col else raw_max_cx
+		var min_cz: int = 0 if raw_min_cz < 0 else raw_min_cz
+		var max_cz: int = max_row if raw_max_cz > max_row else raw_max_cz
 		var z0: float = bz + float(min_cz) * cell
 		var cz: int = min_cz
 		while cz <= max_cz:
 			var z1: float = z0 + cell
-			var nearest_z: float = center_z
-			if nearest_z < z0:
-				nearest_z = z0
-			elif nearest_z > z1:
-				nearest_z = z1
-			var dz: float = center_z - nearest_z
+			var dz: float = 0.0
+			if center_z < z0:
+				dz = center_z - z0
+			elif center_z > z1:
+				dz = center_z - z1
 			var dz_sq: float = dz * dz
 			var row_index: int = cz
 			z0 = z1
@@ -392,16 +387,12 @@ func _apply_sources_union(grid: FogGrid, cache: ViewerSourceCache) -> int:
 				continue
 			var horiz: float = sqrt(radius_sq - dz_sq)
 			var left: int = int(ceil((center_x - horiz - bx) * inv_cell)) - 1
-			var right: int = int(floor((center_x + horiz - bx) * inv_cell))
-			if left < min_cx:
-				left = min_cx
-			elif left > max_cx:
-				left = max_cx
-			if right > max_cx:
-				right = max_cx
-			elif right < min_cx:
-				right = min_cx
-			if left > right:
+			var right: int = floori((center_x + horiz - bx) * inv_cell)
+			if left < 0:
+				left = 0
+			if right > max_col:
+				right = max_col
+			if left > right or left > max_cx or right < min_cx:
 				continue
 			var row_base_word: int = row_index * words
 			var left_word: int = left >> 6

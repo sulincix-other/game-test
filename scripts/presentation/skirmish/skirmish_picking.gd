@@ -47,7 +47,18 @@ static func project_radius_pixels(camera: Camera3D, center: Vector3, radius: flo
 static func _project_radius_pixels_at_screen(
 	camera: Camera3D, center: Vector3, screen_center: Vector2, radius: float
 ) -> float:
-	var right: Vector3 = camera.global_transform.basis.x.normalized()
+	return _project_radius_pixels_with_right(
+		camera, center, screen_center, radius, camera.global_transform.basis.x.normalized()
+	)
+
+
+## Same exact pixel-radius projection as [_project_radius_pixels_at_screen] but
+## reuses the call-hoisted camera right axis (one fewer transform/normalize per
+## candidate).
+static func _project_radius_pixels_with_right(
+	camera: Camera3D, center: Vector3, screen_center: Vector2, radius: float,
+	right: Vector3
+) -> float:
 	var edge: Vector3 = center + right * maxf(radius, 0.1)
 	if camera.is_position_behind(edge):
 		return 0.0
@@ -90,6 +101,20 @@ static func pick_entity(
 	var best_score: float = INF
 	var best_camera_distance: float = INF
 	var camera_origin: Vector3 = camera.global_position
+	var cam_xform: Transform3D = camera.global_transform
+	var camera_right: Vector3 = cam_xform.basis.x.normalized()
+	var camera_forward: Vector3 = (-cam_xform.basis.z).normalized()
+	var viewport: Viewport = camera.get_viewport()
+	var viewport_size: Vector2 = viewport.get_visible_rect().size if viewport != null else Vector2.ZERO
+	var perspective_pixels: float = 0.0
+	var use_radius_broadphase: bool = viewport_size.x > 0.0 and viewport_size.y > 0.0
+	if use_radius_broadphase:
+		if camera.projection == Camera3D.PROJECTION_ORTHOGONAL:
+			perspective_pixels = camera.get_camera_projection().x.x * viewport_size.x * 0.5
+		elif camera.projection == Camera3D.PROJECTION_PERSPECTIVE:
+			perspective_pixels = camera.get_camera_projection().x.x * viewport_size.x * 0.5
+		else:
+			use_radius_broadphase = false
 	for entity: Variant in selectables:
 		if not _is_valid_object(entity):
 			continue
@@ -102,10 +127,32 @@ static func pick_entity(
 			continue
 		var screen: Vector2 = camera.unproject_position(center)
 		var pixel_distance: float = screen.distance_to(screen_position)
-		var pixel_radius: float = _project_radius_pixels_at_screen(camera, center, screen, radius)
-		var threshold: float = maxf(PICK_MIN_PIXEL_RADIUS, pixel_radius + PICK_PADDING_PIXELS)
-		if pixel_distance > threshold:
-			continue
+		var pixel_radius: float
+		var threshold: float
+		if use_radius_broadphase:
+			var depth: float = (center - camera_origin).dot(camera_forward)
+			var radius_pixels_est: float = 0.0
+			if camera.projection == Camera3D.PROJECTION_ORTHOGONAL:
+				radius_pixels_est = maxf(radius, 0.1) * perspective_pixels
+			elif depth > 0.0:
+				radius_pixels_est = maxf(radius, 0.1) * perspective_pixels / depth
+			# Reject far candidates with a slightly expanded estimate; anything
+			# near the cursor (rare) uses the exact second unprojection below.
+			if pixel_distance > maxf(PICK_MIN_PIXEL_RADIUS, radius_pixels_est + PICK_PADDING_PIXELS) + 0.25:
+				continue
+			pixel_radius = _project_radius_pixels_with_right(
+				camera, center, screen, radius, camera_right
+			)
+			threshold = maxf(PICK_MIN_PIXEL_RADIUS, pixel_radius + PICK_PADDING_PIXELS)
+			if pixel_distance > threshold:
+				continue
+		else:
+			pixel_radius = _project_radius_pixels_with_right(
+				camera, center, screen, radius, camera_right
+			)
+			threshold = maxf(PICK_MIN_PIXEL_RADIUS, pixel_radius + PICK_PADDING_PIXELS)
+			if pixel_distance > threshold:
+				continue
 		if require_selectable:
 			if not entity.has_method("is_selectable") or not bool(entity.call("is_selectable")):
 				continue

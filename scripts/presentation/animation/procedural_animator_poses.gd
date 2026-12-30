@@ -203,3 +203,94 @@ static func move_swing_factors(weapon_kind: StringName, offhand_kind: StringName
 	if tool_kind != &"generic" and weapon_kind == &"generic":
 		right = 0.45
 	return Vector2(left, right)
+
+
+## Shared per-(model, equipment, cycle phase) attack pose cache: synchronized
+## formations replay identical pose math; wrists still solve per animator.
+static var _attack_pose_cache: Dictionary = {}
+static var _attack_pose_cache_count: int = 0
+
+
+static func apply_attack_pose_cached(a: ProceduralAnimator) -> void:
+	if a._attack_pose_model_key.is_empty():
+		a._attack_pose_model_key = String(a.get_meta(&"procedural_animation_model_key", &""))
+	var model_key: String = a._attack_pose_model_key
+	var p: float = fmod(a._mode_time, ProceduralAnimator.ATTACK_CYCLE) / ProceduralAnimator.ATTACK_CYCLE
+	if model_key.is_empty():
+		WeaponStancePoses.apply_ready_stance(a, a._weapon_kind, a._offhand_kind, a._tool_kind, 0.0)
+		a._add_attack_pose(p)
+		return
+	if a._attack_pose_equip_key.is_empty():
+		a._attack_pose_equip_key = "%s|%s|%s" % [
+			String(a._weapon_kind), String(a._offhand_kind), String(a._tool_kind)
+		]
+	var equip_key: String = a._attack_pose_equip_key
+	var by_equip: Dictionary = _attack_pose_cache.get(model_key, {}) as Dictionary
+	if by_equip.is_empty():
+		_attack_pose_cache[model_key] = by_equip
+	var entries: Dictionary = by_equip.get(equip_key, {}) as Dictionary
+	if entries.is_empty():
+		by_equip[equip_key] = entries
+	var cached: Variant = entries.get(p)
+	if cached != null:
+		var entry: Array = cached as Array
+		a._root_pos_offset = entry[0] as Vector3
+		a._root_rot_offset = entry[1] as Vector3
+		var cached_off: Array = entry[2] as Array
+		var off: Array[Vector3] = a._off
+		for slot_index: int in range(ProceduralAnimator.SLOT_COUNT):
+			off[slot_index] = cached_off[slot_index] as Vector3
+		a._weapon_aim_l = entry[3] as Vector3
+		a._weapon_aim_l_requested = bool(entry[4])
+		a._weapon_aim_r = entry[5] as Vector3
+		a._weapon_aim_r_requested = bool(entry[6])
+		return
+	WeaponStancePoses.apply_ready_stance(a, a._weapon_kind, a._offhand_kind, a._tool_kind, 0.0)
+	a._add_attack_pose(p)
+	var off_copy: Array = []
+	off_copy.resize(ProceduralAnimator.SLOT_COUNT)
+	for slot_index: int in range(ProceduralAnimator.SLOT_COUNT):
+		off_copy[slot_index] = a._off[slot_index]
+	entries[p] = [
+		a._root_pos_offset, a._root_rot_offset, off_copy,
+		a._weapon_aim_l, a._weapon_aim_l_requested, a._weapon_aim_r, a._weapon_aim_r_requested,
+	]
+	_attack_pose_cache_count += 1
+	if _attack_pose_cache_count > 8192:
+		_attack_pose_cache.clear()
+		_attack_pose_cache_count = 0
+
+
+## Verified steady-idle/blend advance called from the controller fast path after
+## it already checked mode IDLE, idle_off_valid, timers zero and non-ship.
+static func try_advance_idle_controller(a: ProceduralAnimator, step: float) -> bool:
+	if a._sync_hook.is_valid() or a._blender._pending:
+		return false
+	var vroot: Node3D = a._visual_root
+	if vroot == null or vroot.scale != a._root_base_scale:
+		return false
+	if a._has_facing_target or a._facing_offset_y != 0.0 or a._applied_facing_offset_y != 0.0:
+		return false
+	if a._scale_factor != 1.0:
+		return false
+	if a._gait != null and (a._gait.speed != 0.0 or a._gait._window_time != 0.0):
+		return false
+	if not a._blender._active and not a._idle_cache_valid:
+		return false
+	a._mode_time += step
+	var breathe: float = sin(a._mode_time * ProceduralAnimator.BREATH_RATE + a._phase_offset) - a._phase_sin
+	a._root_pos_offset = a._idle_pos_base + a._idle_pos_amp * breathe
+	a._root_rot_offset = a._idle_rot_base + a._idle_rot_amp * breathe
+	if a._blender._active:
+		var off: Array[Vector3] = a._off
+		for slot_index: int in range(ProceduralAnimator.SLOT_COUNT):
+			off[slot_index] = a._idle_off_cache[slot_index]
+		a._blender.advance(step)
+		a._blender.apply(a)
+		a._idle_cache_valid = not a._blender._active and not a._blender._pending
+		a._apply_transforms()
+		return true
+	ProceduralPoseWriter.apply_idle_root(
+		vroot, a._root_base_pos, a._root_base_rot, a._root_pos_offset, a._root_rot_offset
+	)
+	return true

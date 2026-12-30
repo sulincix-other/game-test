@@ -2,6 +2,15 @@
 
 All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the Semantic Versioning policy in `docs/RELEASE.md` §2. Latest product release: **[1.5.0]** (build label `release`, tag `v1.5.0`; prior releases [1.4.0], [1.3.0], [1.2.2], [1.2.1], [1.2.0], [1.1.0] and [1.0.0] historical). Entries summarize verified wave commits; exact per-file details are in `git log` and `docs/integration/*.md`. Release docs are synced at scorecard Rev 94 — snapshot **96.9/100** (weighted 96.91); 1.5.0 packages the post-1.4.0 Rev 94 wave (`2bb2869`; release metadata Rev 95). Historical pre-1.0.0 wave sections are kept below as an audit trail.
 
+## [Unreleased] — Rev 99 prediction/culling/controller frame cuts + world micro (2026-12-30)
+
+### Changed
+
+- **Animation:** `ProceduralAnimatorPoses.try_advance_idle_controller` verified steady-idle/blend fast path skips duplicated animator.advance guard chain; attack pose cache moved to helper with cached model/equipment key strings invalidated on changes; X11 probe animation_advance 20.38→17.19 ms, animators_only 16.50→14.77, controller overhead 3.88→2.42 ms.
+- **Pick/cursor:** hover pick cache revalidates cached target with one visibility check on `visibility_updated` instead of clear/rescan while visible (+test); `SkirmishPicking.pick_entity` hoists camera/viewport/projection and rejects far candidates with an estimated pixel-radius broadphase before exact second unprojection; input_pick max 7.24→5.97 ms, cursor node 8.34→7.21 ms.
+- **Culling:** RTS 6-plane fast path now covers fog-filtered matches (filter hoisted, called only after frustum test) and caches no-filter frustum results by frustum version + entity position; short cull probe avg 7.52/p50 6.68 vs 8.22/7.23.
+- **World/fog:** spacing grid fill reset + typed auto-attack target validation (hashes unchanged 855348440 / 1588333385); fog union skips wholly out-of-grid radius boxes and clamps edge intervals to match `FogGrid.reveal_circle` exactly (new multiword/out-of-grid/shrink parity test). Targeted 60 tests PASS; validator 226 `.tres` 0/0; hygiene 4/4; full suite **81 suites / 714 tests / 714 passed / 0 failed / 18,819 assertions PASS**. 60 FPS still open; report `docs/performance/post_1_3_0_optimization.md` Rev 99.
+
 ## [Unreleased] — Rev 98 world-tick spikes + threat scan + death/HUD storm cuts (2026-12-30)
 
 ### Changed

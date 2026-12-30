@@ -26,6 +26,7 @@ var _projection: int = -1
 var _keep_aspect: int = -1
 var _world_id: int = 0
 var _event_driven: bool = false
+var _visibility_dirty: bool = false
 
 
 ## Returns the nearest selectable entity under [param screen_position], reusing
@@ -58,8 +59,19 @@ func pick(
 		if _result == null or (
 			typeof(_result) == TYPE_OBJECT and is_instance_valid(_result)
 		):
-			return _result
-		clear()
+			if not _visibility_dirty:
+				return _result
+			_visibility_dirty = false
+			if _result != null:
+				# Fog revision changed: one cheap visibility query on the cached
+				# target avoids rescanning all selectables while it stays visible.
+				if not visible_check.is_valid() or bool(visible_check.call(_result)):
+					return _result
+			clear()
+		else:
+			clear()
+	else:
+		_visibility_dirty = false
 	var selectables: Array = []
 	if selectables_provider.is_valid():
 		var raw: Variant = selectables_provider.call()
@@ -81,7 +93,15 @@ func pick(
 	_projection = int(camera.projection)
 	_keep_aspect = int(camera.keep_aspect)
 	_world_id = world_id
+	_visibility_dirty = false
 	return picked
+
+
+## Marks the cached target for lightweight visibility revalidation on the next
+## pick instead of a full selectable rescan (fog grid revision changed).
+func notify_visibility_changed() -> void:
+	if _has_result:
+		_visibility_dirty = true
 
 
 ## Enables event-driven invalidation (world signals call [method clear]); when
@@ -104,3 +124,4 @@ func clear() -> void:
 	_has_result = false
 	_result = null
 	_msec = -1000000
+	_visibility_dirty = false

@@ -1,11 +1,55 @@
 extends "res://tests/framework/test_case.gd"
-## Frame-pipeline optimization tests (Rev 97): FogGrid fast coverage commit
-## parity with the manual reveal pass, fast clear, and visibility-scan
-## staggering helpers for animation/VFX/health-bar presentation layers.
+## Frame-pipeline optimization tests (Rev 97-99): FogGrid fast coverage commit
+## parity with the manual reveal pass (including multiword grids and
+## out-of-grid edge sources), fast clear, visibility-scan staggering helpers,
+## hover-pick visibility revalidation and picking broadphase parity for
+## presentation layers.
 
 const FogGridScript = preload("res://scripts/domain/vision/fog_grid.gd")
 const RuntimeScript = preload("res://scripts/application/services/world/skirmish_visibility_runtime.gd")
 const HealthBarCandidates = preload("res://scripts/presentation/skirmish/health_bar_candidates.gd")
+
+
+class PickTarget:
+	extends Node3D
+	var owner_player_id: int = 1
+	var alive: bool = true
+	func is_selectable() -> bool: return alive
+	func is_alive() -> bool: return alive
+	func get_selection_radius() -> float: return 0.6
+	func get_entity_kind() -> StringName: return &"unit"
+
+
+func test_hover_pick_cache_visibility_change_revalidates_without_rescan() -> void:
+	var camera := Camera3D.new()
+	add_root_node(camera)
+	camera.position = Vector3(0.0, 6.0, 8.0)
+	var target := PickTarget.new()
+	add_root_node(target)
+	target.position = Vector3.ZERO
+	camera.look_at(Vector3.ZERO, Vector3.UP)
+	await get_scene_tree().process_frame
+	var screen: Vector2 = SkirmishPicking.entity_screen_point(camera, target)
+	var cache := SkirmishHoverPickCache.new()
+	var scans: Array[int] = [0]
+	var visibility_checks: Array[int] = [0]
+	var provider := func() -> Array:
+		scans[0] += 1
+		return [target] as Array
+	var visible := func(entity: Variant) -> bool:
+		visibility_checks[0] += 1
+		return is_instance_valid(entity) and bool((entity as PickTarget).alive)
+	assert_eq(cache.pick(camera, screen, provider, visible), target, "initial pick")
+	assert_eq(scans[0], 1, "first pick scans selectables once")
+	cache.notify_visibility_changed()
+	assert_eq(cache.pick(camera, screen, provider, visible), target, "still visible target reused")
+	assert_eq(scans[0], 1, "visibility change does not rescan while target visible")
+	assert_eq(visibility_checks[0], 2, "one cheap visibility check on cached target")
+	target.alive = false
+	cache.notify_visibility_changed()
+	assert_null(cache.pick(camera, screen, provider, visible), "hidden target invalidated")
+	assert_eq(scans[0], 2, "hidden target repicks once")
+	assert_eq(visibility_checks[0], 3, "hidden target check then fresh pick visibility")
 
 
 func _make_sources() -> RuntimeScript.ViewerSourceCache:
@@ -95,3 +139,46 @@ func test_staggered_visibility_next_spreads_and_recurs() -> void:
 	var recurring_b: float = HealthBarCandidates.staggered_visibility_next(12, 5.0, 0.2, true)
 	assert_almost_eq(recurring_a, 5.2, 0.0001, "subsequent checks recur at exact interval")
 	assert_almost_eq(recurring_b, 5.2, 0.0001)
+
+
+func test_fog_grid_many_sources_multiword_edges_parity() -> void:
+	var bounds := Rect2(-60.0, -40.0, 240.0, 120.0)
+	var fast_grid: FogGrid = FogGridScript.new()
+	fast_grid.configure(bounds, 2.0, false)
+	var manual_grid: FogGrid = FogGridScript.new()
+	manual_grid.configure(bounds, 2.0, false)
+	var runtime: RuntimeScript = RuntimeScript.new()
+	var cache: RuntimeScript.ViewerSourceCache = RuntimeScript.ViewerSourceCache.new()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20261230
+	for index: int in range(240):
+		cache.ids.append(index + 1)
+		cache.positions.append(Vector3(
+			rng.randf_range(-80.0, 200.0), 0.0, rng.randf_range(-60.0, 100.0)
+		))
+		cache.radii.append(rng.randf_range(6.0, 34.0))
+	# Out-of-bounds and oversized circles exercise clamped box bounds and the
+	# outside-grid early skip without faking boundary edge cells.
+	cache.ids.append(1001)
+	cache.positions.append(Vector3(-120.0, 0.0, -90.0))
+	cache.radii.append(18.0)
+	cache.ids.append(1002)
+	cache.positions.append(Vector3(110.0, 0.0, 20.0))
+	cache.radii.append(140.0)
+	cache.ids.append(1003)
+	cache.positions.append(Vector3(0.0, 0.0, 0.0))
+	cache.radii.append(0.0)
+	assert_eq(runtime._apply_sources_union(fast_grid, cache), 1, "multiword fast pass changes cells")
+	assert_true(_manual_pass(manual_grid, cache), "multiword manual pass changes cells")
+	assert_eq(fast_grid.get_states(), manual_grid.get_states(), "multiword states match")
+	assert_eq(
+		fast_grid.get_visible_cell_count(), manual_grid.get_visible_cell_count(),
+		"multiword visible cell counts match"
+	)
+	# Shrink every source after the initial pass; stale coverage must demote
+	# exactly like the manual pass.
+	for radius_index: int in range(cache.radii.size()):
+		cache.radii[radius_index] = 1.25
+	assert_eq(runtime._apply_sources_union(fast_grid, cache), 1, "shrunk sources change cells")
+	assert_true(_manual_pass(manual_grid, cache), "manual shrunk sources change cells")
+	assert_eq(fast_grid.get_states(), manual_grid.get_states(), "shrunk multiword states match")
