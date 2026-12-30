@@ -811,4 +811,4 @@ Pending wiring tasks collected from agent reports; do them when the owning files
 ## Rev 105 — 1.5.3 release packaging (2026-12-30)
 
 - [x] 1.5.3 metadata + `RELEASE_NOTES_1.5.3.md` + docs synced; CODEBASE_MAP `c9b5475-rev105`; local gate inherited from Rev 104 `4ecf4e6` (88 suites / 740 tests / 20,655 assertions, validator 226 `.tres` 0/0, hygiene 4/4).
-- [ ] Hosted v1.5.3 release/CI/Pages result recorded after push.
+- [x] Hosted v1.5.3 verified: release 52743353129 success (8 assets, target 65c050e), CI 52743353365 success, Pages 52743353331 success, deploy 52743513871 success.

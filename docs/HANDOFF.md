@@ -3,7 +3,7 @@
 ## Rev 105 — 1.5.3 release packaging (2026-12-30)
 
 - **1.5.3 patch release:** packages Rev 103–104 (`8232eef`, `4ecf4e6`) on top of 1.5.2. Version strings 1.5.3 (Android code 11), `RELEASE_NOTES_1.5.3.md`, CHANGELOG `[1.5.3]`, docs synced, `CODEBASE_MAP` `c9b5475-rev105`. Local gate inherited from Rev 104 (`4ecf4e6`): **88 suites / 740 tests / 740 passed / 20,655 assertions**; validator 226 `.tres` 0/0; hygiene 4/4.
-- **Kalan:** hosted `v1.5.3` release/CI/Pages sonucu push sonrası kayıt; bedava ses varlığı araştırması + ses iyileştirme; async roadmap ve 60 FPS hedefi açık.
+- **Kalan:** hosted v1.5.3 doğrulandı: release 52743353129 success, CI 52743353365 success, Pages 52743353331 success, deploy 52743513871 success, 8 asset, target 65c050e, publish 2026-12-30T11:49:07Z; bedava ses varlığı araştırması + ses iyileştirme; async roadmap ve 60 FPS hedefi açık.
 
 
 ## Rev 104 — AI structure review, island colonies, rule audit & Low lighting parity

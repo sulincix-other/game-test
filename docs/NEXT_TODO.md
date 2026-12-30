@@ -24,7 +24,7 @@
 
 - [x] **1.5.3 release metadata:** project.godot 1.5.3, Windows preset 1.5.3.0, Android code 11 / name 1.5.3, menu `RELEASE  ·  v1.5.3`, BuildInfo, `docs/RELEASE_NOTES_1.5.3.md`, CHANGELOG `[1.5.3]`, docs synced; CODEBASE_MAP `c9b5475-rev105`.
 - [x] Local gate inherited from Rev 104 `4ecf4e6`: 88 suites / 740 tests / 20,655 assertions PASS; validator 226 `.tres` 0/0; hygiene 4/4.
-- [ ] Hosted `v1.5.3` release/CI/Pages result recorded after push.
+- [x] Hosted `v1.5.3` verified: release 52743353129 success (8 assets, target 65c050e, Linux/server packaged smoke + advisory Windows smoke PASS), CI 52743353365 success, Pages 52743353331 success, deploy 52743513871 success.
 - [ ] Free audio asset research + sound improvements; async roadmap; 60 FPS target.
 
 ### Rev 104 checklist
