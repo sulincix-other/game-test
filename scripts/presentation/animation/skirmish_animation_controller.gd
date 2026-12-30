@@ -147,6 +147,12 @@ func _is_entity_visible(entity: Node3D, kind: StringName) -> bool:
 		return bool(value)
 	return true
 
+## Deterministic per-record phase offset so mass-battle visibility queries are
+## spread across the interval instead of all firing on the same frame.
+static func _visibility_phase_offset(entity_id: int) -> float:
+	return VISIBILITY_CHECK_INTERVAL * float(posmod(entity_id * 37 + 11, 64)) / 64.0
+
+
 func _record_visible(record: TrackedEntity) -> bool:
 	if not _visibility_provider.is_valid():
 		record.was_hidden = false
@@ -159,8 +165,11 @@ func _record_visible(record: TrackedEntity) -> bool:
 		record.next_visibility_check = 0.0
 		return false
 	if not record.visibility_checked or _clock >= record.next_visibility_check:
+		var first_check: bool = not record.visibility_checked
 		record.visibility_checked = true
-		record.next_visibility_check = _clock + VISIBILITY_CHECK_INTERVAL
+		record.next_visibility_check = _clock + VISIBILITY_CHECK_INTERVAL + (
+			_visibility_phase_offset(record.entity_id) if first_check else 0.0
+		)
 		record.visible_cached = _is_entity_visible(record.entity, record.kind)
 	return record.visible_cached
 
@@ -625,11 +634,48 @@ func advance(delta: float) -> void:
 		if record.was_hidden:
 			record.was_hidden = false
 			_sync_hidden_baseline(record, entity)
-		_update_record(record, step)
+		if not _try_advance_steady_idle(record, step):
+			_update_record(record, step)
 	get_ambient_animator().advance(step)
 	_get_sheep_tracker().advance(step)
 	_get_wild_tracker().advance(step)
 	_get_fish_tracker().advance(step)
+
+
+## Steady-idle non-worker unit fast path: skips task/mode/health/cooldown
+## branchwork when the unit has stayed in the cached idle pose (health and
+## hit-pulse baselines still update, anything unexpected falls back).
+func _try_advance_steady_idle(record: TrackedEntity, step: float) -> bool:
+	var unit: SkirmishUnitEntity = record.unit_entity
+	if (
+		unit == null or record.kind != KIND_UNIT or record.is_worker_unit
+		or not record.lod_idle
+	):
+		return false
+	var ustate: UnitState = unit._state
+	if ustate == null or not ustate._is_alive:
+		return false
+	if unit._task != SkirmishUnitEntity.TASK_IDLE or unit._is_moving:
+		return false
+	var animator: ProceduralAnimator = record.animator
+	if (
+		animator._mode != ProceduralAnimator.Mode.IDLE or not animator._idle_cache_valid
+		or animator._attack_timer > 0.0 or animator._hit_timer > 0.0 or animator._pop_timer > 0.0
+		or animator._blender._pending or animator._blender._active or animator._has_facing_target
+		or animator._ship_mode or animator._facing_offset_y != 0.0
+		or animator._applied_facing_offset_y != 0.0 or animator._scale_factor != 1.0
+	):
+		return false
+	var health_now: float = ustate._current_health
+	if health_now < record.last_health - HEALTH_DROP_EPSILON and health_now > 0.0:
+		return false
+	if record.seen_hit_count != animator._hit_pulse_count:
+		return false
+	record.last_health = health_now
+	record.last_task = unit._task
+	record.last_cooldown = unit._attack_cooldown
+	animator.advance(step)
+	return true
 
 
 func _record_alive(record: TrackedEntity) -> bool:
@@ -774,12 +820,23 @@ func _update_record(record: TrackedEntity, step: float) -> void:
 		var constructed: bool = SkirmishAnimationReaders._read_bool(entity, &"is_constructed", true)
 		get_ambient_animator().set_entity_active(record.entity_id, constructed and entity.is_visible_in_tree())
 	animator.advance(step)
-	var idle_lod_now: bool = record.kind == KIND_UNIT \
-		and animator._mode == ProceduralAnimator.Mode.IDLE \
-		and animator._idle_cache_valid and animator._attack_timer <= 0.0 \
-		and animator._hit_timer <= 0.0 and animator._pop_timer <= 0.0 \
-		and not animator._blender._pending and not animator._blender._active \
-		and not animator._ship_mode
+	# Mass battles stagger steady idle breathing and short idle settle blends to
+	# the shared 15 Hz MultiMesh bucket cadence; small battles stay full-rate.
+	var mass_battle: bool = _tracked_list.size() > 64
+	var idle_lod_now: bool
+	if mass_battle:
+		idle_lod_now = record.kind == KIND_UNIT \
+			and animator._mode == ProceduralAnimator.Mode.IDLE \
+			and animator._idle_off_valid and animator._attack_timer <= 0.0 \
+			and animator._hit_timer <= 0.0 and animator._pop_timer <= 0.0 \
+			and not animator._ship_mode
+	else:
+		idle_lod_now = record.kind == KIND_UNIT \
+			and animator._mode == ProceduralAnimator.Mode.IDLE \
+			and animator._idle_cache_valid and animator._attack_timer <= 0.0 \
+			and animator._hit_timer <= 0.0 and animator._pop_timer <= 0.0 \
+			and not animator._blender._pending and not animator._blender._active \
+			and not animator._ship_mode
 	if idle_lod_now != record.lod_idle:
 		record.lod_idle = idle_lod_now
 		UnitMultiMeshBatch.set_binding_idle_lod(record.visual_root, idle_lod_now, record.entity_id)

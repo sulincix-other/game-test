@@ -18,6 +18,7 @@ extends RefCounted
 const META_BINDING: StringName = &"unit_multimesh_binding"
 const BATCH_ROOT_NAME: String = "UnitMultiMeshBatchRoot"
 const CAPACITY_CHUNK: int = 8
+const LOD_PHASES: int = 4
 const PROCESS_PRIORITY: int = 1000
 const FAR_AABB: AABB = AABB(Vector3(-4096.0, -512.0, -4096.0), Vector3(8192.0, 2048.0, 8192.0))
 const ZERO_TRANSFORM: Transform3D = Transform3D(Basis(Vector3.ZERO, Vector3.ZERO, Vector3.ZERO), Vector3.ZERO)
@@ -61,6 +62,7 @@ class _Group:
 class _Entry:
 	extends RefCounted
 	var group: _Group = null
+	var multimesh: MultiMesh = null
 	var slot: int = -1
 	var offset: int = 0
 
@@ -328,6 +330,7 @@ static func _group_add_entry(group: _Group, entry: _Entry) -> void:
 	group.active_count += 1
 	entry.slot = slot
 	entry.offset = slot * STRIDE
+	entry.multimesh = group.multimesh
 	group.slot_entries[slot] = entry
 	group.slot_colors[slot] = Color.WHITE
 	var mm: MultiMesh = group.multimesh
@@ -362,13 +365,14 @@ static func _group_remove_entry(entry: _Entry) -> void:
 		group.mmi.visible = false
 	entry.slot = -1
 	entry.group = null
+	entry.multimesh = null
 
 
 static func _tick() -> void:
 	if _bindings.is_empty():
 		return
 	_tick_frame += 1
-	var lod_slot: int = _tick_frame % 3
+	var lod_slot: int = _tick_frame % LOD_PHASES
 	var binding_count: int = _bindings.size()
 	for index: int in range(binding_count - 1, -1, -1):
 		var binding: _Binding = _bindings[index]
@@ -398,11 +402,11 @@ static func _tick() -> void:
 			domain.last_inst = inst
 			domain.has_last = true
 			for entry: _Entry in domain.entries:
-				var group: _Group = entry.group
 				var slot: int = entry.slot
-				if group == null or slot < 0 or slot >= group.active_count:
+				var mm: MultiMesh = entry.multimesh
+				if slot < 0 or mm == null:
 					continue
-				group.multimesh.set_instance_transform(slot, inst)
+				mm.set_instance_transform(slot, inst)
 
 
 static func _write_binding_hidden(binding: _Binding) -> void:
@@ -411,11 +415,11 @@ static func _write_binding_hidden(binding: _Binding) -> void:
 	for domain: _DomainRef in binding.domains:
 		domain.has_last = false
 		for entry: _Entry in domain.entries:
-			var group: _Group = entry.group
 			var slot: int = entry.slot
-			if group == null or slot < 0 or slot >= group.active_count:
+			var mm: MultiMesh = entry.multimesh
+			if slot < 0 or mm == null:
 				continue
-			group.multimesh.set_instance_transform(slot, ZERO_TRANSFORM)
+			mm.set_instance_transform(slot, ZERO_TRANSFORM)
 	binding.hidden_written = true
 
 
@@ -436,13 +440,13 @@ static func _sync_binding_colors(binding: _Binding) -> void:
 	binding.colors_dirty = false
 	for entry: _Entry in binding.color_entries:
 		var group: _Group = entry.group
-		if group == null or entry.slot < 0 or entry.slot >= group.active_count:
+		if group == null or entry.slot < 0 or entry.multimesh == null:
 			continue
 		var factor: Color = _team_color_factor(group, binding)
 		if group.slot_colors[entry.slot] == factor:
 			continue
 		group.slot_colors[entry.slot] = factor
-		group.multimesh.set_instance_color(entry.slot, factor)
+		entry.multimesh.set_instance_color(entry.slot, factor)
 
 
 static func _team_color_factor(group: _Group, binding: _Binding) -> Color:
@@ -493,12 +497,12 @@ static func get_recolored_bucket_count(visual_root: Node) -> int:
 
 
 ## Marks a unit's MultiMesh binding as steady-idle so its per-frame transform
-## write is staggered to ~20 Hz (three interleaved phases). Moving, attacking,
-## hit, death and spawn-pop frames always pass false for full 60 Hz updates.
+## write is staggered across interleaved phases (~15 Hz at 60 fps). Moving,
+## attacking, hit, death and spawn-pop frames always pass false for full 60 Hz.
 static func set_binding_idle_lod(visual_root: Node, idle_lod: bool, phase_seed: int) -> void:
 	if visual_root == null or not is_instance_valid(visual_root):
 		return
-	var phase: int = posmod(phase_seed, 3)
+	var phase: int = posmod(phase_seed, LOD_PHASES)
 	for child: Node in visual_root.get_children():
 		if not child.has_meta(META_BINDING):
 			continue

@@ -27,6 +27,11 @@ var _visible_mask: PackedByteArray = PackedByteArray()
 ## scanning the whole grid on every commit (8 viewers x map cells per tick).
 var _pass_cells: PackedInt32Array = PackedInt32Array()
 var _visible_cells: PackedInt32Array = PackedInt32Array()
+## Row-major visible bitset for the fast union-mask commit path. Diffing whole
+## 64-cell words skips unchanged cells between cadence refreshes.
+var _visible_words: PackedInt64Array = PackedInt64Array()
+var _visible_words_valid: bool = true
+var _manual_mask_synced: bool = true
 var _revision: int = 0
 var _configured: bool = false
 
@@ -43,6 +48,9 @@ func configure(bounds: Rect2, cell_size: float = 2.0, start_explored: bool = fal
 	_visible_mask = PackedByteArray()
 	_pass_cells = PackedInt32Array()
 	_visible_cells = PackedInt32Array()
+	_visible_words = PackedInt64Array()
+	_visible_words_valid = true
+	_manual_mask_synced = true
 	if not _is_valid_bounds(bounds):
 		_bounds = Rect2()
 		_revision += 1
@@ -62,6 +70,9 @@ func configure(bounds: Rect2, cell_size: float = 2.0, start_explored: bool = fal
 	_states.fill(initial)
 	_visible_mask.resize(total)
 	_visible_mask.fill(0)
+	var words: int = (cols + 63) >> 6
+	_visible_words.resize(rows * words)
+	_visible_words.fill(0)
 	_revision += 1
 
 
@@ -71,6 +82,9 @@ func is_configured() -> bool:
 
 ## Clears the current-visible accumulation mask before a visibility pass.
 func begin_visibility_pass() -> void:
+	if not _manual_mask_synced:
+		_rebuild_manual_mask_from_states()
+	_manual_mask_synced = true
 	if _pass_cells.is_empty():
 		return
 	for index: int in _pass_cells:
@@ -130,7 +144,144 @@ func commit_visibility_pass() -> bool:
 	if changed:
 		_revision += 1
 	_visible_cells = _pass_cells.duplicate()
+	_visible_words_valid = false
+	_manual_mask_synced = true
 	return changed
+
+
+## Fast union-mask commit used by [SkirmishVisibilityRuntime]: [param coverage]
+## is a row-major bitset (cols padded to 64-bit words) of currently visible
+## cells. Diffs words against the previous pass so steady cadence refreshes
+## touch only changed cells instead of clearing/scanning the whole visible area.
+func commit_visibility_coverage(coverage: PackedInt64Array) -> bool:
+	if _cols <= 0 or _rows <= 0 or _states.is_empty():
+		return false
+	var words: int = (_cols + 63) >> 6
+	if coverage.size() != _rows * words:
+		return false
+	if _visible_words.size() != coverage.size() or not _visible_words_valid:
+		_rebuild_visible_words_from_states(words)
+	var changed: bool = false
+	var states: PackedByteArray = _states
+	var visible_words: PackedInt64Array = _visible_words
+	var cols: int = _cols
+	var rows: int = _rows
+	var row: int = 0
+	while row < rows:
+		var base_word: int = row * words
+		var base_cell: int = row * cols
+		var word_index: int = 0
+		while word_index < words:
+			var index: int = base_word + word_index
+			var now: int = coverage[index]
+			var before: int = visible_words[index]
+			if now != before:
+				visible_words[index] = now
+				var lost: int = before & ~now
+				var gained: int = now & ~before
+				if lost != 0 or gained != 0:
+					var col_base: int = word_index << 6
+					var limit: int = mini(64, cols - col_base)
+					var bit: int = 0
+					while bit < limit:
+						var mask: int = 1 << bit
+						if gained & mask != 0:
+							var cell: int = base_cell + col_base + bit
+							if states[cell] != STATE_VISIBLE:
+								states[cell] = STATE_VISIBLE
+								changed = true
+						elif lost & mask != 0:
+							var cell_lost: int = base_cell + col_base + bit
+							if states[cell_lost] != STATE_EXPLORED:
+								states[cell_lost] = STATE_EXPLORED
+								changed = true
+						bit += 1
+			word_index += 1
+		row += 1
+	_visible_words = visible_words
+	_states = states
+	_manual_mask_synced = false
+	if changed:
+		_revision += 1
+	return changed
+
+
+## Fast clear of all visible cells (no vision sources remain for a viewer).
+func clear_visibility_fast() -> bool:
+	if _cols <= 0 or _rows <= 0 or _states.is_empty():
+		return false
+	var words: int = (_cols + 63) >> 6
+	var total_words: int = _rows * words
+	if _visible_words.size() != total_words or not _visible_words_valid:
+		_rebuild_visible_words_from_states(words)
+	var changed: bool = false
+	var states: PackedByteArray = _states
+	var cols: int = _cols
+	var rows: int = _rows
+	var row: int = 0
+	while row < rows:
+		var base_word: int = row * words
+		var base_cell: int = row * cols
+		var word_index: int = 0
+		while word_index < words:
+			var index: int = base_word + word_index
+			var word: int = _visible_words[index]
+			if word != 0:
+				_visible_words[index] = 0
+				var col_base: int = word_index << 6
+				var limit: int = mini(64, cols - col_base)
+				var bit: int = 0
+				while bit < limit:
+					if (word & (1 << bit)) != 0:
+						var cell: int = base_cell + col_base + bit
+						if states[cell] != STATE_EXPLORED:
+							states[cell] = STATE_EXPLORED
+							changed = true
+					bit += 1
+			word_index += 1
+		row += 1
+	_states = states
+	_manual_mask_synced = false
+	if changed:
+		_revision += 1
+	return changed
+
+
+func _rebuild_visible_words_from_states(words: int) -> void:
+	var total_words: int = _rows * words
+	_visible_words.resize(total_words)
+	_visible_words.fill(0)
+	var cols: int = _cols
+	var rows: int = _rows
+	var states: PackedByteArray = _states
+	var row: int = 0
+	while row < rows:
+		var base_cell: int = row * cols
+		var base_word: int = row * words
+		var col: int = 0
+		while col < cols:
+			if states[base_cell + col] == STATE_VISIBLE:
+				_visible_words[base_word + (col >> 6)] |= 1 << (col & 63)
+			col += 1
+		row += 1
+	_visible_words_valid = true
+
+
+func _rebuild_manual_mask_from_states() -> void:
+	var total: int = _cols * _rows
+	var visible_cells := PackedInt32Array()
+	if _visible_mask.size() != total:
+		_visible_mask.resize(total)
+	_visible_mask.fill(0)
+	var index: int = 0
+	while index < total:
+		if _states[index] == STATE_VISIBLE:
+			_visible_mask[index] = 1
+			visible_cells.append(index)
+		index += 1
+	_pass_cells = visible_cells
+	_visible_cells = visible_cells.duplicate()
+	_manual_mask_synced = true
 
 
 ## Reveals every cell as EXPLORED without marking anything VISIBLE (start

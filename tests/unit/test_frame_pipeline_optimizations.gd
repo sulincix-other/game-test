@@ -1,0 +1,97 @@
+extends "res://tests/framework/test_case.gd"
+## Frame-pipeline optimization tests (Rev 97): FogGrid fast coverage commit
+## parity with the manual reveal pass, fast clear, and visibility-scan
+## staggering helpers for animation/VFX/health-bar presentation layers.
+
+const FogGridScript = preload("res://scripts/domain/vision/fog_grid.gd")
+const RuntimeScript = preload("res://scripts/application/services/world/skirmish_visibility_runtime.gd")
+const HealthBarCandidates = preload("res://scripts/presentation/skirmish/health_bar_candidates.gd")
+
+
+func _make_sources() -> RuntimeScript.ViewerSourceCache:
+	var cache: RuntimeScript.ViewerSourceCache = RuntimeScript.ViewerSourceCache.new()
+	cache.ids = PackedInt32Array([11, 22])
+	cache.positions = PackedVector3Array([Vector3(-4.0, 0.0, -3.0), Vector3(4.0, 0.0, 4.0)])
+	cache.radii = PackedFloat64Array([3.5, 4.2])
+	return cache
+
+
+func _manual_pass(grid: FogGrid, cache: RuntimeScript.ViewerSourceCache) -> bool:
+	grid.begin_visibility_pass()
+	for index: int in range(cache.ids.size()):
+		grid.reveal_circle(cache.positions[index], cache.radii[index])
+	return grid.commit_visibility_pass()
+
+
+func test_fog_grid_fast_coverage_matches_manual_pass() -> void:
+	var bounds := Rect2(-10.0, -10.0, 20.0, 20.0)
+	var fast_grid: FogGrid = FogGridScript.new()
+	fast_grid.configure(bounds, 2.0, false)
+	var manual_grid: FogGrid = FogGridScript.new()
+	manual_grid.configure(bounds, 2.0, false)
+	var runtime: RuntimeScript = RuntimeScript.new()
+	var cache: RuntimeScript.ViewerSourceCache = _make_sources()
+	assert_eq(runtime._apply_sources_union(fast_grid, cache), 1, "first fast pass changes cells")
+	assert_true(_manual_pass(manual_grid, cache), "manual pass changes cells")
+	assert_eq(fast_grid.get_states(), manual_grid.get_states(), "first pass states match")
+	assert_eq(fast_grid.get_revision(), manual_grid.get_revision(), "first pass revisions match")
+	assert_eq(fast_grid.get_visible_cell_count(), manual_grid.get_visible_cell_count())
+	# Identical second pass must be a no-op with no revision bump.
+	assert_eq(runtime._apply_sources_union(fast_grid, cache), 0, "same coverage is no-op")
+	var manual_second: bool = _manual_pass(manual_grid, cache)
+	assert_false(manual_second, "manual same coverage no-op")
+	assert_eq(fast_grid.get_revision(), manual_grid.get_revision(), "no-op revisions match")
+	# Move one source: only changed cells demoted/promoted, states still match.
+	cache.positions[0] = Vector3(-1.0, 0.0, 6.0)
+	assert_eq(runtime._apply_sources_union(fast_grid, cache), 1, "moved source changes cells")
+	assert_true(_manual_pass(manual_grid, cache), "manual moved source changes cells")
+	assert_eq(fast_grid.get_states(), manual_grid.get_states(), "moved pass states match")
+	assert_eq(fast_grid.get_revision(), manual_grid.get_revision(), "moved pass revisions match")
+	# Fast clear matches an empty manual visibility pass.
+	assert_true(fast_grid.clear_visibility_fast(), "fast clear demotes visible cells")
+	manual_grid.begin_visibility_pass()
+	assert_true(manual_grid.commit_visibility_pass(), "manual empty pass demotes cells")
+	assert_eq(fast_grid.get_states(), manual_grid.get_states(), "cleared states match")
+	assert_eq(fast_grid.get_visible_cell_count(), 0, "no visible cells after clear")
+	assert_false(fast_grid.clear_visibility_fast(), "second clear is a no-op")
+
+
+func test_fog_grid_manual_and_fast_paths_interoperate() -> void:
+	var grid: FogGrid = FogGridScript.new()
+	grid.configure(Rect2(-10.0, -10.0, 20.0, 20.0), 2.0, false)
+	var runtime: RuntimeScript = RuntimeScript.new()
+	var cache: RuntimeScript.ViewerSourceCache = _make_sources()
+	assert_eq(runtime._apply_sources_union(grid, cache), 1, "fast pass applied")
+	# Manual pass after fast path sees the currently visible cells as baseline.
+	var manual_cache: RuntimeScript.ViewerSourceCache = RuntimeScript.ViewerSourceCache.new()
+	manual_cache.ids = PackedInt32Array([33])
+	manual_cache.positions = PackedVector3Array([Vector3(6.0, 0.0, -6.0)])
+	manual_cache.radii = PackedFloat64Array([2.5])
+	assert_true(_manual_pass(grid, manual_cache), "manual pass after fast path changes cells")
+	var expected_visible: int = 0
+	var states: PackedByteArray = grid.get_states()
+	for value: int in states:
+		if value == FogGrid.STATE_VISIBLE:
+			expected_visible += 1
+	assert_greater(float(expected_visible), 0.0)
+	var revision_before: int = grid.get_revision()
+	# Fast path after manual pass rebuilds its bitset from authoritative states.
+	assert_eq(runtime._apply_sources_union(grid, cache), 1, "fast pass after manual path works")
+	assert_greater(float(grid.get_revision()), float(revision_before), "revision bumped after fast pass")
+	assert_greater(float(grid.get_visible_cell_count()), 0.0, "fast pass leaves visible cells")
+
+
+func test_staggered_visibility_next_spreads_and_recurs() -> void:
+	var first_a: float = HealthBarCandidates.staggered_visibility_next(11, 1.0, 0.2, false)
+	var first_b: float = HealthBarCandidates.staggered_visibility_next(12, 1.0, 0.2, false)
+	assert_true(first_a >= 1.2 and first_a < 1.4, "first check delayed within one interval")
+	assert_true(first_b >= 1.2 and first_b < 1.4)
+	assert_false(is_equal_approx(first_a, first_b), "different ids get distinct phases")
+	assert_almost_eq(
+		HealthBarCandidates.staggered_visibility_next(11, 1.0, 0.2, false),
+		first_a, 0.0001, "phase is deterministic per id"
+	)
+	var recurring_a: float = HealthBarCandidates.staggered_visibility_next(11, 5.0, 0.2, true)
+	var recurring_b: float = HealthBarCandidates.staggered_visibility_next(12, 5.0, 0.2, true)
+	assert_almost_eq(recurring_a, 5.2, 0.0001, "subsequent checks recur at exact interval")
+	assert_almost_eq(recurring_b, 5.2, 0.0001)

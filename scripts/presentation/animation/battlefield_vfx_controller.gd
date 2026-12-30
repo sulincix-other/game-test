@@ -499,8 +499,14 @@ func _record_anchor_visible(record: VfxRecords.TrackedEntity, pos: Vector3, radi
 		record.was_hidden = false
 		return true
 	if not record.visibility_checked or _clock >= record.next_visibility_check:
+		var first_check: bool = not record.visibility_checked
 		record.visibility_checked = true
-		record.next_visibility_check = _clock + VISIBILITY_REFRESH_INTERVAL
+		var stagger: float = VISIBILITY_REFRESH_INTERVAL * float(
+			posmod(record.entity_id * 37 + 11, 64)
+		) / 64.0
+		record.next_visibility_check = _clock + VISIBILITY_REFRESH_INTERVAL + (
+			stagger if first_check else 0.0
+		)
 		record.visible_cached = _is_anchor_visible(pos, radius)
 	return record.visible_cached
 

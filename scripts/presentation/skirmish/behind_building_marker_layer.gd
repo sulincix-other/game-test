@@ -86,8 +86,12 @@ var _building_height_cache: Dictionary = {}
 var _last_camera: Camera3D = null
 var _last_viewport_size: Vector2 = Vector2.ZERO
 var _entity_cache: Array[Node3D] = []
-var _entity_ids: Dictionary = {}
-var _entity_kinds: Dictionary = {}
+## Parallel id/kind arrays aligned with _entity_cache (1 = unit, 2 = building);
+## avoids per-pass instance-id dictionary lookups over 2,000 selectables.
+var _entity_cache_ids: PackedInt32Array = PackedInt32Array()
+var _entity_cache_kinds: PackedByteArray = PackedByteArray()
+var _unit_cache: Array[SkirmishUnitEntity] = []
+var _unit_cache_ids: PackedInt32Array = PackedInt32Array()
 var _entity_cache_elapsed: float = ENTITY_CACHE_INTERVAL
 var _entity_cache_dirty: bool = true
 var _occluder_elapsed: float = OCCLUDER_CACHE_INTERVAL
@@ -219,8 +223,10 @@ func clear_all() -> void:
 	_occluders.clear()
 	_building_height_cache.clear()
 	_entity_cache.clear()
-	_entity_ids.clear()
-	_entity_kinds.clear()
+	_entity_cache_ids = PackedInt32Array()
+	_entity_cache_kinds = PackedByteArray()
+	_unit_cache.clear()
+	_unit_cache_ids = PackedInt32Array()
 	_entity_cache_elapsed = ENTITY_CACHE_INTERVAL
 	_entity_cache_dirty = true
 	_occluder_elapsed = OCCLUDER_CACHE_INTERVAL
@@ -370,9 +376,13 @@ func _refresh_entity_cache(step: float) -> void:
 	_entity_cache_elapsed = 0.0
 	_entity_cache_dirty = false
 	_entity_cache.clear()
-	_entity_ids.clear()
-	_entity_kinds.clear()
+	_unit_cache.clear()
+	var ids := PackedInt32Array()
+	var kinds := PackedByteArray()
 	if _world == null or not is_instance_valid(_world) or not _world.has_method("get_selectables"):
+		_entity_cache_ids = ids
+		_entity_cache_kinds = kinds
+		_unit_cache_ids = PackedInt32Array()
 		_occluder_dirty = true
 		return
 	var raw: Variant = _world.call("get_selectables")
@@ -380,28 +390,51 @@ func _refresh_entity_cache(step: float) -> void:
 	var previous_id: int = -2147483648
 	if raw is Array:
 		for item: Variant in raw as Array:
-			if item is Node3D and is_instance_valid(item as Node3D):
-				var node: Node3D = item as Node3D
-				_entity_cache.append(node)
-				var key: int = node.get_instance_id()
-				if node is SkirmishUnitEntity:
-					var unit: SkirmishUnitEntity = node as SkirmishUnitEntity
-					_entity_ids[key] = unit.entity_id
-					_entity_kinds[key] = &"unit"
-					if unit.entity_id < previous_id:
-						ascending = false
-					previous_id = unit.entity_id
-				else:
-					var item_id: int = _entity_id(node)
-					_entity_ids[key] = item_id
-					_entity_kinds[key] = _entity_kind(node)
-					if item_id < previous_id:
-						ascending = false
-					previous_id = item_id
-	if not ascending:
-		_entity_cache.sort_custom(func(a: Node3D, b: Node3D) -> bool:
-			return int(_entity_ids.get(a.get_instance_id(), 0)) < int(_entity_ids.get(b.get_instance_id(), 0))
-		)
+			if not (item is Node3D) or not is_instance_valid(item as Node3D):
+				continue
+			var node: Node3D = item as Node3D
+			_entity_cache.append(node)
+			if node is SkirmishUnitEntity:
+				var unit: SkirmishUnitEntity = node as SkirmishUnitEntity
+				ids.append(unit.entity_id)
+				kinds.append(1)
+				if unit.entity_id < previous_id:
+					ascending = false
+				previous_id = unit.entity_id
+			else:
+				var item_id: int = _entity_id(node)
+				ids.append(item_id)
+				kinds.append(2 if _entity_kind(node) == &"building" else 0)
+				if item_id < previous_id:
+					ascending = false
+				previous_id = item_id
+	if not ascending and _entity_cache.size() > 1:
+		var count: int = _entity_cache.size()
+		var order: Array[int] = []
+		order.resize(count)
+		for order_index: int in range(count):
+			order[order_index] = order_index
+		order.sort_custom(func(a: int, b: int) -> bool: return ids[a] < ids[b])
+		var nodes_sorted_nodes: Array[Node3D] = []
+		var ids_sorted := PackedInt32Array()
+		var kinds_sorted := PackedByteArray()
+		ids_sorted.resize(count)
+		kinds_sorted.resize(count)
+		for new_index: int in range(count):
+			var old_index: int = order[new_index]
+			nodes_sorted_nodes.append(_entity_cache[old_index])
+			ids_sorted[new_index] = ids[old_index]
+			kinds_sorted[new_index] = kinds[old_index]
+		_entity_cache = nodes_sorted_nodes
+		ids = ids_sorted
+		kinds = kinds_sorted
+	_entity_cache_ids = ids
+	_entity_cache_kinds = kinds
+	for cache_index: int in range(_entity_cache.size()):
+		if kinds[cache_index] == 1:
+			var cached_unit: SkirmishUnitEntity = _entity_cache[cache_index] as SkirmishUnitEntity
+			_unit_cache.append(cached_unit)
+			_unit_cache_ids.append(ids[cache_index])
 	_occluder_dirty = true
 
 
@@ -413,15 +446,16 @@ func _refresh_occluders(step: float) -> void:
 	_occluder_dirty = false
 	_occluders.clear()
 	var seen: Dictionary = {}
-	for entity: Node3D in _entity_cache:
-		if not is_instance_valid(entity):
+	var cache_size: int = _entity_cache.size()
+	for cache_index: int in range(cache_size):
+		if _entity_cache_kinds[cache_index] != 2:
 			continue
-		var key: int = entity.get_instance_id()
-		if StringName(_entity_kinds.get(key, &"")) != &"building":
+		var entity: Node3D = _entity_cache[cache_index]
+		if not is_instance_valid(entity):
 			continue
 		if not _entity_alive(entity) or not _entity_visible(entity):
 			continue
-		var entity_id: int = int(_entity_ids.get(key, 0))
+		var entity_id: int = _entity_cache_ids[cache_index]
 		if entity_id <= 0 or seen.has(entity_id):
 			continue
 		seen[entity_id] = true
@@ -530,18 +564,15 @@ func _collect_marks(camera: Camera3D) -> void:
 		any_filter_active = any_filter_active or active
 	if not any_filter_active:
 		return
-	for entity: Node3D in _entity_cache:
-		if not is_instance_valid(entity):
+	var unit_count: int = _unit_cache.size()
+	for unit_index: int in range(unit_count):
+		var unit_entity: SkirmishUnitEntity = _unit_cache[unit_index]
+		if not is_instance_valid(unit_entity):
 			continue
-		var key: int = entity.get_instance_id()
-		if StringName(_entity_kinds.get(key, &"")) != &"unit":
+		var unit_state: UnitState = unit_entity._state
+		if unit_state == null or not unit_state._is_alive:
 			continue
-		var unit_entity: SkirmishUnitEntity = entity as SkirmishUnitEntity
-		if unit_entity != null:
-			var unit_state: UnitState = unit_entity._state
-			if unit_state == null or not unit_state._is_alive:
-				continue
-		var unit_position: Vector3 = _entity_position(entity)
+		var unit_position: Vector3 = unit_entity.global_position
 		if camera.is_position_behind(unit_position):
 			continue
 		var probe: Vector2 = camera.unproject_position(
@@ -556,17 +587,12 @@ func _collect_marks(camera: Camera3D) -> void:
 				break
 		if not near_occluder:
 			continue
-		if unit_entity == null and not _entity_alive(entity):
+		if not _entity_visible(unit_entity):
 			continue
-		if not _entity_visible(entity):
-			continue
-		var entity_id: int = int(_entity_ids.get(key, 0))
+		var entity_id: int = _unit_cache_ids[unit_index]
 		if entity_id <= 0 or _marked_ids.has(entity_id):
 			continue
-		var radius: float = (
-			unit_entity.get_selection_radius() if unit_entity != null
-			else _call_float(entity, &"get_selection_radius", FALLBACK_UNIT_RADIUS)
-		)
+		var radius: float = unit_entity.get_selection_radius()
 		var target_position: Vector3 = unit_position + Vector3(
 			0.0, OCCLUSION_CENTER_HEIGHT + minf(radius, 0.6) * 0.25, 0.0
 		)
@@ -591,7 +617,7 @@ func _collect_marks(camera: Camera3D) -> void:
 		var screen_base: Vector2 = camera.unproject_position(unit_position)
 		if not MARKER_MATH.is_on_screen(screen_base, viewport, SCREEN_MARGIN):
 			continue
-		var is_hero: bool = _read_is_hero(entity)
+		var is_hero: bool = _read_is_hero(unit_entity)
 		var height_px: float = MARKER_MATH.marker_height_px(
 			camera_position.distance_to(unit_position), camera.fov, viewport.y, is_hero
 		)
@@ -604,8 +630,8 @@ func _collect_marks(camera: Camera3D) -> void:
 		draw.width_px = clampf(
 			height_px * 0.62, MIN_SILHOUETTE_WIDTH_PX, MAX_SILHOUETTE_WIDTH_PX
 		)
-		draw.fill_color = _unit_fill_color(entity)
-		draw.selected = _is_selected(entity)
+		draw.fill_color = _unit_fill_color(unit_entity)
+		draw.selected = _is_selected(unit_entity)
 		draw.is_hero = is_hero
 		candidates.append(draw)
 	candidates.sort_custom(func(a: MarkerDraw, b: MarkerDraw) -> bool:

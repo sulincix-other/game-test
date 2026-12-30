@@ -258,8 +258,7 @@ func _commit_viewer_sources(
 		if total_sources == 0:
 			if source_cache.ids.is_empty():
 				continue
-			grid.begin_visibility_pass()
-			if grid.commit_visibility_pass():
+			if grid.clear_visibility_fast():
 				any_changed = true
 				changed_viewers[viewer_id] = true
 			source_cache.ids.clear()
@@ -297,15 +296,15 @@ func _commit_viewer_sources(
 			continue
 		# (Drift below the threshold keeps `same` true above: the previous grid
 		# is retained and drift accumulates toward later cadence refreshes.)
-		if not _reveal_sources_union(grid, pending):
-			grid.begin_visibility_pass()
-			if grid.commit_visibility_pass():
+		var reveal_result: int = _apply_sources_union(grid, pending)
+		if reveal_result < 0:
+			if grid.clear_visibility_fast():
 				any_changed = true
 				changed_viewers[viewer_id] = true
 			continue
 		_source_caches[viewer_id] = pending
 		_pending_caches[viewer_id] = source_cache
-		if grid.commit_visibility_pass():
+		if reveal_result > 0:
 			any_changed = true
 			changed_viewers[viewer_id] = true
 	if not any_changed:
@@ -316,18 +315,17 @@ func _commit_viewer_sources(
 	return true
 
 
-## Rasterizes the union of all source circles into the FogGrid visible mask
-## using one row interval per circle row (bitmask per row) then writes each
-## visible cell once. Cell inclusion matches FogGrid.reveal_circle exactly:
-## same bounds/dz math and exact boundary predicate checks. Contained circles
-## are not filtered separately (the union coverage bitmask is idempotent and
-## skipping the containment pass removes its per-circle neighbourhood cost).
-## Returns false when the grid has no cells or every source was invalid.
-func _reveal_sources_union(grid: FogGrid, cache: ViewerSourceCache) -> bool:
+## Rasterizes the union of all source circles into a row-major coverage bitset
+## (one interval per circle row) and commits it to the FogGrid with a word-level
+## diff so unchanged visible cells are skipped. Cell inclusion matches
+## FogGrid.reveal_circle exactly: same bounds/dz math and exact boundary
+## predicate checks. Returns -1 when the grid has no cells or every source was
+## invalid, 0 when committed with no revision change, 1 when cells changed.
+func _apply_sources_union(grid: FogGrid, cache: ViewerSourceCache) -> int:
 	var cols: int = grid._cols
 	var rows: int = grid._rows
 	if cols <= 0 or rows <= 0:
-		return false
+		return -1
 	var bounds: Rect2 = grid._bounds
 	var bx: float = bounds.position.x
 	var bz: float = bounds.position.y
@@ -423,37 +421,9 @@ func _reveal_sources_union(grid: FogGrid, cache: ViewerSourceCache) -> bool:
 					coverage[row_base_word + word_index] |= bits2 << (column & 63)
 					column = run_end + 1
 	if not any_source:
-		return false
-	grid.begin_visibility_pass()
-	var mask: PackedByteArray = grid._visible_mask
-	if mask.size() != cols * rows:
-		mask.resize(cols * rows)
-	mask.fill(0)
-	var pass_cells: PackedInt32Array = grid._pass_cells
-	pass_cells.clear()
-	var cz2: int = 0
-	while cz2 < rows:
-		var row_base_word2: int = cz2 * words
-		var word_index2: int = 0
-		while word_index2 < words:
-			var word: int = coverage[row_base_word2 + word_index2]
-			if word != 0:
-				var col_start: int = word_index2 << 6
-				var row_base: int = cz2 * cols + col_start
-				var col_limit: int = cols - col_start
-				var bit: int = 0
-				while word != 0 and bit < col_limit:
-					if (word & 1) != 0:
-						var cell_index: int = row_base + bit
-						mask[cell_index] = 1
-						pass_cells.append(cell_index)
-					word = word >> 1
-					bit += 1
-			word_index2 += 1
-		cz2 += 1
-	grid._visible_mask = mask
-	grid._pass_cells = pass_cells
-	return true
+		return -1
+	_coverage = coverage
+	return 1 if grid.commit_visibility_coverage(coverage) else 0
 
 
 ## Advances the 5 Hz fog cadence by one simulation tick. Immediate dirty events

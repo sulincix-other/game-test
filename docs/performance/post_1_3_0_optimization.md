@@ -161,3 +161,30 @@ Threat scan still ~45 ms every 2 s per AI (dominant p99 spike; candidate/cluster
 ### Validation
 
 `tests/unit/test_ai_scan_cooldown.gd` 6 PASS; targeted AI suites 84 tests 0 failed; validator 226 `.tres` 0/0; hygiene 4/4; full suite result recorded in `docs/HANDOFF.md` / `docs/integration/LEAD_CHECKLIST.md`.
+
+## Rev 97 — Presentation frame-pipeline optimization wave (2026-12-30)
+
+No version bump; strict full-3D/limb-animation rule preserved. Continues the 1000v1000 60 FPS target on the presentation frame pipeline and fog/visibility scans.
+
+### Changes
+
+- **FogGrid fast bitset commit:** row-major `PackedInt64Array` visible bitset (`_visible_words`) + `commit_visibility_coverage(coverage)` word-level diff (only changed cells update state/revision, unchanged visible area skipped between cadence refreshes) + `clear_visibility_fast()`. Manual `begin_visibility_pass/reveal_circle/commit_visibility_pass` path remains compatible via lazy `_rebuild_manual_mask_from_states`; `SkirmishVisibilityRuntime._apply_sources_union` now commits coverage directly instead of filling per-cell `_visible_mask`/`_pass_cells` arrays (returns -1 invalid, 0 unchanged, 1 changed).
+- **SkirmishAnimationController:** fog visibility checks staggered per entity (`_visibility_phase_offset`, first check immediate then phase offset persists, recurring at exact 0.5 s interval) so ~1970 records no longer query the culler/fog provider in one frame; `_try_advance_steady_idle` fast path for idle non-worker units with cached idle pose (updates health/task/cooldown/hit baselines, falls back on any unexpected state); mass-battle MultiMesh idle LOD includes idle settle blends (`_idle_off_valid`) and uses 4 phases (~15 Hz at 60 fps; small battles stay full-rate).
+- **BehindBuildingMarkerLayer:** parallel `_entity_cache_ids`/`_entity_cache_kinds` arrays + `_unit_cache`/`_unit_cache_ids` sorted unit list replace per-pass instance-id dictionary/kind lookups over ~2000 selectables; markers parse loop uses typed unit cache.
+- **VFX + health bars:** visibility query schedules staggered per entity id (VFX `_record_anchor_visible`, health bar `_entry_visible` via `HealthBarCandidates.staggered_visibility_next`), removing synchronized fog query bursts; health bar file stays within the 1000-line budget.
+- **UnitMultiMeshBatch:** `_Entry.multimesh` cached, active-count guard removed from hot write loops (entry slots invariant), `LOD_PHASES = 4`.
+
+### X11 1000v1000 evidence (RX 7900 XT, 1280×720, full 3D, state_hash 1588333385 identical)
+
+| Run / probe | Frame avg / FPS | process_span | Notes |
+|---|---|---|---|
+| Rev 96 baseline probe run (`BENCH_FRAME_BREAKDOWN=1 BENCH_CPU_PROBES=1 BENCH_WORLD_PROBES=1 BENCH_NODE_PROFILE=1 BENCH_PROBE_ITERS=10`) | 161.6 ms / 6.54 | 108.1 ms | node profile total 101.5 ms |
+| Rev 97 after1 (same probes) | 141.2 ms / 7.55 | 93.4 ms | animation 28.4→18.3 ms, markers 10.9→5.4 ms |
+| Rev 97 after2 (same probes, + idle blend LOD/4 phases) | **117.8 ms / 9.11** | **77.8 ms** | animation+multimesh 37.4→27.4 ms |
+| Rev 97 clean default runs (40+10, no probes) | 128.0 ms / 8.38 and 134.6 ms / 7.93 | — | shared-host noise; Rev 92 reference 125.6 ms / 8.53 |
+
+CPU probe baseline→after2: `animation_advance` 28.4→17.7 ms (p50 24.8→14.7), `animation_animators_only` 23.2→13.6, `animation_advance_plus_multimesh` 37.4→27.4, `unit_multimesh_tick` 6.62→4.54, `world_advance` 42.0→30.9 (p50 31.4→21.4), `world_tick_units` p50 23.0→15.6, `world_visibility_cadence` avg 9.44→7.14, `health_bars_advance` 5.73→4.70, `vfx_advance` 5.32→3.95, `culling_update` 9.04→8.21, `cursor_controller_process` 1.10→0.78, `physics_tick` 42.5→40.0; node profile total 101.5→65.3/68.5 (SkirmishAnimations 33.2→24.0, UnitMultiMeshBatchProcessor 14.4→12.8, BehindBuildingMarkers 10.9→5.4, WorldHealthBars 6.4→4.4, BattlefieldVfx 8.6→4.4). Deterministic sim hash unchanged. Screenshot `/tmp/opencode/rev97_1000_after2.png` inspected (full 3D units/limb poses/markers/health bars/HUD intact). Temp probes also verified fog fast path (`FogGrid.commit_visibility_coverage`) ~5.7 ms apply for ~1004 sources on 72×66 grid, world `update_visibility` all-viewers ~2.9 ms steady (apply union dominates); cadence update spikes are host-noise dominated in X11 probe logs.
+
+### Validation
+
+`tests/unit/test_frame_pipeline_optimizations.gd` 3 PASS; targeted presentation/animation/perf/picking 42 PASS + environment/selection/wiring 24 PASS; validator 226 `.tres` 0/0; hygiene 4/4; full suite recorded in `docs/HANDOFF.md` / `docs/integration/LEAD_CHECKLIST.md`.

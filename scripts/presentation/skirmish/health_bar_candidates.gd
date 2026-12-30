@@ -9,6 +9,19 @@ const KIND_UNIT: StringName = &"unit"
 const KIND_BUILDING: StringName = &"building"
 
 
+## Deterministic per-entry visibility query schedule: spreads mass-battle fog
+## checks across the interval instead of querying every entity on one frame.
+## [param was_checked] is the entry's state before this check (true after the
+## first check in the caller); the first next time adds a per-id phase offset.
+static func staggered_visibility_next(
+	entity_id: int, clock: float, interval: float, was_checked: bool
+) -> float:
+	var base: float = clock + interval
+	if was_checked:
+		return base
+	return base + interval * float(posmod(entity_id * 37 + 11, 64)) / 64.0
+
+
 static func collect_candidates(
 	world: Object, entries: Dictionary, meta: Dictionary
 ) -> Dictionary:

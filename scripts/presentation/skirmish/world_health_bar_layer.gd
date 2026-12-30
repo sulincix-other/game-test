@@ -818,7 +818,7 @@ func _entry_visible(entry: Entry, entity: Node3D, mass_battle: bool = false) -> 
 		return true
 	if not entry.visibility_checked or _clock >= entry.next_visibility_check:
 		entry.visibility_checked = true
-		entry.next_visibility_check = _clock + VISIBILITY_REFRESH_INTERVAL
+		entry.next_visibility_check = HEALTH_BAR_CANDIDATES.staggered_visibility_next(entry.entity_id, _clock, VISIBILITY_REFRESH_INTERVAL, entry.visibility_checked)
 		entry.visibility_cached = bool(_world_visible_entity_callable.call(_player_id, entity))
 	return entry.visibility_cached
 

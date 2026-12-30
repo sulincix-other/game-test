@@ -2,6 +2,16 @@
 
 All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the Semantic Versioning policy in `docs/RELEASE.md` §2. Latest product release: **[1.5.0]** (build label `release`, tag `v1.5.0`; prior releases [1.4.0], [1.3.0], [1.2.2], [1.2.1], [1.2.0], [1.1.0] and [1.0.0] historical). Entries summarize verified wave commits; exact per-file details are in `git log` and `docs/integration/*.md`. Release docs are synced at scorecard Rev 94 — snapshot **96.9/100** (weighted 96.91); 1.5.0 packages the post-1.4.0 Rev 94 wave (`2bb2869`; release metadata Rev 95). Historical pre-1.0.0 wave sections are kept below as an audit trail.
 
+## [Unreleased] — Rev 97 presentation frame-pipeline optimization (2026-12-30)
+
+### Changed
+
+- **Fog visibility fast path:** `FogGrid` row-major `PackedInt64Array` visible bitset with `commit_visibility_coverage` word-level diff + `clear_visibility_fast`; manual reveal pass stays compatible; `SkirmishVisibilityRuntime._apply_sources_union` commits coverage directly (no per-cell mask/pass-cell arrays).
+- **Animation controller:** per-entity staggered fog visibility checks (`_visibility_phase_offset`), steady-idle non-worker fast path (`_try_advance_steady_idle`), mass-battle idle settle blend MultiMesh LOD with 4 phases (~15 Hz at 60 fps; small battles full-rate). Full 3D/limb pose math preserved.
+- **Markers/VFX/health bars:** parallel entity id/kind arrays + sorted unit cache in `BehindBuildingMarkerLayer`; staggered visibility query schedules in VFX and health bars (`HealthBarCandidates.staggered_visibility_next`).
+- **UnitMultiMeshBatch:** cached `_Entry.multimesh` pointer, removed redundant active-count checks from hot write loops, `LOD_PHASES = 4`.
+- X11 1000v1000 evidence (state_hash 1588333385 identical): same-env probe frame 161.6→117.8 ms best (6.54→9.11 FPS), process_span 108.1→77.8 ms, animation 28.4→17.7 ms, animation+multimesh 37.4→27.4 ms, markers node 10.9→5.4 ms, world_advance 42.0→30.9 ms; clean default runs 128.0/8.38 and 134.6/7.93 FPS (shared-host noise). New `tests/unit/test_frame_pipeline_optimizations.gd` 3 PASS. 60 FPS still open; report `docs/performance/post_1_3_0_optimization.md` Rev 97.
+
 ## [Unreleased] — Rev 96 AI scan-request cooldowns + 1000v1000 AI optimization (2026-12-30)
 
 ### Added
