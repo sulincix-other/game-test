@@ -113,7 +113,7 @@ func _index_blocker_cells(index: int, rect: Rect2) -> void:
 	var max_cz: int = floori(rect.end.y / SOLID_CELL_SIZE)
 	for cell_z: int in range(min_cz, max_cz + 1):
 		for cell_x: int in range(min_cx, max_cx + 1):
-			var key := Vector2i(cell_x, cell_z)
+			var key: int = ((cell_x & 0xffff) << 16) | (cell_z & 0xffff)
 			var bucket_variant: Variant = _solid_cell_map.get(key)
 			var bucket: Array[int]
 			if bucket_variant is Array:
@@ -185,22 +185,24 @@ func resolve_units_inside_solid_buildings() -> int:
 	if _solid_blockers.is_empty():
 		return 0
 	var moved_count: int = 0
-	for raw_unit: Variant in _world._unit_entities:
-		if not (raw_unit is SkirmishUnitEntity):
+	for unit: SkirmishUnitEntity in _world._unit_entities:
+		if not is_instance_valid(unit):
 			continue
-		var unit: SkirmishUnitEntity = raw_unit as SkirmishUnitEntity
-		if not is_instance_valid(unit) or not unit.is_alive() or unit.is_naval():
+		var unit_state: UnitState = unit._state
+		if unit_state == null or not unit_state._is_alive or unit._is_naval_cached:
 			continue
 		var pos: Vector3 = unit.global_position
-		var point := Vector2(pos.x, pos.z)
-		var key := Vector2i(
-			floori(point.x / SOLID_CELL_SIZE), floori(point.y / SOLID_CELL_SIZE)
+		var px: float = pos.x
+		var pz: float = pos.z
+		var key: int = (
+			((floori(px / SOLID_CELL_SIZE) & 0xffff) << 16)
+			| (floori(pz / SOLID_CELL_SIZE) & 0xffff)
 		)
 		var bucket_variant: Variant = _solid_cell_map.get(key)
 		if not (bucket_variant is Array):
 			continue
 		var bucket: Array = bucket_variant as Array
-		if not _point_overlaps_cell_blockers(point, bucket):
+		if not _point_overlaps_cell_blockers(px, pz, bucket):
 			continue
 		if push_unit_out_of_solid_buildings(unit, _solid_blockers, _solid_obbs, _solid_obb_bounds):
 			_world.snap_unit_to_ground(unit)
@@ -208,8 +210,9 @@ func resolve_units_inside_solid_buildings() -> int:
 	return moved_count
 
 
-func _point_overlaps_cell_blockers(point: Vector2, bucket: Array) -> bool:
-	var on_deck: bool = _world.is_position_on_bridge_deck(point.x, point.y, DITCH_OVERLAP_MARGIN)
+func _point_overlaps_cell_blockers(px: float, pz: float, bucket: Array) -> bool:
+	var on_deck: bool = _world.is_position_on_bridge_deck(px, pz, DITCH_OVERLAP_MARGIN)
+	var point := Vector2(px, pz)
 	for raw_index: Variant in bucket:
 		var index: int = int(raw_index)
 		if index < 0 or index >= _solid_blockers.size():

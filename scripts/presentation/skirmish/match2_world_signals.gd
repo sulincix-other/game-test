@@ -94,10 +94,21 @@ func on_entity_spawned(entity: Variant) -> void:
 func on_entity_removed(entity_id: int) -> void:
 	if _match._stats_tracker != null:
 		_match._stats_tracker.record_entity_removed(entity_id)
+	var had_selection: int = (
+		int(_match._selection.get_count()) if _match._selection != null else 0
+	)
 	if _match._selection != null:
 		_match._selection.prune_invalid()
 	_match._sync_garrison_aura_layer()
-	_match._refresh_hud(true)
+	# Mass-battle deaths must not force a full train/menu HUD rebuild per unit:
+	# only refresh immediately when the selection actually changed (selected
+	# entity died); population changes arrive through population_changed and
+	# the periodic HUD refresh covers the rest.
+	var has_selection: int = (
+		int(_match._selection.get_count()) if _match._selection != null else 0
+	)
+	if has_selection != had_selection:
+		_match._refresh_hud(true)
 
 
 func on_site_owner_changed(

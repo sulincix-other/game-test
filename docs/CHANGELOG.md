@@ -2,6 +2,15 @@
 
 All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the Semantic Versioning policy in `docs/RELEASE.md` §2. Latest product release: **[1.5.0]** (build label `release`, tag `v1.5.0`; prior releases [1.4.0], [1.3.0], [1.2.2], [1.2.1], [1.2.0], [1.1.0] and [1.0.0] historical). Entries summarize verified wave commits; exact per-file details are in `git log` and `docs/integration/*.md`. Release docs are synced at scorecard Rev 94 — snapshot **96.9/100** (weighted 96.91); 1.5.0 packages the post-1.4.0 Rev 94 wave (`2bb2869`; release metadata Rev 95). Historical pre-1.0.0 wave sections are kept below as an audit trail.
 
+## [Unreleased] — Rev 98 world-tick spikes + threat scan + death/HUD storm cuts (2026-12-30)
+
+### Changed
+
+- **ThreatAssessor:** own spatial query grid cell `clamp(hotspot*0.375, 2.0, 4.5)` with dynamic hotspot own-near ring limit (exact outputs/hashes preserved); single 1000v1000 scan 84.5→38.4 ms; AI bench 1000v1000 threat_phase avg 50.558→13.650 ms, AI decision avg 11.224→8.260 / p95 46.534→23.167 / p99 72.598→33.989.
+- **Mass-death HUD storm:** `match2_world_signals.on_entity_removed` only forces full HUD refresh when selection count changed; death cleanup no longer duplicates `_unit_entities` per death (`_clear_attackers_of`, death morale shock typed/squared radius); 2000-unit tick with 4 deaths 92→33 ms.
+- **World tick:** alternating large-battle spacing pass updates bounds only (skips grid/scatter; live-list rect fallback) 3.05→1.30 ms; solid-building pushout typed loop + packed int cell key 1.5→1.22 ms; X11 probe world_tick_units avg 41.25→18.49 ms / p95 98.85→24.79 / max 111→26.1; world_advance probe 87.5→54.2; state_hash 1588333385 unchanged.
+- **Animation/health:** idle animation fast path covers mass-battle idle settle blends; health bar mass candidate refresh 0.3→1.0 s with signal wakeups. Targeted 131 tests PASS; validator 226 `.tres` 0/0; hygiene 4/4; full suite **81 suites / 712 tests / 712 passed / 0 failed / 18,804 assertions PASS**. 60 FPS still open; report `docs/performance/post_1_3_0_optimization.md` Rev 98.
+
 ## [Unreleased] — Rev 97 presentation frame-pipeline optimization (2026-12-30)
 
 ### Changed

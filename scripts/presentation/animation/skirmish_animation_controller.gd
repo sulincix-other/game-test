@@ -659,11 +659,9 @@ func _try_advance_steady_idle(record: TrackedEntity, step: float) -> bool:
 		return false
 	var animator: ProceduralAnimator = record.animator
 	if (
-		animator._mode != ProceduralAnimator.Mode.IDLE or not animator._idle_cache_valid
+		animator._mode != ProceduralAnimator.Mode.IDLE or not animator._idle_off_valid
 		or animator._attack_timer > 0.0 or animator._hit_timer > 0.0 or animator._pop_timer > 0.0
-		or animator._blender._pending or animator._blender._active or animator._has_facing_target
-		or animator._ship_mode or animator._facing_offset_y != 0.0
-		or animator._applied_facing_offset_y != 0.0 or animator._scale_factor != 1.0
+		or animator._ship_mode
 	):
 		return false
 	var health_now: float = ustate._current_health

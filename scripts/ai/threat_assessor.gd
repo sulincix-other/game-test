@@ -230,9 +230,12 @@ func _build_own_index(own_points: Array[Dictionary]) -> Dictionary:
 	own_bounds[1] = -2147483647
 	own_bounds[2] = 2147483647
 	own_bounds[3] = -2147483647
-	var own_cell: float = _hotspot_radius * 1.5
+	# Fine grid (~2-4.5 m cells): dense 1000v1000 formations pack hundreds of
+	# units into a coarse hotspot-sized cell, making per-enemy nearest queries
+	# quadratic. Nearest queries + hotspot own-value sums both use this grid.
+	var own_cell: float = clampf(_hotspot_radius * 0.375, 2.0, 4.5)
 	if not is_finite(own_cell) or own_cell <= 0.0:
-		own_cell = DEFAULT_HOTSPOT_RADIUS * 1.5
+		own_cell = DEFAULT_HOTSPOT_RADIUS * 0.375
 	var own_inv_cell: float = 1.0 / own_cell
 	for point_index: int in range(own_count):
 		var own_pos: Vector3 = own_points[point_index]["position"] as Vector3
@@ -798,7 +801,8 @@ func _finalize_hotspots(
 	var own_near_radius: float = _hotspot_radius * 1.5
 	var own_count: int = own_points.size()
 	var near_indices: Array[int] = []
-	_ensure_ring_offsets(1)
+	var own_ring_limit: int = int(ceil(own_near_radius * inv_cell)) + 1
+	_ensure_ring_offsets(own_ring_limit)
 	for cluster: Dictionary in clusters:
 		var members: Array[Dictionary] = cluster["members"] as Array[Dictionary]
 		if members.is_empty():
@@ -839,7 +843,7 @@ func _finalize_hotspots(
 			var cx0: int = floori(centroid.x * inv_cell)
 			var cz0: int = floori(centroid.z * inv_cell)
 			var ring: int = 0
-			while ring <= 1:
+			while ring <= own_ring_limit:
 				var dxs: PackedInt32Array = _ring_dx[ring]
 				var dzs: PackedInt32Array = _ring_dz[ring]
 				var offset_index: int = 0

@@ -681,10 +681,10 @@ func _consume_worker_for_drill(worker: SkirmishUnitEntity) -> void:
 
 
 func _clear_attackers_of(target_entity_id: int) -> void:
-	for unit: SkirmishUnitEntity in _world._unit_entities.duplicate():
+	for unit: SkirmishUnitEntity in _world._unit_entities:
 		if not is_instance_valid(unit):
 			continue
-		if unit.get_worker_task() == SkirmishUnitEntity.TASK_ATTACK and unit.get_task_target_id() == target_entity_id:
+		if unit._task == SkirmishUnitEntity.TASK_ATTACK and unit._task_target_id == target_entity_id:
 			unit.order_stop()
 
 

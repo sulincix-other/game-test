@@ -394,12 +394,18 @@ func _apply_death_morale_shock(
 	var delta: float = MoraleRules.get_event_delta(&"leader_died" if is_hero else &"ally_died")
 	if is_zero_approx(delta):
 		return
-	for ally: SkirmishUnitEntity in _world._unit_entities.duplicate():
-		if not is_instance_valid(ally) or ally.entity_id == dead_entity_id or not ally.is_alive():
+	var shock_radius_sq: float = SkirmishCombatResolver.MORALE_SHOCK_RADIUS * SkirmishCombatResolver.MORALE_SHOCK_RADIUS
+	for ally: SkirmishUnitEntity in _world._unit_entities:
+		if not is_instance_valid(ally) or ally.entity_id == dead_entity_id:
+			continue
+		var ally_state: UnitState = ally._state
+		if ally_state == null or not ally_state._is_alive:
 			continue
 		if ally.owner_player_id != owner_player_id:
 			continue
-		if _world._planar_distance_xz(ally.global_position, world_position) > SkirmishCombatResolver.MORALE_SHOCK_RADIUS:
+		var dx: float = ally.global_position.x - world_position.x
+		var dz: float = ally.global_position.z - world_position.z
+		if dx * dx + dz * dz > shock_radius_sq:
 			continue
 		_apply_morale_delta_and_emit(ally.entity_id, delta, &"death_shock")
 

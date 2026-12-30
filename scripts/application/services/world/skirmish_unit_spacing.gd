@@ -264,9 +264,65 @@ func get_all_bounds() -> Rect2:
 
 
 
+## Non-apply large-battle passes only need fresh bounds; rebuilding the cell
+## grid/scatter arrays is skipped and rect queries fall back to the live list.
+func _spacing_bounds_only(domain: StringName, list: Array[SkirmishUnitEntity]) -> void:
+	var is_land: bool = domain != &"naval"
+	var count: int = list.size()
+	var l_ok: bool = _land_bounds_valid
+	var lminx: float = _land_min_x if l_ok else INF
+	var lmaxx: float = _land_max_x if l_ok else -INF
+	var lminz: float = _land_min_z if l_ok else INF
+	var lmaxz: float = _land_max_z if l_ok else -INF
+	var a_ok: bool = _all_bounds_valid
+	var aminx: float = _all_min_x if a_ok else INF
+	var amaxx: float = _all_max_x if a_ok else -INF
+	var aminz: float = _all_min_z if a_ok else INF
+	var amaxz: float = _all_max_z if a_ok else -INF
+	var shared_bounds: bool = (
+		is_land and a_ok == l_ok
+		and (
+			not a_ok
+			or (aminx == lminx and amaxx == lmaxx and aminz == lminz and amaxz == lmaxz)
+		)
+	)
+	for index: int in range(count):
+		var pos: Vector3 = list[index].global_position
+		var px: float = pos.x
+		var pz: float = pos.z
+		if is_land:
+			if px < lminx: lminx = px
+			elif px > lmaxx: lmaxx = px
+			if pz < lminz: lminz = pz
+			elif pz > lmaxz: lmaxz = pz
+			if not shared_bounds:
+				if px < aminx: aminx = px
+				elif px > amaxx: amaxx = px
+				if pz < aminz: aminz = pz
+				elif pz > amaxz: amaxz = pz
+		else:
+			if px < aminx: aminx = px
+			elif px > amaxx: amaxx = px
+			if pz < aminz: aminz = pz
+			elif pz > amaxz: amaxz = pz
+	_write_spacing_bounds(
+		is_land, count, shared_bounds, lminx, lmaxx, lminz, lmaxz,
+		aminx, amaxx, aminz, amaxz
+	)
+	_grid_domain = &""
+	_cell_count = 0
+
+
 func _resolve_spacing_domain(domain: StringName, list: Array[SkirmishUnitEntity]) -> void:
 	var count: int = list.size()
 	var is_land: bool = domain != &"naval"
+	var apply_pass: bool = (
+		count < LARGE_BATTLE_SPACING_THRESHOLD
+		or (_spacing_pass_index % LARGE_BATTLE_SPACING_PERIOD) != 0
+	)
+	if not apply_pass:
+		_spacing_bounds_only(domain, list)
+		return
 	_grid_domain = domain
 	var pos_x: PackedFloat32Array = _pos_x
 	var pos_z: PackedFloat32Array = _pos_z
@@ -486,13 +542,6 @@ func _resolve_spacing_domain(domain: StringName, list: Array[SkirmishUnitEntity]
 	_neighbour_offsets = neighbour_offsets
 	# Odd passes apply so large-battle separation alternates with the idle
 	# auto-attack acquisition pass instead of stacking on the same tick.
-	var apply_pass: bool = (
-		count < LARGE_BATTLE_SPACING_THRESHOLD
-		or (_spacing_pass_index % LARGE_BATTLE_SPACING_PERIOD) != 0
-	)
-	if not apply_pass:
-		_write_spacing_bounds(is_land, count, shared_bounds, lminx, lmaxx, lminz, lmaxz, aminx, amaxx, aminz, amaxz)
-		return
 	var gap: float = UnitSpacingRules.SEPARATION_GAP
 	for cell_id: int in range(cell_count):
 		var start: int = cell_starts[cell_id]

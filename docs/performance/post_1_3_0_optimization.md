@@ -188,3 +188,25 @@ CPU probe baseline→after2: `animation_advance` 28.4→17.7 ms (p50 24.8→14.7
 ### Validation
 
 `tests/unit/test_frame_pipeline_optimizations.gd` 3 PASS; targeted presentation/animation/perf/picking 42 PASS + environment/selection/wiring 24 PASS; validator 226 `.tres` 0/0; hygiene 4/4; full suite recorded in `docs/HANDOFF.md` / `docs/integration/LEAD_CHECKLIST.md`.
+
+## Rev 98 — World-tick spikes + threat scan + death/HUD storm cuts (2026-12-30)
+
+No version bump; strict full-3D/limb-animation rule preserved. Targets the remaining headless world-tick spikes and the 1000v1000 AI threat scan.
+
+### Changes
+
+- **ThreatAssessor fine query grid:** own index cell size `clampf(_hotspot_radius * 0.375, 2.0, 4.5)` (was `_hotspot_radius * 1.5`, 18 m at hotspot 12 -> hundreds of own units per bucket in dense formations). `_finalize_hotspots` computes `own_ring_limit = ceil(own_near_radius * inv_cell) + 1` so nearest distances and own-near-value sums are exact/identical. Temp probe 1000v1000 `evaluate_world`: **84.5→38.4 ms**; parity test with snapshot path passes and AI state hashes unchanged.
+- **Mass-death HUD storm:** `match2_world_signals.on_entity_removed` only calls forced `_refresh_hud(true)` when selection count changed; generic minion deaths rely on event-driven population/resources updates + 0.1 s periodic HUD refresh instead of rebuilding train/menu HUD per death. `_clear_attackers_of` and `_apply_death_morale_shock` iterate `_unit_entities` directly without `.duplicate()`, read typed fields and squared shock radius. Temp probe tick with 4 deaths at 2000 units: **92→33 ms** (remaining ~3.5 ms/death across 15 presentation listeners).
+- **Spacing non-apply pass:** `_spacing_bounds_only` updates land/all bounds and clears the grid domain on alternating large-battle passes (`LARGE_BATTLE_SPACING_PERIOD = 2`); grid build/scatter/pair passes skipped; `collect_land_units_in_rect` falls back to live `_land_units`. Temp probe non-apply tick **3.05→1.30 ms**.
+- **Solid pushout scan:** `resolve_units_inside_solid_buildings` typed loop + `_state._is_alive`/`_is_naval_cached` + packed int cell key; Vector2 allocated only on bucket hit. Probe **1.5→1.22 ms**.
+- **Animation/health bars:** `_try_advance_steady_idle` relaxed to `_idle_off_valid` + no timers (covers idle settle blends/facing, still syncs health/task/cooldown/hit baselines); `MASS_CANDIDATE_REFRESH_INTERVAL` 0.3→1.0 s with signal wakeups intact.
+
+### Evidence
+
+- **AI bench 1000v1000 25 s (seed 4242):** threat_phase avg **50.558→13.650 ms** (sum 2376.2→641.6, max 84.4→39.8); AI decision avg **11.224→8.260**, p95 **46.534→23.167**, p99 **72.598→33.989**, max **84.0→55.2**; deterministic hash `855348440` identical.
+- **X11 1000v1000 probes (state_hash 1588333385 identical):** `world_tick_units` avg **41.25→18.49 ms**, p50 17.07→17.68, p95 **98.85→24.79**, max **111.0→26.1**; `world_advance` probe avg 87.5→54.2 / max 211→80.5; `animation_advance_plus_multimesh` 27.9 ms; measured rendered frame swings 117.8–137.1 ms across probe/clean runs under host load; screenshot `/tmp/opencode/rev98_1000_after2.png` inspected (2000 full 3D units/limb poses/HUD intact).
+- Temp probes: threat evaluate 84.5→38.4 ms; spacing non-apply 3.05→1.30 ms; solid pushout 1.5→1.22 ms; 2000-unit tick with 4 deaths 92→33 ms.
+
+### Validation
+
+Targeted 131 tests 0 failed (AI scan/budget, frame pipeline, presentation, animation, unit/HUD perf, pushout, ditch/building edge nav, local wiring, combat, stance/morale, HUD anchors/multi-building, demolition, selection validity); validator 226 `.tres` 0/0; hygiene 4/4; full suite **81 suites / 712 tests / 712 passed / 0 failed / 18,804 assertions PASS**.

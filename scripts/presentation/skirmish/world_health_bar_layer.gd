@@ -27,7 +27,7 @@ const LAYER_INDEX: int = 8
 const NEVER_TIME: float = -1000000.0
 const ALPHA_EPSILON: float = 0.004
 const CANDIDATE_REFRESH_INTERVAL: float = 0.1
-const MASS_CANDIDATE_REFRESH_INTERVAL: float = 0.3
+const MASS_CANDIDATE_REFRESH_INTERVAL: float = 1.0
 const OBSERVE_INTERVAL: float = 0.15
 const VISIBILITY_REFRESH_INTERVAL: float = 0.2
 ## Mass battles spread one 150 ms observation cycle across 4 quarter passes.
