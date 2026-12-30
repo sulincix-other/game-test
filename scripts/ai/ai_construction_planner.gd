@@ -85,7 +85,7 @@ func _ordered_build_plan() -> Array[Dictionary]:
 
 func _has_unfinished_own_building() -> bool:
 	for building: BuildingEntity in _ai._own_buildings():
-		if not building.is_constructed():
+		if not building.is_constructed() and _ai._query_cache._on_home_island(building.global_position):
 			return true
 	return false
 
@@ -93,7 +93,7 @@ func _has_unfinished_own_building() -> bool:
 func _assign_builders_to_unfinished() -> void:
 	var building: BuildingEntity = null
 	for candidate: BuildingEntity in _ai._own_buildings():
-		if not candidate.is_constructed():
+		if not candidate.is_constructed() and _ai._query_cache._on_home_island(candidate.global_position):
 			building = candidate
 			break
 	if building == null:
@@ -177,7 +177,7 @@ func _try_start_dock_if_feudal() -> bool:
 
 
 func _try_build_early_farms() -> bool:
-	if _ai._elapsed < _ai.AGE_START_SECONDS:
+	if _ai._elapsed < _ai.AGE_START_SECONDS or _ai._colony_planner.is_saving_for_depot():
 		return false
 	if not _ai._world.is_building_unlocked(_ai._player_id, _ai.FARM_BUILDING_ID):
 		return false
@@ -216,7 +216,7 @@ func _can_spend_preserving_pending(cost: Dictionary) -> bool:
 
 
 func _try_build_aura_field() -> bool:
-	if _ai._elapsed < _ai.AGE_START_SECONDS:
+	if _ai._elapsed < _ai.AGE_START_SECONDS or _ai._colony_planner.is_saving_for_depot():
 		return false
 	if not _ai._world.is_building_unlocked(_ai._player_id, _ai.FIELD_BUILDING_ID):
 		return false
@@ -294,6 +294,10 @@ func _try_start_construction() -> void:
 				return
 	# Near the population cap, add a House before optional plan entries.
 	if _ai_wants_house_now() and _try_start_building(builder, _ai.HOUSE_BUILDING_ID):
+		return
+	# Landed settlers waiting for their camp wood pause optional buildings
+	# (required age structures, nation unique and Houses above still proceed).
+	if _ai._colony_planner.is_saving_for_depot():
 		return
 	# Extra production buildings scale in once the core build order is done.
 	if _core_plan_satisfied() and _try_start_extra_production(builder):
@@ -494,6 +498,8 @@ func _resolve_prerequisite_building(building_id: StringName) -> StringName:
 
 
 func _try_fortifications() -> void:
+	if _ai._colony_planner.is_saving_for_depot():
+		return
 	if _try_upgrade_towers():
 		return
 	_try_build_extra_watchtower()

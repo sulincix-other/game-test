@@ -8,6 +8,8 @@ extends RefCounted
 const PHASE_LOAD: StringName = &"load"
 const PHASE_SAIL: StringName = &"sail"
 const PHASE_UNLOAD: StringName = &"unload"
+const MISSION_ARMY: StringName = &"army"
+const MISSION_COLONY: StringName = &"colony"
 const MAX_TRANSPORTS: int = 3
 const WAVE_MIN: int = 3
 const WAVE_MAX: int = 5
@@ -23,11 +25,14 @@ const BERTH_ARRIVE_DISTANCE: float = 0.9
 const BEACH_ANGLES_PER_STEP: int = 4
 const HOT_BEACH_RADIUS: float = 11.0
 const RETARGET_SECONDS: float = 120.0
-const UNLOAD_SPOT_RADII: Array[float] = [0.0, 0.8, 1.4]
+const UNLOAD_SPOT_RADII: Array[float] = [0.0, 0.7, 1.2, 1.7, 2.2]
 
 
 class Voyage extends RefCounted:
 	var ship_id: int = 0
+	var mission: StringName = MISSION_ARMY
+	var target_island: int = -1
+	var landed: int = 0
 	var phase: StringName = PHASE_LOAD
 	var phase_time: float = 0.0
 	var ready_time: float = 0.0
@@ -58,9 +63,9 @@ var _wave_patience: float = PATIENCE_MIN_SECONDS
 var _wave_wait: float = 0.0
 ## Units that failed to board: entity_id -> simulated time they are eligible.
 var _boarding_blocked: Dictionary = {}
-var _beaches: Array[Dictionary] = []
-var _beach_island: int = -1
-var _beach_step: int = 0
+## island -> usable landing pairs found so far / coast angles already scanned.
+var _beaches: Dictionary = {}
+var _beach_steps: Dictionary = {}
 ## "island:slot" -> {land, water} shoreline pairs used for loading.
 var _berths: Dictionary = {}
 
@@ -78,7 +83,8 @@ func reset() -> void:
 	_wave_wait = 0.0
 	_boarding_blocked.clear()
 	_berths.clear()
-	_clear_beaches()
+	_beaches.clear()
+	_beach_steps.clear()
 	_roll_wave()
 	_ai._naval_crossing_needed = false
 
@@ -103,7 +109,8 @@ func get_voyage_snapshot() -> Array[Dictionary]:
 	for raw_voyage: Variant in _voyages.values():
 		var voyage: Voyage = raw_voyage as Voyage
 		result.append({
-			"ship_id": voyage.ship_id, "phase": voyage.phase,
+			"ship_id": voyage.ship_id, "phase": voyage.phase, "mission": voyage.mission,
+			"target_island": voyage.target_island,
 			"passengers": _ai._world.get_ship_passenger_count(voyage.ship_id),
 			"boarding": voyage.boarding.keys(), "origin_island": voyage.origin_island,
 		})
@@ -172,6 +179,16 @@ func _hostile_islands() -> Dictionary:
 	return by_building if not by_building.is_empty() else by_unit
 
 
+## Islands with at least one hostile building; nobody settles there.
+func hostile_building_islands() -> Dictionary:
+	var islands: Dictionary = {}
+	for hostile_id: int in _ai._hostile_player_ids():
+		for building: BuildingEntity in _ai._hostile_buildings(hostile_id):
+			if building != null and building.is_alive():
+				islands[island_of(building.global_position)] = true
+	return islands
+
+
 func _requires_naval_crossing() -> bool:
 	if _ai._world == null or not _ai._world.has_water():
 		return false
@@ -226,16 +243,6 @@ func _set_target_island(island: int) -> void:
 		return
 	_target_island = island
 	_target_since = _ai._elapsed
-	_clear_beaches()
-	for raw_voyage: Variant in _voyages.values():
-		(raw_voyage as Voyage).beach = {}
-		(raw_voyage as Voyage).beaches_tried.clear()
-
-
-func _clear_beaches() -> void:
-	_beaches.clear()
-	_beach_island = -1
-	_beach_step = 0
 
 
 # --- Transport production ----------------------------------------------------
@@ -260,6 +267,13 @@ func _any_passengers() -> bool:
 
 
 func _transport_goal() -> int:
+	var settlers: int = 1 if _ai._colony_planner.expedition_island() >= 0 else 0
+	if not _ai._naval_crossing_needed:
+		return settlers
+	return mini(_army_transport_goal() + settlers, MAX_TRANSPORTS)
+
+
+func _army_transport_goal() -> int:
 	var fighters: int = _ai._count_fighters()
 	if fighters >= 13:
 		return MAX_TRANSPORTS
@@ -270,7 +284,7 @@ func _transport_goal() -> int:
 ## must wait so the first transport becomes affordable; it only waits once there
 ## is a squad to carry, otherwise ships would starve the army they should move.
 func _ensure_crossing_transport() -> bool:
-	if _ai._world == null or not _ai._naval_crossing_needed:
+	if _ai._world == null or _transport_goal() <= 0:
 		return false
 	var dock: BuildingEntity = _ai._constructed_dock_or_shipyard()
 	if dock == null or dock.definition == null or not dock.definition.trains.has(_ai.TRANSPORT_SHIP_ID):
@@ -281,7 +295,12 @@ func _ensure_crossing_transport() -> bool:
 	var owned: int = _count_transport_ships() + queue.count(_ai.TRANSPORT_SHIP_ID)
 	if owned >= _transport_goal() or _ai._queue_length(dock) >= _ai.MAX_QUEUE_PER_BUILDING:
 		return false
-	var has_squad: bool = _ai._count_fighters() >= _wave_goal - 1
+	# One transport is enough while a colony depot is being saved for.
+	if owned >= 1 and _ai._colony_planner.is_saving_for_depot():
+		return false
+	var has_squad: bool = (
+		_ai._count_fighters() >= _wave_goal - 1 or _ai._colony_planner.expedition_island() >= 0
+	)
 	if owned == 0 and not has_squad:
 		return false
 	var cost: Dictionary = _ai._unit_cost(_ai.TRANSPORT_SHIP_ID)
@@ -388,26 +407,34 @@ func _forget_berth(voyage: Voyage) -> void:
 
 
 ## Scans a few coast angles per decision so finding beaches never costs a frame.
-func _extend_beaches(reference_water: Vector3) -> void:
-	if _beach_island != _target_island:
-		_clear_beaches()
-		_beach_island = _target_island
-	if _beach_island < 0 or not reference_water.is_finite():
+func _extend_beaches(island: int, reference_water: Vector3) -> void:
+	if island < 0 or not reference_water.is_finite():
 		return
+	if not _beaches.has(island):
+		_beaches[island] = [] as Array[Dictionary]
+		_beach_steps[island] = 0
 	var steps: int = _ai.CROSSING_LANDING_ANGLE_STEPS
-	var base: float = _angle_from_island(_beach_island, _ai._get_own_town_center_position())
+	var base: float = _angle_from_island(island, _ai._get_own_town_center_position())
 	for _index: int in range(BEACH_ANGLES_PER_STEP):
-		if _beach_step >= steps:
+		if int(_beach_steps[island]) >= steps:
 			return
-		var pair: Dictionary = _shore_pair(_beach_island, base + TAU * float(_beach_step) / float(steps))
-		_beach_step += 1
+		var pair: Dictionary = _shore_pair(
+			island, base + TAU * float(_beach_steps[island]) / float(steps)
+		)
+		_beach_steps[island] = int(_beach_steps[island]) + 1
 		if pair.is_empty():
 			continue
 		var water: Vector3 = pair["water"] as Vector3
 		if _ai._world.can_naval_reach(
 			Vector2(reference_water.x, reference_water.z), Vector2(water.x, water.z)
 		):
-			_beaches.append(pair)
+			(_beaches[island] as Array[Dictionary]).append(pair)
+
+
+func _beaches_of(island: int) -> Array[Dictionary]:
+	if not _beaches.has(island):
+		return [] as Array[Dictionary]
+	return _beaches[island] as Array[Dictionary]
 
 
 ## Observed hostile strength around a beach (defensive buildings count triple).
@@ -424,11 +451,12 @@ func _beach_danger(position: Vector3) -> float:
 		for building: BuildingEntity in _ai._hostile_buildings(hostile_id):
 			if (
 				building != null and building.is_alive() and building.definition != null
-				and building.definition.attack_damage > 0.0
 				and _ai._planar_distance(building.global_position, position) <= HOT_BEACH_RADIUS
 				and _ai._combat_strategy._is_target_observable(building)
 			):
-				danger += 3.0
+				# Defended coasts are dangerous, built-up coasts leave no room
+				# to land a squad spread out.
+				danger += 3.0 if building.definition.attack_damage > 0.0 else 1.0
 	return danger
 
 
@@ -438,16 +466,20 @@ func _pick_beach(voyage: Voyage, ship: SkirmishUnitEntity) -> void:
 	var convoy_beach := Vector3.INF
 	for raw_other: Variant in _voyages.values():
 		var other: Voyage = raw_other as Voyage
-		if other != voyage and other.phase != PHASE_LOAD and not other.beach.is_empty():
+		if (
+			other != voyage and other.phase != PHASE_LOAD and not other.beach.is_empty()
+			and other.target_island == voyage.target_island
+		):
 			convoy_beach = other.beach["water"] as Vector3
 	var best: int = -1
 	var best_score: float = INF
-	for index: int in range(_beaches.size()):
+	var beaches: Array[Dictionary] = _beaches_of(voyage.target_island)
+	for index: int in range(beaches.size()):
 		if voyage.beaches_tried.has(index):
 			continue
-		var water: Vector3 = _beaches[index]["water"] as Vector3
+		var water: Vector3 = beaches[index]["water"] as Vector3
 		var score: float = _ai._planar_distance(ship.global_position, water) * _ai._variety.jitter(1.0, 0.6, 1.5)
-		score += _beach_danger(_beaches[index]["land"] as Vector3) * 12.0
+		score += _beach_danger(beaches[index]["land"] as Vector3) * 12.0
 		if convoy_beach.is_finite():
 			var gap: float = _ai._planar_distance(convoy_beach, water)
 			score = gap * 4.0 + (1000.0 if gap < 2.0 else 0.0)
@@ -459,7 +491,7 @@ func _pick_beach(voyage: Voyage, ship: SkirmishUnitEntity) -> void:
 		voyage.beach = {}
 		return
 	voyage.beaches_tried.append(best)
-	voyage.beach = _beaches[best]
+	voyage.beach = beaches[best]
 
 
 # --- Voyage steps ------------------------------------------------------------
@@ -467,7 +499,7 @@ func _pick_beach(voyage: Voyage, ship: SkirmishUnitEntity) -> void:
 func _run_naval_crossing_step() -> void:
 	var delta: float = clampf(_ai._elapsed - _last_step_time, 0.0, 5.0)
 	_last_step_time = _ai._elapsed
-	if _ai._world == null or not _ai._naval_crossing_needed or _target_island < 0:
+	if _ai._world == null or not _ai._colony_planner.is_island_map():
 		_voyages.clear()
 		return
 	var ships: Array[SkirmishUnitEntity] = _transports()
@@ -476,10 +508,15 @@ func _run_naval_crossing_step() -> void:
 		alive[ship.entity_id] = true
 	for raw_id: Variant in _voyages.keys():
 		if not alive.has(raw_id):
+			var lost: Voyage = _voyages[raw_id] as Voyage
+			if lost.mission == MISSION_COLONY:
+				_ai._colony_planner.on_expedition_finished(lost.target_island, lost.landed)
 			_voyages.erase(raw_id)
 	if ships.is_empty():
 		return
-	_extend_beaches(ships[0].global_position)
+	if _ai._naval_crossing_needed:
+		_extend_beaches(_target_island, ships[0].global_position)
+	_extend_beaches(_ai._colony_planner.expedition_island(), ships[0].global_position)
 	var origin: int = _choose_origin()
 	for slot: int in range(ships.size()):
 		var ship: SkirmishUnitEntity = ships[slot]
@@ -491,6 +528,9 @@ func _run_naval_crossing_step() -> void:
 				voyage.enter(PHASE_SAIL)
 			_voyages[ship.entity_id] = voyage
 		voyage.phase_time += delta
+		_update_mission(voyage, ship)
+		if voyage.target_island < 0:
+			continue
 		match voyage.phase:
 			PHASE_LOAD:
 				_step_load(voyage, ship, slot, origin, delta)
@@ -498,6 +538,54 @@ func _run_naval_crossing_step() -> void:
 				_step_sail(voyage, ship, delta)
 			PHASE_UNLOAD:
 				_step_unload(voyage, ship)
+
+
+## Keeps each empty ship's assignment current: a waiting settler party takes the
+## first ship the army is not using, every other ship serves the army.
+func _update_mission(voyage: Voyage, ship: SkirmishUnitEntity) -> void:
+	var colony: int = _ai._colony_planner.expedition_island()
+	var aboard: int = _ai._world.get_ship_passenger_count(ship.entity_id)
+	if voyage.mission == MISSION_COLONY:
+		if aboard > 0:
+			return
+		if voyage.phase != PHASE_LOAD:
+			_ai._colony_planner.on_expedition_finished(voyage.target_island, voyage.landed)
+		elif colony == voyage.target_island and not _ai._colony_planner.expedition_workers().is_empty():
+			return
+		elif colony >= 0:
+			_ai._colony_planner.on_expedition_finished(colony, 0)
+		_assign_mission(voyage, MISSION_ARMY, _army_target())
+		return
+	if aboard > 0 or voyage.phase != PHASE_LOAD:
+		if voyage.target_island < 0:
+			voyage.target_island = _army_target()
+		return
+	if colony >= 0 and voyage.boarding.is_empty() and not _colony_ship_exists():
+		_assign_mission(voyage, MISSION_COLONY, colony)
+	elif voyage.target_island != _army_target():
+		_assign_mission(voyage, MISSION_ARMY, _army_target())
+
+
+func _army_target() -> int:
+	return _target_island if _ai._naval_crossing_needed else -1
+
+
+func _assign_mission(voyage: Voyage, mission: StringName, target: int) -> void:
+	voyage.mission = mission
+	voyage.target_island = target
+	voyage.landed = 0
+	voyage.ready_time = 0.0
+	voyage.boarding.clear()
+	voyage.beach = {}
+	voyage.beaches_tried.clear()
+	voyage.enter(PHASE_LOAD)
+
+
+func _colony_ship_exists() -> bool:
+	for raw_voyage: Variant in _voyages.values():
+		if (raw_voyage as Voyage).mission == MISSION_COLONY:
+			return true
+	return false
 
 
 ## Island troops are collected from: home first; when home has no full squad,
@@ -537,11 +625,14 @@ func _step_load(
 	voyage: Voyage, ship: SkirmishUnitEntity, slot: int, origin: int, delta: float
 ) -> void:
 	var aboard: int = _ai._world.get_ship_passenger_count(ship.entity_id)
+	var settlers: bool = voyage.mission == MISSION_COLONY
+	if settlers:
+		origin = home_island()
 	if voyage.origin_island != origin and aboard == 0:
 		voyage.origin_island = origin
 		voyage.berth = {}
 		voyage.boarding.clear()
-	if voyage.origin_island == _target_island:
+	if voyage.origin_island == voyage.target_island:
 		voyage.boarding.clear()
 		return
 	if voyage.berth.is_empty():
@@ -557,11 +648,18 @@ func _step_load(
 			return
 	_prune_boarding(voyage, delta)
 	var waiting: Array[SkirmishUnitEntity] = []
-	for unit: SkirmishUnitEntity in _embarkable(voyage.origin_island):
-		if not is_boarding(unit.entity_id):
-			waiting.append(unit)
-	if aboard == 0 and voyage.boarding.is_empty() and not _wave_is_ready(waiting.size(), slot, delta):
-		return
+	if settlers:
+		for entity_id: int in _ai._colony_planner.expedition_workers():
+			if not is_boarding(entity_id):
+				waiting.append(_ai._world.get_unit_by_id(entity_id))
+		if _beaches_of(voyage.target_island).is_empty():
+			return
+	else:
+		for unit: SkirmishUnitEntity in _embarkable(voyage.origin_island):
+			if not is_boarding(unit.entity_id):
+				waiting.append(unit)
+		if aboard == 0 and voyage.boarding.is_empty() and not _wave_is_ready(waiting.size(), slot, delta):
+			return
 	var capacity: int = _ai._world.get_ship_transport_capacity(ship.entity_id)
 	_assign_boarding(voyage, waiting, capacity - aboard - voyage.boarding.size())
 	if docked:
@@ -571,13 +669,15 @@ func _step_load(
 	if aboard <= 0 or not docked:
 		return
 	var complete: bool = aboard >= capacity or voyage.boarding.is_empty()
-	if voyage.ready_time >= BOARDING_TIMEOUT_SECONDS or (complete and not _convoy_still_loading(voyage)):
+	var convoy_wait: bool = not settlers and _convoy_still_loading(voyage)
+	if voyage.ready_time >= BOARDING_TIMEOUT_SECONDS or (complete and not convoy_wait):
 		voyage.boarding.clear()
 		voyage.ready_time = 0.0
 		voyage.beach = {}
 		voyage.beaches_tried.clear()
 		voyage.enter(PHASE_SAIL)
-		_roll_wave()
+		if not settlers:
+			_roll_wave()
 
 
 ## A wave starts boarding once it has enough soldiers, or after its seeded
@@ -585,7 +685,7 @@ func _step_load(
 func _wave_is_ready(waiting: int, slot: int, delta: float) -> bool:
 	if slot == 0:
 		_wave_wait = _wave_wait + delta if waiting >= PATIENT_WAVE_MIN else 0.0
-	if waiting <= 0 or _beaches.is_empty():
+	if waiting <= 0 or _beaches_of(_target_island).is_empty():
 		return false
 	if _ai._home_defending and _ai._get_own_town_center() != null:
 		return false
@@ -650,7 +750,10 @@ func _convoy_still_loading(voyage: Voyage) -> bool:
 		return false
 	for raw_other: Variant in _voyages.values():
 		var other: Voyage = raw_other as Voyage
-		if other != voyage and other.phase == PHASE_LOAD and not other.boarding.is_empty():
+		if (
+			other != voyage and other.mission == MISSION_ARMY
+			and other.phase == PHASE_LOAD and not other.boarding.is_empty()
+		):
 			return true
 	return false
 
@@ -670,7 +773,7 @@ func _step_sail(voyage: Voyage, ship: SkirmishUnitEntity, delta: float) -> void:
 		_step_unload(voyage, ship)
 		return
 	# A badly damaged transport lands at once if it already reached the island.
-	if ship.get_health() < ship.get_max_health() * 0.4 and _land_passengers(ship, Vector3.INF) > 0:
+	if ship.get_health() < ship.get_max_health() * 0.4 and _land_passengers(voyage, ship, Vector3.INF) > 0:
 		return
 	if (
 		distance <= HOT_BEACH_RADIUS * 1.6 and voyage.beaches_tried.size() < 3
@@ -685,9 +788,10 @@ func _step_sail(voyage: Voyage, ship: SkirmishUnitEntity, delta: float) -> void:
 
 
 func _step_unload(voyage: Voyage, ship: SkirmishUnitEntity) -> void:
-	_land_passengers(ship, voyage.beach.get("land", Vector3.INF) as Vector3)
+	_land_passengers(voyage, ship, voyage.beach.get("land", Vector3.INF) as Vector3)
 	if _ai._world.get_ship_passenger_count(ship.entity_id) <= 0:
-		voyage.enter(PHASE_LOAD)
+		if voyage.mission == MISSION_ARMY:
+			voyage.enter(PHASE_LOAD)
 	elif voyage.phase_time >= _ai.CROSSING_LOAD_WAIT_SECONDS:
 		voyage.enter(PHASE_SAIL)
 		_pick_beach(voyage, ship)
@@ -695,7 +799,7 @@ func _step_unload(voyage: Voyage, ship: SkirmishUnitEntity) -> void:
 
 ## Lands every passenger it can, spread over nearby valid spots so a squad does
 ## not appear stacked on one point. Never lands outside the target island.
-func _land_passengers(ship: SkirmishUnitEntity, preferred: Vector3) -> int:
+func _land_passengers(voyage: Voyage, ship: SkirmishUnitEntity, preferred: Vector3) -> int:
 	var center: Vector3 = preferred
 	if not center.is_finite():
 		var nearest: Dictionary = _ai._world.get_ship_landing_target(ship.entity_id)
@@ -704,10 +808,10 @@ func _land_passengers(ship: SkirmishUnitEntity, preferred: Vector3) -> int:
 		center = nearest["position"] as Vector3
 	var spots: Array[Vector3] = []
 	for radius: float in UNLOAD_SPOT_RADII:
-		for step: int in range(1 if radius <= 0.0 else 8):
-			var angle: float = TAU * float(step) / 8.0
+		for step: int in range(1 if radius <= 0.0 else 12):
+			var angle: float = TAU * float(step) / 12.0
 			var spot := Vector3(center.x + cos(angle) * radius, center.y, center.z + sin(angle) * radius)
-			if island_of(spot) != _target_island:
+			if island_of(spot) != voyage.target_island:
 				continue
 			if bool(_ai._world.validate_ship_landing(ship.entity_id, spot).get("ok", false)):
 				spots.append(spot)
@@ -722,7 +826,9 @@ func _land_passengers(ship: SkirmishUnitEntity, preferred: Vector3) -> int:
 			break
 		landed += 1
 	if landed > 0:
-		_last_landing_time = _ai._elapsed
+		voyage.landed += landed
+		if voyage.mission == MISSION_ARMY:
+			_last_landing_time = _ai._elapsed
 		_ai._invalidate_world_cache()
 	return landed
 

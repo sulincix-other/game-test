@@ -3553,6 +3553,12 @@ func can_naval_reach(from: Vector2, to: Vector2) -> bool:
 	return _navigation.can_naval_reach(from, to)
 
 
+## True when land units can walk between both points; only island maps can
+## separate them (bridges count as land).
+func can_land_reach(from: Vector2, to: Vector2) -> bool:
+	return _navigation.can_land_reach(from, to)
+
+
 ## Legacy wrapper kept for internal callers.
 func _ford_via_points(from: Vector2, to: Vector2) -> Array[Vector3]:
 	return _navigation.plan_land_route(from, to)

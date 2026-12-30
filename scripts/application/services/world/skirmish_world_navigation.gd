@@ -244,10 +244,7 @@ func plan_land_route(from: Vector2, to: Vector2) -> Array[Vector3]:
 	return _plan_cached_route("land", &"land", from, to)
 
 
-## Naval route helper (fishing boats and ship worker legs): returns the planned
-## water waypoints from [param from] to [param to], empty when the straight
-## line is clear. Routes around islands and pond banks with the same grid
-## planner as land units; never crosses land or dry river beds.
+## Same as [method plan_land_route] for ships: never crosses land or river beds.
 func plan_naval_route(from: Vector2, to: Vector2) -> Array[Vector3]:
 	return _plan_cached_route("naval", &"naval", from, to)
 
@@ -256,6 +253,11 @@ func plan_naval_route(from: Vector2, to: Vector2) -> Array[Vector3]:
 ## (connected lake/pond/ocean), answered without a route search.
 func can_naval_reach(from: Vector2, to: Vector2) -> bool:
 	return _world._map != null and _get_route_planner(SkirmishWorld.UNIT_BODY_RADIUS, &"naval").can_connect(from, to)
+
+
+func can_land_reach(from: Vector2, to: Vector2) -> bool:
+	var map: MapDefinition = _world.get_map_definition()
+	return map == null or map.land_centers.size() < 2 or _get_route_planner(SkirmishWorld.UNIT_BODY_RADIUS, &"land").can_connect(from, to)
 
 
 func _get_route_planner(radius: float, domain: StringName) -> RoutePlanner:

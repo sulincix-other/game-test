@@ -167,6 +167,7 @@ func _build_planner_state() -> Dictionary:
 	if next_age != null:
 		for required_id: StringName in next_age.required_buildings:
 			required_buildings.append(required_id)
+	var battle: Dictionary = _battle_context(own_army, enemy_units, _get_base_position(own_army))
 	var usable_resources: Dictionary = {}
 	for kind: StringName in AiProfileDefinition.RESOURCE_KINDS:
 		usable_resources[kind] = float(resources.get(kind, resources.get(String(kind), 0)))
@@ -191,7 +192,69 @@ func _build_planner_state() -> Dictionary:
 		"worker_count": own_worker_count,
 		"army_start_value": _ai._army_peak_value,
 		"enemy_fortifications": 0,
+		"in_battle": bool(battle.get("in_battle", false)),
+		"field_army": bool(battle.get("field_army", false)),
+		"enemy_near_value": float(battle.get("enemy_near_value", 0.0)),
 	}
+
+
+## True when own and enemy armies are in contact and when the army fights away
+## from home, so retreat only reacts to real battles. Uses an 18 m cell hash so
+## thousands of units stay linear instead of one enemy-vs-army quadratic scan.
+func _battle_context(own_army: Array, enemy_units: Array, base: Vector3) -> Dictionary:
+	if own_army.is_empty():
+		return {"in_battle": false, "field_army": false, "enemy_near_value": 0.0}
+	var centroid := Vector3.ZERO
+	var cell_size: float = _ai.RETREAT_CONTACT_RADIUS
+	var grid: Dictionary = {}
+	for entry: Dictionary in own_army:
+		var position: Vector3 = entry.get("position", Vector3.ZERO) as Vector3
+		centroid += position
+		var key := Vector2i(int(floor(position.x / cell_size)), int(floor(position.z / cell_size)))
+		if not grid.has(key):
+			grid[key] = [] as Array[Vector3]
+		(grid[key] as Array[Vector3]).append(position)
+	centroid /= float(own_army.size())
+	var engaged: bool = false
+	var near_value: float = 0.0
+	var contact_sq: float = cell_size * cell_size
+	for entry: Dictionary in enemy_units:
+		var position: Vector3 = entry.get("position", Vector3.INF) as Vector3
+		if not position.is_finite():
+			continue
+		var cell_x: int = int(floor(position.x / cell_size))
+		var cell_z: int = int(floor(position.z / cell_size))
+		var close: bool = false
+		for dz: int in range(-1, 2):
+			for dx: int in range(-1, 2):
+				var bucket: Variant = grid.get(Vector2i(cell_x + dx, cell_z + dz))
+				if bucket == null:
+					continue
+				for own_pos: Vector3 in bucket as Array[Vector3]:
+					var ox: float = own_pos.x - position.x
+					var oz: float = own_pos.z - position.z
+					if ox * ox + oz * oz <= contact_sq:
+						close = true
+						break
+				if close:
+					break
+			if close:
+				break
+		if close:
+			engaged = true
+			near_value += float(entry.get("value", 30.0))
+	var field: bool = (
+		base.is_finite() and _ai._planar_distance(centroid, base) > _ai.RETREAT_FIELD_MIN_DISTANCE
+	)
+	return {"in_battle": engaged, "field_army": field, "enemy_near_value": near_value}
+
+
+func _get_base_position(own_army: Array) -> Vector3:
+	if _ai._get_own_town_center() != null:
+		return _ai._get_own_town_center_position()
+	for entry: Dictionary in own_army:
+		return entry.get("position", Vector3.ZERO) as Vector3
+	return Vector3.INF
 
 
 func _is_fortification_definition(definition: BuildingDefinition) -> bool:
@@ -260,6 +323,7 @@ func _run_economy_step() -> void:
 
 func stage_naval() -> void:
 	_ai._update_naval_crossing_target()
+	_ai._colony_planner.update_expedition()
 	_ai._run_naval_crossing_step()
 
 
@@ -267,6 +331,7 @@ func stage_workers() -> void:
 	_ai._assign_idle_workers()
 	_ai._assign_idle_boats()
 	_ai._assign_builders_to_unfinished()
+	_ai._colony_planner.run_colonies()
 
 
 ## Rebuild/repair, age, specialization and early Worker training. Returns true
@@ -299,7 +364,7 @@ func stage_upkeep() -> bool:
 	t = _lap(prof, &"try_train_workers_early", t)
 	# Enemies on another island: hold optional spending while a waiting squad
 	# still has no transport ship.
-	return not (_ai._naval_crossing_needed and _ai._ensure_crossing_transport())
+	return not _ai._ensure_crossing_transport()
 
 
 ## Optional construction. Returns false when the first ships claim the budget
@@ -319,7 +384,11 @@ func stage_build() -> bool:
 	t = _lap(prof, &"try_build_early_farms", t)
 	_ai._try_build_aura_field()
 	t = _lap(prof, &"try_build_aura_field", t)
-	if _ai._needs_first_ship() or _ai._is_saving_for_merchant_cog():
+	if (
+		(_ai._needs_first_ship() or _ai._is_saving_for_merchant_cog())
+		and not _ai._is_saving_for_required_building()
+		and not _ai._colony_planner.is_saving_for_depot()
+	):
 		_ai._try_train_ships()
 		_lap(prof, &"try_train_ships", t)
 		return false
@@ -327,9 +396,10 @@ func stage_build() -> bool:
 
 
 ## Research runs every decision; [method _try_research] itself protects the
-## pending required building and the age bank per resource.
+## pending required building and the age bank per resource. While a colony
+## depot is being saved for, optional wood spending pauses.
 func stage_research() -> void:
-	if _ai._get_own_town_center() == null:
+	if _ai._get_own_town_center() == null or _ai._colony_planner.is_saving_for_depot():
 		return
 	_ai._try_research()
 	if not _is_saving_for_required_building():
@@ -344,8 +414,9 @@ func stage_train() -> void:
 	# internal holding logic stops extra fighters once a small guard exists.
 	_ai._try_train_units()
 	if not _is_saving_for_required_building():
-		_ai._try_train_ships()
-		_ai._try_fortifications()
+		if not _ai._colony_planner.is_saving_for_depot():
+			_ai._try_train_ships()
+			_ai._try_fortifications()
 		_ai._try_upgrade_economy_buildings()
 
 
@@ -528,7 +599,10 @@ func _own_age_order() -> int:
 func _try_concede_if_hopeless() -> void:
 	if _ai._world == null or _ai._world.is_match_over() or _ai._elapsed < _ai.CONCESSION_MIN_SECONDS:
 		return
-	if _ai._get_own_town_center() != null or not _ai._own_workers().is_empty():
+	if (
+		_ai._get_own_town_center() != null or not _ai._own_workers().is_empty()
+		or not _ai._query_cache._own_colonists().is_empty()
+	):
 		return
 	if _ai._count_fighters() > 1:
 		return

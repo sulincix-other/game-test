@@ -127,6 +127,20 @@ func end_tick() -> void:
 	_budget_active = false
 
 
+## Drops land units ordered to a point on another island (ships sail freely).
+## Such an order has no land route and would leave the unit stuck on the shore.
+func _same_island_ids(ids: Array[int], destination: Vector3) -> Array[int]:
+	var target_island: int = _ai._naval_crossing.island_of(destination)
+	var result: Array[int] = []
+	for entity_id: int in ids:
+		var unit: SkirmishUnitEntity = _ai._world.get_unit_by_id(entity_id)
+		if unit == null or not unit.is_alive():
+			continue
+		if unit.is_naval() or _ai._naval_crossing.island_of(unit.global_position) == target_island:
+			result.append(entity_id)
+	return result
+
+
 ## True inside a live pipelined AI tick (false for coarse steps and tests).
 func is_live_tick() -> bool:
 	return _budget_active
@@ -143,6 +157,10 @@ func pending_unit_count() -> int:
 func request_move(ids: Array[int], destination: Vector3, tag: String = "") -> bool:
 	if _ai._world == null or ids.is_empty():
 		return false
+	if _ai._colony_planner.is_island_map() and destination.is_finite():
+		ids = _same_island_ids(ids, destination)
+		if ids.is_empty():
+			return false
 	if not enabled:
 		return _issue_move(ids, destination, tag)
 	if not _budget_active:

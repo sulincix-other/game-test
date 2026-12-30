@@ -413,17 +413,23 @@ func evaluate_retreat(state: Dictionary) -> Dictionary:
 	var threat: float = _threat_level_from(state)
 	var reason: StringName = &""
 	var retreat: bool = false
+	# Retreat is a battlefield decision: an army that is not in contact and
+	# sits at home lets the defend stance handle threats instead of pulling
+	# back forever while the enemy is far away.
+	var in_battle: bool = bool(state.get("in_battle", false))
+	var field_army: bool = bool(state.get("field_army", false))
+	var nearby_enemy: float = float(state.get("enemy_near_value", enemy_value))
 	if _profile != null and not own.is_empty():
-		if loss_ratio >= _profile.retreat_loss_ratio:
+		if loss_ratio >= _profile.retreat_loss_ratio and in_battle:
 			retreat = true
 			reason = &"losses"
-		elif health_ratio <= _profile.retreat_health_ratio:
+		elif health_ratio <= _profile.retreat_health_ratio and in_battle:
 			retreat = true
 			reason = &"health"
-		elif morale <= _profile.retreat_morale_threshold:
+		elif morale <= _profile.retreat_morale_threshold and in_battle:
 			retreat = true
 			reason = &"morale"
-		elif threat >= 0.85 and own_value < enemy_value:
+		elif field_army and threat >= 0.85 and own_value < nearby_enemy:
 			retreat = true
 			reason = &"overwhelmed"
 	elif own.is_empty():

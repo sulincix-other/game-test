@@ -27,8 +27,8 @@ const LOW_SHADOW_DISTANCE: float = 36.0
 const MEDIUM_SHADOW_DISTANCE: float = 65.0
 const HIGH_SHADOW_DISTANCE: float = 96.0
 
-## Low disables sun shadows entirely, so a 1024 atlas only saves memory; Medium
-## and High keep the full 4096 atlas.
+## Low keeps sun shadows for identical lighting with a 1024 atlas and 36 m
+## reach; Medium/High use the full 4096 atlas.
 const LOW_SHADOW_ATLAS_SIZE: int = 1024
 const MEDIUM_SHADOW_ATLAS_SIZE: int = 4096
 const HIGH_SHADOW_ATLAS_SIZE: int = 4096
@@ -107,9 +107,10 @@ static func get_shadow_filter_quality(quality: int) -> RenderingServer.ShadowQua
 			return RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM
 
 
-## Low disables sun shadows entirely; Medium/High keep them enabled.
-static func are_shadows_enabled(quality: int) -> bool:
-	return normalize_quality(quality) != QUALITY_LOW
+## Sun shadows stay enabled on every preset so shading matches; Low simply
+## uses a shorter reach, smaller atlas and cheaper filter (see the getters).
+static func are_shadows_enabled(_quality: int) -> bool:
+	return true
 
 
 ## Low also disables shadow casting on every non-directional (omni/spot) light:
@@ -255,23 +256,23 @@ static func apply_to_viewport(viewport: Viewport, quality: int) -> void:
 		viewport.scaling_3d_scale = target_scale
 
 
-## Applies glow/fog quality to [param environment] (Low disables both, Medium/High
-## restore the environment's authored flags captured on first apply).
+## Glow and depth fog are part of the authored lighting look: every preset
+## keeps the environment's authored flags (captured on first apply) so Low
+## lighting matches Medium/High. Low saves cost through render scale, shadow
+## reach/atlas quality and MSAA instead; [AtmosphereDirector] adaptive levels
+## drop post-processing only when frames are actually slow.
 static func apply_to_environment(environment: Environment, quality: int) -> void:
 	if environment == null:
 		return
-	var resolved: int = resolve_quality(quality)
 	if not environment.has_meta(META_BASE_GLOW_ENABLED):
 		environment.set_meta(META_BASE_GLOW_ENABLED, environment.glow_enabled)
 		environment.set_meta(META_BASE_FOG_ENABLED, environment.fog_enabled)
 	var base_glow: bool = bool(environment.get_meta(META_BASE_GLOW_ENABLED))
 	var base_fog: bool = bool(environment.get_meta(META_BASE_FOG_ENABLED))
-	var target_glow: bool = base_glow if resolved != QUALITY_LOW else false
-	var target_fog: bool = base_fog if resolved != QUALITY_LOW else false
-	if environment.glow_enabled != target_glow:
-		environment.glow_enabled = target_glow
-	if environment.fog_enabled != target_fog:
-		environment.fog_enabled = target_fog
+	if environment.glow_enabled != base_glow:
+		environment.glow_enabled = base_glow
+	if environment.fog_enabled != base_fog:
+		environment.fog_enabled = base_fog
 
 
 ## Applies preset shadow enable/distance to [param light]. When [param base_distance]

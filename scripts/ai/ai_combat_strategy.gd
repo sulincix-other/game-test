@@ -50,7 +50,9 @@ func _run_attack_step() -> void:
 		plan = _ai._last_plan
 	if prof != null:
 		t = prof.lap(&"attack.classify", t)
-	if _ai._naval_crossing_needed:
+	if _ai._colony_planner.is_island_map():
+		# Island maps always command each island group on its own island; land
+		# units (and siege weapons) can never be ordered across open water.
 		_ai._crossing_combat.run(hero_ids, ships)
 		if prof != null:
 			prof.lap(&"attack.crossing", t)
@@ -62,7 +64,7 @@ func _run_attack_step() -> void:
 	var morale_retreat: bool = AiTacticsRules.should_morale_retreat(
 		_ai._profile, _ai._last_morale_summary, morale_enabled
 	)
-	var planner_retreat: bool = bool(plan.get("retreat", false))
+	var planner_retreat: bool = bool(plan.get("retreat", false)) and _ai._retreat_cooldown <= 0.0
 	if planner_retreat or morale_retreat:
 		if not _ai._retreating:
 			_ai._retreating = true

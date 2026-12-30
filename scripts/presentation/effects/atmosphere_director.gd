@@ -231,30 +231,29 @@ static func renderer_supports_volumetric_fog() -> bool:
 ## Gates SSAO/SSIL/volumetric fog per graphics preset, renderer capability and
 ## adaptive battle level, keeping the authored look where supported. Glow and
 ## depth fog are already handled by [GraphicsSettingsApplier.apply_to_environment].
-## Low disables all optional post-processing; Medium keeps SSAO but skips
-## volumetric fog (cost); High restores every authored effect. Under the
-## Compatibility renderer (OpenGL/WebGL) SSAO and volumetric fog are switched
-## off so the engine never warns and the advertised flags match what is drawn.
-## Adaptive REDUCED turns volumetric fog off; MINIMAL disables optional post.
+## Every preset keeps the same authored lighting (SSAO, SSIL and volumetric
+## fog) so Low looks like Medium/High; presets only differ in render scale,
+## MSAA and shadow budget. Under the Compatibility renderer (OpenGL/WebGL)
+## SSAO, SSIL and volumetric fog are switched off because the engine ignores
+## them. Adaptive REDUCED turns volumetric fog off; MINIMAL disables optional
+## post-processing on slow frames.
 func _apply_environment_post_process(
 	env: Environment, quality: int, adaptive_level: int = AdaptiveQualityGovernor.LEVEL_FULL
 ) -> void:
+	GraphicsSettingsApplier.normalize_quality(quality)
 	if not env.has_meta(META_BASE_SSAO_ENABLED):
 		env.set_meta(META_BASE_SSAO_ENABLED, env.ssao_enabled)
 		env.set_meta(META_BASE_SSIL_ENABLED, env.ssil_enabled)
 	var base_ssao: bool = bool(env.get_meta(META_BASE_SSAO_ENABLED))
 	var base_ssil: bool = bool(env.get_meta(META_BASE_SSIL_ENABLED))
-	var resolved: int = GraphicsSettingsApplier.normalize_quality(quality)
 	var can_ssao: bool = renderer_supports_ssao()
 	var can_volumetric: bool = renderer_supports_volumetric_fog()
-	var high: bool = resolved == GraphicsSettingsApplier.QUALITY_HIGH
-	var medium: bool = resolved == GraphicsSettingsApplier.QUALITY_MEDIUM
 	var reduced: bool = adaptive_level >= AdaptiveQualityGovernor.LEVEL_REDUCED
 	var minimal: bool = adaptive_level >= AdaptiveQualityGovernor.LEVEL_MINIMAL
-	var target_ssao: bool = base_ssao and can_ssao and (high or medium) and not minimal
-	var target_ssil: bool = base_ssil and can_ssao and high and not minimal
+	var target_ssao: bool = base_ssao and can_ssao and not minimal
+	var target_ssil: bool = base_ssil and can_ssao and not minimal
 	var target_volumetric: bool = (
-		AUTHORED_VOLUMETRIC_FOG_ENABLED and can_volumetric and high and not reduced
+		AUTHORED_VOLUMETRIC_FOG_ENABLED and can_volumetric and not reduced
 	)
 	if env.ssao_enabled != target_ssao:
 		env.ssao_enabled = target_ssao

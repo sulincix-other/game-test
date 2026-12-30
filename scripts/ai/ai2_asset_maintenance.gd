@@ -48,6 +48,8 @@ func _try_repair_damaged_building() -> void:
 			continue
 		if not building.is_constructed() or building.is_upgrading():
 			continue
+		if not _ai._query_cache._on_home_island(building.global_position):
+			continue
 		var max_health: float = building.get_max_health()
 		if max_health <= 0.0:
 			continue

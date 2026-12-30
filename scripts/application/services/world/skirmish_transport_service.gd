@@ -435,6 +435,9 @@ func _complete_embark_unit(
 		"unit_id": unit.definition.unit_id,
 		"health": unit.get_health(),
 		"owner_player_id": player_id,
+		"specialization_id": unit.get_specialization(),
+		"carried_kind": unit.get_carried_kind(),
+		"carried_amount": unit.get_carried_amount(),
 	})
 	_ship_passengers[ship_entity_id] = passengers
 	_world._cancel_conversion_for_order(unit)
@@ -454,6 +457,18 @@ func _complete_embark_unit(
 		player_id, "%s embarked (%d / %d)." % [ship.get_display_name(), passenger_count + 1, capacity], false
 	)
 	return true
+
+
+## Gives a landed worker back the specialization and cargo it boarded with.
+func _restore_worker_state(unit: SkirmishUnitEntity, passenger: Dictionary) -> void:
+	if not unit.is_worker():
+		return
+	var specialization_id: StringName = passenger.get("specialization_id", &"") as StringName
+	if specialization_id != &"":
+		unit.apply_specialization(_world.get_worker_specialization_definition(specialization_id))
+	var amount: int = int(passenger.get("carried_amount", 0))
+	if amount > 0:
+		unit.set_carried(passenger.get("carried_kind", &"") as StringName, amount)
 
 
 ## Age-of-Empires-style "Unload" action: lands every embarked passenger at an
@@ -544,6 +559,7 @@ func request_ship_landing(
 			var saved_health: float = float(passenger.get("health", spawned.get_health()))
 			if is_finite(saved_health) and saved_health > 0.0 and saved_health < spawned.get_max_health():
 				spawned.get_state().apply_damage(spawned.get_max_health() - saved_health)
+			_restore_worker_state(spawned, passenger)
 			payload["entity_id"] = spawned.entity_id
 			payload["unit_id"] = passenger_unit_id
 			payload["health"] = spawned.get_health()

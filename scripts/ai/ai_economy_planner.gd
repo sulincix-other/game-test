@@ -516,7 +516,9 @@ func _pick_safe_node_of_kind(
 	for node: ResourceNodeEntity in _nodes_of_kind(nodes, kind):
 		if _is_worker_node_blocked(worker_id, node.entity_id):
 			continue
-		if _is_near_boar(node.global_position, boar_positions):
+		# Boars only threaten food gathering (hunters); ignoring a gold or tree
+		# node just because a boar grazes nearby would stall miners forever.
+		if kind == &"food" and _is_near_boar(node.global_position, boar_positions):
 			continue
 		candidates.append(node)
 	var best: ResourceNodeEntity = _pick_node_prefer_unoccupied(candidates, from, occupied)
@@ -624,6 +626,21 @@ func _desired_worker_distribution(worker_count: int) -> Dictionary:
 	if miner_count > 0:
 		desired[&"gold"] = gold_slots
 		desired[&"stone"] = stone_slots
+	else:
+		# Without a Miner nobody mines stone/gold, and specializing the first
+		# Miner costs gold: a generic worker keeps one gold slot so the fee
+		# can always be earned instead of deadlocking at zero gold.
+		var gold_goal: int = _gold_stock_goal()
+		var needs_gold: bool = (
+			worker_count >= 2 and int(resources.get("gold", 0)) < gold_goal
+			and _has_node_of_kind(_ai._resource_nodes(), &"gold")
+		)
+		if needs_gold:
+			for donor: StringName in [&"wood", &"food"]:
+				if int(desired[donor]) > 1:
+					desired[donor] = int(desired[donor]) - 1
+					desired[&"gold"] = 1
+					break
 	return _prioritize_worker_cost_gatherer(desired, worker_count, resources)
 
 
@@ -778,10 +795,8 @@ func _pick_needed_kind(
 		var specialty_kind: StringName = _pick_specialty_kind(spec_def, assigned, desired, nodes)
 		if specialty_kind != &"":
 			return specialty_kind
-		if not spec_def.bonus_resources.is_empty() and not _specialty_saturated(spec_def):
-			# Specialists never take unsupported work just to fill a deficit;
-			# gatherers without a matching slot stay idle for the next rebalance.
-			return &""
+		# No matching slot right now: an idle specialist is worse than an
+		# off-role gatherer, so it falls through to the shared deficits.
 	var best_kind: StringName = &""
 	var best_deficit: int = 0
 	for kind: StringName in _ai.RESOURCE_KIND_ORDER:
@@ -861,7 +876,9 @@ func _nodes_of_kind(nodes: Array[ResourceNodeEntity], kind: StringName) -> Array
 	for node: ResourceNodeEntity in nodes:
 		if not node.is_alive() or node.get_remaining() <= 0:
 			continue
-		if _node_matches_kind(node, kind):
+		if _node_matches_kind(node, kind) and (
+			kind == &"fish" or _ai._query_cache._on_home_island(node.global_position)
+		):
 			result.append(node)
 	_kind_nodes_cache[kind] = result
 	return result
@@ -905,7 +922,7 @@ func _nearest_node_matching(
 			continue
 		if _is_hostile_owned_live_sheep(node):
 			continue
-		if not kinds.has(node.resource_kind):
+		if not kinds.has(node.resource_kind) or not _ai._query_cache._on_home_island(node.global_position):
 			continue
 		var distance: float = _ai._planar_distance(node.global_position, from)
 		if distance < best_distance:

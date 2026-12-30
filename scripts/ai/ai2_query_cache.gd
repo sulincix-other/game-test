@@ -21,6 +21,7 @@ func _invalidate_world_cache() -> void:
 	_ai._cached_hostile_units.clear()
 	_ai._cached_hostile_buildings.clear()
 	_ai._cached_own_workers.clear()
+	_ai._cached_own_colonists.clear()
 	_ai._cached_own_heroes.clear()
 	_ai._cached_own_fighters.clear()
 	_ai._cached_own_ships.clear()
@@ -47,6 +48,7 @@ func _ensure_world_cache() -> void:
 ## rescanning the cached unit/building snapshots on every planner query.
 func _rebuild_derived_caches() -> void:
 	_ai._cached_own_workers.clear()
+	_ai._cached_own_colonists.clear()
 	_ai._cached_own_heroes.clear()
 	_ai._cached_own_fighters.clear()
 	_ai._cached_own_ships.clear()
@@ -72,6 +74,27 @@ func _rebuild_derived_caches() -> void:
 		):
 			_ai._cached_own_town_center = building
 			break
+	if _ai._colony_planner.is_island_map():
+		_split_off_colonists()
+
+
+## Moves overseas workers and departing settlers out of the home worker pool.
+## When home is lost, the first colony becomes the new home.
+func _split_off_colonists() -> void:
+	var crossing: AiNavalCrossing = _ai._naval_crossing
+	var party: Array[int] = _ai._colony_planner.expedition_workers()
+	var home: int = crossing.home_island()
+	var at_home: Array[SkirmishUnitEntity] = []
+	for worker: SkirmishUnitEntity in _ai._cached_own_workers:
+		if crossing.island_of(worker.global_position) != home:
+			_ai._cached_own_colonists.append(worker)
+		elif not party.has(worker.entity_id):
+			at_home.append(worker)
+	if at_home.is_empty() and _ai._cached_own_town_center == null and not _ai._cached_own_colonists.is_empty():
+		_ai._home_position = _ai._cached_own_colonists[0].global_position
+		at_home = _ai._cached_own_colonists.duplicate()
+		_ai._cached_own_colonists.clear()
+	_ai._cached_own_workers = at_home
 
 
 ## Per-tick cached own alive units (do not mutate the returned array).
@@ -125,6 +148,31 @@ func _hostile_player_ids() -> Array[int]:
 func _own_workers() -> Array[SkirmishUnitEntity]:
 	_ensure_world_cache()
 	return _ai._cached_own_workers
+
+
+## Per-tick cached own workers living on other islands (do not mutate).
+func _own_colonists() -> Array[SkirmishUnitEntity]:
+	_ensure_world_cache()
+	return _ai._cached_own_colonists
+
+
+## Living land workers everywhere: home, colonies and a departing party.
+func _own_worker_total() -> int:
+	_ensure_world_cache()
+	var total: int = _ai._cached_own_workers.size() + _ai._cached_own_colonists.size()
+	for entity_id: int in _ai._colony_planner.expedition_workers():
+		var unit: SkirmishUnitEntity = _ai._world.get_unit_by_id(entity_id)
+		if unit != null and unit.is_alive():
+			total += 1
+	return total
+
+
+## True when [param position] is reachable on foot from the own settlement as
+## far as islands are concerned (always true on maps without islands).
+func _on_home_island(position: Vector3) -> bool:
+	if not _ai._colony_planner.is_island_map():
+		return true
+	return _ai._naval_crossing.island_of(position) == _ai._naval_crossing.home_island()
 
 
 ## Per-tick cached own living non-naval, non-worker Hero units (do not mutate).

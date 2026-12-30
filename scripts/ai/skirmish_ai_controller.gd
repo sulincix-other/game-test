@@ -10,6 +10,7 @@ extends "res://scripts/ai/ai2_controller_state.gd"
 const PlacementPlannerScript = preload("res://scripts/ai/ai_placement_planner.gd")
 const NavalCrossingScript = preload("res://scripts/ai/ai_naval_crossing.gd")
 const CrossingCombatScript = preload("res://scripts/ai/ai_crossing_combat.gd")
+const ColonyPlannerScript = preload("res://scripts/ai/ai_colony_planner.gd")
 const HeroBehaviorScript = preload("res://scripts/ai/ai_hero_behavior.gd")
 const CombatStrategyScript = preload("res://scripts/ai/ai_combat_strategy.gd")
 const EconomyPlannerScript = preload("res://scripts/ai/ai_economy_planner.gd")
@@ -29,6 +30,7 @@ const BUILD_PLAN: Array[Dictionary] = BUILD_PLAN_DATA
 var _placement_planner: PlacementPlannerScript = null
 var _naval_crossing: NavalCrossingScript = null
 var _crossing_combat: CrossingCombatScript = null
+var _colony_planner: ColonyPlannerScript = null
 var _hero_behavior: HeroBehaviorScript = null
 var _combat_strategy: CombatStrategyScript = null
 var _economy_planner: EconomyPlannerScript = null
@@ -44,6 +46,7 @@ func _init() -> void:
 	_placement_planner = PlacementPlannerScript.new(self)
 	_naval_crossing = NavalCrossingScript.new(self)
 	_crossing_combat = CrossingCombatScript.new(self)
+	_colony_planner = ColonyPlannerScript.new(self)
 	_hero_behavior = HeroBehaviorScript.new(self)
 	_combat_strategy = CombatStrategyScript.new(self)
 	_economy_planner = EconomyPlannerScript.new(self)

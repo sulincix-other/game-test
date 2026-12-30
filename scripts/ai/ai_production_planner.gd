@@ -12,7 +12,9 @@ func _init(ai: SkirmishAiController) -> void:
 
 
 func _try_train_workers_early() -> void:
-	var workers_count: int = _ai._own_workers().size()
+	# Settlers abroad count toward the worker goal, otherwise losing home
+	# workers to colonies would train endless replacements.
+	var workers_count: int = _ai._query_cache._own_worker_total()
 	var town_center: BuildingEntity = _ai._get_own_town_center()
 	if town_center == null:
 		return
@@ -57,13 +59,20 @@ func _try_train_workers_early() -> void:
 ## Cost of the next pending building that is still unaffordable (empty when
 ## none is pending). Used to protect core building banks from other spending.
 func _pending_required_or_gate_cost() -> Dictionary:
-	if not _ai._is_saving_for_required_building() and not _ai._is_post_outpost():
-		return {}
-	var pending_id: StringName = _ai._pending_building_id()
-	if pending_id == &"" or _ai._can_afford_building(pending_id):
-		return {}
-	var definition: BuildingDefinition = _ai._world.get_building_definition(pending_id)
-	return definition.get_cost() if definition != null else {}
+	var cost: Dictionary = {}
+	if _ai._is_saving_for_required_building() or _ai._is_post_outpost():
+		var pending_id: StringName = _ai._pending_building_id()
+		if pending_id != &"" and not _ai._can_afford_building(pending_id):
+			var definition: BuildingDefinition = _ai._world.get_building_definition(pending_id)
+			if definition != null:
+				cost = definition.get_cost().duplicate()
+	# A landed settler party waiting for its overseas depot gets the same
+	# protection as a core building so the camp wood is never spent elsewhere.
+	var depot_cost: Dictionary = _ai._colony_planner.pending_depot_cost()
+	for raw_kind: Variant in depot_cost.keys():
+		var kind: StringName = StringName(String(raw_kind))
+		cost[kind] = maxi(int(cost.get(kind, 0)), int(depot_cost[raw_kind]))
+	return cost
 
 
 func _total_queued_population() -> int:
@@ -140,8 +149,15 @@ func _try_train_units() -> void:
 		for unit_id: StringName in building.definition.trains:
 			if unit_id == _ai.PRIEST_UNIT_ID:
 				continue
-			if _ai._world.is_unit_unlocked(_ai._player_id, unit_id):
-				candidates.append(unit_id)
+			if not _ai._world.is_unit_unlocked(_ai._player_id, unit_id):
+				continue
+			# Siege weapons cannot board transports: on crossing maps they would
+			# garrison the home island forever and drain the invasion budget.
+			if _ai._naval_crossing_needed:
+				var unit_def: UnitDefinition = _ai._world.get_unit_definition(unit_id)
+				if unit_def != null and TransportRules.is_siege_weapon(unit_def):
+					continue
+			candidates.append(unit_id)
 		if candidates.is_empty():
 			continue
 		resources = _ai._world.get_player_resources(_ai._player_id)
@@ -329,14 +345,21 @@ func _try_train_ships() -> void:
 		return
 	if _queue_length(dock) >= _ai.MAX_QUEUE_PER_BUILDING:
 		return
+	# Fishing boats, cogs and warships wait while a core building or colony
+	# depot is being banked so ship wood can never starve it forever.
+	var protected_cost: Dictionary = _pending_required_or_gate_cost()
 	var resources: Dictionary = _ai._world.get_player_resources(_ai._player_id)
 	var queued: Array[StringName] = _ai._world.get_production_queue(dock.entity_id)
 	# Crossing maps train a transport first (profile max_ships=0 still gets one).
-	if _ai._naval_crossing_needed and _ai._ensure_crossing_transport():
+	if _ai._ensure_crossing_transport():
 		return
 	if _count_fishing_boats() == 0 and not queued.has(&"unit.fishing_boat"):
 		var boat_def: UnitDefinition = _ai._world.get_unit_definition(&"unit.fishing_boat")
-		if boat_def == null or _ai._can_afford_cost(boat_def.get_cost(), resources):
+		if boat_def == null or (_ai._can_afford_cost(boat_def.get_cost(), resources) and (
+			protected_cost.is_empty() or AiProgressionRules.cost_preserves_pending_building(
+				boat_def.get_cost(), resources, protected_cost
+			)
+		)):
 			var boat_result: Dictionary = _ai._world.request_train(_ai._player_id, dock.entity_id, &"unit.fishing_boat")
 			if bool(boat_result.get("ok", false)):
 				return
@@ -344,6 +367,10 @@ func _try_train_ships() -> void:
 	# never queued twice; while a cog is pending the AI saves for it before warships.
 	var cog_def: UnitDefinition = _pending_merchant_cog_definition()
 	if cog_def != null:
+		if not protected_cost.is_empty() and not AiProgressionRules.cost_preserves_pending_building(
+			cog_def.get_cost(), resources, protected_cost
+		):
+			return
 		if _ai._can_afford_cost(cog_def.get_cost(), resources):
 			var cog_result: Dictionary = _ai._world.request_train(_ai._player_id, dock.entity_id, _ai.MERCHANT_COG_ID)
 			if bool(cog_result.get("ok", false)):
@@ -363,7 +390,11 @@ func _try_train_ships() -> void:
 		if not dock.definition.trains.has(unit_id) or not _ai._world.is_unit_unlocked(_ai._player_id, unit_id):
 			continue
 		var ship_def: UnitDefinition = _ai._world.get_unit_definition(unit_id)
-		if ship_def != null and _ai._can_afford_cost(ship_def.get_cost(), resources):
+		if ship_def != null and _ai._can_afford_cost(ship_def.get_cost(), resources) and (
+			protected_cost.is_empty() or AiProgressionRules.cost_preserves_pending_building(
+				ship_def.get_cost(), resources, protected_cost
+			)
+		):
 			candidates.append(unit_id)
 	if candidates.is_empty():
 		return

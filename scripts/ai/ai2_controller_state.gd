@@ -218,6 +218,10 @@ const HERO_DEFENSE_POST_BUILDING_IDS: Array[StringName] = [
 ## Tactical integration tuning (pure policy thresholds; profile supplies the
 ## strategic weights/timings/retreat thresholds).
 const RETREAT_REGROUP_SECONDS: float = 6.0
+## Own and enemy units within this distance count as fighting (retreat gate).
+const RETREAT_CONTACT_RADIUS: float = 18.0
+## Army centroid farther than this from home fights in the field (can retreat).
+const RETREAT_FIELD_MIN_DISTANCE: float = 28.0
 const SITE_CONTEST_MIN_AGE_ORDER: int = 2
 const SITE_CONTEST_MAX_SQUAD: int = 3
 const SITE_CONTEST_SAFETY_FACTOR: float = 0.9
@@ -306,6 +310,7 @@ var _cached_hostile_units: Dictionary = {}
 var _cached_hostile_buildings: Dictionary = {}
 ## Per-tick derived caches built from the snapshot above (invalidated with it).
 var _cached_own_workers: Array[SkirmishUnitEntity] = []
+var _cached_own_colonists: Array[SkirmishUnitEntity] = []
 var _cached_own_heroes: Array[SkirmishUnitEntity] = []
 var _cached_own_fighters: Array[SkirmishUnitEntity] = []
 var _cached_own_ships: Array[SkirmishUnitEntity] = []

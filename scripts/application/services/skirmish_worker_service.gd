@@ -627,24 +627,6 @@ func _is_wall_approach_point_free(point: Vector2) -> bool:
 	)
 
 
-## Straight-line clearance probe for short local wall approaches (0.25 m
-## samples against the authoritative blocker query, wider than grid cells).
-func _wall_straight_path_clear(from_xz: Vector2, to_xz: Vector2) -> bool:
-	var delta: Vector2 = to_xz - from_xz
-	var distance: float = delta.length()
-	if distance <= 0.0001:
-		return true
-	var steps: int = maxi(2, int(ceil(distance / 0.25)))
-	for index: int in range(1, steps + 1):
-		var t: float = float(index) / float(steps)
-		var point: Vector2 = from_xz.lerp(to_xz, t)
-		if _world.is_position_blocked_for_unit(
-			point.x, point.y, SkirmishWorld.UNIT_BODY_RADIUS, &"land"
-		):
-			return false
-	return true
-
-
 ## Wall/gate build approach: immediate build when already within reach;
 ## otherwise steers to the nearest accessible stand-off point (direct local
 ## step when clear, global route fallback only when truly blocked).
@@ -680,10 +662,10 @@ func _advance_wall_worker_to_building(
 		return false
 	var from_xz := Vector2(unit.global_position.x, unit.global_position.z)
 	var approach_xz := Vector2(approach.x, approach.z)
-	if _wall_straight_path_clear(from_xz, approach_xz):
+	if SkirmishWorkerRouteHelpers.straight_path_clear(_world, from_xz, approach_xz):
 		_route_targets.erase(unit.entity_id)
 	else:
-		_plan_route_to_point(unit, &"build_wall", building.entity_id, approach)
+		SkirmishWorkerRouteHelpers.plan_route_to_point(_world, _route_targets, unit, &"build_wall", building.entity_id, approach)
 		if unit.has_move_via():
 			var first_waypoint: Vector3 = unit.peek_move_via()
 			if _advance_with_sidestep(unit, first_waypoint, ROUTE_WAYPOINT_DISTANCE, delta):
@@ -699,29 +681,6 @@ func _advance_wall_worker_to_building(
 	_world.snap_unit_to_ground(unit)
 	gap = _building_gap(building, unit.global_position)
 	return gap <= margin and gap >= min_gap
-
-
-## Plans/caches a land route to an explicit approach point for wall builds.
-func _plan_route_to_point(
-	unit: SkirmishUnitEntity, kind: StringName, target_id: int, target: Vector3
-) -> void:
-	if unit.has_move_via():
-		return
-	var cached_variant: Variant = _route_targets.get(unit.entity_id)
-	if cached_variant is Dictionary:
-		var cached: Dictionary = cached_variant as Dictionary
-		if cached.get("kind") == kind and int(cached.get("target_id", 0)) == target_id:
-			var cached_target: Variant = cached.get("target")
-			if cached_target is Vector3 and (cached_target as Vector3).distance_to(target) <= 1.2:
-				return
-	_route_targets[unit.entity_id] = {
-		"kind": kind, "target_id": target_id, "aux_id": 0, "target": target,
-	}
-	var from2 := Vector2(unit.global_position.x, unit.global_position.z)
-	var to2 := Vector2(target.x, target.z)
-	var via: Array[Vector3] = _world.plan_land_route(from2, to2)
-	if not via.is_empty():
-		unit.set_move_via(via)
 
 
 ## Walks to the damaged building edge and applies authoritative repair work.
@@ -912,6 +871,14 @@ func _advance_worker_to_building(
 ) -> bool:
 	if building == null or not is_instance_valid(building):
 		return false
+	# Already inside reach: drop any leftover route waypoint and start working.
+	# A stale waypoint blocked beside the footprint used to hold the worker at
+	# the edge (able to build, yet never building) forever.
+	if _building_gap(building, unit.global_position) <= margin:
+		if unit.has_move_via():
+			unit.set_move_via([] as Array[Vector3])
+		_route_targets.erase(unit.entity_id)
+		return true
 	if unit.has_move_via():
 		var waypoint: Vector3 = unit.peek_move_via()
 		if _advance_with_sidestep(unit, waypoint, ROUTE_WAYPOINT_DISTANCE, delta):
@@ -920,12 +887,12 @@ func _advance_worker_to_building(
 				_route_targets.erase(unit.entity_id)
 		_world.clamp_entity_to_bounds(unit, SkirmishWorld.MOVE_BOUNDS_INSET)
 		_world.snap_unit_to_ground(unit)
+		if _building_gap(building, unit.global_position) <= margin:
+			unit.set_move_via([] as Array[Vector3])
+			_route_targets.erase(unit.entity_id)
+			return true
 		if unit.has_move_via():
 			return false
-		if _building_gap(building, unit.global_position) <= margin:
-			return true
-	if _building_gap(building, unit.global_position) <= margin:
-		return true
 	# Close the remaining gap toward the centre; collision (or the gap check
 	# next tick) stops the body at the footprint edge + body radius, which is
 	# always inside the interaction margins above.
@@ -948,6 +915,11 @@ func _find_nearest_dropoff(
 		if not _is_valid_dropoff(building, player_id, kind, naval, trader):
 			continue
 		if naval and not _world.can_naval_reach(
+			Vector2(from.x, from.z),
+			Vector2(building.global_position.x, building.global_position.z)
+		):
+			continue
+		if not naval and not _world.can_land_reach(
 			Vector2(from.x, from.z),
 			Vector2(building.global_position.x, building.global_position.z)
 		):

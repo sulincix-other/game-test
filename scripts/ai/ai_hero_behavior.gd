@@ -235,6 +235,8 @@ func _try_ai_hero_relic_pickup(hero_ids: Array[int]) -> bool:
 			if not (position is Vector3):
 				continue
 			var pickup_pos: Vector3 = position as Vector3
+			if not _ai._query_cache._on_home_island(pickup_pos):
+				continue
 			var distance: float = _ai._planar_distance(hero.global_position, pickup_pos)
 			if distance > HeroRpgRules.AI_RELIC_SEEK_RADIUS:
 				continue

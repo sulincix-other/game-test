@@ -188,3 +188,122 @@ func test_transport_picks_up_soldiers_stranded_on_an_empty_island() -> void:
 		(crossing.fighters_by_island().get(empty_island, []) as Array).is_empty(),
 		"nobody is left on the empty island"
 	)
+
+
+func _land_point(world: SkirmishWorld, island: int, offset: Vector2) -> Vector3:
+	var center: Vector2 = world.get_map_definition().land_centers[island]
+	var desired: Vector2 = center + offset
+	return world.resolve_reachable_destination(desired, desired)
+
+
+func test_colonists_land_and_finish_a_resource_camp() -> void:
+	var world: SkirmishWorld = await _make_sea_world(0, &"four", 4)
+	var ai: SkirmishAiController = world.get_ai_controller(AI_ID)
+	var crossing: AiNavalCrossing = ai._naval_crossing
+	crossing._update_naval_crossing_target()
+	var home: int = crossing.home_island()
+	var target: int = -1
+	for island: int in range(world.get_map_definition().land_centers.size()):
+		if island != home and not crossing.hostile_building_islands().has(island):
+			target = island
+			break
+	assert_true(target >= 0, "an empty island is available")
+	if target < 0:
+		return
+	var dock_definition: BuildingDefinition = world.get_building_definition(&"building.dock")
+	var dock_spot: Vector3 = ai._placement_planner._find_dock_placement(dock_definition)
+	assert_true(dock_spot.is_finite(), "home coast has a dock spot")
+	world._spawn_building(AI_ID, &"building.dock", dock_spot, true)
+	var home_center: Vector3 = ai._get_own_town_center_position()
+	var party: Array[int] = []
+	var all_workers: Array[int] = []
+	for index: int in range(8):
+		var spot: Vector3 = world.resolve_reachable_destination(
+			Vector2(home_center.x, home_center.z),
+			Vector2(home_center.x + cos(float(index)) * 3.0, home_center.z + sin(float(index)) * 3.0)
+		)
+		all_workers.append(world._spawn_unit(AI_ID, &"unit.worker", spot).entity_id)
+	party = all_workers.slice(0, 3)
+	_spawn_transport(world, ai, 0.0)
+	ai._colony_planner._expedition = {"island": target, "worker_ids": party}
+	var camps: Array[BuildingEntity] = []
+	var listener := func(building: Variant) -> void:
+		var built: BuildingEntity = building as BuildingEntity
+		if (
+			built != null and built.owner_player_id == AI_ID and built.definition != null
+			and built.definition.building_id == &"building.resource_camp"
+			and crossing.island_of(built.global_position) == target
+		):
+			camps.append(built)
+	world.building_completed.connect(listener)
+	# Lambdas capture integers by value: collect landings in an array.
+	var settler_landings: Array[int] = []
+	var landing_listener := func(payload: Dictionary) -> void:
+		if int(payload.get("owner_player_id", 0)) == AI_ID:
+			var unit: SkirmishUnitEntity = world.get_unit_by_id(int(payload.get("entity_id", 0)))
+			if unit != null and unit.is_worker():
+				settler_landings.append(unit.entity_id)
+	world.amphibious_landing.connect(landing_listener)
+	for _tick: int in range(int(300.0 / TICK)):
+		world.advance(TICK)
+		if not camps.is_empty() and settler_landings.size() >= 2:
+			break
+	world.building_completed.disconnect(listener)
+	world.amphibious_landing.disconnect(landing_listener)
+	assert_true(settler_landings.size() >= 2, "settlers landed on the colony island (%d)" % settler_landings.size())
+	assert_false(camps.is_empty(), "the colony Resource Camp was completed")
+	var present: int = 0
+	for worker: SkirmishUnitEntity in ai._query_cache._own_colonists():
+		if crossing.island_of(worker.global_position) == target:
+			present += 1
+	assert_true(present >= 2, "colonists stay on the colony island (%d)" % present)
+
+
+func test_ai_never_orders_land_units_across_the_sea() -> void:
+	var world: SkirmishWorld = await _make_sea_world(0, &"four", 4)
+	var ai: SkirmishAiController = world.get_ai_controller(AI_ID)
+	var crossing: AiNavalCrossing = ai._naval_crossing
+	var home: int = crossing.home_island()
+	var center: Vector2 = world.get_map_definition().land_centers[home]
+	# Enemy structures/units on home and on another island used to disable the
+	# crossing mode, after which every squad (siege weapons included) was sent
+	# marching over open water.
+	var enemy_camp: Vector3 = _land_point(world, home, Vector2(7.0, 7.0))
+	world._spawn_building(1, &"building.resource_camp", enemy_camp, true)
+	for offset: Vector2 in [Vector2(-6.0, 4.0), Vector2(-4.0, 6.0)]:
+		world._spawn_unit(1, &"unit.militia", _land_point(world, home, offset))
+	var other: int = (home + 1) % world.get_map_definition().land_centers.size()
+	var siege: Array[int] = []
+	for index: int in range(2):
+		var spot: Vector3 = _land_point(world, home, Vector2(float(index) * 1.6 - 2.0, 9.0))
+		siege.append(world._spawn_unit(AI_ID, &"unit.catapult", spot).entity_id)
+		world._spawn_unit(AI_ID, &"unit.militia", _land_point(world, home, Vector2(float(index) * 1.6 - 3.0, 11.0)))
+	for index: int in range(3):
+		world._spawn_unit(AI_ID, &"unit.militia", _land_point(world, other, Vector2(float(index), 2.0)))
+	world._spawn_unit(AI_ID, &"unit.catapult", _land_point(world, other, Vector2(4.0, 4.0)))
+	for index: int in range(2):
+		world._spawn_unit(1, &"unit.militia", _land_point(world, other, Vector2(float(index) + 2.0, 5.0)))
+	var violations: int = 0
+	for _tick: int in range(int(90.0 / TICK)):
+		world.advance(TICK)
+		if world.is_match_over():
+			break
+		for unit: SkirmishUnitEntity in world.get_units(AI_ID):
+			if not unit.is_alive() or unit.is_worker() or unit.is_naval():
+				continue
+			var unit_island: int = crossing.island_of(unit.global_position)
+			if unit.get_task() == SkirmishUnitEntity.TASK_MOVE:
+				if crossing.island_of(unit.get_move_target()) != unit_island:
+					violations += 1
+			elif unit.get_task() == SkirmishUnitEntity.TASK_ATTACK:
+				var target: Node3D = world.get_entity_by_id(unit.get_task_target_id())
+				if target != null and crossing.island_of(target.global_position) != unit_island:
+					violations += 1
+		for raw_voyage: Variant in crossing._voyages.values():
+			var voyage: AiNavalCrossing.Voyage = raw_voyage as AiNavalCrossing.Voyage
+			for raw_id: Variant in voyage.boarding.keys():
+				var rider: SkirmishUnitEntity = world.get_unit_by_id(int(raw_id))
+				if rider == null or not TransportRules.can_embark_unit(rider.definition):
+					violations += 1
+	assert_eq(violations, 0, "no land unit ordered across water and no siege unit boards a ship")
+	assert_eq(siege.size(), 2, "siege units were present on the home island")

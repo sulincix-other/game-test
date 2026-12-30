@@ -111,7 +111,7 @@ func test_manual_choice_persists_and_missing_key_uses_recommended() -> void:
 func test_low_preset_budget_and_restore() -> void:
 	assert_almost_eq(GraphicsSettingsApplier.get_render_scale(GraphicsSettingsApplier.QUALITY_LOW), 0.6, 0.0001)
 	assert_eq(GraphicsSettingsApplier.get_msaa_3d(GraphicsSettingsApplier.QUALITY_LOW), Viewport.MSAA_DISABLED)
-	assert_false(GraphicsSettingsApplier.are_shadows_enabled(GraphicsSettingsApplier.QUALITY_LOW))
+	assert_true(GraphicsSettingsApplier.are_shadows_enabled(GraphicsSettingsApplier.QUALITY_LOW), "Low keeps sun shadows for matching lighting")
 	assert_eq(GraphicsSettingsApplier.get_shadow_atlas_size(GraphicsSettingsApplier.QUALITY_LOW), 1024)
 	assert_eq(GraphicsSettingsApplier.get_msaa_3d(GraphicsSettingsApplier.QUALITY_HIGH), Viewport.MSAA_2X)
 	assert_true(GraphicsSettingsApplier.are_shadows_enabled(GraphicsSettingsApplier.QUALITY_MEDIUM))
@@ -122,19 +122,20 @@ func test_low_preset_budget_and_restore() -> void:
 	env.glow_enabled = true
 	env.fog_enabled = true
 	GraphicsSettingsApplier.apply_to_environment(env, GraphicsSettingsApplier.QUALITY_LOW)
-	assert_false(env.glow_enabled, "Low glow off")
-	assert_false(env.fog_enabled, "Low fog off")
+	assert_true(env.glow_enabled, "Low keeps authored glow (same lighting look)")
+	assert_true(env.fog_enabled, "Low keeps authored fog (same lighting look)")
 	GraphicsSettingsApplier.apply_to_environment(env, GraphicsSettingsApplier.QUALITY_HIGH)
 	assert_true(env.glow_enabled, "High restores authored glow")
 	assert_true(env.fog_enabled, "High restores authored fog")
+	env.glow_enabled = false
 	GraphicsSettingsApplier.apply_to_environment(env, GraphicsSettingsApplier.QUALITY_LOW)
-	assert_false(env.glow_enabled, "Low re-applies")
+	assert_true(env.glow_enabled, "Low restores the authored glow flag")
 
 	var sun := DirectionalLight3D.new()
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 95.0
 	GraphicsSettingsApplier.apply_to_directional_light(sun, GraphicsSettingsApplier.QUALITY_LOW, 90.0)
-	assert_false(sun.shadow_enabled, "Low disables sun shadow")
+	assert_true(sun.shadow_enabled, "Low keeps sun shadow with short reach")
 	assert_almost_eq(sun.directional_shadow_max_distance, GraphicsSettingsApplier.LOW_SHADOW_DISTANCE)
 	GraphicsSettingsApplier.apply_to_directional_light(sun, GraphicsSettingsApplier.QUALITY_MEDIUM, 90.0)
 	assert_true(sun.shadow_enabled, "Medium restores sun shadow")
@@ -164,9 +165,9 @@ func test_apply_to_scene_walks_once_and_handles_lights() -> void:
 	omni.shadow_enabled = true
 	root.add_child(omni)
 	GraphicsSettingsApplier.apply_to_scene(root, GraphicsSettingsApplier.QUALITY_LOW)
-	assert_false(env_node.environment.glow_enabled)
-	assert_false(sun.shadow_enabled)
-	assert_false(omni.shadow_enabled)
+	assert_true(env_node.environment.glow_enabled, "Low keeps authored glow")
+	assert_true(sun.shadow_enabled, "Low keeps sun shadows")
+	assert_false(omni.shadow_enabled, "Low skips point light shadows")
 	GraphicsSettingsApplier.apply_to_scene(root, GraphicsSettingsApplier.QUALITY_HIGH)
 	assert_true(env_node.environment.glow_enabled)
 	assert_true(sun.shadow_enabled)

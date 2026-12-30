@@ -167,6 +167,14 @@ Skirmish unit/building collision and build-placement checks use gameplay-level t
 
 `AiNavalCrossing` owns transport voyages between islands, `AiCrossingCombat` commands each island group, and `AiVariety` is the only source of AI randomness besides the planner; both are seeded from the match planning seed.
 
+## AI structure (Rev 104)
+
+`SkirmishAiController` is a facade over single-purpose modules: `ai2_decision_scheduler.gd` (one decision stage per live tick), `ai2_strategy_director.gd` (threat slices, planner snapshot), `strategic_planner.gd`, `ai_economy_planner.gd`, `ai_production_planner.gd`, `ai_construction_planner.gd`, `ai_placement_planner.gd`, `ai_combat_strategy.gd`, `ai_crossing_combat.gd`, `ai_naval_crossing.gd` (per-ship voyages with army/colony missions), `ai_colony_planner.gd` (settler parties, overseas Resource Camp/Watchtower/Town Center), `ai_hero_behavior.gd`, `ai2_asset_maintenance.gd`, `ai_order_gate.gd` (route budget, cross-island land filter), `ai_variety.gd` (seeded timing/style/targets/beaches), `ai_threat_scan.gd`, `ai_action_memory.gd`. `_own_workers()` is the home-island pool; colonists live in `_cached_own_colonists`.
+
+## Rendering presets
+
+Low/Medium/High keep identical authored lighting (`GraphicsSettingsApplier.apply_to_environment`, `AtmosphereDirector._apply_environment_post_process`: glow, depth fog, volumetric fog, SSAO, SSIL and sun shadows). Presets only change cost controls: 3D render scale (0.6 / 1.0 / 1.0), MSAA (off/off/2x), directional shadow reach/atlas size/filter quality and point-light shadows (off on Low). The adaptive governor still drops volumetric fog and optional post-processing when frames stay slow.
+
 ## Authority boundaries
 
 - **Local skirmish:** `SkirmishWorld` is the sole authority for entities, ownership, economy, construction, production, research, ages, combat, visibility, hero skills/recall, territory/score, elapsed time and victory, even though it runs in the same process as presentation. UI/AI submit requests; `SkirmishWorld` validates and mutates. Pure modules never trust caller-supplied outcomes.
