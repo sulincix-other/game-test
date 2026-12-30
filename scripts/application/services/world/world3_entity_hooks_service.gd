@@ -449,6 +449,7 @@ func handle_building_completed(building: BuildingEntity) -> void:
 
 
 func _on_unit_died(unit: SkirmishUnitEntity) -> void:
+	_world._remove_unit_from_live_cache(unit)
 	if unit == null or _world._entities.get(unit.entity_id) != unit:
 		return
 	var death_owner_id: int = unit.owner_player_id
@@ -766,6 +767,7 @@ func _transfer_converted_owner(unit: SkirmishUnitEntity, new_owner_player_id: in
 	_world._blocked_attack_time.erase(unit.entity_id)
 	_world._drop_carried_sheep(unit)
 	unit.set_owner_player_id(new_owner_player_id)
+	_world._transfer_live_unit_cache_owner(unit, previous_owner, new_owner_player_id)
 	_clear_attackers_of(unit.entity_id)
 	if previous_owner != new_owner_player_id:
 		_world._invalidate_passive_income()

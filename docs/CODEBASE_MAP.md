@@ -1,7 +1,7 @@
 # Wars of Zurna — Codebase Map (variables, scripts, scenes, data)
 
 > Auto-generated from the live filesystem by `tools/generate_codebase_map.py`; do not edit by hand. Regenerate after structural changes.
-> Generated: 2026-12-30 | Revision: `d3a2382` | Scope: live tree scan (800 `.gd`, 19 `.tscn`, 226 `.tres`).
+> Generated: 2026-12-30 | Revision: `26d6d98` | Scope: live tree scan (801 `.gd`, 19 `.tscn`, 226 `.tres`).
 > Structural inventory only; runtime wiring, rules and limitations live in `docs/TECHNICAL_DESIGN.md`, `docs/GAME_DESIGN.md`, `docs/integration/*.md` and `docs/KNOWN_LIMITATIONS.md`.
 > Reproducible refresh: `python3 tools/generate_codebase_map.py --date YYYY-MM-DD --revision REV`; verify with `--check`.
 
@@ -17,10 +17,10 @@
 | `data/` | 228 | 0 | 0 | 226 | 0 | 0 |
 | `docs/` | 71 | 0 | 0 | 0 | 0 | 0 |
 | `scenes/` | 19 | 0 | 19 | 0 | 0 | 0 |
-| `scripts/` | 694 | 687 | 0 | 0 | 0 | 252,375 |
-| `tests/` | 92 | 92 | 0 | 0 | 88 | 21,207 |
+| `scripts/` | 694 | 687 | 0 | 0 | 0 | 252,447 |
+| `tests/` | 93 | 93 | 0 | 0 | 89 | 21,281 |
 | `tools/` | 34 | 21 | 0 | 0 | 0 | 8,759 |
-| **Total** | 1,233 | 800 | 19 | 226 | 88 | 282,341 |
+| **Total** | 1,234 | 801 | 19 | 226 | 89 | 282,487 |
 
 ## 2. Scenes (`.tscn`) inventory
 
@@ -48,7 +48,7 @@
 
 ## 3. Scripts by layer (line counts, `class_name`)
 
-> 687 scripts in `scripts/`, 252,375 lines, 625 with `class_name` (`—` = none). Paths are relative to each layer directory and sorted by feature folder.
+> 687 scripts in `scripts/`, 252,447 lines, 625 with `class_name` (`—` = none). Paths are relative to each layer directory and sorted by feature folder.
 
 ### `scripts/ai/` — 30 scripts, 13,240 lines
 - `ai2_action_memory.gd` 172L `AiActionMemory` · `ai2_asset_maintenance.gd` 159L — · `ai2_controller_state.gd` 528L — · `ai2_cost_rules.gd` 72L —
@@ -61,13 +61,13 @@
   `ai_variety.gd` 98L `AiVariety` · `counter_production.gd` 782L `CounterProduction` · `skirmish_ai_controller.gd` 929L `SkirmishAiController`
   `strategic_planner.gd` 749L `StrategicPlanner` · `threat_assessor.gd` 885L `ThreatAssessor`
 
-### `scripts/application/` — 51 scripts, 31,501 lines
+### `scripts/application/` — 51 scripts, 31,573 lines
 - `services/ability_service.gd` 900L `AbilityService` · `services/age_service.gd` 381L `AgeService` · `services/conversion_service.gd` 360L `ConversionService`
   `services/hero_ranged_attack_service.gd` 555L `HeroRangedAttackService` · `services/hero_rpg_service.gd` 785L `HeroRpgService`
   `services/hero_skill_service.gd` 999L `HeroSkillService` · `services/skirmish_combat_resolver.gd` 239L `SkirmishCombatResolver`
   `services/skirmish_content_registry.gd` 943L `SkirmishContentRegistry` · `services/skirmish_hero_rpg_service.gd` 703L `SkirmishHeroRpgService`
   `services/skirmish_production_service.gd` 230L `SkirmishProductionService` · `services/skirmish_tech_bonuses.gd` 225L `SkirmishTechBonuses`
-  `services/skirmish_worker_service.gd` 970L `SkirmishWorkerService` · `services/skirmish_world.gd` 6621L `SkirmishWorld` · `services/stance_controller.gd` 273L `StanceController`
+  `services/skirmish_worker_service.gd` 970L `SkirmishWorkerService` · `services/skirmish_world.gd` 6691L `SkirmishWorld` · `services/stance_controller.gd` 273L `StanceController`
   `services/tactics_service.gd` 520L `TacticsService` · `services/technology_service.gd` 302L `TechnologyService` · `services/territory_service.gd` 502L `TerritoryService`
   `services/visibility_service.gd` 318L `VisibilityService` · `services/worker_gather_telemetry.gd` 52L `WorkerGatherTelemetry`
   `services/worker_retarget_rules.gd` 116L `WorkerRetargetRules` · `services/world/skirmish_auto_attack_runtime.gd` 770L `SkirmishAutoAttackRuntime`
@@ -81,7 +81,7 @@
   `services/world/wall_gate_upgrade_service.gd` 233L `WallGateUpgradeService` · `services/world/world3_build_production_service.gd` 772L `World3BuildProductionService`
   `services/world/world3_building_pushout_service.gd` 544L `World3BuildingPushoutService` · `services/world/world3_combat_service.gd` 531L `World3CombatService`
   `services/world/world3_command_service.gd` 655L `World3CommandService` · `services/world/world3_demolition_service.gd` 480L `World3DemolitionService`
-  `services/world/world3_economy_service.gd` 430L `World3EconomyService` · `services/world/world3_entity_hooks_service.gd` 775L `World3EntityHooksService`
+  `services/world/world3_economy_service.gd` 430L `World3EconomyService` · `services/world/world3_entity_hooks_service.gd` 777L `World3EntityHooksService`
   `services/world/world3_hero_service.gd` 783L `World3HeroService` · `services/world/world3_lifecycle_service.gd` 696L `World3LifecycleService`
   `services/world/world3_match_service.gd` 288L `World3MatchService` · `services/world/world3_nation_tech_service.gd` 616L `World3NationTechService`
   `services/world/world3_query_service.gd` 155L `World3QueryService` · `services/world/world3_tick_service.gd` 449L `World3TickService`
@@ -443,7 +443,7 @@
 
 ## 5. Tests inventory (`tests/**`)
 
-> 88 test suites (85 unit, 3 integration, 0 other), 20,802 lines, 741 `func test_*` cases; plus 4 framework/runner scripts.
+> 89 test suites (86 unit, 3 integration, 0 other), 20,876 lines, 742 `func test_*` cases; plus 4 framework/runner scripts.
 
 ### Test suites
 
@@ -492,6 +492,7 @@
 - `tests/unit/test_input_picking_performance.gd` — 294 L, 6 tests
 - `tests/unit/test_input_rebinding_persistence.gd` — 120 L, 7 tests
 - `tests/unit/test_kinematic_and_networking.gd` — 107 L, 10 tests
+- `tests/unit/test_live_unit_cache.gd` — 74 L, 1 tests
 - `tests/unit/test_local_skirmish_lobby.gd` — 286 L, 7 tests
 - `tests/unit/test_local_skirmish_match_wiring.gd` — 184 L, 3 tests
 - `tests/unit/test_map_forests.gd` — 159 L, 4 tests
@@ -608,4 +609,4 @@ bench_fast_rev77.json · bench_fast_rev80.json · bench_latest.json · environme
 post_1_3_0_optimization.md · wall_upgrade_economics_report.md · webgl_report.md
 ```
 
-<!-- summary: 687 scripts/252375 lines/625 class_names; 19 scenes; 226 resources; 88 suites/92 test .gd; 34 tool files; 71 docs -->
+<!-- summary: 687 scripts/252447 lines/625 class_names; 19 scenes; 226 resources; 89 suites/93 test .gd; 34 tool files; 71 docs -->

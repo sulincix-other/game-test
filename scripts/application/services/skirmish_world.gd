@@ -352,6 +352,10 @@ var _entities: Dictionary = {}
 ## Maintained per-kind entity lists kept in sync by _register_entity /
 ## _unregister_entity so per-tick passes skip scanning unrelated entity kinds.
 var _unit_entities: Array[SkirmishUnitEntity] = []
+## Per-owner alive unit lists maintained incrementally on spawn, death/removal
+## and conversion ownership transfer. Avoids scanning every unit on get_units.
+var _live_units_by_owner: Dictionary = {}
+var _live_unit_cache_ready: bool = false
 var _building_entities: Array[BuildingEntity] = []
 var _resource_node_entities: Array[ResourceNodeEntity] = []
 ## Reused per-tick snapshot buffers to avoid fresh array churn every tick.
@@ -663,6 +667,7 @@ func configure(
 	else:
 		_ai_profile_id = MatchSetupState.get_ai_profile_id()
 	_navigation.reset_for_configure()
+	_invalidate_live_unit_cache()
 	_passive_income_cache.clear()
 	_passive_income_version += 1
 	_unit_spacing.reset()
@@ -1105,6 +1110,7 @@ func _begin_start_match() -> bool:
 		_resources_gathered[active_id] = _zero_gathered_resources()
 	_eliminated_players.clear()
 	_next_entity_id = 1
+	_invalidate_live_unit_cache()
 	_unit_spacing.reset()
 	_wildlife.reset_match()
 	_clear_natural_obstacle_grid()
@@ -1773,6 +1779,10 @@ func _register_entity(entity: Node3D, entity_id: int) -> void:
 	if entity is SkirmishUnitEntity:
 		var registered_unit: SkirmishUnitEntity = entity as SkirmishUnitEntity
 		_unit_entities.append(registered_unit)
+		if _live_unit_cache_ready:
+			var registered_state: UnitState = registered_unit._state
+			if registered_state != null and registered_state._is_alive:
+				_append_live_unit(registered_unit)
 		if _unit_affects_passive_income(registered_unit):
 			_invalidate_passive_income()
 		_visibility.mark_dirty()
@@ -1794,6 +1804,7 @@ func _unregister_entity(entity_id: int, entity: Node3D) -> void:
 		var removed_unit: SkirmishUnitEntity = entity as SkirmishUnitEntity
 		var defer_refresh: bool = _unit_entities.size() > FOG_DEFER_DEATH_MIN_UNITS
 		_unit_entities.erase(removed_unit)
+		_remove_unit_from_live_cache(removed_unit)
 		if _unit_affects_passive_income(removed_unit):
 			_invalidate_passive_income()
 		_visibility.mark_dirty(not defer_refresh)
@@ -2739,14 +2750,72 @@ func get_bounds() -> Rect2:
 	return _cached_bounds
 
 
-func get_units(player_id: int) -> Array[SkirmishUnitEntity]:
-	var result: Array[SkirmishUnitEntity] = []
+func _invalidate_live_unit_cache() -> void:
+	_live_units_by_owner.clear()
+	_live_unit_cache_ready = false
+
+
+func _append_live_unit(unit: SkirmishUnitEntity) -> void:
+	var owner_id: int = unit.owner_player_id
+	var list_variant: Variant = _live_units_by_owner.get(owner_id)
+	var list: Array[SkirmishUnitEntity]
+	if list_variant is Array:
+		list = list_variant as Array[SkirmishUnitEntity]
+	else:
+		list = [] as Array[SkirmishUnitEntity]
+		_live_units_by_owner[owner_id] = list
+	list.append(unit)
+
+
+func _rebuild_live_unit_cache() -> void:
+	_live_units_by_owner.clear()
 	for unit: SkirmishUnitEntity in _unit_entities:
-		if unit.owner_player_id != player_id:
+		if unit == null or not is_instance_valid(unit):
 			continue
 		var unit_state: UnitState = unit._state
 		if unit_state != null and unit_state._is_alive:
-			result.append(unit)
+			_append_live_unit(unit)
+	_live_unit_cache_ready = true
+
+
+func _remove_unit_from_live_cache(unit: SkirmishUnitEntity) -> void:
+	if not _live_unit_cache_ready or unit == null:
+		return
+	var list_variant: Variant = _live_units_by_owner.get(unit.owner_player_id)
+	if list_variant is Array:
+		(list_variant as Array[SkirmishUnitEntity]).erase(unit)
+
+
+func _rebuild_live_units_for_owner(owner_id: int) -> void:
+	var list: Array[SkirmishUnitEntity] = []
+	for unit: SkirmishUnitEntity in _unit_entities:
+		if unit == null or not is_instance_valid(unit) or unit.owner_player_id != owner_id:
+			continue
+		var unit_state: UnitState = unit._state
+		if unit_state != null and unit_state._is_alive:
+			list.append(unit)
+	_live_units_by_owner[owner_id] = list
+
+
+func _transfer_live_unit_cache_owner(
+	unit: SkirmishUnitEntity, previous_owner: int, new_owner: int
+) -> void:
+	if not _live_unit_cache_ready or unit == null or previous_owner == new_owner:
+		return
+	var old_list_variant: Variant = _live_units_by_owner.get(previous_owner)
+	if old_list_variant is Array:
+		(old_list_variant as Array[SkirmishUnitEntity]).erase(unit)
+	_rebuild_live_units_for_owner(new_owner)
+
+
+func get_units(player_id: int) -> Array[SkirmishUnitEntity]:
+	if not _live_unit_cache_ready:
+		_rebuild_live_unit_cache()
+	var list_variant: Variant = _live_units_by_owner.get(player_id)
+	if not (list_variant is Array):
+		return [] as Array[SkirmishUnitEntity]
+	var result: Array[SkirmishUnitEntity] = []
+	result.assign(list_variant as Array[SkirmishUnitEntity])
 	return result
 
 
@@ -2762,16 +2831,17 @@ func get_buildings(player_id: int) -> Array[BuildingEntity]:
 ## per-viewer snapshot extraction so each viewer no longer scans the whole
 ## entity list once per player (8 players x 8 viewers).
 func get_alive_entities_by_owner() -> Dictionary:
+	if not _live_unit_cache_ready:
+		_rebuild_live_unit_cache()
 	var units_by_owner: Dictionary = {}
 	var buildings_by_owner: Dictionary = {}
-	for unit: SkirmishUnitEntity in _unit_entities:
-		if not unit.is_alive():
+	for owner_id: Variant in _live_units_by_owner.keys():
+		var live_list: Array[SkirmishUnitEntity] = _live_units_by_owner[owner_id] as Array[SkirmishUnitEntity]
+		if live_list.is_empty():
 			continue
-		var unit_owner: int = unit.owner_player_id
-		var unit_list: Array = units_by_owner.get(unit_owner, []) as Array
-		if not units_by_owner.has(unit_owner):
-			units_by_owner[unit_owner] = unit_list
-		unit_list.append(unit)
+		var copied: Array[SkirmishUnitEntity] = []
+		copied.assign(live_list)
+		units_by_owner[int(owner_id)] = copied
 	for building: BuildingEntity in _building_entities:
 		if not building.is_alive():
 			continue
