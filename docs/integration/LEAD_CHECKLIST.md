@@ -854,5 +854,5 @@ Pending wiring tasks collected from agent reports; do them when the owning files
 
 - [x] 1.5.5 metadata + `RELEASE_NOTES_1.5.5.md` + docs synced; version 1.5.5 (Windows 1.5.5.0, Android code 13 / name 1.5.5, menu `RELEASE  ·  v1.5.5`, BuildInfo examples), CHANGELOG `[1.5.5]` (Rev 109–110 sections), SCORECARD Rev 111, `CODEBASE_MAP` `1fb318d-rev111`.
 - [x] Local gate: full suite 88 suites / 717 tests / 717 passed / 0 failed; final targeted rerun 65 tests / 0 failed; validator 227 `.tres` 0/0; hygiene 4/4; `git diff --check` clean; editor import exit 0.
-- [ ] Hosted `v1.5.5` release/CI/Pages verified after version-bump push (auto tag/release via `release.yml`; record runs/assets in github_release_pages + RELEASE_CHECKLIST + RELEASE_NOTES_1.5.5).
+- [x] Hosted `v1.5.5` verified: release run 52803643216 success (all 4 jobs incl. advisory Windows smoke; published latest 2026-12-30T17:36:55Z, target `37fd585`, 8 assets), CI 52803643055 success, Pages 52803643433 success, pages deploy 52803892248 success; recorded in github_release_pages + RELEASE_CHECKLIST + RELEASE_NOTES_1.5.5.
 - [ ] Remaining: 60 FPS target at 1000v1000 (avg 42–44 ms: animation ~7, MultiMesh ~3.3, VFX ~2.2, world ~13 incl. spacing p95 8.8/attack 3.1, health phase p95 ~7, render/swap ~6); 8p `stage.place` ~15 ms.

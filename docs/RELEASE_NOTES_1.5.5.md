@@ -37,7 +37,7 @@ The GitHub Release for `v1.5.5` publishes fresh builds from the version-bump pus
 - **Android APK:** `WarsOfZurna-debug.apk` (or owner-signed when keystore secrets are configured), arm64-v8a + x86_64, version 1.5.5 / code 13
 - **Integrity manifests:** `SHA256SUMS`, `RELEASE_ASSETS_SHA256SUMS`, `BUILD_INFO.txt` (records `version: 1.5.5`)
 
-Hosted release verification is recorded in `docs/integration/github_release_pages.md` and `docs/RELEASE_CHECKLIST.md` after the version-bump push triggers `release.yml`.
+Hosted release verified: `.github/workflows/release.yml` run 52803643216 published **v1.5.5** (target `37fd585`, published 2026-12-30T17:36:55Z, 8 assets); export, checksum/manifest, Linux client + dedicated server packaged smoke and advisory Windows smoke all succeeded. CI run 52803643055 and Pages run 52803643433 succeeded; pages build/deployment run 52803892248 succeeded. Details in `docs/integration/github_release_pages.md` and `docs/RELEASE_CHECKLIST.md`.
 
 ## Known limitations
 

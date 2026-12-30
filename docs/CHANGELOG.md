@@ -4,7 +4,7 @@ All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](
 
 ## [1.5.5] — 2026-12-30 (build label `release`; tag `v1.5.5`)
 
-**1.5.5 performance patch** packages the Rev 109–110 waves on top of 1.5.4; no gameplay/content/protocol change.
+**1.5.5 performance patch** packages the Rev 109–110 waves on top of 1.5.4; no gameplay/content/protocol change. Hosted `release.yml` run 52803643216 succeeded (all jobs incl. Linux/server packaged smoke + advisory Windows smoke): `v1.5.5` published latest (target `37fd585`, 2026-12-30T17:36:55Z, 8 assets); CI 52803643055 + Pages 52803643433 + deploy 52803892248 succeeded.
 
 ### Rev 110 — 2,000-unit frame wave
 
