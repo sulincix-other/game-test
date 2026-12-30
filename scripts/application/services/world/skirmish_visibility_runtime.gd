@@ -359,7 +359,7 @@ func _apply_sources_union(grid: FogGrid, cache: ViewerSourceCache) -> int:
 		coverage.resize(total_words)
 	coverage.fill(0)
 	var count: int = cache.ids.size()
-	if not _rasterize_source_range(grid, coverage, cache, 0, count):
+	if not _rasterize_parallel(grid, coverage, cache, 0, count):
 		return -1
 	_coverage = coverage
 	return 1 if grid.commit_visibility_coverage(coverage) else 0
@@ -453,6 +453,51 @@ func _rasterize_source_range(
 					var bits2: int = -1 if run_length2 >= 64 else (1 << run_length2) - 1
 					coverage[row_base_word + word_index] |= bits2 << (column & 63)
 					column = run_end + 1
+	return any_source
+
+
+## Deterministic parallel wrapper around [method _rasterize_source_range]:
+## large batches split into independent coverage bitsets on WorkerThreadPool
+## and OR-merge bit-identically; small batches stay on the calling thread.
+func _rasterize_parallel(
+	grid: FogGrid, coverage: PackedInt64Array, cache: ViewerSourceCache,
+	start_index: int, end_index: int
+) -> bool:
+	var total_sources: int = mini(end_index, cache.ids.size())
+	var start: int = maxi(start_index, 0)
+	var source_count: int = total_sources - start
+	if source_count < 96 or grid._cols <= 0 or grid._rows <= 0:
+		return _rasterize_source_range(grid, coverage, cache, start_index, end_index)
+	var chunk_count: int = 4 if source_count >= 192 else 2
+	var positions: PackedVector3Array = cache.positions
+	var radii: PackedFloat64Array = cache.radii
+	var bounds: Rect2 = grid._bounds
+	var chunks: Array[VisibilityRasterChunk] = []
+	var task_ids: PackedInt32Array = PackedInt32Array()
+	task_ids.resize(chunk_count)
+	for chunk_index: int in range(chunk_count):
+		var chunk_start: int = start + (source_count * chunk_index) / chunk_count
+		var chunk_end: int = start + (source_count * (chunk_index + 1)) / chunk_count
+		var chunk := VisibilityRasterChunk.new()
+		chunk.configure(
+			grid._cols, grid._rows, bounds.position.x, bounds.position.y,
+			grid._cell_size, positions, radii, chunk_start, mini(chunk_end, total_sources)
+		)
+		chunks.append(chunk)
+		task_ids[chunk_index] = WorkerThreadPool.add_task(Callable(chunk, &"run"))
+	for chunk_index: int in range(chunk_count):
+		WorkerThreadPool.wait_for_task_completion(task_ids[chunk_index])
+	var any_source: bool = false
+	var word_count: int = coverage.size()
+	for chunk: VisibilityRasterChunk in chunks:
+		if not chunk.any_source:
+			continue
+		any_source = true
+		var part: PackedInt64Array = chunk.coverage
+		if part.size() != word_count:
+			continue
+		for word_index: int in range(word_count):
+			coverage[word_index] = coverage[word_index] | part[word_index]
 	return any_source
 
 
@@ -634,7 +679,7 @@ func _step_viewer_job(budget: int) -> int:
 	var end_index: int = mini(_job_index + maxi(budget, 1), count)
 	var processed: int = 0
 	if end_index > _job_index:
-		if _rasterize_source_range(grid, _job_coverage, pending, _job_index, end_index):
+		if _rasterize_parallel(grid, _job_coverage, pending, _job_index, end_index):
 			_job_any_source = true
 		processed = end_index - _job_index
 		_job_index = end_index

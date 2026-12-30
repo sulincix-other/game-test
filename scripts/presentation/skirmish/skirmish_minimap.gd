@@ -92,30 +92,23 @@ func _ready() -> void:
 	custom_minimum_size = PANEL_SIZE
 	_event_bridge.bind(self, _world, _selection)
 	refresh()
-
 func _exit_tree() -> void:
 	_event_bridge.dispose()
-
 func _on_world_event() -> void:
 	_blips_dirty = true
 	_event_bridge.wake()
-
 func set_immediate_event_refresh(enabled: bool) -> void:
 	_event_bridge.set_immediate_wake(enabled)
-
 func is_idle_waiting() -> bool:
 	return _event_bridge.is_idle_waiting()
-
 func get_event_connection_count() -> int:
 	return _event_bridge.connection_count()
-
 func _process(delta: float) -> void:
 	if not _auto_process:
 		return
 	if not is_visible_in_tree():
 		return
 	advance(delta)
-
 func configure(
 	world: Node3D,
 	camera_rig: Node,
@@ -135,7 +128,6 @@ func configure(
 	if is_inside_tree():
 		refresh()
 	_event_bridge.sync(self)
-
 func set_map_name(map_name: String) -> void:
 	var trimmed: String = map_name.strip_edges()
 	_map_title = trimmed if not trimmed.is_empty() else "Test Valley"
@@ -143,7 +135,6 @@ func set_map_name(map_name: String) -> void:
 		_static_bake.invalidate()
 	if is_inside_tree():
 		queue_redraw()
-
 func get_map_title() -> String:
 	return _map_title
 
@@ -152,19 +143,15 @@ func get_map_title() -> String:
 func set_auto_process(enabled: bool) -> void:
 	_auto_process = enabled
 	_event_bridge.sync(self)
-
 func is_auto_processing() -> bool:
 	return _auto_process
-
 func set_threat_provider(provider: MinimapThreatProvider) -> void:
 	_threat_provider = provider
 	_last_threat_markers = _collect_threat_markers()
 	if is_inside_tree():
 		queue_redraw()
-
 func get_threat_provider() -> MinimapThreatProvider:
 	return _threat_provider
-
 func set_map_definition(definition: MapDefinition) -> void:
 	_map_definition = definition
 	_baked_map_definition = null
@@ -172,15 +159,12 @@ func set_map_definition(definition: MapDefinition) -> void:
 		_static_bake.invalidate()
 	if is_inside_tree():
 		queue_redraw()
-
 func get_map_definition() -> MapDefinition:
 	_resolve_map_definition()
 	return _map_definition
-
 func has_water_rendering() -> bool:
 	_resolve_map_definition()
 	return _map_definition != null and _map_definition.has_water()
-
 func get_water_feature_counts() -> Dictionary:
 	_resolve_map_definition()
 	var counts: Dictionary = {"lake": 0, "river_points": 0, "fords": 0}
@@ -192,23 +176,18 @@ func get_water_feature_counts() -> Dictionary:
 		counts["river_points"] = _map_definition.river_points.size()
 	counts["fords"] = _map_definition.ford_points.size()
 	return counts
-
 func has_ocean_rendering() -> bool:
 	_resolve_map_definition()
 	return _map_definition != null and _map_definition.has_ocean()
-
 func get_ocean_island_count() -> int:
 	return get_ocean_island_shapes().size()
-
 func get_ocean_island_shapes(definition: MapDefinition = null) -> Array[Dictionary]:
 	if definition == null:
 		_resolve_map_definition()
 		definition = _map_definition
 	return MINIMAP_OCEAN_LAYER.build_shapes(definition, _water_bounds(), get_map_rect())
-
 func has_terrain_feature_rendering() -> bool:
 	return not get_terrain_feature_shapes().is_empty()
-
 func get_terrain_feature_counts() -> Dictionary:
 	var counts: Dictionary = {"mountains": 0, "hills": 0, "snow_caps": 0}
 	for shape: Dictionary in get_terrain_feature_shapes():
@@ -220,32 +199,25 @@ func get_terrain_feature_counts() -> Dictionary:
 		elif kind == &"hill":
 			counts["hills"] = int(counts["hills"]) + 1
 	return counts
-
 func get_terrain_feature_shapes(definition: MapDefinition = null) -> Array[Dictionary]:
 	if definition == null:
 		_resolve_map_definition()
 		definition = _map_definition
 	return MinimapTerrainLayer.build_shapes(definition, _water_bounds(), get_map_rect())
-
 func get_pulse_time() -> float:
 	return _pulse_time
-
 func get_threat_markers() -> Array[Dictionary]:
 	var copy: Array[Dictionary] = []
 	copy.assign(_last_threat_markers)
 	return copy
-
 func get_threat_marker_count() -> int:
 	return _last_threat_markers.size()
-
 func get_objective_markers() -> Array[Dictionary]:
 	var copy: Array[Dictionary] = []
 	copy.assign(_last_objective_markers)
 	return copy
-
 func get_objective_marker_count() -> int:
 	return _last_objective_markers.size()
-
 func has_contested_objective() -> bool:
 	return _contested_objective_active
 
@@ -322,7 +294,8 @@ func advance(delta: float) -> void:
 	advance_pings(step)
 	_refresh_accumulator += step
 	_threat_accumulator += step
-	if _blips_dirty or _refresh_accumulator >= refresh_interval_for_unit_count(_world_unit_count):
+	if (_event_bridge.is_immediate_wake() and _blips_dirty) \
+			or _refresh_accumulator >= refresh_interval_for_unit_count(_world_unit_count):
 		_refresh_accumulator = 0.0
 		_blips_dirty = false
 		_refresh_state(false)
@@ -337,7 +310,6 @@ func advance(delta: float) -> void:
 func refresh() -> void:
 	_blips_dirty = false
 	_refresh_state(true)
-
 func _refresh_state(include_threats: bool) -> void:
 	_resolve_map_definition()
 	var panel_size: Vector2 = size
@@ -391,13 +363,11 @@ func _refresh_state(include_threats: bool) -> void:
 	_camera_marker = marker if marker_valid else _camera_marker
 	if changed:
 		queue_redraw()
-
 func _refresh_threat_markers() -> bool:
 	var new_markers: Array[Dictionary] = _collect_threat_markers()
 	var changed: bool = new_markers != _last_threat_markers
 	_last_threat_markers = new_markers
 	return changed
-
 func get_map_rect() -> Rect2:
 	return MAP_RECT
 

@@ -93,6 +93,8 @@ var _terrain_class_origin: Vector2 = Vector2.ZERO
 var _terrain_class_cols: int = 0
 var _terrain_class_rows: int = 0
 var _terrain_class_definition: MapDefinition = null
+var _land_clear_ready_version: int = -1
+var _land_clear_ready_definition: MapDefinition = null
 var _terrain_last_cell_x: int = -1
 var _terrain_last_cell_z: int = -1
 var _terrain_last_state: int = 0
@@ -124,6 +126,8 @@ func reset_for_configure() -> void:
 	_obstacle_present_rows = 0
 	_terrain_class_cells = PackedByteArray()
 	_land_clear_cache.reset()
+	_land_clear_ready_version = -1
+	_land_clear_ready_definition = null
 	_terrain_class_definition = null
 	_terrain_last_cell_x = -1
 	_terrain_last_cell_z = -1
@@ -348,7 +352,6 @@ func _ensure_route_block_mask(key: String, radius: float, domain: StringName) ->
 		_route_block_masks[key] = mask
 	return mask
 
-
 func _refresh_route_block_mask(
 	mask: RouteBlockMask, _radius: float, domain: StringName
 ) -> PackedByteArray:
@@ -360,7 +363,6 @@ func _refresh_route_block_mask(
 		return mask.get_cells(_route_blocker_version, _route_obstacle_flat, _naval_blocker_obbs, PackedFloat32Array(), _ditch.filled_channel_obbs())
 	return mask.get_cells(_route_blocker_version, _route_obstacle_flat, _all_blocker_obbs, _bridge_deck_obbs)
 
-
 func _ensure_route_obstacle_flat() -> void:
 	if _route_obstacle_flat_version == _natural_obstacle_version:
 		return
@@ -371,7 +373,6 @@ func _ensure_route_obstacle_flat() -> void:
 		if entry.z > 0.0:
 			_route_obstacle_flat.append_array([entry.x, entry.y, entry.z])
 
-
 ## Builds static terrain masks and the initial dynamic blocker grid at match
 ## start so the first AI/order route never pays grid construction in a tick.
 func prewarm_route_blockers() -> void:
@@ -380,7 +381,6 @@ func prewarm_route_blockers() -> void:
 		return
 	_get_route_planner(SkirmishWorld.UNIT_BODY_RADIUS, &"land")
 	_get_route_planner(SkirmishWorld.UNIT_BODY_RADIUS, &"naval")
-
 
 func _plan_cached_route(
 	_prefix: String, domain: StringName, from: Vector2, to: Vector2
@@ -410,14 +410,12 @@ func _plan_cached_route(
 	cache[cache_key] = result.duplicate()
 	return result
 
-
 ## True when a unit body overlaps a solid wall/gate OBB (open gates pass).
 func is_position_blocked_by_wall(
 	x: float, z: float, radius: float = SkirmishWorld.UNIT_BODY_RADIUS
 ) -> bool:
 	ensure_building_blocker_caches()
 	return _blocked_by_obb_flat(_wall_blocker_obbs, x, z, radius)
-
 
 ## True when a unit body overlaps a solid ordinary building or bridge-site OBB.
 func is_position_blocked_by_building(
@@ -426,7 +424,6 @@ func is_position_blocked_by_building(
 	ensure_building_blocker_caches()
 	return _blocked_by_obb_flat(_building_blocker_obbs, x, z, radius)
 
-
 ## True when a unit body overlaps a ditch OBB (bridge decks override this).
 func is_position_blocked_by_ditch(
 	x: float, z: float, radius: float = SkirmishWorld.UNIT_BODY_RADIUS
@@ -434,19 +431,15 @@ func is_position_blocked_by_ditch(
 	ensure_building_blocker_caches()
 	return _ditch.is_blocked(x, z, radius)
 
-
 func ditch_blockers() -> Array[BuildingEntity]:
 	return _ditch.blockers()
-
 
 ## Exact circle/point vs flattened OBB cache (delegates to shared static helper).
 func _blocked_by_obb_flat(obbs: PackedFloat32Array, x: float, z: float, radius: float) -> bool: return SkirmishDitchNavigation.flat_overlaps(obbs, x, z, radius)
 
-
 func ensure_building_blocker_caches() -> void:
 	if _wall_blocker_cache_version != _route_blocker_version:
 		_rebuild_wall_blocker_cache()
-
 
 ## Rebuilds both blocker caches from the live entity list (lazy; versioned).
 func _rebuild_wall_blocker_cache() -> void:
@@ -508,14 +501,11 @@ func _rebuild_wall_blocker_cache() -> void:
 	_naval_blocker_obbs.append_array(_bridge_obbs)
 	_wall_portals = WallPassageRules.find_portals(_wall_blocker_obbs)
 
-
 func wall_blockers() -> Array[BuildingEntity]: return _wall_blocker_cache
 func building_blockers() -> Array[BuildingEntity]: return _building_blocker_cache
 
-
 func has_building_blockers() -> bool:
 	return not (_building_blocker_cache.is_empty() and _wall_blocker_cache.is_empty() and _ditch.blockers().is_empty())
-
 
 ## Unified movement blocker for [param domain]: land units are blocked by
 ## walls, natural obstacles (trees/rocks/bushes/wood piles) and water; ships
@@ -529,13 +519,30 @@ func is_position_blocked_for_unit(
 		_rebuild_wall_blocker_cache()
 	var definition: MapDefinition = _world._cached_map_definition
 	if domain != &"naval" and definition != null and radius <= SkirmishWorld.UNIT_BODY_RADIUS + 0.0001:
-		var cached_state: int = _land_clear_cache.classify_land_point(self, definition, x, z)
+		var clear_cache: SkirmishLandClearCache = _land_clear_cache
+		if _land_clear_ready_version != _route_blocker_version or _land_clear_ready_definition != definition:
+			if clear_cache.ensure_ready(self, definition):
+				_land_clear_ready_version = _route_blocker_version
+				_land_clear_ready_definition = definition
+			else:
+				_land_clear_ready_version = -1
+				_land_clear_ready_definition = null
+		else:
+			var local_x: float = (x - clear_cache._origin.x) * clear_cache._inv_cell_size
+			var local_z: float = (z - clear_cache._origin.y) * clear_cache._inv_cell_size
+			if local_x >= 0.0 and local_z >= 0.0:
+				var cx: int = int(local_x)
+				var cz: int = int(local_z)
+				if cx < clear_cache._cols and cz < clear_cache._rows:
+					var cell_state: int = clear_cache._cells[cx + cz * clear_cache._cols]
+					if cell_state == 2:
+						return false
+		var cached_state: int = clear_cache.classify_land_point(self, definition, x, z)
 		if cached_state == 1:
 			return false
 		if cached_state == 2:
 			return true
 	return _is_position_blocked_for_unit_exact(definition, x, z, radius, domain)
-
 
 func _is_position_blocked_for_unit_exact(
 	definition: MapDefinition, x: float, z: float, radius: float,
@@ -582,7 +589,6 @@ func _is_position_blocked_for_unit_exact(
 	if mountain_class == TERRAIN_MOUNTAIN_FREE:
 		return false
 	return TerrainShape.is_terrain_blocked(definition, x, z, -maxf(radius, 0.0))
-
 
 ## Lazily classifies the 2 m cell containing [param x], [param z] for static
 ## water/mountain queries using exact signed distances plus a conservative
@@ -642,7 +648,6 @@ func _classify_terrain_cell(
 	_terrain_last_state = state
 	return state
 
-
 func _cell_near_ford(definition: MapDefinition, x: float, z: float, slack: float) -> bool:
 	if definition.ford_points.is_empty():
 		return false
@@ -654,7 +659,6 @@ func _cell_near_ford(definition: MapDefinition, x: float, z: float, slack: float
 		if dx * dx + dz * dz <= limit_sq:
 			return true
 	return false
-
 
 func _build_terrain_class_grid(definition: MapDefinition) -> void:
 	_terrain_class_definition = definition
@@ -681,7 +685,6 @@ func _build_terrain_class_grid(definition: MapDefinition) -> void:
 	_terrain_class_cells.resize(total)
 	_terrain_class_cells.fill(0)
 
-
 ## Fast exact dry-land predicate for wildlife/gathering callbacks: not water
 ## (margin 0.05), not mountain core (margin 0), not wall/building OBB (radius
 ## 0.3). Falls back to TerrainShape near terrain boundaries.
@@ -703,7 +706,6 @@ func is_position_dry_for_resource(x: float, z: float) -> bool:
 	if mountain_class != TERRAIN_MOUNTAIN_FREE and TerrainShape.is_terrain_blocked(definition, x, z, 0.0):
 		return false
 	return true
-
 
 func _ensure_obstacle_cell_flat() -> void:
 	if _obstacle_cell_flat_version == _route_blocker_version:
@@ -756,19 +758,16 @@ func _ensure_obstacle_cell_flat() -> void:
 		_obstacle_present_cols = 0
 		_obstacle_present_rows = 0
 
-
 ## True when (x, z) falls inside a mountain core expanded by [param radius].
 func is_mountain_blocked(x: float, z: float, radius: float = 0.0) -> bool:
 	var definition: MapDefinition = _world.get_map_definition()
 	return definition != null and TerrainShape.is_terrain_blocked(definition, x, z, -maxf(radius, 0.0))
-
 
 func clear_natural_obstacle_grid() -> void:
 	_natural_obstacle_grid.clear()
 	_natural_obstacle_cells.clear()
 	_natural_obstacle_entries.clear()
 	_natural_obstacle_version += 1
-
 
 ## Inserts, updates or removes [param node] in the spatial obstacle grid based
 ## on its current stage/carried state. O(1) per node; called only on spawn,
@@ -800,7 +799,6 @@ func sync_natural_obstacle_node(node: ResourceNodeEntity) -> void:
 	_natural_obstacle_entries[node_id] = Vector3(node.global_position.x, node.global_position.z, node.get_blocking_radius())
 	_natural_obstacle_version += 1
 
-
 func remove_natural_obstacle_node(node: ResourceNodeEntity) -> void:
 	if node == null:
 		return
@@ -816,7 +814,6 @@ func remove_natural_obstacle_node(node: ResourceNodeEntity) -> void:
 	_natural_obstacle_cells.erase(node_id)
 	_natural_obstacle_entries.erase(node_id)
 	_natural_obstacle_version += 1
-
 
 ## True when a land-unit circle of [param radius] centred at (x, z) overlaps a
 ## static natural obstacle. Uses the spatial grid and only touches the cells
@@ -875,16 +872,13 @@ func is_position_blocked_by_natural_obstacle(
 				index += 3
 	return false
 
-
 ## Number of obstacle nodes currently registered in the spatial grid.
 func get_natural_obstacle_count() -> int:
 	return _natural_obstacle_cells.size()
 
-
 ## Number of occupied spatial grid buckets (used by performance tests).
 func get_natural_obstacle_cell_count() -> int:
 	return _natural_obstacle_grid.size()
-
 
 ## Resolves [param desired_xz] to the nearest reachable point for a body of
 ## [param unit_radius] in [param domain]. Inside water/wall/building/natural
@@ -927,7 +921,6 @@ func resolve_reachable_destination(
 				return Vector3(cell_point.x, 0.0, cell_point.y)
 	return Vector3(desired.x, 0.0, desired.y)
 
-
 func clamp_xz_to_bounds(point: Vector2, inset: float) -> Vector2:
 	var bounds: Rect2 = _world.get_bounds()
 	if bounds.size.x <= 0.0 or bounds.size.y <= 0.0:
@@ -937,7 +930,6 @@ func clamp_xz_to_bounds(point: Vector2, inset: float) -> Vector2:
 		clampf(point.x, bounds.position.x + safe_inset, bounds.end.x - safe_inset),
 		clampf(point.y, bounds.position.y + safe_inset, bounds.end.y - safe_inset)
 	)
-
 
 func _is_reachable_point(x: float, z: float, radius: float, domain: StringName) -> bool:
 	var bounds: Rect2 = _world.get_bounds()
@@ -954,7 +946,6 @@ func _is_reachable_point(x: float, z: float, radius: float, domain: StringName) 
 			return false
 	return not is_position_blocked_for_unit(x, z, radius, domain)
 
-
 ## Legacy land-only entry point; delegates to resolve_reachable_destination.
 func resolve_land_move_destination(
 	target: Vector3, radius: float = SkirmishWorld.UNIT_BODY_RADIUS
@@ -963,10 +954,8 @@ func resolve_land_move_destination(
 	var resolved: Vector3 = resolve_reachable_destination(desired, desired, radius, &"land")
 	return Vector3(resolved.x, target.y, resolved.z)
 
-
 func is_land_destination_blocked(x: float, z: float, radius: float) -> bool:
 	return is_position_blocked_for_unit(x, z, radius, &"land")
-
 
 ## True when (x, z) lies on a constructed alive bridge deck (with walk margin),
 ## optionally grown by [param margin] more (e.g. unit radius for shoulder checks).
@@ -974,7 +963,6 @@ func is_position_on_bridge_deck(x: float, z: float, margin: float = 0.0) -> bool
 	if _wall_blocker_cache_version != _route_blocker_version:
 		_rebuild_wall_blocker_cache()
 	return SkirmishDitchNavigation.flat_overlaps(_bridge_deck_obbs, x, z, maxf(margin, 0.0))
-
 
 ## Deck surface Y for the constructed bridge at (x, z), or NAN when off deck.
 func get_bridge_deck_y_at(x: float, z: float) -> float:
@@ -984,13 +972,11 @@ func get_bridge_deck_y_at(x: float, z: float) -> float:
 		return NAN
 	return SkirmishBridgeRules.deck_y_at(_bridge_deck_obbs, _bridge_blocker_cache, x, z)
 
-
 ## True inside a completed water-filled ditch channel OBB ([param inset] shrinks).
 func is_position_in_filled_ditch_channel(x: float, z: float, inset: float = 0.0) -> bool:
 	if _wall_blocker_cache_version != _route_blocker_version:
 		_rebuild_wall_blocker_cache()
 	return _ditch.is_in_filled_channel(x, z, inset)
-
 
 ## Ship surface Y inside filled ditch channels (ditch anchor + water offset); NAN off.
 func get_ditch_water_y_at(x: float, z: float) -> float:

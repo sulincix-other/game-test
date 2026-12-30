@@ -19,6 +19,10 @@ const META_BINDING: StringName = &"unit_multimesh_binding"
 const BATCH_ROOT_NAME: String = "UnitMultiMeshBatchRoot"
 const CAPACITY_CHUNK: int = 8
 const LOD_PHASES: int = 4
+## Steady-idle far units upload only their tiny root breathe transform; an
+## 8-frame cadence stays visually smooth at far camera distances while halving
+## binding uploads for the idle mass of a 2,000-unit battle.
+const IDLE_FAR_PHASES: int = 8
 const PROCESS_PRIORITY: int = 1000
 const FAR_AABB: AABB = AABB(Vector3(-4096.0, -512.0, -4096.0), Vector3(8192.0, 2048.0, 8192.0))
 const ZERO_TRANSFORM: Transform3D = Transform3D(Basis(Vector3.ZERO, Vector3.ZERO, Vector3.ZERO), Vector3.ZERO)
@@ -32,6 +36,20 @@ const STRIDE: int = 16
 static var enabled: bool = true
 static var _groups: Dictionary = {}
 static var _bindings: Array = []
+## Due-frame buckets indexed [divisor 1..4][phase] so mass battles only visit
+## bindings whose LOD phase matches the current frame (instead of scanning all
+## 2,000+ bindings every frame).
+static func _make_phase_buckets() -> Array:
+	var buckets: Array = [[]]
+	for div: int in range(1, IDLE_FAR_PHASES + 1):
+		var phases: Array = []
+		for _phase: int in range(div):
+			phases.append([])
+		buckets.append(phases)
+	return buckets
+
+static var _phase_buckets: Array = _make_phase_buckets()
+static var _due_scratch: Array = []
 static var _processor: Node = null
 static var _batch_root: Node = null
 static var _material_cache: Dictionary = {}
@@ -90,6 +108,10 @@ class _Binding:
 	## idle LOD, 2-4 for far camera-distance LOD). 1 = full-rate writes.
 	var lod_divisor: int = 1
 	var lod_phase: int = 0
+	var root_only: bool = false
+	var bucket_div: int = 1
+	var bucket_phase: int = 0
+	var bucket_index: int = -1
 
 
 class _Processor:
@@ -180,8 +202,35 @@ static func register_unit(
 	model_root.set_meta(META_BINDING, binding)
 	binding.visual_root = model_root.get_parent() as Node3D
 	_bindings.append(binding)
+	_bucket_add(binding)
 	_units_registered += 1
 	return {"registered": true, "buckets": buckets}
+
+
+static func _bucket_add(binding: _Binding) -> void:
+	var div: int = clampi(binding.lod_divisor, 1, IDLE_FAR_PHASES)
+	var phase: int = 0 if div <= 1 else posmod(binding.lod_phase, div)
+	var bucket: Array = _phase_buckets[div][phase]
+	binding.bucket_div = div
+	binding.bucket_phase = phase
+	binding.bucket_index = bucket.size()
+	bucket.append(binding)
+
+
+static func _bucket_remove(binding: _Binding) -> void:
+	var idx: int = binding.bucket_index
+	binding.bucket_index = -1
+	if idx < 0:
+		return
+	var bucket: Array = _phase_buckets[binding.bucket_div][binding.bucket_phase]
+	var last: int = bucket.size() - 1
+	if idx > last or bucket[idx] != binding:
+		return
+	if idx != last:
+		var moved: _Binding = bucket[last] as _Binding
+		bucket[idx] = moved
+		moved.bucket_index = idx
+	bucket.resize(last)
 
 
 static func _get_combined_mesh(cache_key: String, path: String, category: String, items: Array) -> ArrayMesh:
@@ -374,13 +423,20 @@ static func _tick() -> void:
 	if _bindings.is_empty():
 		return
 	_tick_frame += 1
-	var binding_count: int = _bindings.size()
-	for index: int in range(binding_count - 1, -1, -1):
-		var binding: _Binding = _bindings[index]
+	var due: Array = _due_scratch
+	due.clear()
+	due.append_array(_phase_buckets[1][0])
+	due.append_array(_phase_buckets[2][_tick_frame & 1])
+	due.append_array(_phase_buckets[3][_tick_frame % 3])
+	due.append_array(_phase_buckets[4][_tick_frame & 3])
+	due.append_array(_phase_buckets[IDLE_FAR_PHASES][_tick_frame & (IDLE_FAR_PHASES - 1)])
+	var index: int = due.size() - 1
+	while index >= 0:
+		var binding: _Binding = due[index] as _Binding
+		index -= 1
 		var root: Node3D = binding.model_root
 		if root == null or not is_instance_valid(root):
 			_unregister_binding(binding)
-			_bindings.remove_at(index)
 			continue
 		if not root.is_inside_tree():
 			_write_binding_hidden(binding)
@@ -391,11 +447,10 @@ static func _tick() -> void:
 		if not root.visible or (vroot != null and is_instance_valid(vroot) and not vroot.visible):
 			_write_binding_hidden(binding)
 			continue
-		if binding.lod_divisor > 1 and not binding.hidden_written \
-				and binding.lod_phase != (_tick_frame % binding.lod_divisor):
-			continue
 		binding.hidden_written = false
-		for domain: _DomainRef in binding.domains:
+		var domain_count: int = 1 if binding.root_only else binding.domains.size()
+		for di: int in range(domain_count):
+			var domain: _DomainRef = binding.domains[di]
 			# Node3D already composes entity/VisualRoot/model/pivot transforms
 			# in C++; its cached global matrix equals the manual chain product.
 			var inst: Transform3D = domain.domain_root.global_transform
@@ -426,6 +481,8 @@ static func _write_binding_hidden(binding: _Binding) -> void:
 
 
 static func _unregister_binding(binding: _Binding) -> void:
+	_bucket_remove(binding)
+	_bindings.erase(binding)
 	for raw_domain: Variant in binding.domains:
 		var domain: _DomainRef = raw_domain as _DomainRef
 		for raw_entry: Variant in domain.entries:
@@ -511,14 +568,29 @@ static func set_binding_lod(visual_root: Node, divisor: int, phase_seed: int) ->
 		if not child.has_meta(META_BINDING):
 			continue
 		var binding: _Binding = child.get_meta(META_BINDING) as _Binding
-		if binding != null:
+		if binding != null and (binding.lod_divisor != clamped or binding.lod_phase != phase):
+			_bucket_remove(binding)
 			binding.lod_divisor = clamped
 			binding.lod_phase = phase
+			_bucket_add(binding)
 
 
 ## Backwards-compatible wrapper: idle LOD uses [constant LOD_PHASES] phases.
 static func set_binding_idle_lod(visual_root: Node, idle_lod: bool, phase_seed: int) -> void:
 	set_binding_lod(visual_root, LOD_PHASES if idle_lod else 1, phase_seed)
+
+
+## Steady-idle limbs keep their last pose while only VisualRoot breathes, so
+## the batch only needs to upload the root domain transform for that unit.
+static func set_binding_root_only(visual_root: Node, enabled: bool) -> void:
+	if visual_root == null or not is_instance_valid(visual_root):
+		return
+	for child: Node in visual_root.get_children():
+		if not child.has_meta(META_BINDING):
+			continue
+		var binding: _Binding = child.get_meta(META_BINDING) as _Binding
+		if binding != null:
+			binding.root_only = enabled
 
 
 ## Current transform-write LOD divisor of a unit's first binding (1 = full).
@@ -576,6 +648,8 @@ static func clear_all() -> void:
 		if binding != null:
 			_unregister_binding(binding)
 	_bindings.clear()
+	_phase_buckets = _make_phase_buckets()
+	_due_scratch.clear()
 	for raw_group: Variant in _groups.values():
 		var group: _Group = raw_group as _Group
 		if group != null and group.mmi != null and is_instance_valid(group.mmi):

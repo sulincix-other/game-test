@@ -231,17 +231,35 @@ func tick(delta: float) -> bool:
 	_decided_this_step = false
 	var active_ids: Array[int] = _active_player_ids()
 	var alive_teams: Array[int] = _alive_teams(active_ids)
+	var skirmish_world: SkirmishWorld = _world as SkirmishWorld
+	var use_spacing_counts: bool = (
+		skirmish_world != null and not skirmish_world._has_channeling_channels
+	)
+	var owner_team: Dictionary = {}
+	if use_spacing_counts and not _site_order.is_empty():
+		for player_id: int in active_ids:
+			if skirmish_world.is_player_eliminated(player_id):
+				continue
+			var team_id: int = skirmish_world.get_player_team(player_id)
+			if team_id > 0:
+				owner_team[player_id] = team_id
 	# Snapshot living non-naval unit positions per team once per tick so each
 	# site only runs the radius check instead of re-fetching every army list.
-	var team_presence: Array[Dictionary] = _snapshot_team_presence(active_ids)
+	var team_presence: Array[Dictionary] = []
+	if not _site_order.is_empty() and not use_spacing_counts:
+		team_presence = _snapshot_team_presence(active_ids)
+	var spacing: SkirmishUnitSpacing = skirmish_world._unit_spacing if use_spacing_counts else null
 	var captured_teams: Array[int] = []
 	for site_id: StringName in _site_order:
 		var definition: CaptureSiteDefinition = _definition_for(site_id)
 		if definition == null:
 			continue
 		var state: Dictionary = _sites[site_id] as Dictionary
-		var team_counts: Dictionary = _collect_team_counts(
-			state.get("position", Vector3.ZERO) as Vector3, definition.capture_radius, team_presence
+		var site_position: Vector3 = state.get("position", Vector3.ZERO) as Vector3
+		var team_counts: Dictionary = (
+			_collect_team_counts_spacing(spacing, owner_team, site_position, definition.capture_radius)
+			if spacing != null
+			else _collect_team_counts(site_position, definition.capture_radius, team_presence)
 		)
 		var result: Dictionary = TerritoryRules.step_site(state, definition, team_counts, delta)
 		state[TerritoryRules.STATE_OWNER] = int(result[TerritoryRules.STATE_OWNER])
@@ -378,7 +396,7 @@ func _snapshot_team_presence_skirmish(
 ) -> Array[Dictionary]:
 	var presence: Array[Dictionary] = []
 	var entry_by_owner: Dictionary = {}
-	var positions_by_entry: Array[PackedVector3Array] = []
+	var positions_by_entry: Array = []
 	for player_id: int in active_ids:
 		if world.is_player_eliminated(player_id):
 			continue
@@ -387,7 +405,9 @@ func _snapshot_team_presence_skirmish(
 			continue
 		entry_by_owner[player_id] = presence.size()
 		presence.append({"team": team_id, "positions": PackedVector3Array()})
-		positions_by_entry.append(PackedVector3Array())
+		positions_by_entry.append([])
+	# Plain Arrays are reference types: append without PackedVector3Array's
+	# copy-on-write writeback per unit (was O(n^2) copies at 2,000 units).
 	for raw_unit: SkirmishUnitEntity in world._unit_entities:
 		if not is_instance_valid(raw_unit):
 			continue
@@ -399,12 +419,9 @@ func _snapshot_team_presence_skirmish(
 		var entry_index: Variant = entry_by_owner.get(raw_unit.owner_player_id)
 		if entry_index == null:
 			continue
-		var index_int: int = int(entry_index)
-		var entry_positions: PackedVector3Array = positions_by_entry[index_int]
-		entry_positions.append(raw_unit.global_position)
-		positions_by_entry[index_int] = entry_positions
+		(positions_by_entry[int(entry_index)] as Array).append(raw_unit.global_position)
 	for index: int in range(presence.size()):
-		presence[index]["positions"] = positions_by_entry[index]
+		presence[index]["positions"] = PackedVector3Array(positions_by_entry[index] as Array)
 	return presence
 
 
@@ -426,6 +443,38 @@ func _collect_team_counts(site_position: Vector3, radius: float, team_presence: 
 				found += 1
 		if found > 0:
 			counts[team_id] = int(counts.get(team_id, 0)) + found
+	return counts
+
+
+## Fast Skirmish path: query the freshly built unit spacing grid per site
+## instead of scanning all 2,000 units for every capture site.
+func _collect_team_counts_spacing(
+	spacing: SkirmishUnitSpacing, owner_team: Dictionary,
+	site_position: Vector3, radius: float
+) -> Dictionary:
+	var counts: Dictionary = {}
+	if spacing == null or radius <= 0.0 or not is_finite(radius) or owner_team.is_empty():
+		return counts
+	var rect := Rect2(
+		site_position.x - radius, site_position.z - radius, radius * 2.0, radius * 2.0
+	)
+	var radius_sq: float = radius * radius
+	var site_x: float = site_position.x
+	var site_z: float = site_position.z
+	for raw_unit: Variant in spacing.collect_land_units_in_rect(rect):
+		if not (raw_unit is SkirmishUnitEntity):
+			continue
+		var unit: SkirmishUnitEntity = raw_unit as SkirmishUnitEntity
+		if not is_instance_valid(unit) or unit._state == null or not unit._state._is_alive:
+			continue
+		var team_variant: Variant = owner_team.get(unit.owner_player_id)
+		if team_variant == null:
+			continue
+		var dx: float = unit.global_position.x - site_x
+		var dz: float = unit.global_position.z - site_z
+		if dx * dx + dz * dz <= radius_sq:
+			var team_id: int = int(team_variant)
+			counts[team_id] = int(counts.get(team_id, 0)) + 1
 	return counts
 
 

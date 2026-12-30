@@ -146,23 +146,23 @@ static func detach(entity: Node) -> void:
 
 
 ## Presentation pulse helpers for combat feedback/integration listeners.
-static func notify_attack(entity: Node) -> bool:
+static func notify_attack(entity: Node, apply_pose: bool = true) -> bool:
 	var animator: ProceduralAnimator = get_animator(entity)
 	if animator == null or animator.get_mode() == ProceduralAnimator.Mode.DEAD:
 		return false
-	animator.trigger_attack()
+	animator.trigger_attack(apply_pose)
 	return true
 
 
 ## Returns true when the entity accepted a hit recoil pulse. Buildings (and any
 ## animator with hit recoil disabled) return false and stay perfectly still.
-static func notify_hit(entity: Node) -> bool:
+static func notify_hit(entity: Node, apply_pose: bool = true) -> bool:
 	var animator: ProceduralAnimator = get_animator(entity)
 	if animator == null or animator.get_mode() == ProceduralAnimator.Mode.DEAD:
 		return false
 	if not animator.is_hit_recoil_enabled():
 		return false
-	animator.trigger_hit()
+	animator.trigger_hit(apply_pose)
 	return true
 
 

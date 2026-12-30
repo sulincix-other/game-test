@@ -1,6 +1,12 @@
-# Post-1.3.0 large-battle optimization (Rev 90, 2026-12-29)
+# Post-1.3.0 large-battle optimization (Rev 90, 2026-12-29; latest wave Rev 110)
 
 Follow-up wave after the 1.3.0 release, targeting 1000v1000 (2000 units) and denser crowds plus worst-hardware play. Full 3D models and limb/pose animations remain enabled at every quality/adaptive level (no 2D/billboard/static-impostor/animation-disabling shortcuts). No version bump in this wave.
+
+## Rev 110 — 2,000-unit frame wave (2026-12-30, base `d84e34a`)
+
+Paired X11 same-load evidence (RX 7900 XT 1280×720; logs `/tmp/opencode/rev110_paired_*`): 8p frame **19.68→17.61 ms / 65.79→71.29 FPS** (p50 14.25→12.71, p95 44.13→38.33, p99 65.36→54.34, max 135.20→64.31; advance 9.31→9.09, non-AI 7.38→7.20). 1000v1000 pair 1 **85.92→47.26 ms** (12.10→21.91 FPS), pair 2 **79.70→40.79 ms** (13.02→25.09 FPS), pair average **82.81→44.02 ms / 12.56→23.50 FPS** (~47% lower frame); `world_advance` 21.77/20.46→14.57/12.56; state_hash 654926454→956699790 identical across both after runs. Final profile (`rev110_final_profile`): frame 42.42 ms / 24.40 FPS, world_advance 12.83, manual nodes 16.77 (animation 7.06, multimesh 3.28, VFX 2.23, health 1.13, HUD 1.06, culling 0.54 max 0.84). Probes: world_tick_units 9.27 (p95 13.01), spacing 4.61 avg / 1.85 p50 / 8.78 p95, attack tasks 3.14, auto-attack 0.46, visibility 0.85, territory 0.11, pushout 0.02, animation_advance 7.60, multimesh 2.10, health 2.24, VFX 2.50.
+
+Changes: terrain/navigation fast paths, per-unit formation/scaled-range/target caches, packed hostility masks, pushout spacing-grid candidates (1.33→0.02 ms), territory spacing counts (1.42→0.11), auto-attack validation/6-tick mass acquisition (1.68→0.46), deterministic 4-chunk worker fog rasterizer (2.9→0.85); flat animation records + hidden divisor-8 bucket + typed updater + far-idle 8-phase MultiMesh; VFX 8-phase/pool/reconcile; health typed candidates/0.5 s/top-K; 16-slice incremental culling (max 15.0→0.84). Full suite 88/717/717 PASS, validator 227 `.tres` 0/0, hygiene 4/4. 60 FPS remains open.
 
 ## Rendered X11 benchmarks (AMD Radeon RX 7900 XT, OpenGL Compatibility, 1280×720)
 

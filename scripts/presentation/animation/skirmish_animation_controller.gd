@@ -25,57 +25,8 @@ const RECONCILE_INTERVAL: float = 0.2
 const ANIMAL_REFRESH_INTERVAL: float = 1.0
 const VISIBILITY_CHECK_INTERVAL: float = 0.5
 const HIDDEN_BASELINE_INTERVAL: float = 0.25
-class TrackedEntity:
-	extends RefCounted
-	var entity: Node3D = null
-	var entity_id: int = 0
-	var animator: ProceduralAnimator = null
-	var kind: StringName = &""
-	var last_health: float = -1.0
-	var last_task: StringName = &""
-	var last_cooldown: float = 0.0
-	var has_health: bool = false
-	var has_cooldown: bool = false
-	var dead: bool = false
-	var seen_hit_count: int = 0
-	var has_tool_kind: bool = false
-	var last_tool_kind: StringName = &""
-	var has_work_state: bool = false
-	var last_work_state: int = WorkerWorkAnimator.State.NONE
-	var last_work_target_id: int = -1
-	var work_strike_pending: bool = false
-	var is_worker_unit: bool = false
-	## Direct typed reference for skirmish unit entities so the hot per-tick
-	## state reads use fields instead of dynamic Callable dispatch. Null for
-	## heroes/buildings/other entities, which keep the callable path.
-	var unit_entity: SkirmishUnitEntity = null
-	# Cached duck-typed method callables (immutable per entity instance).
-	var alive_callable: Callable = Callable()
-	var health_callable: Callable = Callable()
-	var cooldown_callable: Callable = Callable()
-	var task_callable: Callable = Callable()
-	var moving_callable: Callable = Callable()
-	var target_id_callable: Callable = Callable()
-	var attack_range_callable: Callable = Callable()
-	# Throttled presentation visibility state.
-	var visible_cached: bool = true
-	var visibility_checked: bool = false
-	var next_visibility_check: float = 0.0
-	var next_hidden_baseline: float = 0.0
-	var was_hidden: bool = false
-	var visual_root: Node3D = null
-	var lod_idle: bool = false
-	## Deferred step + camera-distance LOD state for this record.
-	var lod_deferred_step: float = 0.0
-	var lod: SkirmishAnimationLod = SkirmishAnimationLod.new()
-	var attack_target_id: int = -1
-	var attack_target: Node3D = null
-	var attack_target_radius: float = -1.0
-	var attack_range: float = 0.0
-	var attack_reach_sq: float = 0.0
-
 var _world: Node3D = null
-var _tracked: Dictionary = {}        # int entity_id -> TrackedEntity
+var _tracked: Dictionary = {}        # int entity_id -> SkirmishAnimRecord
 var _sheep_tracker: SHEEP_TRACKER = null
 var _wild_tracker: WildAnimalTracker = null
 var _fish_tracker: FishShoalTracker = null
@@ -92,7 +43,7 @@ var _clock: float = 0.0
 var _lod_phase_tick: int = 0
 var _candidate_scratch: Array = []
 var _seen_scratch: Dictionary = {}
-var _tracked_list: Array[TrackedEntity] = []
+var _tracked_list: Array[SkirmishAnimRecord] = []
 var _tracked_list_dirty: bool = false
 var _world_get_entity_callable: Callable = Callable()
 var _target_entity_cache: Dictionary = {}
@@ -116,7 +67,6 @@ func set_auto_process(enabled: bool) -> void:
 
 func is_auto_processing() -> bool:
 	return _auto_process
-
 
 ## Optional presentation hook: `Callable(world_position: Vector3, radius: float) -> bool`.
 ## While set, tracked entities whose position is reported invisible keep their
@@ -144,7 +94,6 @@ func clear_visibility_provider() -> void:
 func has_visibility_provider() -> bool:
 	return _visibility_provider.is_valid()
 
-
 ## `Callable() -> Camera3D` for far-distance animation LOD (cadence only).
 func set_camera_provider(provider: Callable) -> void:
 	_camera_provider = provider
@@ -165,8 +114,7 @@ func _is_entity_visible(entity: Node3D, kind: StringName) -> bool:
 static func _visibility_phase_offset(entity_id: int) -> float:
 	return VISIBILITY_CHECK_INTERVAL * float(posmod(entity_id * 37 + 11, 64)) / 64.0
 
-
-func _record_visible(record: TrackedEntity) -> bool:
+func _record_visible(record: SkirmishAnimRecord) -> bool:
 	if not _visibility_provider.is_valid():
 		record.was_hidden = false
 		return true
@@ -186,10 +134,9 @@ func _record_visible(record: TrackedEntity) -> bool:
 		record.visible_cached = _is_entity_visible(record.entity, record.kind)
 	return record.visible_cached
 
-
 ## Keeps gameplay-state baselines current while culled so no stale hit recoil
 ## or attack pulse fires when the entity becomes visible again.
-func _sync_hidden_baseline(record: TrackedEntity, entity: Node3D) -> void:
+func _sync_hidden_baseline(record: SkirmishAnimRecord, entity: Node3D) -> void:
 	var unit: SkirmishUnitEntity = record.unit_entity
 	if unit != null:
 		if record.has_health:
@@ -206,7 +153,6 @@ func _sync_hidden_baseline(record: TrackedEntity, entity: Node3D) -> void:
 			record.last_cooldown = SkirmishAnimationReaders._read_float(entity, &"get_attack_cooldown", record.last_cooldown)
 	if record.animator != null and is_instance_valid(record.animator):
 		record.seen_hit_count = record.animator.get_hit_pulse_count()
-
 
 ## Binds the controller to a skirmish world: hooks entity_spawned/entity_removed
 ## (and unit_trained as a harmless fallback) and attaches animators to every
@@ -227,18 +173,18 @@ func configure(world: Node3D) -> void:
 	refresh_from_world()
 	_sync_process_state()
 
-
 ## Detaches every animator (restoring base VisualRoot/limb transforms),
 ## disconnects world signals and forgets the world.
 func detach_all() -> void:
 	for entity_id: int in _tracked.keys():
-		var record: TrackedEntity = _tracked[entity_id] as TrackedEntity
+		var record: SkirmishAnimRecord = _tracked[entity_id] as SkirmishAnimRecord
 		if record != null and record.entity != null and is_instance_valid(record.entity):
 			ProceduralAnimationBinder.detach(record.entity)
 		entity_detached.emit(entity_id)
 	_tracked.clear()
 	_tracked_list.clear()
 	_tracked_list_dirty = false
+	_reset_lod_buckets()
 	_world_get_entity_callable = Callable()
 	_clock = 0.0
 	_animal_refresh_elapsed = ANIMAL_REFRESH_INTERVAL
@@ -283,7 +229,7 @@ func _on_entity_removed(entity_id: int) -> void:
 	if _fish_tracker != null:
 		_fish_tracker.retire(entity_id)
 	_ambient_unregister(entity_id)
-	var record: TrackedEntity = _tracked.get(entity_id) as TrackedEntity
+	var record: SkirmishAnimRecord = _tracked.get(entity_id) as SkirmishAnimRecord
 	if record == null:
 		return
 	_tracked.erase(entity_id)
@@ -291,6 +237,7 @@ func _on_entity_removed(entity_id: int) -> void:
 	# The world queue_frees removed entities right after emitting. Trigger the
 	# death topple now and hand the animator back to its own clock so the corpse
 	# settles safely whether the node lingers or is freed this frame.
+	_bucket_remove(record)
 	_clear_record_lod(record)
 	if record.animator != null and is_instance_valid(record.animator):
 		if record.entity != null and is_instance_valid(record.entity):
@@ -298,48 +245,42 @@ func _on_entity_removed(entity_id: int) -> void:
 		record.animator.set_auto_process(true)
 	entity_detached.emit(entity_id)
 
-
 # --- Public queries -----------------------------------------------------------
 
 func get_animator_for(entity_id: int) -> ProceduralAnimator:
-	var record: TrackedEntity = _tracked.get(entity_id) as TrackedEntity
+	var record: SkirmishAnimRecord = _tracked.get(entity_id) as SkirmishAnimRecord
 	if record == null or record.animator == null or not is_instance_valid(record.animator):
 		return null
 	if record.entity == null or not is_instance_valid(record.entity):
 		return null
 	return record.animator
 
-
 func get_tracked_count() -> int:
 	var count: int = 0
 	for entity_id: int in _tracked.keys():
-		var record: TrackedEntity = _tracked[entity_id] as TrackedEntity
+		var record: SkirmishAnimRecord = _tracked[entity_id] as SkirmishAnimRecord
 		if record != null and record.entity != null and is_instance_valid(record.entity) \
 				and record.animator != null and is_instance_valid(record.animator):
 			count += 1
 	return count
 
-
 func get_tracked_ids() -> Array[int]:
 	var ids: Array[int] = []
 	for entity_id: int in _tracked.keys():
-		var record: TrackedEntity = _tracked[entity_id] as TrackedEntity
+		var record: SkirmishAnimRecord = _tracked[entity_id] as SkirmishAnimRecord
 		if record != null and record.entity != null and is_instance_valid(record.entity):
 			ids.append(entity_id)
 	ids.sort()
 	return ids
-
 
 ## Sheep animator bound to a tracked live/carcass sheep node (null if the node
 ## is not tracked or its model has no animation pivots, e.g. a carcass).
 func get_sheep_animator_for(entity_id: int) -> SheepAnimator:
 	return _get_sheep_tracker().get_animator_for(entity_id)
 
-
 ## Number of valid sheep nodes currently tracked (alive, carried or carcass).
 func get_tracked_animal_count() -> int:
 	return _get_sheep_tracker().get_count()
-
 
 func _get_sheep_tracker() -> SHEEP_TRACKER:
 	if _sheep_tracker == null:
@@ -348,18 +289,15 @@ func _get_sheep_tracker() -> SHEEP_TRACKER:
 			_sheep_tracker.set_visibility_provider(_visibility_provider)
 	return _sheep_tracker
 
-
 ## Deer/boar animator bound to a tracked wild node (null when untracked; a
 ## carcass swap can leave a valid but unbound animator, so check is_bound()).
 func get_wild_animal_animator_for(entity_id: int) -> WildAnimalAnimator:
 	return _get_wild_tracker().get_animator_for(entity_id)
 
-
 ## Number of valid deer/boar nodes currently tracked (alive or carcass). Kept
 ## apart from get_tracked_animal_count(), which counts sheep only.
 func get_tracked_wild_animal_count() -> int:
 	return _get_wild_tracker().get_tracked_count()
-
 
 func _get_wild_tracker() -> WildAnimalTracker:
 	if _wild_tracker == null:
@@ -368,18 +306,15 @@ func _get_wild_tracker() -> WildAnimalTracker:
 			_wild_tracker.set_visibility_provider(_visibility_provider)
 	return _wild_tracker
 
-
 ## Fish shoal animator bound to a tracked fish resource node (null when
 ## untracked or its model has no shoal pivots).
 func get_fish_shoal_animator_for(entity_id: int) -> FishShoalAnimator:
 	return _get_fish_tracker().get_animator_for(entity_id)
 
-
 ## Number of valid fish shoal nodes currently tracked. Kept apart from sheep
 ## and wild animal counts.
 func get_tracked_fish_count() -> int:
 	return _get_fish_tracker().get_tracked_count()
-
 
 func _get_fish_tracker() -> FishShoalTracker:
 	if _fish_tracker == null:
@@ -388,12 +323,10 @@ func _get_fish_tracker() -> FishShoalTracker:
 			_fish_tracker.set_visibility_provider(_visibility_provider)
 	return _fish_tracker
 
-
 func get_world() -> Node3D:
 	if _world != null and is_instance_valid(_world):
 		return _world
 	return null
-
 
 ## Ambient animator driving the constructed-building motions (mill sails, banners,
 ## torches, smoke...). Created lazily; owned by this controller.
@@ -402,11 +335,9 @@ func get_ambient_animator() -> BuildingAmbientAnimator:
 		_ambient_animator = BuildingAmbientAnimator.new()
 	return _ambient_animator
 
-
 func _ambient_unregister(entity_id: int) -> void:
 	if _ambient_animator != null:
 		_ambient_animator.unregister(entity_id)
-
 
 ## Registers (or re-registers after a visual rebuild) the building's primary
 ## model with the ambient animator. Presentation only; cheap per-tick check.
@@ -430,7 +361,6 @@ func _ambient_sync_model(entity: Node3D, entity_id: int) -> void:
 	# Sites and hidden/invalid buildings register inactive so they sit at rest.
 	if not SkirmishAnimationReaders._read_bool(entity, &"is_constructed", true) or not entity.is_visible_in_tree():
 		ambient.set_entity_active(entity_id, false)
-
 
 ## Reconciles tracked entries with the world's current selectables: attaches
 ## animators to new units/buildings (ignoring resource nodes) and retires
@@ -475,30 +405,30 @@ func refresh_from_world() -> void:
 	_get_sheep_tracker().refresh(_candidate_scratch)
 	_get_wild_tracker().refresh(_candidate_scratch)
 
-
 func _drop_all_records() -> void:
 	for entity_id: int in _tracked.keys():
-		var record: TrackedEntity = _tracked[entity_id] as TrackedEntity
+		var record: SkirmishAnimRecord = _tracked[entity_id] as SkirmishAnimRecord
 		if record != null and record.animator != null and is_instance_valid(record.animator):
 			record.animator.set_auto_process(true)
 		entity_detached.emit(entity_id)
 	_tracked.clear()
 	_tracked_list.clear()
 	_tracked_list_dirty = false
+	_reset_lod_buckets()
 	if _ambient_animator != null:
 		_ambient_animator.unregister_all()
 	if _sheep_tracker != null:
 		_sheep_tracker.detach_all()
 
-
 ## Retires a tracked entity that left the world without entity_removed.
 func _retire(entity_id: int) -> void:
 	_ambient_unregister(entity_id)
-	var record: TrackedEntity = _tracked.get(entity_id) as TrackedEntity
+	var record: SkirmishAnimRecord = _tracked.get(entity_id) as SkirmishAnimRecord
 	if record == null:
 		return
 	_tracked.erase(entity_id)
 	_tracked_list_dirty = true
+	_bucket_remove(record)
 	_clear_record_lod(record)
 	if record.animator != null and is_instance_valid(record.animator):
 		if record.entity != null and is_instance_valid(record.entity):
@@ -512,7 +442,7 @@ func _ensure_tracked(entity: Node3D) -> void:
 	var entity_id: int = SkirmishAnimationReaders._read_entity_id(entity)
 	if entity_id == 0:
 		return
-	var existing: TrackedEntity = _tracked.get(entity_id) as TrackedEntity
+	var existing: SkirmishAnimRecord = _tracked.get(entity_id) as SkirmishAnimRecord
 	if existing != null:
 		if existing.entity == entity and existing.animator != null and is_instance_valid(existing.animator):
 			if existing.kind == KIND_BUILDING:
@@ -548,7 +478,7 @@ func _ensure_tracked(entity: Node3D) -> void:
 		# Controller owns unit mode/death/health sync; avoid the duplicate binder
 		# sync hook work every frame. Buildings keep it for construction mode.
 		animator.clear_sync_hook()
-	var record: TrackedEntity = TrackedEntity.new()
+	var record: SkirmishAnimRecord = SkirmishAnimRecord.new()
 	record.entity = entity
 	record.entity_id = entity_id
 	record.animator = animator
@@ -583,31 +513,84 @@ func _ensure_tracked(entity: Node3D) -> void:
 	_update_worker_tool(record)
 	_tracked[entity_id] = record
 	_tracked_list_dirty = true
+	_bucket_add(record)
 	if kind == KIND_BUILDING:
 		_ambient_sync_model(entity, entity_id)
 	entity_attached.emit(entity_id, animator)
 
-
 # --- Deterministic tick -------------------------------------------------------
 
-func _clear_record_lod(record: TrackedEntity) -> void:
+func _clear_record_lod(record: SkirmishAnimRecord) -> void:
 	if record == null:
 		return
+	_bucket_remove(record)
 	record.lod_deferred_step = 0.0
 	record.lod_idle = false
-	record.lod.reset()
+	record.batch_root_only = false
+	record.lod_divisor = 1
+	record.lod_binding_divisor = 1
+	record.lod_phase = 0
+	record.lod_checked = false
+	record.lod_next_check = 0.0
 	UnitMultiMeshBatch.set_binding_lod(record.visual_root, 1, 0)
-
+	UnitMultiMeshBatch.set_binding_root_only(record.visual_root, false)
+	_bucket_add(record)
 
 func _ensure_tracked_list() -> void:
 	if not _tracked_list_dirty:
 		return
 	_tracked_list.clear()
-	for record: TrackedEntity in _tracked.values():
+	for record: SkirmishAnimRecord in _tracked.values():
 		if record != null:
 			_tracked_list.append(record)
 	_tracked_list_dirty = false
 
+## Due-frame buckets indexed [divisor 1..4][phase] plus divisor 8 for
+## fog/culler-hidden records. Far/idle units only run on their staggered phase
+## instead of scanning all ~2,000 records every frame.
+func _make_lod_buckets() -> Array:
+	var buckets: Array = [[]]
+	for div: int in range(1, 9):
+		var phases: Array = []
+		for _phase: int in range(div):
+			phases.append([])
+		buckets.append(phases)
+	return buckets
+
+var _lod_buckets: Array = _make_lod_buckets()
+var _due_scratch: Array = []
+var _step_history: PackedFloat32Array = PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
+var _step_cursor: int = 0
+
+func _bucket_add(record: SkirmishAnimRecord) -> void:
+	var div: int = 8 if record.was_hidden else clampi(record.lod_divisor, 1, 4)
+	var phase: int = 0 if div <= 1 else posmod(record.entity_id, div)
+	var bucket: Array = _lod_buckets[div][phase]
+	record.bucket_div = div
+	record.bucket_phase = phase
+	record.bucket_index = bucket.size()
+	bucket.append(record)
+
+func _bucket_remove(record: SkirmishAnimRecord) -> void:
+	var idx: int = record.bucket_index
+	record.bucket_index = -1
+	if idx < 0:
+		return
+	var bucket: Array = _lod_buckets[record.bucket_div][record.bucket_phase]
+	var last: int = bucket.size() - 1
+	if idx > last or bucket[idx] != record:
+		return
+	if idx != last:
+		var moved: SkirmishAnimRecord = bucket[last] as SkirmishAnimRecord
+		bucket[idx] = moved
+		moved.bucket_index = idx
+	bucket.resize(last)
+
+func _reset_lod_buckets() -> void:
+	_lod_buckets = _make_lod_buckets()
+	_due_scratch.clear()
+	_step_history.fill(0.0)
+	_step_cursor = 0
 
 func advance(delta: float) -> void:
 	var step: float = maxf(delta, 0.0)
@@ -615,65 +598,111 @@ func advance(delta: float) -> void:
 	_lod_phase_tick += 1
 	_animal_refresh_elapsed += step
 	_reconcile_elapsed += step
-	# Mass battles reconcile less often: entity_spawned/removed signals already
-	# drive attachments, the periodic pass is only a safety net.
-	var reconcile_interval: float = 1.0 if _signal_reconcile else RECONCILE_INTERVAL
+	_step_cursor = (_step_cursor + 1) & 3
+	_step_history[_step_cursor] = step
+	var step1: float = step
+	var step2: float = step1 + _step_history[(_step_cursor - 1) & 3]
+	var step3: float = step2 + _step_history[(_step_cursor - 2) & 3]
+	var step4: float = step3 + _step_history[(_step_cursor - 3) & 3]
+	var reconcile_interval: float = (
+		2.0 if _signal_reconcile and _tracked.size() > 64
+		else (1.0 if _signal_reconcile else RECONCILE_INTERVAL)
+	)
 	if _reconcile_elapsed >= reconcile_interval:
 		_reconcile_elapsed = 0.0
 		refresh_from_world()
-	_ensure_tracked_list()
 	var has_provider: bool = _visibility_provider.is_valid()
 	var camera: Camera3D = SkirmishAnimationLod.resolve_camera(_camera_provider)
-	var index: int = _tracked_list.size() - 1
+	var cam_x: float = 0.0
+	var cam_y: float = 0.0
+	var cam_z: float = 0.0
+	if camera != null:
+		var cpos: Vector3 = camera.global_position
+		cam_x = cpos.x
+		cam_y = cpos.y
+		cam_z = cpos.z
+	var phase4: int = _lod_phase_tick & 3
+	var due_records: Array = _due_scratch
+	due_records.clear()
+	due_records.append_array(_lod_buckets[1][0])
+	due_records.append_array(_lod_buckets[2][_lod_phase_tick & 1])
+	due_records.append_array(_lod_buckets[3][_lod_phase_tick % 3])
+	due_records.append_array(_lod_buckets[4][phase4])
+	due_records.append_array(_lod_buckets[8][_lod_phase_tick & 7])
+	var index: int = due_records.size() - 1
 	while index >= 0:
-		var record: TrackedEntity = _tracked_list[index]
+		var record: SkirmishAnimRecord = due_records[index]
 		index -= 1
 		if record == null:
 			continue
 		var entity: Node3D = record.entity
 		if entity == null or not is_instance_valid(entity) \
 				or record.animator == null or not is_instance_valid(record.animator):
+			_bucket_remove(record)
 			_ambient_unregister(record.entity_id)
 			_tracked.erase(record.entity_id)
 			_tracked_list_dirty = true
 			entity_detached.emit(record.entity_id)
 			continue
-		if has_provider and not _record_visible(record):
-			record.was_hidden = true
-			record.lod_deferred_step = 0.0
-			if record.kind == KIND_BUILDING:
-				get_ambient_animator().set_entity_active(record.entity_id, false)
-			if _clock >= record.next_hidden_baseline:
-				record.next_hidden_baseline = _clock + HIDDEN_BASELINE_INTERVAL
-				_sync_hidden_baseline(record, entity)
-			continue
+		var due_step: float = step1
+		if has_provider:
+			var vroot_quick: Node3D = record.visual_root
+			if record.was_hidden and vroot_quick != null and is_instance_valid(vroot_quick) \
+					and not vroot_quick.visible:
+				if _clock >= record.next_hidden_baseline:
+					record.next_hidden_baseline = _clock + HIDDEN_BASELINE_INTERVAL
+					_sync_hidden_baseline(record, entity)
+				continue
+			if not _record_visible(record):
+				if not record.was_hidden:
+					record.was_hidden = true
+					_bucket_remove(record)
+					_bucket_add(record)
+					if record.kind == KIND_BUILDING:
+						get_ambient_animator().set_entity_active(record.entity_id, false)
+				record.lod_deferred_step = 0.0
+				if _clock >= record.next_hidden_baseline:
+					record.next_hidden_baseline = _clock + HIDDEN_BASELINE_INTERVAL
+					_sync_hidden_baseline(record, entity)
+				continue
 		if record.was_hidden:
 			record.was_hidden = false
+			_bucket_remove(record)
+			_bucket_add(record)
 			_sync_hidden_baseline(record, entity)
 		if camera != null and record.kind == KIND_UNIT:
-			if not record.lod.checked or _clock >= record.lod.next_check:
-				record.lod.refresh(camera, entity, record.entity_id, _clock)
-			var far_divisor: int = record.lod.divisor
-			if far_divisor > 1 and (_lod_phase_tick % far_divisor) != posmod(record.entity_id, far_divisor):
-				record.lod_deferred_step += step
-				continue
-		elif record.lod.divisor != 1:
-			record.lod.divisor = 1
-		var defer_pose: bool = record.lod_idle and (
-			(_lod_phase_tick % UnitMultiMeshBatch.LOD_PHASES)
-			!= posmod(record.entity_id, UnitMultiMeshBatch.LOD_PHASES)
-		)
-		if not _try_advance_steady_idle(record, step, defer_pose):
+			if not record.lod_checked or _clock >= record.lod_next_check:
+				var old_div: int = record.lod_divisor
+				var old_phase: int = record.lod_phase
+				SkirmishAnimationLod.refresh_record(record, entity, cam_x, cam_y, cam_z, _clock)
+				if record.lod_divisor != old_div or record.lod_phase != old_phase:
+					var vr_lod: Node3D = record.visual_root
+					if vr_lod != null and is_instance_valid(vr_lod) and not vr_lod.visible:
+						record.lod_binding_divisor = record.lod_divisor
+						UnitMultiMeshBatch.set_binding_lod(vr_lod, record.lod_divisor, record.entity_id)
+					_bucket_remove(record)
+					_bucket_add(record)
+					continue
+			var far_divisor: int = record.lod_divisor
+			if far_divisor == 2:
+				due_step = step2
+			elif far_divisor == 3:
+				due_step = step3
+			elif far_divisor >= 4:
+				due_step = step4
+		var steady_idle: bool = record.lod_idle and record.kind == KIND_UNIT \
+			and record.unit_entity != null and not record.is_worker_unit
+		var defer_pose: bool = steady_idle and phase4 != (record.entity_id & 3)
+		if not steady_idle or not _try_advance_steady_idle(record, due_step, defer_pose):
 			var deferred_step: float = record.lod_deferred_step
 			record.lod_deferred_step = 0.0
-			_update_record(record, step + deferred_step)
+			_update_record(record, due_step + deferred_step)
 	get_ambient_animator().advance(step)
 	_get_sheep_tracker().advance(step)
 	_get_wild_tracker().advance(step)
 	_get_fish_tracker().advance(step)
 
-
-func _try_advance_steady_idle(record: TrackedEntity, step: float, defer_pose: bool = false) -> bool:
+func _try_advance_steady_idle(record: SkirmishAnimRecord, step: float, defer_pose: bool = false) -> bool:
 	var unit: SkirmishUnitEntity = record.unit_entity
 	if (
 		unit == null or record.kind != KIND_UNIT or record.is_worker_unit
@@ -709,13 +738,16 @@ func _try_advance_steady_idle(record: TrackedEntity, step: float, defer_pose: bo
 	record.lod_deferred_step = 0.0
 	if not ProceduralAnimatorPoses.try_advance_idle_controller(animator, total_step):
 		return false
+	var root_only_now: bool = not animator._blender._active
+	if record.batch_root_only != root_only_now:
+		record.batch_root_only = root_only_now
+		UnitMultiMeshBatch.set_binding_root_only(record.visual_root, root_only_now)
 	record.last_health = health_now
 	record.last_task = unit._task
 	record.last_cooldown = unit._attack_cooldown
 	return true
 
-
-func _record_alive(record: TrackedEntity) -> bool:
+func _record_alive(record: SkirmishAnimRecord) -> bool:
 	var unit: SkirmishUnitEntity = record.unit_entity
 	if unit != null:
 		var ustate: UnitState = unit._state
@@ -724,26 +756,7 @@ func _record_alive(record: TrackedEntity) -> bool:
 		return bool(record.alive_callable.call())
 	return SkirmishAnimationReaders._is_alive(record.entity)
 
-
-func _record_health(record: TrackedEntity, fallback: float) -> float:
-	if not record.health_callable.is_valid():
-		return fallback
-	var value: Variant = record.health_callable.call()
-	if value is float or value is int:
-		return float(value)
-	return fallback
-
-
-func _record_cooldown(record: TrackedEntity, fallback: float) -> float:
-	if not record.cooldown_callable.is_valid():
-		return fallback
-	var value: Variant = record.cooldown_callable.call()
-	if value is float or value is int:
-		return float(value)
-	return fallback
-
-
-func _read_record_task(record: TrackedEntity) -> StringName:
+func _read_record_task(record: SkirmishAnimRecord) -> StringName:
 	if not record.task_callable.is_valid():
 		return &""
 	var value: Variant = record.task_callable.call()
@@ -753,17 +766,18 @@ func _read_record_task(record: TrackedEntity) -> StringName:
 		return StringName(value)
 	return &""
 
-
-func _record_is_moving(record: TrackedEntity) -> bool:
-	if not record.moving_callable.is_valid():
-		return SkirmishAnimationReaders._read_bool(record.entity, &"is_moving", false)
-	var value: Variant = record.moving_callable.call()
-	return bool(value) if value is bool else false
-
-
-func _update_record(record: TrackedEntity, step: float) -> void:
+func _update_record(record: SkirmishAnimRecord, step: float) -> void:
+	if record.kind == KIND_UNIT and record.unit_entity != null and not record.is_worker_unit:
+		if record.batch_root_only:
+			record.batch_root_only = false
+			UnitMultiMeshBatch.set_binding_root_only(record.visual_root, false)
+		SkirmishAnimUnitUpdater.update(self, record, step)
+		return
 	var entity: Node3D = record.entity
 	var animator: ProceduralAnimator = record.animator
+	if record.batch_root_only:
+		record.batch_root_only = false
+		UnitMultiMeshBatch.set_binding_root_only(record.visual_root, false)
 	if record.kind == KIND_BUILDING:
 		_ambient_sync_model(entity, record.entity_id)
 	var unit: SkirmishUnitEntity = record.unit_entity
@@ -820,7 +834,7 @@ func _update_record(record: TrackedEntity, step: float) -> void:
 				elif SkirmishAnimationReaders._read_bool(entity, &"is_moving", false):
 					desired = ProceduralAnimator.Mode.MOVE
 		if animator._mode != desired:
-			animator.set_mode(desired)
+			animator.set_mode(desired, false)
 	# 2. Hit recoil fallback (binder health_changed listener usually fires first).
 	if record.has_health:
 		var health_now: float = record.last_health
@@ -835,7 +849,7 @@ func _update_record(record: TrackedEntity, step: float) -> void:
 				and health_now < record.last_health - HEALTH_DROP_EPSILON and health_now > 0.0:
 			var hit_pulses: int = animator._hit_pulse_count
 			if hit_pulses == record.seen_hit_count:
-				ProceduralAnimationBinder.notify_hit(entity)
+				ProceduralAnimationBinder.notify_hit(entity, false)
 			record.seen_hit_count = animator._hit_pulse_count
 		elif record.seen_hit_count != animator._hit_pulse_count:
 			record.seen_hit_count = animator._hit_pulse_count
@@ -850,7 +864,7 @@ func _update_record(record: TrackedEntity, step: float) -> void:
 			if raw_cd is float or raw_cd is int:
 				cooldown_now = float(raw_cd)
 		if task == &"attack" and cooldown_now > record.last_cooldown + COOLDOWN_JUMP_EPSILON:
-			ProceduralAnimationBinder.notify_attack(entity)
+			ProceduralAnimationBinder.notify_attack(entity, false)
 		record.last_cooldown = cooldown_now
 		record.last_task = task
 	if record.kind == KIND_BUILDING:
@@ -875,19 +889,21 @@ func _update_record(record: TrackedEntity, step: float) -> void:
 			and not animator._ship_mode
 	if idle_lod_now != record.lod_idle:
 		record.lod_idle = idle_lod_now
-	var target_lod_divisor: int = UnitMultiMeshBatch.LOD_PHASES if idle_lod_now else (
-		record.lod.divisor if record.kind == KIND_UNIT and record.lod.divisor > 1 else 1
+	var target_lod_divisor: int = (
+		(UnitMultiMeshBatch.IDLE_FAR_PHASES if record.lod_divisor >= 3 else UnitMultiMeshBatch.LOD_PHASES)
+		if idle_lod_now else (
+			record.lod_divisor if record.kind == KIND_UNIT and record.lod_divisor > 1 else 1
+		)
 	)
-	if target_lod_divisor != record.lod.binding_divisor:
-		record.lod.binding_divisor = target_lod_divisor
+	if target_lod_divisor != record.lod_binding_divisor:
+		record.lod_binding_divisor = target_lod_divisor
 		UnitMultiMeshBatch.set_binding_lod(record.visual_root, target_lod_divisor, record.entity_id)
-
 
 ## Job-aware worker tool sync (presentation only): reads the worker's live
 ## task/target/carried/specialization via [WorkerToolRig] and calls
 ## animator.set_tool_kind only when the resolved kind changed. Non-workers get
 ## set_tool_kind(&"") once. Without a world the authored tool is left as-is.
-func _update_worker_tool(record: TrackedEntity) -> void:
+func _update_worker_tool(record: SkirmishAnimRecord) -> void:
 	if _world == null or not is_instance_valid(_world):
 		return
 	if record.kind != KIND_UNIT or record.animator == null or not is_instance_valid(record.animator):
@@ -906,12 +922,10 @@ func _update_worker_tool(record: TrackedEntity) -> void:
 	record.last_tool_kind = kind
 	record.animator.set_tool_kind(kind)
 
-
 ## Forwards world harvest strikes to the matching worker's strike-synced cycle
 ## (tree chop, animal slaughter). Purely presentation timing.
 func _on_harvest_strike(node_id: int, _kind: StringName, _strike_kind: StringName, _hits_done: int, _hits_total: int, _ground_pos: Vector3) -> void:
 	WORKER_SYNC.on_harvest_strike(self, node_id)
-
 
 ## Live worker work sub-state sync (presentation only): resolves the worker's
 ## current activity from read-only getters and pushes it to the animator so
@@ -921,36 +935,10 @@ func _on_harvest_strike(node_id: int, _kind: StringName, _strike_kind: StringNam
 ## gather/deliver/harvest -> GATHER, build/repair -> BUILD, attack -> ATTACK
 ## only inside weapon reach (otherwise MOVE while approaching the target),
 ## moving -> MOVE, otherwise IDLE.
-func _desired_unit_mode(record: TrackedEntity, task: StringName) -> int:
-	return _desired_unit_mode_fast(record, task)
-
-
-func _desired_unit_mode_fast(record: TrackedEntity, task: StringName) -> int:
-	if task == &"gather" or task == &"deliver" or task == &"harvest":
-		return ProceduralAnimator.Mode.GATHER
-	if task == &"build" or task == &"repair" or task == &"demolish":
-		return ProceduralAnimator.Mode.BUILD
-	if task == &"attack":
-		if _is_attack_target_in_reach(record):
-			return ProceduralAnimator.Mode.ATTACK
-		return ProceduralAnimator.Mode.MOVE
-	if task == &"move":
-		return ProceduralAnimator.Mode.MOVE
-	var moving: bool = false
-	if record.moving_callable.is_valid():
-		var moved_value: Variant = record.moving_callable.call()
-		moving = bool(moved_value) if moved_value is bool else false
-	else:
-		moving = SkirmishAnimationReaders._read_bool(record.entity, &"is_moving", false)
-	if moving:
-		return ProceduralAnimator.Mode.MOVE
-	return ProceduralAnimator.Mode.IDLE
-
-
 ## True when the entity's current attack-task target lies within weapon reach
 ## (same planar reach rule the world uses: attack range + target body radius).
 ## Missing world/target info falls back to true so the strike pose still plays.
-func _is_attack_target_in_reach(record: TrackedEntity) -> bool:
+func _is_attack_target_in_reach(record: SkirmishAnimRecord) -> bool:
 	if _world == null or not is_instance_valid(_world):
 		return true
 	var unit: SkirmishUnitEntity = record.unit_entity

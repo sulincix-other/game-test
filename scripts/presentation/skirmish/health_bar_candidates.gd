@@ -176,7 +176,27 @@ static func refresh_candidates(layer: WorldHealthBarLayer) -> void:
 	layer._candidate_cache.clear()
 	layer._candidate_ids.clear()
 	var world: Node3D = layer._world
-	if world == null or not is_instance_valid(world) or not world.has_method("get_selectables"):
+	if world == null or not is_instance_valid(world):
+		return
+	if world is SkirmishWorld:
+		# Typed mass fast path: iterate maintained live lists directly instead of
+		# building a selectables array + per-node metadata dictionary lookups.
+		var skirmish: SkirmishWorld = world as SkirmishWorld
+		var nodes_t: Array[Node3D] = layer._candidate_cache
+		var ids_t: PackedInt64Array = layer._candidate_ids
+		for unit: SkirmishUnitEntity in skirmish._unit_entities:
+			if not is_instance_valid(unit) or unit._state == null or not unit._state._is_alive:
+				continue
+			nodes_t.append(unit)
+			ids_t.append(unit.entity_id)
+		for building: BuildingEntity in skirmish._building_entities:
+			if not is_instance_valid(building) or not building.is_alive() or building.is_natural_feature():
+				continue
+			nodes_t.append(building)
+			ids_t.append(building.entity_id)
+		layer._candidate_ids = ids_t
+		return
+	if not world.has_method("get_selectables"):
 		return
 	var raw: Variant = world.call("get_selectables")
 	if not (raw is Array):
@@ -214,3 +234,84 @@ static func refresh_candidates(layer: WorldHealthBarLayer) -> void:
 		nodes.append(node)
 		ids.append(node_id)
 	layer._candidate_ids = ids
+
+
+## Exact top-K priority ranking (priority desc, entity id asc). Uses a
+## linear top-K selection pass when observations exceed the visible bar limit
+## so mass battles avoid a full GDScript custom-comparator sort.
+static func rank_observations(
+	observations: Array[HealthBarRules.Observation]
+) -> Array[HealthBarRules.Observation]:
+	var limit: int = maxi(HealthBarRules.MAX_VISIBLE_BARS, 0)
+	if limit == 0:
+		return [] as Array[HealthBarRules.Observation]
+	for obs_item: HealthBarRules.Observation in observations:
+		obs_item.priority = HealthBarRules.priority(obs_item) if obs_item != null else -1.0
+	if observations.size() > limit:
+		# Exact top-K selection before sorting: avoids a full O(n log n)
+		# custom-comparator sort of all 2,000 observations every cycle.
+		var selected: Array[HealthBarRules.Observation] = []
+		selected.resize(limit)
+		var count: int = 0
+		var worst_index: int = -1
+		var worst_priority: float = INF
+		var worst_id: int = 2147483647
+		for obs_item: HealthBarRules.Observation in observations:
+			if obs_item == null:
+				continue
+			if count < limit:
+				selected[count] = obs_item
+				count += 1
+				if count == limit:
+					for scan_index: int in range(limit):
+						var cand: HealthBarRules.Observation = selected[scan_index]
+						if (
+							cand.priority < worst_priority
+							or (
+								is_equal_approx(cand.priority, worst_priority)
+								and cand.entity_id > worst_id
+							)
+						):
+							worst_priority = cand.priority
+							worst_id = cand.entity_id
+							worst_index = scan_index
+				continue
+			if (
+				obs_item.priority > worst_priority
+				or (
+					is_equal_approx(obs_item.priority, worst_priority)
+					and obs_item.entity_id < worst_id
+				)
+			):
+				selected[worst_index] = obs_item
+				worst_priority = INF
+				worst_id = 2147483647
+				worst_index = 0
+				for scan_index: int in range(limit):
+					var cand: HealthBarRules.Observation = selected[scan_index]
+					if (
+						cand.priority < worst_priority
+						or (
+							is_equal_approx(cand.priority, worst_priority)
+							and cand.entity_id > worst_id
+						)
+					):
+						worst_priority = cand.priority
+						worst_id = cand.entity_id
+						worst_index = scan_index
+		if count < limit:
+			selected.resize(count)
+		selected.sort_custom(func(a: HealthBarRules.Observation, b: HealthBarRules.Observation) -> bool:
+			if not is_equal_approx(a.priority, b.priority):
+				return a.priority > b.priority
+			return a.entity_id < b.entity_id
+		)
+		return selected
+	observations.sort_custom(func(a: HealthBarRules.Observation, b: HealthBarRules.Observation) -> bool:
+		if not is_equal_approx(a.priority, b.priority):
+			return a.priority > b.priority
+		return a.entity_id < b.entity_id
+	)
+	var kept: Array[HealthBarRules.Observation] = []
+	kept.assign(observations)
+	return kept

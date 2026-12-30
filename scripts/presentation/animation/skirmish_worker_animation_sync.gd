@@ -6,7 +6,7 @@ extends RefCounted
 static func on_harvest_strike(controller: Node, node_id: int) -> void:
 	controller._get_wild_tracker().notify_struck(node_id)
 	for entity_id: int in controller._tracked.keys():
-		var record: SkirmishAnimationController.TrackedEntity = controller._tracked.get(entity_id) as SkirmishAnimationController.TrackedEntity
+		var record: SkirmishAnimRecord = controller._tracked.get(entity_id) as SkirmishAnimRecord
 		if record == null or record.kind != SkirmishAnimationController.KIND_UNIT or record.entity == null or not is_instance_valid(record.entity):
 			continue
 		if not record.has_work_state:
@@ -16,7 +16,7 @@ static func on_harvest_strike(controller: Node, node_id: int) -> void:
 			record.work_strike_pending = true
 
 
-static func update_worker_work_state(controller: Node, record: SkirmishAnimationController.TrackedEntity) -> void:
+static func update_worker_work_state(controller: Node, record: SkirmishAnimRecord) -> void:
 	if controller._world == null or not is_instance_valid(controller._world):
 		return
 	if record.animator == null or not is_instance_valid(record.animator):

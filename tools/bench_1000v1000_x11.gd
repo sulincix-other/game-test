@@ -39,6 +39,7 @@ extends SceneTree
 ## inputs, and X11_BENCH_SIM state_hash reproduces across reruns.
 
 const BenchLib: GDScript = preload("res://tools/bench_lib.gd")
+const ProfilerScript: GDScript = preload("res://scripts/ai/ai_decision_profiler.gd")
 const TEMP_SETTINGS_PATH: String = "/tmp/opencode/bench_1000v1000_x11_settings.cfg"
 const DEFAULT_FRAMES: int = 40
 const DEFAULT_WARMUP: int = 10
@@ -216,6 +217,17 @@ func _run() -> void:
 	for _index: int in range(_warmup):
 		world.call("advance", BenchLib.TICK_DELTA)
 		await RenderingServer.frame_post_draw
+	var ai_profilers: Dictionary = {}
+	if OS.get_environment("BENCH_AI_PROFILE").strip_edges() == "1":
+		var ai_controllers: Dictionary = world.get("_ai_controllers") as Dictionary if world.get("_ai_controllers") != null else {}
+		for raw_ai_id: Variant in ai_controllers.keys():
+			var ai_controller: Variant = ai_controllers[raw_ai_id]
+			if ai_controller != null and (ai_controller as Object).get("_profiler") != null:
+				continue
+			if ai_controller != null and ai_controller is Object:
+				var ai_prof: ProfilerScript = ProfilerScript.new()
+				(ai_controller as Object).set("_profiler", ai_prof)
+				ai_profilers[int(raw_ai_id)] = ai_prof
 
 	var frame_ms: Array[float] = []
 	var advance_ms: Array[float] = []
@@ -259,6 +271,8 @@ func _run() -> void:
 	var shot: Dictionary = _capture_screenshot()
 	var end_stats: Dictionary = _scene_stats(match_scene, world, active)
 	var sim_info: Dictionary = _sim_fingerprint(world, active)
+	if OS.get_environment("BENCH_MANUAL_PROFILE").strip_edges() == "1":
+		_run_manual_frame_profile(match_scene, world)
 	if OS.get_environment("BENCH_CPU_PROBES").strip_edges() == "1":
 		_run_cpu_probes(match_scene, world, active)
 	var node_profile_requested: bool = OS.get_environment("BENCH_NODE_PROFILE").strip_edges() == "1"
@@ -307,6 +321,33 @@ func _run() -> void:
 	if marker_start != null:
 		marker_start.active = false
 		marker_end.active = false
+	if not ai_profilers.is_empty():
+		var merged_ai_phases: Dictionary = {}
+		var ai_tick_total: float = 0.0
+		for raw_pid: Variant in ai_profilers.keys():
+			var prof: Variant = ai_profilers[raw_pid]
+			for sample: float in (prof as Object).get("tick_samples_ms") as Array:
+				ai_tick_total += sample
+			for raw_phase: Variant in (prof as Object).get("phases") as Dictionary:
+				var entry: Dictionary = ((prof as Object).get("phases") as Dictionary)[raw_phase] as Dictionary
+				var into: Dictionary = merged_ai_phases.get(raw_phase, {"sum": 0.0, "max": 0.0, "count": 0}) as Dictionary
+				into["sum"] = float(into["sum"]) + float(entry["sum_ms"])
+				into["max"] = maxf(float(into["max"]), float(entry["max_ms"]))
+				into["count"] = int(into["count"]) + int(entry["count"])
+				merged_ai_phases[raw_phase] = into
+		var ai_rows: Array = []
+		for raw_phase2: Variant in merged_ai_phases.keys():
+			var e2: Dictionary = merged_ai_phases[raw_phase2] as Dictionary
+			ai_rows.append({"phase": raw_phase2, "sum": float(e2["sum"]), "max": float(e2["max"]), "count": int(e2["count"])})
+		ai_rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["max"]) > float(b["max"]))
+		print("X11_BENCH_AI_PROFILE tick_sum_ms=%.1f per_frame_ms=%.2f phases=%d" % [
+			ai_tick_total, ai_tick_total / float(maxi(_frames, 1)), ai_rows.size()
+		])
+		for ai_row: Dictionary in ai_rows:
+			print("X11_BENCH_AI_PHASE phase=%s max=%.2f sum=%.1f count=%d per_frame=%.2f" % [
+				String(ai_row["phase"]), float(ai_row["max"]), float(ai_row["sum"]),
+				int(ai_row["count"]), float(ai_row["sum"]) / float(maxi(_frames, 1)),
+			])
 	print("X11_BENCH_END_STATS %s" % _format_dict(end_stats))
 	print("X11_BENCH_BATCH %s" % _format_dict(_unit_batch_stats()))
 	print("X11_BENCH_SIM %s" % _format_dict(sim_info))
@@ -819,6 +860,25 @@ func _run_cpu_probes(match_scene: Node, world: Node, active: Array[int]) -> void
 					UnitMultiMeshBatch.tick_now()
 			)
 			_print_animation_mode_census(animators)
+			var census_camera: Camera3D = root.get_camera_3d()
+			if census_camera != null:
+				var lod_counts: Dictionary = {}
+				var hidden_roots: int = 0
+				for raw_a_lod: Variant in animators:
+					var anim_lod: ProceduralAnimator = raw_a_lod as ProceduralAnimator
+					var host_lod: Node3D = anim_lod.get_host() as Node3D
+					if host_lod == null:
+						continue
+					var div_lod: int = SkirmishAnimationLod.divisor_for_positions(
+						census_camera.global_position, host_lod.global_position
+					)
+					lod_counts[div_lod] = int(lod_counts.get(div_lod, 0)) + 1
+					var root_lod: Node3D = anim_lod.get_visual_root()
+					if root_lod != null and not root_lod.visible:
+						hidden_roots += 1
+				print("X11_BENCH_ANIM_LOD camera_pos=%s counts=%s hidden_visual_roots=%d" % [
+					str(census_camera.global_position), str(lod_counts), hidden_roots
+				])
 			var idle_fast: Array = []
 			var idle_blend: Array = []
 			var move_list: Array = []
@@ -885,6 +945,14 @@ func _run_cpu_probes(match_scene: Node, world: Node, active: Array[int]) -> void
 			_time_callable("health_candidates", heavy, func() -> void:
 				bars.call("_collect_candidates")
 			)
+		if bars.has_method("_observe_step"):
+			_time_callable("health_observe_step", heavy, func() -> void:
+				bars.call("_observe_step")
+			)
+		if bars.has_method("_rank_observations"):
+			_time_callable("health_rank_only", heavy, func() -> void:
+				bars.call("_rank_observations", bars.get("_pending_observations"))
+			)
 		var active_camera: Camera3D = root.get_camera_3d()
 		if active_camera != null and bars.has_method("_rebuild_drawn_bars"):
 			_time_callable("health_rebuild_bars", iters, func() -> void:
@@ -895,6 +963,19 @@ func _run_cpu_probes(match_scene: Node, world: Node, active: Array[int]) -> void
 		_time_callable("vfx_advance", iters, func() -> void:
 			vfx.call("advance", BenchLib.TICK_DELTA)
 		)
+		if vfx.has_method("get_effect_count"):
+			print("X11_BENCH_VFX_STATE effects=%d tracked=%s" % [
+				int(vfx.call("get_effect_count")),
+				str(vfx.call("get_tracked_count")) if vfx.has_method("get_tracked_count") else "?",
+			])
+		if vfx.has_method("_tick_tracked"):
+			_time_callable("vfx_tick_tracked", heavy, func() -> void:
+				vfx.call("_tick_tracked", BenchLib.TICK_DELTA)
+			)
+		if vfx.has_method("_tick_effects"):
+			_time_callable("vfx_tick_effects", iters, func() -> void:
+				vfx.call("_tick_effects", BenchLib.TICK_DELTA)
+			)
 	var ambient: Node = match_scene.get_node_or_null("MatchAmbientFx")
 	if ambient != null and ambient.has_method("advance"):
 		_time_callable("ambient_fx_advance", iters, func() -> void:
@@ -971,6 +1052,20 @@ func _run_world_phase_probes(world: Node, iterations: int) -> void:
 		)
 		_time_callable("world_enforce_bounds", iterations, func() -> void:
 			world.call("enforce_world_bounds", true)
+		)
+		_time_callable("world_tick_move_tasks", iterations, func() -> void:
+			for raw_unit_m: Variant in probe_units:
+				var unit_m: SkirmishUnitEntity = raw_unit_m as SkirmishUnitEntity
+				if unit_m._state != null and unit_m._state._is_alive \
+						and unit_m._task == SkirmishUnitEntity.TASK_MOVE:
+					world.call("_tick_move_task", unit_m, BenchLib.TICK_DELTA)
+		)
+		_time_callable("world_tick_attack_tasks", iterations, func() -> void:
+			for raw_unit_a: Variant in probe_units:
+				var unit_a: SkirmishUnitEntity = raw_unit_a as SkirmishUnitEntity
+				if unit_a._state != null and unit_a._state._is_alive \
+						and unit_a._task == SkirmishUnitEntity.TASK_ATTACK:
+					world.call("_tick_attack_task", unit_a, BenchLib.TICK_DELTA)
 		)
 	_time_callable("world_tick_resource_nodes", iterations, func() -> void:
 		world.call("_tick_resource_nodes", BenchLib.TICK_DELTA)
@@ -1121,6 +1216,97 @@ func _print_animation_mode_census(animators: Array) -> void:
 	print("X11_BENCH_ANIM_CACHE attack_total=%d attack_unique=%d move_total=%d move_unique=%d" % [
 		attack_total, attack_keys.size(), move_total, move_keys.size()
 	])
+
+
+## Diagnostic: CPU-only per-node frame profile at target 60 FPS presentation
+## delta. Pauses the tree, advances the world once per frame (as the benchmark
+## does) and manually calls every processing node's `_process(1/60)` in tree
+## order so cadence-gated work averages like real 60 FPS frames.
+func _run_manual_frame_profile(match_scene: Node, world: Node) -> void:
+	var node_frames_text: String = OS.get_environment("BENCH_MANUAL_FRAMES").strip_edges()
+	var frame_count: int = int(node_frames_text) if node_frames_text.is_valid_int() else 30
+	frame_count = maxi(frame_count, 1)
+	var nodes: Array[Node] = []
+	_collect_processing_nodes(match_scene, nodes)
+	for child: Node in root.get_children():
+		if child.is_processing() and not nodes.has(child) and not (child is _ProcessMarker):
+			nodes.append(child)
+	var filenames: Array[String] = []
+	var totals: Array[float] = []
+	var maxima: Array[float] = []
+	for node: Node in nodes:
+		var script: Script = node.get_script() as Script
+		filenames.append(script.resource_path.get_file() if script != null else String(node.name))
+		totals.append(0.0)
+		maxima.append(0.0)
+	paused = true
+	var world_total_ms: float = 0.0
+	var world_max_ms: float = 0.0
+	var delta: float = 1.0 / 60.0
+	for _frame: int in range(frame_count):
+		var ws: int = Time.get_ticks_usec()
+		world.call("advance", BenchLib.TICK_DELTA)
+		var wms: float = float(Time.get_ticks_usec() - ws) / 1000.0
+		world_total_ms += wms
+		world_max_ms = maxf(world_max_ms, wms)
+		for index: int in range(nodes.size()):
+			var node: Node = nodes[index]
+			if node == world or not node.has_method("_process"):
+				continue
+			var start: int = Time.get_ticks_usec()
+			node.call("_process", delta)
+			var ms: float = float(Time.get_ticks_usec() - start) / 1000.0
+			totals[index] += ms
+			maxima[index] = maxf(maxima[index], ms)
+	var rows: Array[Dictionary] = []
+	var sum_avg: float = 0.0
+	for index: int in range(nodes.size()):
+		var avg: float = totals[index] / float(frame_count)
+		if avg <= 0.0:
+			continue
+		sum_avg += avg
+		rows.append({
+			"name": str(nodes[index].name), "script": filenames[index],
+			"avg_ms": avg, "max_ms": maxima[index],
+		})
+	rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return float(a["avg_ms"]) > float(b["avg_ms"])
+	)
+	print("X11_BENCH_MANUAL_FRAME frames=%d delta=%.5f total_nodes_avg_ms=%.3f world_advance_avg_ms=%.3f world_advance_max_ms=%.3f" % [
+		frame_count, delta, sum_avg, world_total_ms / float(frame_count), world_max_ms,
+	])
+	for row: Dictionary in rows:
+		print("X11_BENCH_MANUAL_NODE %s (%s) avg_ms=%.4f max_ms=%.4f" % [
+			String(row["name"]), String(row["script"]),
+			float(row["avg_ms"]), float(row["max_ms"]),
+		])
+	var anim_prof: Node = match_scene.call("get_animation_controller") as Node if match_scene.has_method("get_animation_controller") else null
+	if anim_prof != null and anim_prof.get("_lod_buckets") != null:
+		var ab: Array = anim_prof.get("_lod_buckets") as Array
+		var parts: PackedStringArray = PackedStringArray()
+		for div: int in range(1, ab.size()):
+			var total: int = 0
+			for phase_bucket: Variant in ab[div] as Array:
+				total += (phase_bucket as Array).size()
+			parts.append("d%d=%d" % [div, total])
+		print("X11_BENCH_MANUAL_BUCKETS anim=%s mm_bindings=%d" % [",".join(parts), UnitMultiMeshBatch.get_binding_count()])
+		var tracked_map: Dictionary = anim_prof.get("_tracked") as Dictionary
+		var idle_record_count: int = 0
+		var hidden_record_count: int = 0
+		var root_only_count: int = 0
+		for raw_rec: Variant in tracked_map.values():
+			if raw_rec == null:
+				continue
+			if bool((raw_rec as Object).get("lod_idle")):
+				idle_record_count += 1
+			if bool((raw_rec as Object).get("was_hidden")):
+				hidden_record_count += 1
+			if bool((raw_rec as Object).get("batch_root_only")):
+				root_only_count += 1
+		print("X11_BENCH_MANUAL_ANIM_STATE tracked=%d idle_lod=%d hidden=%d root_only=%d" % [
+			tracked_map.size(), idle_record_count, hidden_record_count, root_only_count
+		])
+	paused = false
 
 
 ## Diagnostic: times each scripted node's per-frame `_process(delta)` with the

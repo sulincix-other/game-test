@@ -138,39 +138,40 @@ func sample_clamped(x: float, z: float) -> float:
 		gz = _rows - 2
 	var fx: float = local_x - float(gx)
 	var fz: float = local_z - float(gz)
-	var heights: PackedFloat32Array = _heights
 	var cols: int = _cols
 	var index: int = gx + gz * cols
-	var h00: float = heights[index]
-	if is_nan(h00):
-		h00 = TerrainShape.height_at(
-			_definition, _origin.x + float(gx) * SAMPLE_SPACING,
-			_origin.y + float(gz) * SAMPLE_SPACING
-		)
-		heights[index] = h00
-	var h10: float = heights[index + 1]
-	if is_nan(h10):
-		h10 = TerrainShape.height_at(
-			_definition, _origin.x + float(gx + 1) * SAMPLE_SPACING,
-			_origin.y + float(gz) * SAMPLE_SPACING
-		)
-		heights[index + 1] = h10
 	var lower: int = index + cols
-	var h01: float = heights[lower]
-	if is_nan(h01):
-		h01 = TerrainShape.height_at(
-			_definition, _origin.x + float(gx) * SAMPLE_SPACING,
-			_origin.y + float(gz + 1) * SAMPLE_SPACING
-		)
-		heights[lower] = h01
-	var h11: float = heights[lower + 1]
-	if is_nan(h11):
-		h11 = TerrainShape.height_at(
-			_definition, _origin.x + float(gx + 1) * SAMPLE_SPACING,
-			_origin.y + float(gz + 1) * SAMPLE_SPACING
-		)
-		heights[lower + 1] = h11
-	_heights = heights
+	var h00: float = _heights[index]
+	var h10: float = _heights[index + 1]
+	var h01: float = _heights[lower]
+	var h11: float = _heights[lower + 1]
+	if is_nan(h00) or is_nan(h10) or is_nan(h01) or is_nan(h11):
+		var heights: PackedFloat32Array = _heights
+		if is_nan(h00):
+			h00 = TerrainShape.height_at(
+				_definition, _origin.x + float(gx) * SAMPLE_SPACING,
+				_origin.y + float(gz) * SAMPLE_SPACING
+			)
+			heights[index] = h00
+		if is_nan(h10):
+			h10 = TerrainShape.height_at(
+				_definition, _origin.x + float(gx + 1) * SAMPLE_SPACING,
+				_origin.y + float(gz) * SAMPLE_SPACING
+			)
+			heights[index + 1] = h10
+		if is_nan(h01):
+			h01 = TerrainShape.height_at(
+				_definition, _origin.x + float(gx) * SAMPLE_SPACING,
+				_origin.y + float(gz + 1) * SAMPLE_SPACING
+			)
+			heights[lower] = h01
+		if is_nan(h11):
+			h11 = TerrainShape.height_at(
+				_definition, _origin.x + float(gx + 1) * SAMPLE_SPACING,
+				_origin.y + float(gz + 1) * SAMPLE_SPACING
+			)
+			heights[lower + 1] = h11
+		_heights = heights
 	var top: float = h00 + (h10 - h00) * fx
 	var bottom: float = h01 + (h11 - h01) * fx
 	return top + (bottom - top) * fz

@@ -221,7 +221,10 @@ func advance(delta: float) -> void:
 	_clock += step
 	_scan_frame += 1
 	_reconcile_elapsed += step
-	if _reconcile_elapsed >= RECONCILE_INTERVAL:
+	var reconcile_interval: float = (
+		2.0 if _tracked.size() > 64 and _world_connections.size() >= 2 else RECONCILE_INTERVAL
+	)
+	if _reconcile_elapsed >= reconcile_interval:
 		_reconcile_elapsed = 0.0
 		_reconcile_world()
 	if is_instance_valid(_world):
@@ -334,10 +337,6 @@ func _track_entity(entity: Node3D, entity_id: int) -> void:
 	if record.has_health:
 		record.health_callable = Callable(entity, &"get_health")
 		record.last_health = VfxEntityReaders.read_float(entity, &"get_health", 0.0)
-	record.has_cooldown = kind == &"unit" and entity.has_method("get_attack_cooldown")
-	if record.has_cooldown:
-		record.cooldown_callable = Callable(entity, &"get_attack_cooldown")
-		record.last_cooldown = VfxEntityReaders.read_float(entity, &"get_attack_cooldown", 0.0)
 	if entity.has_method("get_worker_task"):
 		record.task_callable = Callable(entity, &"get_worker_task")
 	elif entity.has_method("get_task"):
@@ -351,6 +350,12 @@ func _track_entity(entity: Node3D, entity_id: int) -> void:
 		record.projectile_profile = VfxEntityReaders.projectile_profile_for_entity(entity)
 		record.is_ranged = record.projectile_profile != &""
 		record.is_healer = VfxEntityReaders.is_healer_unit(entity)
+		# Only ranged units use cooldown jumps (to spawn projectiles); melee
+		# cooldown polling was pure per-scan overhead.
+		record.has_cooldown = record.is_ranged and entity.has_method("get_attack_cooldown")
+		if record.has_cooldown:
+			record.cooldown_callable = Callable(entity, &"get_attack_cooldown")
+			record.last_cooldown = VfxEntityReaders.read_float(entity, &"get_attack_cooldown", 0.0)
 	else:
 		record.is_campfire = VfxEntityReaders.is_campfire(entity)
 		record.is_healing_building = VfxEntityReaders.is_healing_building(entity)
@@ -429,10 +434,11 @@ func _tick_tracked(step: float) -> void:
 	if _tower_scratch.size() > tower_count:
 		_tower_scratch.resize(tower_count)
 	var stagger_units: bool = _tracked.size() > 64
-	# Massive battles spread the presentation-only state scan over 4 phases
-	# (500 units/pass at 2,000 units) instead of 2; small/medium battles keep
-	# the 2-phase cadence and VFX timing tests unchanged.
-	var stagger_mask: int = 3 if _tracked.size() > 512 else 1
+	# Massive battles spread the presentation-only state scan over more phases
+	# (8 phases above 1,024 tracked); small/medium battles keep the 2-phase
+	# cadence and VFX timing tests unchanged.
+	var tracked_now: int = _tracked.size()
+	var stagger_mask: int = 7 if tracked_now > 1024 else (3 if tracked_now > 512 else 1)
 	for record: VfxRecords.TrackedEntity in _sorted_records:
 		if record == null:
 			continue
@@ -801,6 +807,8 @@ func _register_effect(effect: VfxRecords.EffectRecord) -> void:
 func _spawn_projectile(
 	from_pos: Vector3, to_pos: Vector3, seed_id: int, profile: StringName = &"arrow"
 ) -> void:
+	if _tracked.size() > 512 and _effects.size() >= 72:
+		return
 	_register_effect(_spawner.spawn_projectile(from_pos, to_pos, seed_id, profile))
 
 
@@ -809,6 +817,10 @@ func _spawn_tower_shot(from_pos: Vector3, to_pos: Vector3, seed_id: int) -> void
 
 
 func _spawn_hit_spark_at(pos: Vector3, color: Color, scale_mul: float) -> void:
+	# Under mass-battle effect pressure, skip transient spark bursts once the
+	# pool is busy so projectile visuals and eviction churn stay bounded.
+	if _tracked.size() > 512 and _effects.size() >= 32:
+		return
 	_register_effect(_spawner.spawn_hit_spark_at(pos, color, scale_mul))
 
 

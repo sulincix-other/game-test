@@ -24,6 +24,10 @@ const WORLD_SIGNALS: Array[StringName] = [
 const VISIBILITY_SIGNAL: StringName = &"visibility_updated"
 const LAYER_INDEX: int = 7
 const REFRESH_INTERVAL: float = 0.05
+## Mass battles (512+ cached units) keep markers readable at 6-10 Hz instead of
+## unprojecting 2,000 units every frame.
+const MASS_REFRESH_INTERVAL: float = 0.15
+const MASS_MARKER_UNIT_THRESHOLD: int = 512
 const ENTITY_CACHE_INTERVAL: float = 0.1
 const OCCLUDER_CACHE_INTERVAL: float = 0.1
 const REDRAW_INTERVAL: float = 0.1
@@ -118,7 +122,11 @@ func _process(delta: float) -> void:
 	if not _auto_process or not _display_enabled:
 		return
 	_elapsed += maxf(delta, 0.0)
-	if _elapsed < REFRESH_INTERVAL:
+	var interval: float = (
+		MASS_REFRESH_INTERVAL if _unit_cache.size() >= MASS_MARKER_UNIT_THRESHOLD
+		else REFRESH_INTERVAL
+	)
+	if _elapsed < interval:
 		return
 	var step: float = _elapsed
 	_elapsed = 0.0

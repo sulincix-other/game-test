@@ -53,8 +53,9 @@ func _new_effect_root(kind: StringName) -> Node3D:
 		if root.get_parent() != null:
 			root.get_parent().remove_child(root)
 		container.add_child(root)
-	root.name = "Vfx_%s" % String(kind)
-	root.set_meta(&"vfx_kind", kind)
+	if root.get_meta(&"vfx_kind", &"") != kind:
+		root.name = "Vfx_%s" % String(kind)
+		root.set_meta(&"vfx_kind", kind)
 	root.visible = true
 	return root
 
@@ -182,7 +183,8 @@ func spawn_hit_spark_at(pos: Vector3, color: Color, scale_mul: float) -> VfxReco
 	var serial: int = _next_serial()
 	var duration: float = VfxConstants.HIT_SPARK_DURATION * (0.9 + 0.2 * VfxMath.hash01(serial, 3))
 	var effect: VfxRecords.EffectRecord = _begin_effect(VfxConstants.KIND_HIT_SPARK, &"burst", duration)
-	var count: int = 5
+	var count: int = 3 if _host != null and _host.get("_tracked") != null \
+		and (_host.get("_tracked") as Dictionary).size() > 512 else 5
 	var base_angle: float = VfxMath.hash01(serial, 7) * TAU
 	for index: int in range(count):
 		var angle: float = base_angle + TAU * float(index) / float(count) + (VfxMath.hash01(serial, 11 + index) - 0.5) * 0.5

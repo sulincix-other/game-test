@@ -293,7 +293,7 @@ static func slot_for_node_name(node_name: String) -> StringName:
 
 ## Switches animation mode. Mode-local time resets so the new pose starts from
 ## its clean base; entering IDLE/DEAD clears pending one-shot overlays.
-func set_mode(mode: int) -> void:
+func set_mode(mode: int, apply_pose: bool = true) -> void:
 	if mode < Mode.IDLE or mode > Mode.DEAD or mode == _mode:
 		return
 	_capture_pose_for_transition()
@@ -305,7 +305,8 @@ func set_mode(mode: int) -> void:
 		_attack_timer = 0.0
 		_hit_timer = 0.0
 	mode_changed.emit(mode)
-	_apply_pose()
+	if apply_pose:
+		_apply_pose()
 func get_mode() -> int:
 	return _mode
 func get_mode_name() -> StringName:
@@ -384,7 +385,7 @@ func advance(delta: float) -> void:
 	_apply_pose(true)
 	_wrist_slew_budget = 0.0
 ## One-shot attack swing overlay (windup, lunge, recover). Ignored while dead.
-func trigger_attack() -> void:
+func trigger_attack(apply_pose: bool = true) -> void:
 	if _mode == Mode.DEAD:
 		return
 	if _mode == Mode.ATTACK or _attack_timer > 0.0:
@@ -394,11 +395,12 @@ func trigger_attack() -> void:
 	else:
 		_attack_timer = ATTACK_ONESHOT_DURATION
 	attack_triggered.emit()
-	_apply_pose()
+	if apply_pose:
+		_apply_pose()
 
 
 ## Short recoil overlay. Ignored while dead or disabled (buildings): full no-op.
-func trigger_hit() -> void:
+func trigger_hit(apply_pose: bool = true) -> void:
 	if _mode == Mode.DEAD or not _hit_recoil_enabled:
 		return
 	if _hit_timer > 0.0:
@@ -406,7 +408,8 @@ func trigger_hit() -> void:
 	_hit_timer = HIT_DURATION
 	_hit_pulse_count += 1
 	hit_triggered.emit()
-	_apply_pose()
+	if apply_pose:
+		_apply_pose()
 
 
 ## Starts the topple-and-settle death sequence.

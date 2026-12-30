@@ -33,6 +33,10 @@ func set_immediate_wake(enabled: bool) -> void:
 	_immediate_wake = enabled
 
 
+func is_immediate_wake() -> bool:
+	return _immediate_wake
+
+
 ## Binds world/selection signals and the minimap visibility_changed signal.
 func bind(layer: SkirmishMinimap, world: Node3D, selection: Variant) -> void:
 	_layer = layer

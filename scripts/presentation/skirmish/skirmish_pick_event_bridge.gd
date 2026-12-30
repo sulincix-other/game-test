@@ -50,7 +50,7 @@ func is_event_driven() -> bool:
 
 func _on_world_event(_arg1: Variant = null, _arg2: Variant = null, _arg3: Variant = null, _arg4: Variant = null) -> void:
 	if _cache != null:
-		_cache.clear()
+		_cache.notify_world_changed()
 
 
 func _on_visibility_changed(_arg1: Variant = null, _arg2: Variant = null, _arg3: Variant = null, _arg4: Variant = null) -> void:

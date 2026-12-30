@@ -85,6 +85,16 @@ var _base_attack_range: float = 0.0
 var _base_move_speed: float = 0.0
 var _vision_range_cached: float = 9.0
 var _spacing_body_radius: float = -1.0
+## Direct formation multipliers (avoids per-tick world dictionary lookups).
+var _formation_move_multiplier: float = 1.0
+var _formation_range_multiplier: float = 1.0
+var _formation_damage_multiplier: float = 1.0
+var _formation_armor_multiplier: float = 1.0
+## Cached base attack range * formation range multiplier for hot attack ticks.
+var _scaled_attack_range: float = 0.0
+## World-owned target resolution cache for attack tasks (validated each use).
+var _attack_target_ref: Node3D = null
+var _attack_target_ref_id: int = -1
 
 
 ## Configures the unit before it enters the tree. Call once per instance.
@@ -102,6 +112,13 @@ func setup(
 	owner_player_id = p_owner_player_id
 	_resolved_stats = _sanitize_resolved_stats(p_stats)
 	_refresh_cached_stats()
+	var preferred: StringName = definition.preferred_formation if definition != null else &"line"
+	set_formation_multipliers(Vector4(
+		FormationRules.get_move_speed_multiplier(preferred),
+		FormationRules.get_range_multiplier(preferred),
+		FormationRules.get_damage_multiplier(preferred),
+		FormationRules.get_armor_multiplier(preferred)
+	))
 	_state = UnitState.new(owner_player_id, _base_max_health())
 	name = "Unit_%d" % entity_id
 	_ensure_visuals()
@@ -323,6 +340,15 @@ func _refresh_cached_stats() -> void:
 	_base_move_speed = float(_resolved_stats.get("move_speed", speed_fallback))
 	var vision: float = definition.vision_range if definition != null else 9.0
 	_vision_range_cached = vision if is_finite(vision) and vision >= 0.0 else 9.0
+	_refresh_scaled_attack_range()
+
+
+func _refresh_scaled_attack_range() -> void:
+	if is_finite(_base_attack_range) and _base_attack_range > 0.0:
+		var scaled: float = _base_attack_range * _formation_range_multiplier
+		_scaled_attack_range = scaled if is_finite(scaled) else 0.0
+	else:
+		_scaled_attack_range = 0.0
 
 
 func _base_max_health() -> float:
@@ -775,6 +801,14 @@ func set_movement_blocker(check: Callable) -> void:
 	_step_blocked = false
 	_movement_blocked = false
 
+func set_formation_multipliers(multipliers: Vector4) -> void:
+	_formation_move_multiplier = multipliers.x if is_finite(multipliers.x) and multipliers.x > 0.0 else 1.0
+	_formation_range_multiplier = multipliers.y if is_finite(multipliers.y) and multipliers.y > 0.0 else 1.0
+	_formation_damage_multiplier = multipliers.z if is_finite(multipliers.z) and multipliers.z > 0.0 else 1.0
+	_formation_armor_multiplier = multipliers.w if is_finite(multipliers.w) and multipliers.w > 0.0 else 1.0
+	_refresh_scaled_attack_range()
+
+
 func set_navigation_blocker(navigation: SkirmishWorldNavigation, radius: float, domain: StringName) -> void:
 	_movement_blocker_nav = navigation
 	_movement_blocker_radius = radius
@@ -902,98 +936,5 @@ func _build_fallback_visual() -> MeshInstance3D:
 	return instance
 
 
-# --- Specialization gear (cosmetic primitive accessory) ---------------------
-
 func _refresh_specialization_gear() -> void:
-	if _visual_root == null:
-		return
-	var existing: Node = _visual_root.get_node_or_null("SpecializationGear")
-	if existing != null:
-		_visual_root.remove_child(existing)
-		existing.queue_free()
-	_specialization_gear = null
-	if _specialization == null:
-		return
-	_specialization_gear = Node3D.new()
-	_specialization_gear.name = "SpecializationGear"
-	# Gear offsets/meshes are authored in legacy unit-local units; follow the
-	# factory root scale so hats, helmets, mallets and markers sit on the model.
-	var gear_scale: float = (
-		ModelScalePolicy.get_character_scale(definition.model_key)
-		if definition != null else 1.0
-	)
-	_specialization_gear.scale = Vector3.ONE * gear_scale
-	_visual_root.add_child(_specialization_gear)
-	match _specialization.specialization_id:
-		&"worker.farmer":
-			_build_farmer_gear()
-		&"worker.miner":
-			_build_miner_gear()
-		&"worker.builder":
-			_build_builder_gear()
-		_:
-			_add_gear_box("GearMarker", Vector3(0.16, 0.1, 0.1), Vector3(0.0, 2.02, 0.0), Color("#e0c060"))
-
-
-func _build_farmer_gear() -> void:
-	# Wide-brimmed straw hat.
-	var brim := CylinderMesh.new()
-	brim.top_radius = 0.17
-	brim.bottom_radius = 0.46
-	brim.height = 0.07
-	brim.radial_segments = 10
-	_add_gear_mesh("StrawHatBrim", brim, Vector3(0.0, 1.97, 0.0), Color("#d9b24c"))
-	var crown := CylinderMesh.new()
-	crown.top_radius = 0.15
-	crown.bottom_radius = 0.2
-	crown.height = 0.17
-	crown.radial_segments = 10
-	_add_gear_mesh("StrawHatCrown", crown, Vector3(0.0, 2.08, 0.0), Color("#e8c65a"))
-
-
-func _build_miner_gear() -> void:
-	# Dark hard helmet with a small glowing yellow lamp at the front.
-	var helmet := SphereMesh.new()
-	helmet.radius = 0.25
-	helmet.height = 0.36
-	helmet.radial_segments = 10
-	helmet.rings = 5
-	_add_gear_mesh("MinerHelmet", helmet, Vector3(0.0, 1.95, 0.0), Color("#34373d"))
-	var lamp := SphereMesh.new()
-	lamp.radius = 0.075
-	lamp.height = 0.15
-	lamp.radial_segments = 8
-	lamp.rings = 4
-	_add_gear_mesh("MinerLamp", lamp, Vector3(0.0, 1.9, 0.23), Color("#ffd84a"), 2.0)
-
-
-func _build_builder_gear() -> void:
-	# Upright wooden mallet on the left side and a plank across the back.
-	_add_gear_box("MalletHandle", Vector3(0.07, 0.62, 0.07), Vector3(-0.52, 1.12, 0.08), Color("#8a5a2b"))
-	_add_gear_box("MalletHead", Vector3(0.16, 0.17, 0.36), Vector3(-0.52, 1.44, 0.08), Color("#a06a35"))
-	_add_gear_box("Plank", Vector3(0.62, 0.14, 0.07), Vector3(0.0, 1.3, -0.36), Color("#c79a5b"))
-
-
-func _add_gear_box(node_name: String, size: Vector3, position: Vector3, color: Color) -> void:
-	var box := BoxMesh.new()
-	box.size = size
-	_add_gear_mesh(node_name, box, position, color)
-
-
-func _add_gear_mesh(
-	node_name: String, mesh: Mesh, position: Vector3, color: Color, emission_energy: float = 0.0
-) -> void:
-	if _specialization_gear == null:
-		return
-	var material := StandardMaterial3D.new()
-	material.albedo_color = color
-	if emission_energy > 0.0:
-		material.emission_enabled = true
-		material.emission = color
-		material.emission_energy_multiplier = emission_energy
-	var instance := MeshInstance3D.new()
-	instance.name = node_name
-	instance.mesh = mesh
-	instance.material_override = material
-	instance.position = position
-	_specialization_gear.add_child(instance)
+	_specialization_gear = SkirmishUnitGearBuilder.refresh(_visual_root, definition, _specialization)

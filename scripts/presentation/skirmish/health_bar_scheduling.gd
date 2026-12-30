@@ -9,11 +9,14 @@ extends RefCounted
 ## switches back to per-frame processing immediately. Pause/display-off stops
 ## both the timer and processing until restored.
 
-const WORLD_SIGNALS: Array[StringName] = [
-	&"entity_spawned", &"entity_removed", &"combat_hit_resolved",
-	&"building_completed", &"building_upgraded", &"under_attack_alert",
-	&"visibility_updated", &"hero_mount_changed",
+const ROSTER_SIGNALS: Array[StringName] = [
+	&"entity_spawned", &"entity_removed", &"building_completed", &"building_upgraded",
 ]
+const ACTIVITY_SIGNALS: Array[StringName] = [
+	&"combat_hit_resolved", &"under_attack_alert", &"visibility_updated",
+	&"hero_mount_changed",
+]
+const MASS_CANDIDATE_REFRESH_FLOOR: float = 0.75
 
 var _layer: WorldHealthBarLayer = null
 var _hub: PresentationSignalHub = PresentationSignalHub.new()
@@ -33,7 +36,8 @@ func bind(layer: WorldHealthBarLayer, world: Node3D, selection: Variant) -> void
 	_selection = null
 	_selection_callback = Callable()
 	if world != null and is_instance_valid(world):
-		_hub.connect_many(world, WORLD_SIGNALS, Callable(self, "_on_world_signal"))
+		_hub.connect_many(world, ROSTER_SIGNALS, Callable(self, "_on_roster_signal"))
+		_hub.connect_many(world, ACTIVITY_SIGNALS, Callable(self, "_on_activity_signal"))
 	_ensure_timer()
 	bind_selection(selection)
 
@@ -172,14 +176,32 @@ func _set_layer_process(enabled: bool) -> void:
 		_layer.set_process(enabled)
 
 
-func _on_world_signal(_arg1: Variant = null, _arg2: Variant = null, _arg3: Variant = null, _arg4: Variant = null) -> void:
-	if _layer != null and is_instance_valid(_layer):
-		_layer._on_world_event()
+## Roster changes refresh candidates immediately in small battles and at a
+## throttled sub-cadence in mass battles; combat/visibility activity in mass
+## battles must not force an observation phase + candidate scan every frame.
+func _on_roster_signal(_arg1: Variant = null, _arg2: Variant = null, _arg3: Variant = null, _arg4: Variant = null) -> void:
+	if _layer == null or not is_instance_valid(_layer):
+		return
+	if _layer._candidate_cache.size() <= 64:
+		_layer._candidate_elapsed = 999.0
+		_layer._observe_elapsed = WorldHealthBarLayer.OBSERVE_INTERVAL
+	else:
+		_layer._candidate_elapsed = maxf(_layer._candidate_elapsed, MASS_CANDIDATE_REFRESH_FLOOR)
+	wake()
+
+
+func _on_activity_signal(_arg1: Variant = null, _arg2: Variant = null, _arg3: Variant = null, _arg4: Variant = null) -> void:
+	if _layer == null or not is_instance_valid(_layer):
+		return
+	if _layer._candidate_cache.size() <= 64:
+		_layer._observe_elapsed = WorldHealthBarLayer.OBSERVE_INTERVAL
+	wake()
 
 
 func _on_selection_changed() -> void:
 	if _layer != null and is_instance_valid(_layer):
-		_layer._on_world_event()
+		_layer._observe_elapsed = WorldHealthBarLayer.OBSERVE_INTERVAL
+		wake()
 
 
 func _on_idle_timeout() -> void:

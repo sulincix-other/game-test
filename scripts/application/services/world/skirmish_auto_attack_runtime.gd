@@ -5,6 +5,7 @@ extends RefCounted
 class Record:
 	extends RefCounted
 	var source: SkirmishUnitEntity = null
+	var source_id: int = 0
 	var target_id: int = 0
 	var target: SkirmishUnitEntity = null
 	var anchor: Vector3 = Vector3.ZERO
@@ -34,7 +35,7 @@ const SPATIAL_CELL_SIZE: float = 2.0
 const IDLE_ACQUIRE_INTERVAL_TICKS: int = 2
 ## Massive battles spread idle target acquisition to every 3rd tick (10 Hz at
 ## 30 Hz simulation); small/medium games keep the 2-tick cadence (tests intact).
-const MASS_IDLE_ACQUIRE_INTERVAL_TICKS: int = 3
+const MASS_IDLE_ACQUIRE_INTERVAL_TICKS: int = 6
 const MASS_UNIT_ACQUIRE_THRESHOLD: int = 256
 const SPATIAL_CELL_MASK: int = 0xffff
 const SPATIAL_OWNER_SHIFT: int = 32
@@ -126,6 +127,9 @@ func tick(units: Array[SkirmishUnitEntity]) -> void:
 		_validate_running_only(
 			fog_enabled, has_conversion, conversion_service
 		)
+		return
+	if not _has_idle_candidates(units, has_conversion, conversion_service):
+		_validate_running_only(fog_enabled, has_conversion, conversion_service)
 		return
 	var idle_units: Array[SkirmishUnitEntity] = _idle_buffer
 	idle_units.clear()
@@ -532,6 +536,7 @@ func tick(units: Array[SkirmishUnitEntity]) -> void:
 		var acquired_id: int = _grid_ids[best_index]
 		var record := Record.new()
 		record.source = unit
+		record.source_id = unit.entity_id
 		record.target_id = acquired_id
 		record.target = acquired_unit
 		record.anchor = unit_pos
@@ -540,34 +545,69 @@ func tick(units: Array[SkirmishUnitEntity]) -> void:
 		unit.order_attack(acquired_id)
 
 
+## Cheap pre-pass: skips the per-owner spatial grid build when no unit can
+## acquire a target this tick (the common case once a melee is engaged).
+func _has_idle_candidates(
+	units: Array[SkirmishUnitEntity], has_conversion: bool,
+	conversion_service: ConversionService
+) -> bool:
+	for unit: SkirmishUnitEntity in units:
+		if unit == null or not is_instance_valid(unit):
+			continue
+		var unit_state: UnitState = unit._state
+		if unit_state == null or not unit_state._is_alive:
+			continue
+		if unit._task != SkirmishUnitEntity.TASK_IDLE or unit._is_worker_cached:
+			continue
+		if has_conversion and conversion_service.is_channeling(unit.entity_id):
+			continue
+		var attack_damage: float = unit._base_attack_damage + unit._hero_level_attack_damage_bonus
+		if is_finite(attack_damage) and attack_damage > 0.0 and unit._vision_range_cached > 0.0:
+			return true
+	return false
+
+
 ## Non-acquisition tick: validate only running auto-attack records.
 func _validate_running_only(
 	fog_enabled: bool, has_conversion: bool, conversion_service: ConversionService
 ) -> void:
 	var last_owner_id: int = -1
 	var last_owner_cache: Dictionary = {}
-	var entities: Dictionary = _world._entities
-	for raw_id: Variant in _state:
-		var unit_id: int = int(raw_id)
-		var record: Record = _state[raw_id] as Record
+	var last_owner_revision: int = -1
+	# Iterate a values copy so removing an invalid record is safe and avoids a
+	# second dictionary lookup per entry (hot at ~300 running auto-attacks).
+	var records: Array = _state.values()
+	for raw_record: Variant in records:
+		var record: Record = raw_record as Record
+		if record == null:
+			continue
+		var unit_id: int = record.source_id
 		var unit: SkirmishUnitEntity = record.source
 		if unit == null or not is_instance_valid(unit):
-			clear_auto_attack(unit_id)
+			_state.erase(unit_id)
 			continue
 		if unit._state == null or not unit._state._is_alive:
-			clear_auto_attack(unit_id)
+			_state.erase(unit_id)
 			continue
 		if has_conversion and conversion_service.is_channeling(unit_id):
 			continue
 		var target_id: int = record.target_id
 		var target: SkirmishUnitEntity = record.target
+		if target == null or not is_instance_valid(target):
+			_state.erase(unit_id)
+			if AutoAttackRules.should_return_to_anchor(record.anchor, unit.global_position):
+				_world.request_move(unit.owner_player_id, [unit_id] as Array[int], record.anchor)
+			else:
+				unit.order_stop()
+			continue
 		var owner_id: int = unit.owner_player_id
-		var target_state: UnitState = target._state if target != null and is_instance_valid(target) else null
+		var target_state: UnitState = target._state
+		var target_owner: int = target.owner_player_id
 		var still_valid: bool = (
 			target_state != null and target_state._is_alive
-			and entities.get(target_id) == target
-			and target.owner_player_id > 0 and target.owner_player_id != owner_id
-			and _world.is_hostile(owner_id, target.owner_player_id)
+			and target.entity_id == target_id
+			and target_owner > 0 and target_owner != owner_id
+			and _world.is_hostile(owner_id, target_owner)
 			and unit._task == SkirmishUnitEntity.TASK_ATTACK
 			and unit._task_target_id == target_id
 			and _within_leash(record.anchor, target.global_position, record.vision_range)
@@ -576,17 +616,18 @@ func _validate_running_only(
 			if owner_id != last_owner_id:
 				last_owner_id = owner_id
 				last_owner_cache = _owner_visibility_cache(owner_id)
+				last_owner_revision = _visibility_revision_for(owner_id)
 			var cached_visible: Variant = last_owner_cache.get(target_id)
-			if cached_visible != null and (int(cached_visible) >> 1) == _visibility_tick:
+			if cached_visible != null and (int(cached_visible) >> 1) == last_owner_revision:
 				still_valid = (int(cached_visible) & 1) != 0
 			else:
 				var target_pos: Vector3 = target.global_position
 				var visible: bool = _is_position_visible_fast(owner_id, target_pos.x, target_pos.z)
-				last_owner_cache[target_id] = (_visibility_tick << 1) | (1 if visible else 0)
+				last_owner_cache[target_id] = (last_owner_revision << 1) | (1 if visible else 0)
 				still_valid = visible
 		if still_valid:
 			continue
-		clear_auto_attack(unit_id)
+		_state.erase(unit_id)
 		if AutoAttackRules.should_return_to_anchor(record.anchor, unit.global_position):
 			_world.request_move(owner_id, [unit_id] as Array[int], record.anchor)
 		else:
@@ -735,28 +776,41 @@ func _select_target(
 func _visibility_cached(
 	owner_id: int, target_id: int, x: float, z: float, owner_cache: Dictionary
 ) -> bool:
+	var revision: int = _visibility_revision_for(owner_id)
 	var cached: Variant = owner_cache.get(target_id)
-	if cached != null and (int(cached) >> 1) == _visibility_tick:
+	if cached != null and (int(cached) >> 1) == revision:
 		return (int(cached) & 1) != 0
 	var visible: bool = _is_position_visible_fast(owner_id, x, z)
-	owner_cache[target_id] = (_visibility_tick << 1) | (1 if visible else 0)
+	owner_cache[target_id] = (revision << 1) | (1 if visible else 0)
 	return visible
+
+
+## Fog grid for [param owner_id] (cached; null when fog/service is disabled).
+func _fog_grid_for(owner_id: int) -> FogGrid:
+	var runtime: SkirmishVisibilityRuntime = _world._visibility
+	var service: VisibilityService = runtime._service
+	if not service.is_enabled():
+		return null
+	if _grid_cache.has(owner_id):
+		return _grid_cache.get(owner_id) as FogGrid
+	var grid: FogGrid = service._grids.get(owner_id) as FogGrid
+	_grid_cache[owner_id] = grid
+	return grid
+
+
+## Visibility cache key: grid revision changes only on 5 Hz fog commits, so
+## running auto-attack validation reuses its last visibility result between
+## fog updates instead of re-querying the grid every tick.
+func _visibility_revision_for(owner_id: int) -> int:
+	var grid: FogGrid = _fog_grid_for(owner_id)
+	return grid._revision if grid != null else -1
 
 
 ## Direct FogGrid visible-cell query (same semantics as
 ## [method SkirmishWorld.is_position_visible_to]) avoiding the service/world
 ## facade chain and Vector2i allocations in hot acquisition/validation loops.
 func _is_position_visible_fast(owner_id: int, x: float, z: float) -> bool:
-	var runtime: SkirmishVisibilityRuntime = _world._visibility
-	var service: VisibilityService = runtime._service
-	if not service.is_enabled():
-		return true
-	var grid: FogGrid = null
-	if _grid_cache.has(owner_id):
-		grid = _grid_cache.get(owner_id) as FogGrid
-	else:
-		grid = service._grids.get(owner_id) as FogGrid
-		_grid_cache[owner_id] = grid
+	var grid: FogGrid = _fog_grid_for(owner_id)
 	if grid == null:
 		return true
 	if not is_finite(x) or not is_finite(z):

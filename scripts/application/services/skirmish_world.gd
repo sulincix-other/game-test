@@ -373,8 +373,8 @@ var _active_player_ids: Array[int] = [PLAYER_ID, ENEMY_ID]
 const PLAYER_MASK_LIMIT: int = 62
 const HOSTILITY_CACHE_SENTINEL: int = 1 << 62
 var _active_player_mask: int = (1 << PLAYER_ID) | (1 << ENEMY_ID)
-## player_id -> sentinel | bitmask of hostile active player ids (lazy, cleared on roster change).
-var _hostility_masks: Dictionary = {}
+## player_id -> sentinel | bitmask of hostile active player ids (lazy, reset on roster change).
+var _hostility_mask_table: PackedInt64Array = PackedInt64Array()
 var _ai_controllers: Dictionary = {}
 ## Central time-slicing AI scheduler (one per world, owns no gameplay state).
 var _ai_manager: SkirmishAiManager = null
@@ -748,7 +748,9 @@ func _apply_active_player_ids(ids: Array[int]) -> void:
 	for player_id: int in normalized:
 		if player_id > 0 and player_id < PLAYER_MASK_LIMIT:
 			_active_player_mask |= 1 << player_id
-	_hostility_masks.clear()
+	if _hostility_mask_table.size() != PLAYER_MASK_LIMIT:
+		_hostility_mask_table.resize(PLAYER_MASK_LIMIT)
+	_hostility_mask_table.fill(0)
 	_invalidate_passive_income()
 
 
@@ -827,7 +829,10 @@ func is_hostile(first_player_id: int, second_player_id: int) -> bool:
 	if first_player_id <= 0 or second_player_id <= 0:
 		return false
 	if first_player_id < PLAYER_MASK_LIMIT and second_player_id < PLAYER_MASK_LIMIT:
-		var raw_mask: int = int(_hostility_masks.get(first_player_id, 0))
+		if _hostility_mask_table.size() != PLAYER_MASK_LIMIT:
+			_hostility_mask_table.resize(PLAYER_MASK_LIMIT)
+			_hostility_mask_table.fill(0)
+		var raw_mask: int = _hostility_mask_table[first_player_id]
 		if (raw_mask & HOSTILITY_CACHE_SENTINEL) == 0:
 			raw_mask = _build_hostility_mask(first_player_id)
 		return ((raw_mask >> second_player_id) & 1) != 0
@@ -850,7 +855,7 @@ func _build_hostility_mask(player_id: int) -> int:
 			)
 			if hostile:
 				mask |= 1 << other_id
-	_hostility_masks[player_id] = mask
+	_hostility_mask_table[player_id] = mask
 	return mask
 
 
@@ -2941,7 +2946,21 @@ func get_carrying_worker_id(sheep_entity_id: int) -> int:
 func get_selectables() -> Array[Node3D]:
 	var result: Array[Node3D] = []
 	for entity: Node3D in _entities.values():
-		if is_instance_valid(entity) and bool(entity.call("is_selectable")):
+		if not is_instance_valid(entity):
+			continue
+		if entity is SkirmishUnitEntity:
+			var unit: SkirmishUnitEntity = entity as SkirmishUnitEntity
+			if unit._state != null and unit._state._is_alive:
+				result.append(unit)
+		elif entity is BuildingEntity:
+			var building: BuildingEntity = entity as BuildingEntity
+			if building.is_alive() and not building.is_natural_feature():
+				result.append(building)
+		elif entity is ResourceNodeEntity:
+			var node: ResourceNodeEntity = entity as ResourceNodeEntity
+			if node.is_alive() and not node.is_carried():
+				result.append(node)
+		elif entity.has_method("is_selectable") and bool(entity.call("is_selectable")):
 			result.append(entity)
 	return result
 
@@ -4848,22 +4867,17 @@ func _tick_move_task(unit: SkirmishUnitEntity, delta: float) -> void:
 func _get_formation_task_delta(unit: SkirmishUnitEntity, delta: float) -> float:
 	if unit == null or unit.is_worker():
 		return delta
-	var multipliers: Vector4 = _formation_multipliers_for(unit)
-	return _formation_scaled_value(delta, multipliers.x)
+	return _formation_scaled_value(delta, unit._formation_move_multiplier)
 
 
-## Cached per-unit formation multipliers; invalidated by set_formation_preference
-## and start_match so hot ticks avoid repeated normalization/dictionary lookups.
+## Direct per-unit formation multipliers (stored on the unit; refreshed by
+## set_formation_preference and initialized from the definition's preferred
+## formation at spawn so hot ticks avoid dictionary lookups).
 func _formation_multipliers_for(unit: SkirmishUnitEntity) -> Vector4:
-	var cached: Variant = _unit_formation_multiplier_cache.get(unit.entity_id)
-	if cached is Vector4:
-		return cached as Vector4
-	var formation: StringName = _unit_formation_for(unit)
-	var multipliers: Vector4 = _formation_multipliers.get(
-		formation, NEUTRAL_FORMATION_MULTIPLIER
-	) as Vector4
-	_unit_formation_multiplier_cache[unit.entity_id] = multipliers
-	return multipliers
+	return Vector4(
+		unit._formation_move_multiplier, unit._formation_range_multiplier,
+		unit._formation_damage_multiplier, unit._formation_armor_multiplier
+	)
 
 
 func _sanitize_formation_multiplier(value: float) -> float:
@@ -5009,7 +5023,14 @@ func _tick_attack_task(unit: SkirmishUnitEntity, delta: float) -> void:
 	var unit_id: int = unit.entity_id
 	var unit_owner_id: int = unit.owner_player_id
 	var target_id: int = unit._task_target_id
-	var target: Node3D = _entities.get(target_id) as Node3D
+	var target: Node3D = unit._attack_target_ref
+	if (
+		target == null or unit._attack_target_ref_id != target_id
+		or not is_instance_valid(target)
+	):
+		target = _entities.get(target_id) as Node3D
+		unit._attack_target_ref = target
+		unit._attack_target_ref_id = target_id
 	var target_is_unit: bool = target is SkirmishUnitEntity
 	var target_valid: bool = false
 	if target_is_unit:
@@ -5017,11 +5038,20 @@ func _tick_attack_task(unit: SkirmishUnitEntity, delta: float) -> void:
 		if is_instance_valid(target_unit):
 			var target_owner: int = target_unit.owner_player_id
 			var target_state: UnitState = target_unit._state
-			target_valid = (
+			if (
 				target_state != null and target_state._is_alive
 				and target_owner > 0 and target_owner != unit_owner_id
-				and is_hostile(unit_owner_id, target_owner)
-			)
+			):
+				if (
+					_hostility_mask_table.size() == PLAYER_MASK_LIMIT
+					and unit_owner_id < PLAYER_MASK_LIMIT and target_owner < PLAYER_MASK_LIMIT
+				):
+					var hm: int = _hostility_mask_table[unit_owner_id]
+					if (hm & HOSTILITY_CACHE_SENTINEL) == 0:
+						hm = _build_hostility_mask(unit_owner_id)
+					target_valid = ((hm >> target_owner) & 1) != 0
+				else:
+					target_valid = is_hostile(unit_owner_id, target_owner)
 	else:
 		target_valid = _is_enemy_attack_target(target, unit_owner_id)
 	if not target_valid:
@@ -5043,22 +5073,15 @@ func _tick_attack_task(unit: SkirmishUnitEntity, delta: float) -> void:
 		unit.order_stop()
 		_emit_feedback(unit_owner_id, SIEGE_REQUIRED_MESSAGE, true)
 		return
-	var multipliers: Vector4 = _formation_multipliers_for(unit)
 	var task_delta: float = delta
 	if not unit._is_worker_cached:
-		if is_finite(delta) and delta > 0.0:
-			task_delta = delta * multipliers.x
+		if delta > 0.0:
+			task_delta = delta * unit._formation_move_multiplier
 			if not is_finite(task_delta):
 				task_delta = 0.0
 		else:
 			task_delta = 0.0
-	var base_range: float = unit._base_attack_range
-	var scaled_range: float = 0.0
-	if is_finite(base_range) and base_range > 0.0:
-		scaled_range = base_range * multipliers.y
-		if not is_finite(scaled_range):
-			scaled_range = 0.0
-	var reach: float = scaled_range + (
+	var reach: float = unit._scaled_attack_range + (
 		TARGET_UNIT_RADIUS if target_is_unit else _get_target_body_radius(target)
 	)
 	var target_pos: Vector3 = target.global_position
@@ -5077,6 +5100,12 @@ func _tick_attack_task(unit: SkirmishUnitEntity, delta: float) -> void:
 		unit._step_blocked = false
 		unit._is_moving = false
 		unit._movement_blocked = false
+		if unit._attack_cooldown > 0.0:
+			# Cooldown ticks for ~29/30 attack frames in a melee: stop here
+			# instead of running the arrival/tail bookkeeping every tick.
+			if not _blocked_attack_time.is_empty() and _blocked_attack_time.has(unit_id):
+				_blocked_attack_time.erase(unit_id)
+			return
 		arrived = true
 	elif not _wall_attack_blockers.is_empty() and _enemy_wall_blocks_attack_line(unit, target):
 		# Keep the classic "blocked attacker turns on the enemy wall" rule.

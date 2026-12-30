@@ -195,11 +195,42 @@ func resolve_units_inside_solid_buildings() -> int:
 	if _solid_blockers.is_empty() or not _solid_union_valid:
 		return 0
 	var move_rect: Rect2 = _solid_union_rect
+	if _world._unit_spacing.has_unit_bounds():
+		var unit_bounds: Rect2 = _world._unit_spacing.get_all_bounds()
+		if (
+			unit_bounds.end.x < move_rect.position.x or unit_bounds.position.x > move_rect.end.x
+			or unit_bounds.end.y < move_rect.position.y or unit_bounds.position.y > move_rect.end.y
+		):
+			return 0
+	var moved_count: int = 0
+	# Mass battles: query candidates from the freshly rebuilt spacing grid per
+	# blocker broadphase rect instead of scanning all 2,000+ live units each
+	# tick. Small worlds keep the live-list scan (covers externally teleported
+	# units within the same tick, exercised by unit tests).
+	if _world._unit_entities.size() > 64 and _world._unit_spacing.can_query_land_rect():
+		var seen: Dictionary = {}
+		for blocker_index: int in range(_solid_obb_bounds.size()):
+			var broad: Rect2 = _solid_obb_bounds[blocker_index] as Rect2
+			for raw_candidate: SkirmishUnitEntity in _world._unit_spacing.collect_land_units_in_rect(broad):
+				var candidate: SkirmishUnitEntity = raw_candidate
+				if candidate == null or not is_instance_valid(candidate):
+					continue
+				if seen.has(candidate.entity_id):
+					continue
+				seen[candidate.entity_id] = true
+				var candidate_state: UnitState = candidate._state
+				if candidate_state == null or not candidate_state._is_alive or candidate._is_naval_cached:
+					continue
+				if push_unit_out_of_solid_buildings(
+					candidate, _solid_blockers, _solid_obbs, _solid_obb_bounds
+				):
+					_world.snap_unit_to_ground(candidate)
+					moved_count += 1
+		return moved_count
 	var min_x: float = move_rect.position.x
 	var max_x: float = move_rect.end.x
 	var min_z: float = move_rect.position.y
 	var max_z: float = move_rect.end.y
-	var moved_count: int = 0
 	for unit: SkirmishUnitEntity in _world._unit_entities:
 		if not is_instance_valid(unit):
 			continue

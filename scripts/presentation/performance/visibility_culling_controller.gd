@@ -98,6 +98,8 @@ var _auto_process: bool = true
 var _refresh_interval: float = DEFAULT_REFRESH_INTERVAL
 var _elapsed: float = 0.0
 var _last_reconcile_usec: int = -1000000
+var _world_has_entity_signals: bool = false
+var _mass_slice: int = 0
 var _world_connections: Array = []      # [Signal, Callable]
 var _entities: Dictionary = {}          # int entity_id -> EntityRecord
 var _entity_records: Array[EntityRecord] = []
@@ -132,6 +134,9 @@ func _ready() -> void:
 	set_process(_auto_process and _enabled)
 func _process(delta: float) -> void:
 	if not _auto_process or not _enabled:
+		return
+	if VisibilityCullingMassPass.is_eligible(self):
+		VisibilityCullingMassPass.step(self)
 		return
 	_elapsed += maxf(delta, 0.0)
 	if _elapsed < _effective_refresh_interval():
@@ -175,6 +180,8 @@ func configure(camera: Camera3D, world: Node3D = null, map: Node3D = null) -> vo
 	_culled_count = 0
 	_elapsed = 0.0
 	_last_reconcile_usec = -1000000
+	_mass_slice = 0
+	_world_has_entity_signals = false
 	_frustum_planes.clear()
 	_plane_normals = PackedVector3Array()
 	_plane_ds = PackedFloat32Array()
@@ -189,6 +196,9 @@ func configure(camera: Camera3D, world: Node3D = null, map: Node3D = null) -> vo
 		_camera = null
 	if world != null and is_instance_valid(world):
 		_world = world
+		_world_has_entity_signals = (
+			world.has_signal(&"entity_spawned") and world.has_signal(&"entity_removed")
+		)
 		_connect_world_signal(&"entity_spawned", _on_world_entity_spawned)
 		_connect_world_signal(&"entity_removed", _on_world_entity_removed)
 	else:
@@ -626,62 +636,8 @@ func _apply_entity_visibility() -> void:
 		_update_entity_visibility(record)
 	_refresh_counts()
 func _apply_entity_visibility_fast() -> void:
-	var p0: Plane = _frustum_planes[0]; var p1: Plane = _frustum_planes[1]
-	var p2: Plane = _frustum_planes[2]; var p3: Plane = _frustum_planes[3]
-	var p4: Plane = _frustum_planes[4]; var p5: Plane = _frustum_planes[5]
-	var n0: Vector3 = p0.normal; var n1: Vector3 = p1.normal; var n2: Vector3 = p2.normal
-	var n3: Vector3 = p3.normal; var n4: Vector3 = p4.normal; var n5: Vector3 = p5.normal
-	var d0: float = p0.d; var d1: float = p1.d; var d2: float = p2.d
-	var d3: float = p3.d; var d4: float = p4.d; var d5: float = p5.d
-	var offset: Vector3 = ENTITY_CENTER_OFFSET
-	# Stagger late visual/indicator refresh by entity id across 16 passes; culled
-	# records are not rescanned every pass (removes one giant mass-battle spike).
-	var refresh_phase: int = _update_count & 15
-	var has_filter: bool = _entity_filter.is_valid()
-	var entity_filter: Callable = _entity_filter
-	var index: int = _entity_records.size() - 1
-	while index >= 0:
-		var record: EntityRecord = _entity_records[index]
-		index -= 1
-		var entity: Node3D = record.entity
-		if entity == null or not is_instance_valid(entity):
-			_drop_entity(record.entity_id)
-			continue
-		var refresh_record: bool = (record.entity_id & 15) == refresh_phase
-		if refresh_record or record.visual_root == null: _refresh_entity_nodes(record)
-		var position: Vector3 = entity.global_position
-		if not has_filter and not refresh_record and record.visual_root != null \
-				and record.last_frustum_version == _frustum_version \
-				and record.last_position == position:
-			if record.culled: _enforce_culled(record)
-			continue
-		record.last_position = position
-		record.last_frustum_version = _frustum_version
-		var c: Vector3 = position + offset
-		var cx: float = c.x
-		var cy: float = c.y
-		var cz: float = c.z
-		var r: float = record.radius
-		var visible_now: bool = not (
-			n0.x * cx + n0.y * cy + n0.z * cz - d0 > r
-			or n1.x * cx + n1.y * cy + n1.z * cz - d1 > r
-			or n2.x * cx + n2.y * cy + n2.z * cz - d2 > r
-			or n3.x * cx + n3.y * cy + n3.z * cz - d3 > r
-			or n4.x * cx + n4.y * cy + n4.z * cz - d4 > r
-			or n5.x * cx + n5.y * cy + n5.z * cz - d5 > r
-		)
-		if visible_now and has_filter:
-			var filtered: Variant = entity_filter.call(entity)
-			if filtered is bool and not bool(filtered):
-				visible_now = false
-		if not visible_now:
-			if not record.culled:
-				_enter_culled(record)
-			else:
-				_enforce_culled(record)
-		elif record.culled:
-			_restore_entity_record(record)
-	_refresh_counts()
+	VisibilityCullingMassPass.apply_range(self, 0, _entity_records.size())
+
 
 func _update_entity_visibility(record: EntityRecord) -> void:
 	var entity: Node3D = record.entity

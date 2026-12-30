@@ -14,6 +14,7 @@ const TIER3_DISTANCE_SQ: float = 56.0 * 56.0
 
 var divisor: int = 1
 var binding_divisor: int = 1
+var phase: int = 0
 var checked: bool = false
 var next_check: float = 0.0
 
@@ -56,6 +57,7 @@ static func resolve_camera(provider: Callable) -> Camera3D:
 func reset() -> void:
 	divisor = 1
 	binding_divisor = 1
+	phase = 0
 	checked = false
 	next_check = 0.0
 
@@ -69,6 +71,28 @@ func refresh(camera: Camera3D, entity: Node3D, entity_id: int, clock: float) -> 
 		next_check = clock + CHECK_INTERVAL
 	if camera == null or entity == null or not is_instance_valid(entity):
 		divisor = 1
+		phase = 0
 	else:
 		divisor = divisor_for_positions(camera.global_position, entity.global_position)
+		phase = posmod(entity_id, divisor) if divisor > 1 else 0
 	return divisor
+
+
+## Flattened record variant of [method refresh] used by the mass-battle
+## controller loop: caches the camera position once per frame and writes the
+## record's flat LOD fields without a per-record RefCounted allocation.
+static func refresh_record(
+	record: SkirmishAnimRecord, entity: Node3D,
+	cam_x: float, cam_y: float, cam_z: float, clock: float
+) -> void:
+	var first_check: bool = not record.lod_checked
+	record.lod_checked = true
+	record.lod_next_check = clock + CHECK_INTERVAL + (
+		phase_offset(record.entity_id) if first_check else 0.0
+	)
+	var epos: Vector3 = entity.global_position
+	var dx: float = epos.x - cam_x
+	var dy: float = epos.y - cam_y
+	var dz: float = epos.z - cam_z
+	record.lod_divisor = divisor_for_distance_sq(dx * dx + dy * dy + dz * dz)
+	record.lod_phase = posmod(record.entity_id, record.lod_divisor) if record.lod_divisor > 1 else 0

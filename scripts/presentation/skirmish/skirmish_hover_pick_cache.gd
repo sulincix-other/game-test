@@ -11,6 +11,10 @@ extends RefCounted
 ## Two cursor polls at 40 ms: a stationary cursor refreshes at ~10 Hz, while a
 ## moving cursor naturally misses on the changed screen position.
 const HOVER_CACHE_TTL_MSEC: int = 100
+## Throttled re-pick for an empty-ground hover after world entity events:
+## avoids a full 2,000-selectable scan per death/spawn while still finding a new
+## entity that appears under a stationary cursor within ~0.25 s.
+const WORLD_NULL_RECHECK_MSEC: int = 250
 
 var _has_result: bool = false
 var _result: Variant = null
@@ -27,6 +31,9 @@ var _keep_aspect: int = -1
 var _world_id: int = 0
 var _event_driven: bool = false
 var _visibility_dirty: bool = false
+var _world_dirty: bool = false
+var _world_recheck_msec: int = 0
+
 
 
 ## Returns the nearest selectable entity under [param screen_position], reusing
@@ -59,22 +66,29 @@ func pick(
 		if _result == null or (
 			typeof(_result) == TYPE_OBJECT and is_instance_valid(_result)
 		):
-			if not _visibility_dirty:
-				return _result
-			_visibility_dirty = false
 			if _result == null:
-				# Empty-ground hover stays empty; fog changes never invalidate it
-				# and rescanning 2,000+ selectables here spiked cursor polling.
-				return null
-			# Fog revision changed: one cheap visibility query on the cached
-			# target avoids rescanning all selectables while it stays visible.
-			if not visible_check.is_valid() or bool(visible_check.call(_result)):
-				return _result
-			clear()
+				_visibility_dirty = false
+				if not _world_dirty:
+					return null
+				if now < _world_recheck_msec:
+					return null
+				_world_dirty = false
+				clear()
+			else:
+				if not _visibility_dirty and not _world_dirty:
+					return _result
+				_visibility_dirty = false
+				_world_dirty = false
+				# One cheap visibility query on the cached target avoids rescanning
+				# all selectables while it stays visible.
+				if not visible_check.is_valid() or bool(visible_check.call(_result)):
+					return _result
+				clear()
 		else:
 			clear()
 	else:
 		_visibility_dirty = false
+		_world_dirty = false
 	var selectables: Array = []
 	if selectables_provider.is_valid():
 		var raw: Variant = selectables_provider.call()
@@ -97,6 +111,7 @@ func pick(
 	_keep_aspect = int(camera.keep_aspect)
 	_world_id = world_id
 	_visibility_dirty = false
+	_world_dirty = false
 	return picked
 
 
@@ -105,6 +120,15 @@ func pick(
 func notify_visibility_changed() -> void:
 	if _has_result:
 		_visibility_dirty = true
+
+
+## Marks the cache for throttled revalidation after world spawn/remove events
+## instead of clearing it and rescanning every event during mass battles.
+func notify_world_changed() -> void:
+	if not _has_result:
+		return
+	_world_dirty = true
+	_world_recheck_msec = Time.get_ticks_msec() + WORLD_NULL_RECHECK_MSEC
 
 
 ## Enables event-driven invalidation (world signals call [method clear]); when
@@ -128,3 +152,4 @@ func clear() -> void:
 	_result = null
 	_msec = -1000000
 	_visibility_dirty = false
+	_world_dirty = false
