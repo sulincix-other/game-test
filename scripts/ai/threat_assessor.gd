@@ -219,11 +219,7 @@ func _query_nearest_index(
 	return best_index
 
 
-func evaluate(snapshot: Dictionary) -> Dictionary:
-	var own_entities: Array = snapshot.get("own_entities", []) as Array
-	var enemy_units: Array = snapshot.get("enemy_units", []) as Array
-	var base_position: Variant = snapshot.get("own_base_position", null)
-	var own_points: Array[Dictionary] = _collect_own_points(own_entities, base_position)
+func _build_own_index(own_points: Array[Dictionary]) -> Dictionary:
 	var own_count: int = own_points.size()
 	var own_positions: PackedVector3Array = PackedVector3Array()
 	own_positions.resize(own_count)
@@ -253,9 +249,17 @@ func evaluate(snapshot: Dictionary) -> Dictionary:
 		if cell_x > own_bounds[1]: own_bounds[1] = cell_x
 		if cell_z < own_bounds[2]: own_bounds[2] = cell_z
 		if cell_z > own_bounds[3]: own_bounds[3] = cell_z
-	var candidates: Array[Dictionary] = _collect_enemy_candidates(
-		enemy_units, own_points, own_positions, own_grid, own_inv_cell, own_cell, own_bounds
-	)
+	return {
+		"positions": own_positions, "grid": own_grid, "inv_cell": own_inv_cell,
+		"cell": own_cell, "bounds": own_bounds,
+	}
+
+
+func _evaluate_prepared(
+	own_points: Array[Dictionary], own_positions: PackedVector3Array, own_grid: Dictionary,
+	own_inv_cell: float, own_cell: float, own_bounds: PackedInt32Array,
+	candidates: Array[Dictionary], raw_total: float
+) -> Dictionary:
 	var clusters: Array[Dictionary] = _cluster_enemies(candidates, own_points)
 	var hotspots: Array[Dictionary] = _finalize_hotspots(
 		clusters, own_points, own_positions, own_grid, own_inv_cell, own_cell, own_bounds
@@ -263,11 +267,6 @@ func evaluate(snapshot: Dictionary) -> Dictionary:
 	_apply_global_threat(hotspots)
 	_evaluation_count += 1
 	_publish_if_needed()
-	var raw_total: float
-	if snapshot.has("enemy_value_total"):
-		raw_total = float(snapshot["enemy_value_total"])
-	else:
-		raw_total = _sum_raw_enemy_value(enemy_units)
 	return {
 		"threat_level": _threat_level,
 		"raw_threat_level": _raw_threat_level,
@@ -276,6 +275,31 @@ func evaluate(snapshot: Dictionary) -> Dictionary:
 		"enemy_value_total": raw_total,
 		"hotspot_count": _hotspots.size(),
 	}
+
+
+func evaluate(snapshot: Dictionary) -> Dictionary:
+	var own_entities: Array = snapshot.get("own_entities", []) as Array
+	var enemy_units: Array = snapshot.get("enemy_units", []) as Array
+	var base_position: Variant = snapshot.get("own_base_position", null)
+	var own_points: Array[Dictionary] = _collect_own_points(own_entities, base_position)
+	var index: Dictionary = _build_own_index(own_points)
+	var own_positions: PackedVector3Array = index["positions"] as PackedVector3Array
+	var own_grid: Dictionary = index["grid"] as Dictionary
+	var own_inv_cell: float = float(index["inv_cell"])
+	var own_cell: float = float(index["cell"])
+	var own_bounds: PackedInt32Array = index["bounds"] as PackedInt32Array
+	var candidates: Array[Dictionary] = _collect_enemy_candidates(
+		enemy_units, own_points, own_positions, own_grid, own_inv_cell, own_cell, own_bounds
+	)
+	var raw_total: float
+	if snapshot.has("enemy_value_total"):
+		raw_total = float(snapshot["enemy_value_total"])
+	else:
+		raw_total = _sum_raw_enemy_value(enemy_units)
+	return _evaluate_prepared(
+		own_points, own_positions, own_grid, own_inv_cell, own_cell, own_bounds,
+		candidates, raw_total
+	)
 
 
 ## Decays threat toward zero while no fresh evaluation reports enemies.
@@ -400,8 +424,10 @@ func evaluate_world(world: Object, enemy_player_ids: Array[int] = []) -> Diction
 		return evaluate({})
 	if not (world is SkirmishWorld):
 		return _evaluate_world_snapshot(world, enemy_player_ids)
-	var snapshot: Dictionary = {"own_entities": [], "enemy_units": []}
-	var own_entities: Array = snapshot["own_entities"] as Array
+	# Fast path for SkirmishWorld: builds own points and enemy candidates in a
+	# single pass each instead of allocating intermediate snapshot dictionaries
+	# and re-walking every entity (same ordering/threat math as evaluate()).
+	var own_points: Array[Dictionary] = []
 	var base_position: Variant = null
 	var min_x: float = INF
 	var max_x: float = -INF
@@ -413,13 +439,11 @@ func evaluate_world(world: Object, enemy_player_ids: Array[int] = []) -> Diction
 			continue
 		var typed_own: SkirmishUnitEntity = raw as SkirmishUnitEntity
 		var own_pos: Vector3 = typed_own.global_position
-		var own_worker: bool = typed_own._is_worker_cached
 		var own_value: float = DEFAULT_OWN_UNIT_VALUE
-		if own_worker:
+		if typed_own._is_worker_cached:
 			own_value = _cached_definition_value(typed_own.definition) * WORKER_VALUE_FACTOR
-		own_entities.append({
-			"id": typed_own.entity_id, "position": own_pos, "kind": &"unit",
-			"definition": typed_own.definition, "is_worker": own_worker, "value": own_value,
+		own_points.append({
+			"id": typed_own.entity_id, "position": own_pos, "kind": &"unit", "value": own_value,
 		})
 		if own_pos.x < min_x: min_x = own_pos.x
 		if own_pos.x > max_x: max_x = own_pos.x
@@ -431,7 +455,7 @@ func evaluate_world(world: Object, enemy_player_ids: Array[int] = []) -> Diction
 			continue
 		var typed_building: BuildingEntity = raw_building as BuildingEntity
 		var building_pos: Vector3 = typed_building.global_position
-		own_entities.append({
+		own_points.append({
 			"id": typed_building.entity_id, "position": building_pos,
 			"kind": &"building", "value": DEFAULT_OWN_BUILDING_VALUE,
 		})
@@ -446,17 +470,30 @@ func evaluate_world(world: Object, enemy_player_ids: Array[int] = []) -> Diction
 		if building_pos.z < min_z: min_z = building_pos.z
 		if building_pos.z > max_z: max_z = building_pos.z
 		has_own = true
-	if base_position != null:
-		snapshot["own_base_position"] = base_position
+	if own_points.is_empty() and base_position is Vector3:
+		own_points.append({
+			"id": 0, "position": base_position as Vector3, "kind": &"base", "value": 0.0,
+		})
+	var index: Dictionary = _build_own_index(own_points)
+	var own_positions: PackedVector3Array = index["positions"] as PackedVector3Array
+	var own_grid: Dictionary = index["grid"] as Dictionary
+	var own_inv_cell: float = float(index["inv_cell"])
+	var own_cell: float = float(index["cell"])
+	var own_bounds: PackedInt32Array = index["bounds"] as PackedInt32Array
 	var threat_radius: float = _threat_radius
 	if not is_finite(threat_radius) or threat_radius < 0.0:
 		threat_radius = DEFAULT_THREAT_RADIUS
+	var threat_sq: float = threat_radius * threat_radius
 	var reach_min_x: float = min_x - threat_radius
 	var reach_max_x: float = max_x + threat_radius
 	var reach_min_z: float = min_z - threat_radius
 	var reach_max_z: float = max_z + threat_radius
-	var enemies: Array = snapshot["enemy_units"] as Array
+	var candidates: Array[Dictionary] = []
 	var raw_total: float = 0.0
+	var sorted_ok: bool = true
+	var previous_id: int = -1
+	var previous_unit_id: StringName = &""
+	var empty_tags: Array[StringName] = []
 	for enemy_player_id: int in enemy_player_ids:
 		if enemy_player_id == _player_id:
 			continue
@@ -475,20 +512,46 @@ func evaluate_world(world: Object, enemy_player_ids: Array[int] = []) -> Diction
 				or enemy_pos.z < reach_min_z or enemy_pos.z > reach_max_z
 			):
 				continue
-			var typed_entry: Dictionary = {
-				"id": typed_enemy.entity_id, "position": enemy_pos,
-				"unit_id": enemy_def.unit_id if enemy_def != null else &"",
-				"definition": enemy_def, "value": base_value,
-			}
-			var hostile_worker: bool = typed_enemy._is_worker_cached
-			if hostile_worker:
-				typed_entry["is_worker"] = true
-			if enemy_def != null:
-				typed_entry["role"] = enemy_def.role
-				typed_entry["tags"] = enemy_def.tags
-			enemies.append(typed_entry)
-	snapshot["enemy_value_total"] = raw_total
-	return evaluate(snapshot)
+			var nearest_sq: float = _query_nearest_sq(
+				enemy_pos.x, enemy_pos.z, own_positions, own_grid, own_inv_cell, own_cell,
+				own_bounds
+			)
+			if nearest_sq > threat_sq:
+				continue
+			var nearest_distance: float = sqrt(nearest_sq)
+			var proximity: float = (
+				clampf(1.0 - nearest_distance / threat_radius, 0.0, 1.0)
+				if threat_radius > 0.0 else 0.0
+			)
+			var value: float = base_value
+			if typed_enemy._is_worker_cached:
+				value *= WORKER_VALUE_FACTOR
+			var tags: Array[StringName] = empty_tags
+			if enemy_def != null and not enemy_def.tags.is_empty():
+				tags = enemy_def.tags
+			var unit_id: StringName = enemy_def.unit_id if enemy_def != null else &""
+			var role: StringName = enemy_def.role if enemy_def != null else &""
+			var candidate_id: int = typed_enemy.entity_id
+			if candidate_id < previous_id or (
+				candidate_id == previous_id and String(unit_id) < String(previous_unit_id)
+			):
+				sorted_ok = false
+			previous_id = candidate_id
+			previous_unit_id = unit_id
+			candidates.append({
+				"id": candidate_id, "unit_id": unit_id, "role": role, "tags": tags,
+				"position": enemy_pos, "value": value, "proximity": proximity,
+				"nearest_distance": nearest_distance,
+			})
+	if not sorted_ok:
+		candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			if int(a["id"]) != int(b["id"]):
+				return int(a["id"]) < int(b["id"])
+			return String(a["unit_id"]) < String(b["unit_id"]))
+	return _evaluate_prepared(
+		own_points, own_positions, own_grid, own_inv_cell, own_cell, own_bounds,
+		candidates, raw_total
+	)
 
 
 func _evaluate_world_snapshot(world: Object, enemy_player_ids: Array[int] = []) -> Dictionary:
@@ -913,4 +976,6 @@ func _to_vector3(value: Variant) -> Vector3:
 
 
 func _planar_distance(a: Vector3, b: Vector3) -> float:
-	return Vector2(a.x - b.x, a.z - b.z).length()
+	var dx: float = a.x - b.x
+	var dz: float = a.z - b.z
+	return sqrt(dx * dx + dz * dz)

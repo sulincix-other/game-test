@@ -117,9 +117,30 @@ static func analyze_enemy_composition(
 	var armor_types: Dictionary = {}
 	var representatives: Dictionary = {}
 	var total: float = 0.0
+	# Unit definitions are immutable during a match: normalize each plain
+	# definition-backed entry once per call instead of allocating a full
+	# candidate dictionary for every one of the 1000+ enemy units.
+	var definition_cache: Dictionary = {}
 	for raw_entry: Variant in enemy_entries:
-		var info: Dictionary = _normalize_candidate(raw_entry, definitions)
-		var count: float = maxf(float(info.get("count", 1.0)), 0.0)
+		var info: Dictionary
+		var count: float = 1.0
+		var cache_key: Object = null
+		if raw_entry is Dictionary and not _has_composition_overrides(raw_entry as Dictionary):
+			var entry: Dictionary = raw_entry as Dictionary
+			var raw_def: Variant = entry.get("definition", null)
+			if raw_def != null and raw_def is Object:
+				cache_key = raw_def as Object
+				var cached: Variant = definition_cache.get(cache_key)
+				if cached is Dictionary:
+					info = cached as Dictionary
+					count = maxf(float(entry.get("count", 1.0)), 0.0)
+				else:
+					info = _normalize_candidate(raw_entry, definitions)
+					definition_cache[cache_key] = info
+					count = maxf(float(info.get("count", 1.0)), 0.0)
+		if info.is_empty():
+			info = _normalize_candidate(raw_entry, definitions)
+			count = maxf(float(info.get("count", 1.0)), 0.0)
 		if count <= 0.0:
 			continue
 		var unit_id: StringName = info["unit_id"] as StringName
@@ -421,6 +442,17 @@ static func _weight_multiplier(info: Dictionary, weights: Dictionary) -> float:
 static func _share(map: Dictionary, key: StringName) -> float:
 	var value: Variant = map.get(key, map.get(String(key), 0.0))
 	return clampf(float(value), 0.0, 1.0)
+
+
+## True when an enemy entry carries explicit normalization overrides that make
+## its candidate info differ from the shared definition-derived info.
+static func _has_composition_overrides(entry: Dictionary) -> bool:
+	for key: String in [
+		"role", "damage_type", "armor_type", "tags", "cost", "bonus_damage_by_tag", "raw",
+	]:
+		if entry.has(key):
+			return true
+	return false
 
 
 static func _normalize_candidate(source: Variant, definitions: Dictionary) -> Dictionary:

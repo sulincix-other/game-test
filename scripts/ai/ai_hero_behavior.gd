@@ -15,8 +15,8 @@ func _hero_unit_ids() -> Array[int]:
 	var result: Array[int] = []
 	if _ai._world == null:
 		return result
-	for unit: SkirmishUnitEntity in _ai._own_units():
-		if unit.is_alive() and not unit.is_worker() and not unit.is_naval() and _ai._is_hero_unit(unit):
+	for unit: SkirmishUnitEntity in _ai._query_cache._own_hero_units():
+		if unit.is_alive():
 			result.append(unit.entity_id)
 	return result
 
@@ -25,10 +25,8 @@ func _army_fighter_ids() -> Array[int]:
 	var result: Array[int] = []
 	if _ai._world == null:
 		return result
-	for unit: SkirmishUnitEntity in _ai._own_units():
-		if not unit.is_alive() or unit.is_worker() or unit.is_naval():
-			continue
-		if _ai._is_hero_unit(unit):
+	for unit: SkirmishUnitEntity in _ai._query_cache._own_fighter_units():
+		if not unit.is_alive():
 			continue
 		if (
 			unit.definition != null and unit.definition.can_convert
@@ -103,12 +101,10 @@ func _find_hero_defense_target(post: Vector3) -> SkirmishUnitEntity:
 	var hostiles: Array[int] = _ai._hostile_player_ids()
 	if hostiles.is_empty():
 		return null
-	var evaluation: Dictionary = _ai._last_threat_evaluation
-	if not _ai._threat_evaluation_fresh:
-		var assessor: ThreatAssessor = _ai._ensure_threat_assessor()
-		evaluation = assessor.evaluate_world(_ai._world, hostiles)
-		_ai._last_threat_evaluation = evaluation
-		_ai._threat_evaluation_fresh = true
+	# Shares the decision pipeline's threat scan cooldown: repeated hero/defense
+	# requests inside the minimum interval reuse the cached evaluation instead
+	# of running another full world scan.
+	var evaluation: Dictionary = _ai._evaluate_home_threat()
 	var hotspots: Array = evaluation.get("hotspots", []) as Array
 	if hotspots.is_empty():
 		return null

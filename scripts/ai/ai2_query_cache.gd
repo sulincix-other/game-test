@@ -21,6 +21,9 @@ func _invalidate_world_cache() -> void:
 	_ai._cached_hostile_units.clear()
 	_ai._cached_hostile_buildings.clear()
 	_ai._cached_own_workers.clear()
+	_ai._cached_own_heroes.clear()
+	_ai._cached_own_fighters.clear()
+	_ai._cached_own_ships.clear()
 	_ai._cached_own_town_center = null
 
 
@@ -44,9 +47,23 @@ func _ensure_world_cache() -> void:
 ## rescanning the cached unit/building snapshots on every planner query.
 func _rebuild_derived_caches() -> void:
 	_ai._cached_own_workers.clear()
+	_ai._cached_own_heroes.clear()
+	_ai._cached_own_fighters.clear()
+	_ai._cached_own_ships.clear()
 	for unit: SkirmishUnitEntity in _ai._cached_own_units:
-		if unit != null and unit.is_alive() and unit.is_worker() and not unit.is_naval():
-			_ai._cached_own_workers.append(unit)
+		if unit == null or not unit.is_alive():
+			continue
+		if unit.is_worker():
+			if not unit.is_naval():
+				_ai._cached_own_workers.append(unit)
+			continue
+		if unit.is_naval():
+			_ai._cached_own_ships.append(unit)
+			continue
+		if _ai._is_hero_unit(unit):
+			_ai._cached_own_heroes.append(unit)
+		else:
+			_ai._cached_own_fighters.append(unit)
 	_ai._cached_own_town_center = null
 	for building: BuildingEntity in _ai._cached_own_buildings:
 		if (
@@ -108,6 +125,24 @@ func _hostile_player_ids() -> Array[int]:
 func _own_workers() -> Array[SkirmishUnitEntity]:
 	_ensure_world_cache()
 	return _ai._cached_own_workers
+
+
+## Per-tick cached own living non-naval, non-worker Hero units (do not mutate).
+func _own_hero_units() -> Array[SkirmishUnitEntity]:
+	_ensure_world_cache()
+	return _ai._cached_own_heroes
+
+
+## Per-tick cached own living land combat units excluding Heroes (do not mutate).
+func _own_fighter_units() -> Array[SkirmishUnitEntity]:
+	_ensure_world_cache()
+	return _ai._cached_own_fighters
+
+
+## Per-tick cached own living non-worker naval Ships (do not mutate).
+func _own_ship_units() -> Array[SkirmishUnitEntity]:
+	_ensure_world_cache()
+	return _ai._cached_own_ships
 
 
 ## First own Town Center from the per-tick building snapshot (null when none).

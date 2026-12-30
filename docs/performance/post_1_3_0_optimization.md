@@ -112,3 +112,52 @@ Changes: `scripts/ai/ai_order_gate.gd` (route budget 1 unit route per AI tick, d
 | 1000v1000 duel, 25 s (legacy switch vs new) | 5509 → 161 | 5509 → 113 | 110 → 19.3 |
 
 Remaining max spikes are single world route plans (navigation-owned: 8p single `request_move` up to 117 ms) and the 1000v1000 threat assessment (~44 ms avg). Determinism: same seed => identical state hash across reruns (probe + `test_ai_decision_budget`).
+
+## Rev 96 — AI scan-request cooldowns + 1000v1000 AI/threat/planner wave (2026-12-30)
+
+No version bump; strict full-3D/limb animation rule untouched (no presentation code changed). Continues the 1000v1000 60 FPS target by attacking repeated request-driven AI scan spikes.
+
+### Cooldown gate and wired scan actions
+
+New `scripts/ai/ai_scan_gate.gd`: deterministic simulation-time per-key minimum-interval gate (`try_begin`, `record_run`, `extend`, `remaining`, `run_count`; 1e-6 boundary tolerance so 30 Hz fixed-tick accumulation still crosses exact boundaries; never wall-clock). Wired actions:
+
+- Home threat world scan: `THREAT_SCAN_COOLDOWN_SECONDS = 2.0` (pipeline threat phase and hero defense lookup share cached result; hero no longer bypasses the gate).
+- Strategic plan refresh: `PLAN_REFRESH_COOLDOWN_SECONDS = 2.0` (state snapshot scan + planner tick reuse cached plan between refreshes).
+- Placement scans: ring/dock `placement:<id>` and aura `aura:<building>:<x,z>` minimum 0.5 s between scan requests; failed searches keep the 5 s retry backoff; cached water placement revalidation (`can_place_building`) throttled to 2.0 s (final `request_build` remains authoritative).
+- Maintenance scans: repair damaged-building scan 2.0 s; cancel-unsafe-assets visible-hostile scan 2.0 s.
+
+### Hot-path optimizations
+
+- `ThreatAssessor.evaluate_world`: direct `SkirmishWorld` fast path builds own points + enemy candidates in one pass (avoids intermediate entity snapshot dictionaries and duplicate walks/tag copies; scalar planar distance); generic snapshot path unchanged for duck-typed worlds.
+- `StrategicPlanner.plan_tick`: per-tick scoped typed own/enemy army entry caches (no repeated 1000-entry array copies across retreat/attack/siege/production decisions).
+- `CounterProduction.analyze_enemy_composition`: normalize each immutable unit definition once per call instead of allocating a full candidate dictionary per enemy unit.
+- `ai2_strategy_director._build_planner_state`: removed duplicate `enemy_army` array (planner falls back to `enemy_units`).
+- AI query cache derives hero/fighter/ship lists once per tick; `AiHeroBehavior` and `AiCombatStrategy` reuse them instead of rescanning all own units per decision/attack step.
+
+### Probe evidence (`tools/bench_ai_decisions.gd`, fixed 30 Hz, seed 4242)
+
+| Scenario | Metric | Before | After |
+|---|---|---:|---:|
+| 8p all-AI, 120 s | world tick avg / p95 (ms) | 8.213 / 16.766 | **7.919 / 16.432** |
+| 8p all-AI, 120 s | AI burst p99 / ticks >8 ms | 16.544 / 106 | **15.672 / 78** |
+| 8p all-AI, 120 s | economy_core avg (sum ms) | 4.872 (4628.5) | **4.354 (4136.2)** |
+| 8p all-AI, 120 s | threat_phase avg (sum ms) | 0.930 (883.9) | **0.464 (440.8)** |
+| 8p all-AI, 120 s | refresh_strategic_plan avg (sum ms) | 1.748 (1660.8) | **0.842 (800.1)** |
+| 8p all-AI, 120 s | plan.state count (sum ms) | 950 (1022.2) | **478 (517.5)** |
+| 1000v1000 duel, 25 s | world tick avg (ms) | 48.985 | **45.127** |
+| 1000v1000 duel, 25 s | AI decision avg / p95 (ms) | 11.224 / 46.534 | **9.089 / 26.577** |
+| 1000v1000 duel, 25 s | threat_phase avg (sum ms) | 50.558 (2376.2) | **22.744 (1069.0)** |
+| 1000v1000 duel, 25 s | economy_core avg (sum ms) | 28.821 (1354.6) | **11.732 (551.4)** |
+| 1000v1000 duel, 25 s | refresh_strategic_plan avg (sum ms) | 22.080 (1037.7) | **5.453 (256.3)** |
+| 1000v1000 duel, 25 s | plan.planner avg (sum ms) | 13.671 (642.6) | **4.401 (105.6)** |
+| 1000v1000 duel, 25 s | hero avg (ms, derived-cache run) | 8.861 | **4.716** |
+
+Determinism: repeated runs produced identical state hashes (`2015489243` for 8p run, `855348440` for 1000v1000 run). Host noise caveat: shared machine showed occasional 100 ms+ scheduling spikes in both before/after logs; use averages/counts above (fixed seeds and same env).
+
+### Residual 1000v1000 costs after this wave
+
+Threat scan still ~45 ms every 2 s per AI (dominant p99 spike; candidate/cluster allocations remain), retreat `request_move` route planning ~6.5 ms avg / 29 ms max per route (~3.6 s across a 25 s 1000v1000 run; navigation-owned), `plan.state` ~6 ms per 2 s refresh, `assign_idle_workers` ~2 ms/decision; presentation costs (animation ~17–20 ms, unit MultiMesh ~9–12 ms, etc.) unchanged from Rev 92. 60 FPS still open.
+
+### Validation
+
+`tests/unit/test_ai_scan_cooldown.gd` 6 PASS; targeted AI suites 84 tests 0 failed; validator 226 `.tres` 0/0; hygiene 4/4; full suite result recorded in `docs/HANDOFF.md` / `docs/integration/LEAD_CHECKLIST.md`.

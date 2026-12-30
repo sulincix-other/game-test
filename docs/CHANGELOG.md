@@ -2,6 +2,19 @@
 
 All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the Semantic Versioning policy in `docs/RELEASE.md` §2. Latest product release: **[1.5.0]** (build label `release`, tag `v1.5.0`; prior releases [1.4.0], [1.3.0], [1.2.2], [1.2.1], [1.2.0], [1.1.0] and [1.0.0] historical). Entries summarize verified wave commits; exact per-file details are in `git log` and `docs/integration/*.md`. Release docs are synced at scorecard Rev 94 — snapshot **96.9/100** (weighted 96.91); 1.5.0 packages the post-1.4.0 Rev 94 wave (`2bb2869`; release metadata Rev 95). Historical pre-1.0.0 wave sections are kept below as an audit trail.
 
+## [Unreleased] — Rev 96 AI scan-request cooldowns + 1000v1000 AI optimization (2026-12-30)
+
+### Added
+
+- `scripts/ai/ai_scan_gate.gd`: deterministic simulation-time minimum-interval gate for AI scan requests (`try_begin`/`record_run`/`extend`/`remaining`/`run_count`, boundary tolerance for 30 Hz tick accumulation, no wall-clock).
+- `tests/unit/test_ai_scan_cooldown.gd` (6 tests): gate min interval/reset/extend, threat scan cache reuse + hero sharing, plan refresh throttle, aura placement failure backoff, maintenance scan gates, ThreatAssessor world fast-path parity vs snapshot path.
+
+### Changed
+
+- Request-driven AI scans now have minimum cooldowns and reuse cached results between scans: home threat scan 2.0 s; strategic plan refresh 2.0 s; placement ring/dock/aura scan minimum 0.5 s (+ existing 5 s failed-scan retry); cached water placement revalidation 2.0 s; repair damaged-building scan 2.0 s; cancel-unsafe-assets visible-hostile scan 2.0 s.
+- 1000v1000 AI hot-path cuts: `ThreatAssessor.evaluate_world` direct `SkirmishWorld` fast path (no intermediate snapshot dictionaries/tag copies, scalar planar distance); `StrategicPlanner` per-tick scoped own/enemy army entry caches; `CounterProduction.analyze_enemy_composition` normalizes each immutable definition once per call; removed duplicate planner-state `enemy_army` array; AI query cache derives hero/fighter/ship lists once per tick and hero behavior/attack step reuse them.
+- Headless probes: 8p 120 s world tick avg 8.213→7.919 ms, AI burst p99 16.544→15.672 ms, ticks >8 ms 106→78; 1000v1000 25 s world tick avg 48.985→45.127 ms, AI decision avg 11.224→9.089 / p95 46.534→26.577 ms, `threat_phase` avg 50.558→22.744 ms, `refresh_strategic_plan` avg 22.080→5.453 ms, `plan.planner` 13.671→4.401 ms, `hero` 8.861→4.716 ms. Deterministic state hashes unchanged across repeat runs. 60 FPS still open; full report `docs/performance/post_1_3_0_optimization.md` Rev 96 section.
+
 ## [1.5.0] — 2026-12-30 (build label `release`; tag `v1.5.0`)
 
 ### Added

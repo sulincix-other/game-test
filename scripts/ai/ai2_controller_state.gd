@@ -5,6 +5,7 @@ extends Node
 
 const ArmyCompositionScript = preload("res://scripts/ai/ai_army_composition.gd")
 const OrderGateScript = preload("res://scripts/ai/ai_order_gate.gd")
+const ScanGateScript = preload("res://scripts/ai/ai_scan_gate.gd")
 
 const INITIAL_DELAY_SECONDS: float = 2.0
 const DECISION_INTERVAL_SECONDS: float = 1.0
@@ -314,6 +315,9 @@ var _cached_hostile_units: Dictionary = {}
 var _cached_hostile_buildings: Dictionary = {}
 ## Per-tick derived caches built from the snapshot above (invalidated with it).
 var _cached_own_workers: Array[SkirmishUnitEntity] = []
+var _cached_own_heroes: Array[SkirmishUnitEntity] = []
+var _cached_own_fighters: Array[SkirmishUnitEntity] = []
+var _cached_own_ships: Array[SkirmishUnitEntity] = []
 var _cached_own_town_center: BuildingEntity = null
 ## True while _last_threat_evaluation matches the current world tick.
 var _threat_evaluation_fresh: bool = false
@@ -351,6 +355,14 @@ var _attack_pending: bool = false
 var _threat_prefetched: bool = false
 ## Route-cost gate for move intents (lazy, see _order_gate()).
 var _order_gate_instance: OrderGateScript = null
+## Minimum-interval gate for repeated scan requests (lazy, see _scan_gate()).
+var _scan_gate_instance: ScanGateScript = null
+## Home threat re-scan cooldown in simulated seconds; between scans the last
+## evaluation result is reused (scans never run more often than this minimum).
+const THREAT_SCAN_COOLDOWN_SECONDS: float = 2.0
+## Strategic plan refresh cooldown in simulated seconds: the own/enemy army
+## snapshot scan + planner tick reuses the last plan between refreshes.
+const PLAN_REFRESH_COOLDOWN_SECONDS: float = 2.0
 
 
 ## Shared move-intent gate that skips re-planning an order a unit is still
@@ -359,6 +371,14 @@ func _order_gate() -> OrderGateScript:
 	if _order_gate_instance == null:
 		_order_gate_instance = OrderGateScript.new(self as SkirmishAiController)
 	return _order_gate_instance
+
+
+## Shared scan cooldown gate so repeated scan requests cannot rescan more
+## often than the action's configured minimum duration (see ai_scan_gate.gd).
+func _scan_gate() -> ScanGateScript:
+	if _scan_gate_instance == null:
+		_scan_gate_instance = ScanGateScript.new()
+	return _scan_gate_instance
 
 
 # --- Seeded planning / production variety -----------------------------------

@@ -1,7 +1,7 @@
 # Wars of Zurna — Codebase Map (variables, scripts, scenes, data)
 
 > Auto-generated from the live filesystem by `tools/generate_codebase_map.py`; do not edit by hand. Regenerate after structural changes.
-> Generated: 2026-12-30 | Revision: `2bb2869-rev95` | Scope: live tree scan (782 `.gd`, 19 `.tscn`, 226 `.tres`).
+> Generated: 2026-12-30 | Revision: `91fc1a6-rev96` | Scope: live tree scan (784 `.gd`, 19 `.tscn`, 226 `.tres`).
 > Structural inventory only; runtime wiring, rules and limitations live in `docs/TECHNICAL_DESIGN.md`, `docs/GAME_DESIGN.md`, `docs/integration/*.md` and `docs/KNOWN_LIMITATIONS.md`.
 > Reproducible refresh: `python3 tools/generate_codebase_map.py --date YYYY-MM-DD --revision REV`; verify with `--check`.
 
@@ -17,10 +17,10 @@
 | `data/` | 228 | 0 | 0 | 226 | 0 | 0 |
 | `docs/` | 67 | 0 | 0 | 0 | 0 | 0 |
 | `scenes/` | 19 | 0 | 19 | 0 | 0 | 0 |
-| `scripts/` | 687 | 680 | 0 | 0 | 0 | 249,315 |
-| `tests/` | 83 | 83 | 0 | 0 | 79 | 19,938 |
+| `scripts/` | 688 | 681 | 0 | 0 | 0 | 249,606 |
+| `tests/` | 84 | 84 | 0 | 0 | 80 | 20,131 |
 | `tools/` | 32 | 19 | 0 | 0 | 0 | 8,115 |
-| **Total** | 1,211 | 782 | 19 | 226 | 79 | 277,368 |
+| **Total** | 1,213 | 784 | 19 | 226 | 80 | 277,852 |
 
 ## 2. Scenes (`.tscn`) inventory
 
@@ -48,16 +48,16 @@
 
 ## 3. Scripts by layer (line counts, `class_name`)
 
-> 680 scripts in `scripts/`, 249,315 lines, 620 with `class_name` (`—` = none). Paths are relative to each layer directory and sorted by feature folder.
+> 681 scripts in `scripts/`, 249,606 lines, 620 with `class_name` (`—` = none). Paths are relative to each layer directory and sorted by feature folder.
 
-### `scripts/ai/` — 25 scripts, 11,348 lines
-- `ai2_action_memory.gd` 172L `AiActionMemory` · `ai2_asset_maintenance.gd` 144L — · `ai2_controller_state.gd` 515L — · `ai2_cost_rules.gd` 72L —
-  `ai2_decision_scheduler.gd` 251L — · `ai2_progression_rules.gd` 214L `AiProgressionRules` · `ai2_query_cache.gd` 188L — · `ai2_strategy_director.gd` 487L —
-  `ai_army_composition.gd` 357L — · `ai_combat_strategy.gd` 821L `AiCombatStrategy` · `ai_construction_planner.gd` 858L `AiConstructionPlanner` · `ai_decision_profiler.gd` 57L —
-  `ai_economy_planner.gd` 914L `AiEconomyPlanner` · `ai_hero_behavior.gd` 308L `AiHeroBehavior` · `ai_naval_crossing.gd` 542L `AiNavalCrossing` · `ai_nearest_point_index.gd` 200L —
-  `ai_order_gate.gd` 265L — · `ai_placement_planner.gd` 433L `AiPlacementPlanner` · `ai_production_planner.gd` 565L `AiProductionPlanner`
-  `ai_profile_catalog.gd` 114L `AiProfileCatalog` · `ai_tactics_rules.gd` 481L `AiTacticsRules` · `counter_production.gd` 750L `CounterProduction`
-  `skirmish_ai_controller.gd` 998L `SkirmishAiController` · `strategic_planner.gd` 726L `StrategicPlanner` · `threat_assessor.gd` 916L `ThreatAssessor`
+### `scripts/ai/` — 26 scripts, 11,639 lines
+- `ai2_action_memory.gd` 172L `AiActionMemory` · `ai2_asset_maintenance.gd` 157L — · `ai2_controller_state.gd` 535L — · `ai2_cost_rules.gd` 72L —
+  `ai2_decision_scheduler.gd` 252L — · `ai2_progression_rules.gd` 214L `AiProgressionRules` · `ai2_query_cache.gd` 223L — · `ai2_strategy_director.gd` 500L —
+  `ai_army_composition.gd` 357L — · `ai_combat_strategy.gd` 820L `AiCombatStrategy` · `ai_construction_planner.gd` 858L `AiConstructionPlanner` · `ai_decision_profiler.gd` 57L —
+  `ai_economy_planner.gd` 914L `AiEconomyPlanner` · `ai_hero_behavior.gd` 304L `AiHeroBehavior` · `ai_naval_crossing.gd` 542L `AiNavalCrossing` · `ai_nearest_point_index.gd` 200L —
+  `ai_order_gate.gd` 265L — · `ai_placement_planner.gd` 464L `AiPlacementPlanner` · `ai_production_planner.gd` 565L `AiProductionPlanner`
+  `ai_profile_catalog.gd` 114L `AiProfileCatalog` · `ai_scan_gate.gd` 69L — · `ai_tactics_rules.gd` 481L `AiTacticsRules` · `counter_production.gd` 782L `CounterProduction`
+  `skirmish_ai_controller.gd` 998L `SkirmishAiController` · `strategic_planner.gd` 743L `StrategicPlanner` · `threat_assessor.gd` 981L `ThreatAssessor`
 
 ### `scripts/application/` — 50 scripts, 31,379 lines
 - `services/ability_service.gd` 900L `AbilityService` · `services/age_service.gd` 381L `AgeService` · `services/conversion_service.gd` 360L `ConversionService`
@@ -441,7 +441,7 @@
 
 ## 5. Tests inventory (`tests/**`)
 
-> 79 test suites (77 unit, 2 integration, 0 other), 19,533 lines, 703 `func test_*` cases; plus 4 framework/runner scripts.
+> 80 test suites (78 unit, 2 integration, 0 other), 19,726 lines, 709 `func test_*` cases; plus 4 framework/runner scripts.
 
 ### Test suites
 
@@ -453,6 +453,7 @@
 - `tests/unit/test_ai_conversion_upgrades.gd` — 189 L, 4 tests
 - `tests/unit/test_ai_decision_budget.gd` — 160 L, 3 tests
 - `tests/unit/test_ai_production_planning_diversity.gd` — 320 L, 7 tests
+- `tests/unit/test_ai_scan_cooldown.gd` — 193 L, 6 tests
 - `tests/unit/test_ai_site_hold.gd` — 293 L, 4 tests
 - `tests/unit/test_ai_strength_rules.gd` — 188 L, 9 tests
 - `tests/unit/test_audio_parity.gd` — 153 L, 13 tests
@@ -596,4 +597,4 @@ bench_fast_rev77.json · bench_fast_rev80.json · bench_latest.json · environme
 post_1_3_0_optimization.md · wall_upgrade_economics_report.md · webgl_report.md
 ```
 
-<!-- summary: 680 scripts/249315 lines/620 class_names; 19 scenes; 226 resources; 79 suites/83 test .gd; 32 tool files; 67 docs -->
+<!-- summary: 681 scripts/249606 lines/620 class_names; 19 scenes; 226 resources; 80 suites/84 test .gd; 32 tool files; 67 docs -->

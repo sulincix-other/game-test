@@ -3,6 +3,11 @@ extends RefCounted
 ## [SkirmishAiController]. Operates only on controller state/world queries and
 ## intent-only request_* calls; all decisions remain deterministic.
 
+## Minimum simulated seconds between repeated maintenance scans (damaged
+## building repair scan / visible-hostile cancellation scan).
+const REPAIR_SCAN_COOLDOWN_SECONDS: float = 2.0
+const CANCEL_SCAN_COOLDOWN_SECONDS: float = 2.0
+
 var _ai: SkirmishAiController = null
 
 
@@ -23,6 +28,8 @@ func _try_repair_damaged_building() -> void:
 		* _ai.REPAIR_SAFE_THREAT_FACTOR
 	)
 	if threat >= threshold:
+		return
+	if not _ai._scan_gate().try_begin("repair_scan", _ai._elapsed, REPAIR_SCAN_COOLDOWN_SECONDS):
 		return
 	var buildings: Array[BuildingEntity] = _ai._own_buildings()
 	var can_query_repairing: bool = _ai._world.has_method("is_building_being_repaired")
@@ -109,6 +116,12 @@ func _try_cancel_unsafe_assets() -> void:
 	if _ai._world == null or _ai._cancel_prod_timer > 0.0:
 		return
 	if not _ai._world.has_method("request_cancel_construction"):
+		return
+	# Scanning every visible hostile military unit each decision is expensive in
+	# large battles; gate it to a minimum interval between scans.
+	if not _ai._scan_gate().try_begin(
+		"cancel_assets_scan", _ai._elapsed, CANCEL_SCAN_COOLDOWN_SECONDS
+	):
 		return
 	var hostile_units: Array[SkirmishUnitEntity] = _ai._visible_hostile_military_units()
 	if hostile_units.is_empty():

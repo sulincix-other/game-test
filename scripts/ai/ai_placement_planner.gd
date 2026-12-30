@@ -14,8 +14,16 @@ var _resource_grid: Dictionary = {}
 var _resource_x: PackedFloat32Array = PackedFloat32Array()
 var _resource_z: PackedFloat32Array = PackedFloat32Array()
 var _resource_radius: PackedFloat32Array = PackedFloat32Array()
-## building_id -> simulated time before which a failed search is not retried.
+## building_id/scan key -> simulated time before which a failed search is not
+## retried.
 const FAILED_RETRY_SECONDS: float = 5.0
+## Minimum simulated seconds between repeated placement scan requests for the
+## same key (guards same-decision/catch-up duplicates; failures use the longer
+## FAILED_RETRY_SECONDS backoff).
+const SCAN_COOLDOWN_SECONDS: float = 0.5
+## Cached water/aura placement revalidation scan cooldown: between scans the
+## cached spot is trusted and the final request_build still validates fully.
+const VALIDATE_COOLDOWN_SECONDS: float = 2.0
 var _failed_until: Dictionary = {}
 
 
@@ -31,15 +39,21 @@ func _find_placement(building_id: StringName) -> Vector3:
 		if _cached_placement_is_valid(building_id, cached):
 			return cached
 		_ai._placement_cache.erase(building_id)
+	var failed_key: String = String(building_id)
 	# Impossible spots are re-probed only every FAILED_RETRY_SECONDS of
 	# simulated time (a failed ring scan is the most expensive search).
-	if float(_failed_until.get(building_id, -1.0)) > _ai._elapsed:
+	if float(_failed_until.get(failed_key, -1.0)) > _ai._elapsed:
+		return Vector3(INF, 0.0, 0.0)
+	# Repeated placement scan requests are also rate-limited by the shared
+	# minimum-interval scan gate so they cannot rescan inside the cooldown.
+	var scan_key: String = "placement:%s" % failed_key
+	if not _ai._scan_gate().try_begin(scan_key, _ai._elapsed, SCAN_COOLDOWN_SECONDS):
 		return Vector3(INF, 0.0, 0.0)
 	var prof: ProfilerScript = _ai._profiler as ProfilerScript
 	var t: int = prof.mark() if prof != null else 0
 	var found: Vector3 = _find_placement_uncached(building_id)
 	if not is_finite(found.x):
-		_failed_until[building_id] = _ai._elapsed + FAILED_RETRY_SECONDS
+		_failed_until[failed_key] = _ai._elapsed + FAILED_RETRY_SECONDS
 	if prof != null:
 		prof.lap(&"placement.found" if is_finite(found.x) else &"placement.failed", t)
 	# Cache valid spots across decisions; impossible spots are re-probed so
@@ -116,6 +130,13 @@ func _cached_water_placement_is_valid(
 	var bounds: Rect2 = _ai._world.get_bounds()
 	if not bounds.has_point(Vector2(cached.x, cached.z)):
 		return false
+	# Full can_place_building rescan of a cached water spot is throttled by the
+	# scan gate; between validations the cached spot is trusted because the
+	# atomic request_build revalidates authoritatively and clears the cache on
+	# any failure.
+	var validate_key: String = "validate:%s" % String(definition.building_id)
+	if not _ai._scan_gate().try_begin(validate_key, _ai._elapsed, VALIDATE_COOLDOWN_SECONDS):
+		return true
 	var check: Dictionary = _ai._world.can_place_building(
 		_ai._player_id, definition.building_id, cached, false, 0.0, true
 	)
@@ -322,6 +343,15 @@ func _first_own_field_aura_building() -> BuildingEntity:
 func _find_placement_in_aura(anchor: Vector3, definition: BuildingDefinition, aura_radius: float) -> Vector3:
 	if definition == null or not is_finite(aura_radius):
 		return Vector3(INF, 0.0, 0.0)
+	# Failed aura scans get the same retry backoff as ring scans, and repeated
+	# aura scan requests obey the shared minimum-interval scan cooldown.
+	var scan_key: String = "aura:%s:%.1f,%.1f" % [
+		String(definition.building_id), snappedf(anchor.x, 1.0), snappedf(anchor.z, 1.0),
+	]
+	if float(_failed_until.get(scan_key, -1.0)) > _ai._elapsed:
+		return Vector3(INF, 0.0, 0.0)
+	if not _ai._scan_gate().try_begin(scan_key, _ai._elapsed, SCAN_COOLDOWN_SECONDS):
+		return Vector3(INF, 0.0, 0.0)
 	var bounds: Rect2 = _ai._world.get_bounds()
 	var spacing_obbs: Array[Dictionary] = _own_building_spacing_obbs()
 	# Center distance is what PassiveIncomeRules measures; keep a grid-snap
@@ -358,6 +388,7 @@ func _find_placement_in_aura(anchor: Vector3, definition: BuildingDefinition, au
 			if Vector2(snapped.x - anchor.x, snapped.z - anchor.z).length() > aura_radius - 0.1:
 				continue
 			return candidate
+	_failed_until[scan_key] = _ai._elapsed + FAILED_RETRY_SECONDS
 	return Vector3(INF, 0.0, 0.0)
 
 

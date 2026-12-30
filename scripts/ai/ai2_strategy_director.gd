@@ -26,9 +26,21 @@ func _ensure_threat_assessor() -> ThreatAssessor:
 
 
 ## Evaluates home threat via the shared ThreatAssessor and caches hotspots.
+## The full world scan is request-driven from the decision pipeline and hero
+## code, so it is guarded by a minimum-interval scan cooldown: repeated calls
+## inside [constant SkirmishAiController.THREAT_SCAN_COOLDOWN_SECONDS] reuse
+## the cached evaluation instead of rescanning every decision.
 func _evaluate_home_threat() -> Dictionary:
 	if _ai._world == null:
 		return {}
+	var key: String = "threat_scan"
+	if not _ai._scan_gate().try_begin(key, _ai._elapsed, _ai.THREAT_SCAN_COOLDOWN_SECONDS):
+		if not _ai._last_threat_evaluation.is_empty():
+			_ai._threat_evaluation_fresh = true
+			return _ai._last_threat_evaluation
+		# No cached result yet (never happens after reset): force one scan so
+		# callers always receive a valid evaluation.
+		_ai._scan_gate().record_run(key, _ai._elapsed, _ai.THREAT_SCAN_COOLDOWN_SECONDS)
 	var assessor: ThreatAssessor = _ensure_threat_assessor()
 	_ai._last_threat_evaluation = assessor.evaluate_world(_ai._world, _ai._hostile_player_ids())
 	_ai._threat_evaluation_fresh = true
@@ -80,7 +92,6 @@ func _build_planner_state() -> Dictionary:
 	_ai._army_peak_value = maxf(_ai._army_peak_value, own_value)
 	_ai._last_morale_summary = AiTacticsRules.summarize_army(own_army, morale_enabled)
 	var enemy_units: Array = []
-	var enemy_army: Array = []
 	var enemy_buildings: Array = []
 	var hostiles: Array[int] = _ai._hostile_player_ids()
 	var fog_visibility: bool = (
@@ -101,9 +112,6 @@ func _build_planner_state() -> Dictionary:
 				"value": value,
 			}
 			enemy_units.append(entry)
-			enemy_army.append({
-				"unit_id": entry["unit_id"], "value": value, "position": unit.global_position,
-			})
 		for building: BuildingEntity in _ai._hostile_buildings(hostile_id):
 			if building == null or not building.is_alive() or building.definition == null:
 				continue
@@ -141,7 +149,6 @@ func _build_planner_state() -> Dictionary:
 		"advancing_age": _ai._world.is_advancing_age(_ai._player_id),
 		"own_army": own_army,
 		"enemy_units": enemy_units,
-		"enemy_army": enemy_army,
 		"enemy_buildings": enemy_buildings,
 		"available_units": available_units,
 		"available_buildings": _ai._world.get_buildable_building_ids_for_player(_ai._player_id),
@@ -178,6 +185,12 @@ func _refresh_strategic_plan() -> void:
 		_ai._threat_prefetched = false
 	else:
 		_evaluate_home_threat()
+	# The state build (full own/enemy army scan) + planner tick is a repeated
+	# request-driven scan; between refreshes reuse the cached plan.
+	if not _ai._scan_gate().try_begin(
+		"plan_refresh", _ai._elapsed, _ai.PLAN_REFRESH_COOLDOWN_SECONDS
+	):
+		return
 	if prof == null:
 		_ai._last_plan = _ai._planner.plan_tick(_build_planner_state())
 		return

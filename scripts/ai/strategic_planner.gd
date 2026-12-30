@@ -36,6 +36,11 @@ var _seed: int = DEFAULT_SEED
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _tick_count: int = 0
 var _last_decision: Dictionary = {}
+## Per-plan_tick typed entry caches: own/enemy army arrays are normalized once
+## per tick instead of re-copying thousands of entries in every sub-decision.
+var _scoped_own_entries: Array[Dictionary] = []
+var _scoped_enemy_entries: Array[Dictionary] = []
+var _scoped_cache_active: bool = false
 
 
 ## Binds [param profile] and seeds the deterministic RNG. A null profile falls
@@ -301,6 +306,10 @@ func rank_production(state: Dictionary) -> Array[Dictionary]:
 
 func plan_tick(state: Dictionary) -> Dictionary:
 	_tick_count += 1
+	# Normalize own/enemy army arrays once for every sub-decision this tick.
+	_scoped_own_entries = _collect_army_entries(_first_array(state, ["own_army", "own_units"]))
+	_scoped_enemy_entries = _collect_army_entries(_first_enemy_array(state))
+	_scoped_cache_active = true
 	var threat_level: float = _threat_level_from(state)
 	var hotspots: Array = _hotspots_from(state)
 	var resource_priorities: Dictionary = get_resource_priorities(state)
@@ -375,6 +384,9 @@ func plan_tick(state: Dictionary) -> Dictionary:
 		"advance_age": age_decision,
 		"reasons": reasons,
 	}
+	_scoped_cache_active = false
+	_scoped_own_entries = []
+	_scoped_enemy_entries = []
 	_last_decision = packet
 	return packet.duplicate(true)
 
@@ -540,8 +552,7 @@ func _equal_weights() -> Dictionary:
 	return result
 
 
-func _own_army_entries(state: Dictionary) -> Array[Dictionary]:
-	var raw: Array = _first_array(state, ["own_army", "own_units"])
+func _collect_army_entries(raw: Array) -> Array[Dictionary]:
 	var entries: Array[Dictionary] = []
 	for item: Variant in raw:
 		if item is Dictionary:
@@ -549,19 +560,25 @@ func _own_army_entries(state: Dictionary) -> Array[Dictionary]:
 		elif item is String or item is StringName:
 			entries.append({"unit_id": StringName(String(item)), "value": 30.0})
 	return entries
+
+
+func _first_enemy_array(state: Dictionary) -> Array:
+	var raw: Array = _first_array(state, ["enemy_army"])
+	if raw.is_empty():
+		return _first_array(state, ["enemy_units"])
+	return raw
+
+
+func _own_army_entries(state: Dictionary) -> Array[Dictionary]:
+	if _scoped_cache_active:
+		return _scoped_own_entries
+	return _collect_army_entries(_first_array(state, ["own_army", "own_units"]))
 
 
 func _enemy_army_entries(state: Dictionary) -> Array[Dictionary]:
-	var raw: Array = _first_array(state, ["enemy_army"])
-	if raw.is_empty():
-		raw = _first_array(state, ["enemy_units"])
-	var entries: Array[Dictionary] = []
-	for item: Variant in raw:
-		if item is Dictionary:
-			entries.append(item as Dictionary)
-		elif item is String or item is StringName:
-			entries.append({"unit_id": StringName(String(item)), "value": 30.0})
-	return entries
+	if _scoped_cache_active:
+		return _scoped_enemy_entries
+	return _collect_army_entries(_first_enemy_array(state))
 
 
 func _enemy_army_value(state: Dictionary) -> float:

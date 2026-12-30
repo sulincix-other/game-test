@@ -19,21 +19,20 @@ func _run_attack_step() -> void:
 	var fighters: Array[int] = []
 	var hero_ids: Array[int] = []
 	var ships: Array[int] = []
-	for unit: SkirmishUnitEntity in _ai._own_units():
-		if not unit.is_alive() or unit.is_worker():
-			continue
+	for unit: SkirmishUnitEntity in _ai._query_cache._own_hero_units():
+		if unit.is_alive():
+			hero_ids.append(unit.entity_id)
+	for unit: SkirmishUnitEntity in _ai._query_cache._own_fighter_units():
 		# A channeling Priest stays put so attack orders never break its channel.
 		if (
 			unit.definition != null and unit.definition.can_convert
 			and _ai._world.is_priest_channeling(unit.entity_id)
 		):
 			continue
-		if unit.is_naval():
+		fighters.append(unit.entity_id)
+	for unit: SkirmishUnitEntity in _ai._query_cache._own_ship_units():
+		if unit.is_alive():
 			ships.append(unit.entity_id)
-		elif _ai._is_hero_unit(unit):
-			hero_ids.append(unit.entity_id)
-		else:
-			fighters.append(unit.entity_id)
 	var plan: Dictionary = _ai._last_plan
 	if plan.is_empty():
 		_ai._refresh_strategic_plan()

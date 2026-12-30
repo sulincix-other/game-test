@@ -57,6 +57,7 @@ func reset_timers() -> void:
 	_ai._reset_crossing_state()
 	_ai._action_memory.reset()
 	_ai._order_gate().reset()
+	_ai._scan_gate().reset()
 	_ai._economy_optional_pending = false
 	_ai._attack_pending = false
 	_ai._decision_core_pending = false
