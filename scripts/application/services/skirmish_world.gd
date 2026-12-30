@@ -365,6 +365,8 @@ var _tick_building_buffer: Array[BuildingEntity] = []
 var _tick_node_buffer: Array[ResourceNodeEntity] = []
 var _tick_animal_node_buffer: Array[ResourceNodeEntity] = []
 var _tick_sheep_node_buffer: Array[ResourceNodeEntity] = []
+## Simulation tick counter for large-battle presentation/safety cadences.
+var _unit_tick_count: int = 0
 var _roster: MatchRoster = null
 var _active_player_ids: Array[int] = [PLAYER_ID, ENEMY_ID]
 ## Bitmask of active player ids (ids 1..61) for O(1) is_active_player/is_hostile.
@@ -374,6 +376,10 @@ var _active_player_mask: int = (1 << PLAYER_ID) | (1 << ENEMY_ID)
 ## player_id -> sentinel | bitmask of hostile active player ids (lazy, cleared on roster change).
 var _hostility_masks: Dictionary = {}
 var _ai_controllers: Dictionary = {}
+## Central time-slicing AI scheduler (one per world, owns no gameplay state).
+var _ai_manager: SkirmishAiManager = null
+## Optional Inspector-authored runtime config override (null = load default.tres).
+var _ai_runtime_config: AiRuntimeConfig = null
 var _eliminated_players: Dictionary = {}
 var _winner_team_id: int = 0
 var _worker_service: SkirmishWorkerService = null
@@ -895,6 +901,9 @@ func _rebuild_ai_controllers() -> void:
 		controller.set_enabled(_ai_enabled)
 		add_child(controller)
 		_ai_controllers[ai_id] = controller
+	if _ai_manager == null:
+		_ai_manager = SkirmishAiManager.new()
+	_ai_manager.configure(self, _ai_controllers, get_ai_runtime_config())
 
 
 func is_ai_player(player_id: int) -> bool:
@@ -1122,6 +1131,7 @@ func _begin_start_match() -> bool:
 	_unit_formations.clear()
 	_unit_formation_multiplier_cache.clear()
 	_has_channeling_channels = false
+	_unit_tick_count = 0
 	_under_attack_alert_cooldowns.clear()
 	_world_sim_time = 0.0
 	_match_elapsed_seconds = 0.0
@@ -1198,6 +1208,9 @@ func _finish_start_match() -> void:
 		if controller != null:
 			controller.reset_timers()
 			controller.set_enabled(_ai_enabled)
+	if _ai_manager != null:
+		_ai_manager.set_runtime_config(get_ai_runtime_config())
+		_ai_manager.reset()
 	for player_id: int in _active_player_ids:
 		_emit_resources_changed(player_id)
 		_emit_population_changed(player_id)
@@ -1255,6 +1268,31 @@ func get_last_route_expansions() -> int:
 
 func get_ai_controllers() -> Dictionary:
 	return _ai_controllers.duplicate()
+
+
+## Central AI scheduler that time-slices every AI nation across live ticks.
+func get_ai_manager() -> SkirmishAiManager:
+	return _ai_manager
+
+
+## Shared Inspector-editable AI performance/difficulty config for this world.
+## Lazily loads data/ai_runtime/default.tres when no explicit override was set.
+func get_ai_runtime_config() -> AiRuntimeConfig:
+	if _ai_runtime_config == null:
+		_ai_runtime_config = AiRuntimeConfig.load_default()
+	return _ai_runtime_config
+
+
+## Installs a per-world AI runtime config override (validated copy) and updates
+## the central scheduler. Controllers read it live through the world getter.
+func set_ai_runtime_config(config: AiRuntimeConfig) -> void:
+	if config == null:
+		_ai_runtime_config = AiRuntimeConfig.load_default()
+	else:
+		_ai_runtime_config = config.sanitized_copy()
+	if _ai_manager != null:
+		_ai_manager.set_runtime_config(_ai_runtime_config)
+		_ai_manager.reset()
 
 
 # --- Vision, fog of war & auto-attack ---------------------------------------
@@ -4609,12 +4647,15 @@ func advance(delta: float) -> void:
 	if not _is_match_live():
 		return
 	if _ai_enabled and _is_match_live():
-		for ai_id: int in _sorted_ai_player_ids():
-			if not _is_match_live():
-				break
-			var ai_controller: SkirmishAiController = _ai_controllers.get(ai_id) as SkirmishAiController
-			if ai_controller != null:
-				ai_controller.advance(delta)
+		if _ai_manager != null:
+			_ai_manager.advance(delta)
+		else:
+			for ai_id: int in _sorted_ai_player_ids():
+				if not _is_match_live():
+					break
+				var ai_controller: SkirmishAiController = _ai_controllers.get(ai_id) as SkirmishAiController
+				if ai_controller != null:
+					ai_controller.advance(delta)
 	if _is_match_live() and _visibility.is_enabled():
 		_visibility.tick_cadence()
 
@@ -4688,8 +4729,13 @@ func _tick_units(delta: float) -> void:
 			and building.definition.blocks_movement
 		):
 			_wall_attack_blockers.append(building)
+	_unit_tick_count += 1
+	var massive_battle: bool = units.size() >= 1024
 	for unit: SkirmishUnitEntity in units:
-		if not is_instance_valid(unit) or not unit.is_alive():
+		if not is_instance_valid(unit):
+			continue
+		var loop_state: UnitState = unit._state
+		if loop_state == null or not loop_state._is_alive:
 			continue
 		if unit._attack_cooldown > 0.0:
 			unit._attack_cooldown = maxf(unit._attack_cooldown - delta, 0.0)
@@ -4744,8 +4790,11 @@ func _tick_units(delta: float) -> void:
 	# Presentation-visible body spacing: soldiers and ships never stack/overlap.
 	_resolve_unit_spacing(units)
 	# Server-authority safety net: no land unit may remain inside a completed
-	# solid building footprint (spawns, hero input, pushes or edits).
-	_resolve_units_inside_solid_buildings()
+	# solid building footprint (spawns, hero input, pushes or edits). Massive
+	# battles run the 2,000-unit scan every 2nd tick (event-driven completion
+	# pushes still run immediately at full cost).
+	if not massive_battle or (_unit_tick_count & 1) == 0:
+		_resolve_units_inside_solid_buildings()
 	# Server-authority safety net: no unit, hero, worker, ship or animal may
 	# leave the playable bounds, whatever route, chase or push-out moved it.
 	enforce_world_bounds(true)
@@ -5012,21 +5061,19 @@ func _tick_attack_task(unit: SkirmishUnitEntity, delta: float) -> void:
 	var before_pos: Vector3 = unit.global_position
 	var diff_x: float = before_pos.x - target_pos.x
 	var diff_z: float = before_pos.z - target_pos.z
-	var planar: float = sqrt(diff_x * diff_x + diff_z * diff_z)
+	# Squared reach test avoids a sqrt for every attacking unit every tick.
+	var planar_sq: float = diff_x * diff_x + diff_z * diff_z
 	var arrived: bool = false
-	var in_reach: bool = planar <= reach
+	var in_reach: bool = planar_sq <= reach * reach
 	if in_reach:
 		if _attack_route_targets.has(unit_id) or unit.has_move_via():
 			_clear_attack_route(unit)
 		# advance_towards() would immediately stop at stop_distance == reach;
 		# apply its stop-state side effects directly to skip redundant work.
-		if planar <= reach or task_delta <= 0.0 or unit.definition == null:
-			unit._step_blocked = false
-			unit._is_moving = false
-			unit._movement_blocked = false
-			arrived = true
-		else:
-			arrived = unit.advance_towards(target_pos, reach, task_delta)
+		unit._step_blocked = false
+		unit._is_moving = false
+		unit._movement_blocked = false
+		arrived = true
 	elif not _wall_attack_blockers.is_empty() and _enemy_wall_blocks_attack_line(unit, target):
 		# Keep the classic "blocked attacker turns on the enemy wall" rule.
 		if _attack_route_targets.has(unit_id) or unit.has_move_via():

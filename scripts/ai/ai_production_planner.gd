@@ -18,7 +18,7 @@ func _try_train_workers_early() -> void:
 	var town_center: BuildingEntity = _ai._get_own_town_center()
 	if town_center == null:
 		return
-	var profile_target: int = _ai._profile.target_workers if _ai._profile != null else _ai.TARGET_WORKERS
+	var profile_target: int = _ai.get_target_workers_goal()
 	var worker_goal: int = AiProgressionRules.worker_goal(
 		profile_target, _ai._own_age_order(), _ai._elapsed, workers_count
 	)

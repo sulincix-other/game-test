@@ -259,8 +259,8 @@ static func apply_to_viewport(viewport: Viewport, quality: int) -> void:
 ## Glow and depth fog are part of the authored lighting look: every preset
 ## keeps the environment's authored flags (captured on first apply) so Low
 ## lighting matches Medium/High. Low saves cost through render scale, shadow
-## reach/atlas quality and MSAA instead; [AtmosphereDirector] adaptive levels
-## drop post-processing only when frames are actually slow.
+## reach/atlas quality and MSAA instead. Quality stays fixed at the player's
+## chosen preset; frame rate never lowers render scale or post-processing.
 static func apply_to_environment(environment: Environment, quality: int) -> void:
 	if environment == null:
 		return

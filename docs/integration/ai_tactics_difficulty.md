@@ -164,7 +164,41 @@ dependencies.
 | `tests/integration/test_ai_naval_flow.gd` (2) | Sea crossing on `four`/seed 317 and `six`/seed 4 (same full Dock→transport→embark→land→attack assertions) plus non-ocean AI water flow on `ponds/duel/317` and `marshlands/four/4`: AI Dock, fishing boat, war galley and naval attack on a hostile ship. Fast headless map stub keeps it bounded (~32 s). See `docs/integration/naval_playability.md`. |
 | Existing targeted | `test_game_setup_page` 8/8, `test_nation_select` updated summary expectations, `test_ai_profiles` 6/6, `test_ai_hero_behavior`, roster/wave2 AI methods, `test_skirmish_world` AI methods, `test_skirmish_naval` AI dock test. See final report for exact observed results. |
 
-## 6. Known limitations / next steps
+## 6. Runtime performance/difficulty config (`AiRuntimeConfig`)
+
+`res://data/ai_runtime/default.tres` (`class_name AiRuntimeConfig`) is loaded by
+`SkirmishWorld.get_ai_runtime_config()` and shared read-only by every
+`SkirmishAiController` in the match. Open the `.tres` in the Inspector to tune
+all exported fields; a per-world override can also be installed with
+`SkirmishWorld.set_ai_runtime_config(config)`. Defaults preserve legacy
+behavior except that live decision stages are now capped across multiple AIs
+by the central `SkirmishAiManager` (`scripts/ai/ai_manager.gd`).
+
+| Inspector property | Default | Effect |
+|---|---:|---|
+| `max_ai_stages_per_tick` | 3 | Maximum AI decision stages executed across ALL AI nations on one live 30 Hz tick (deterministic round-robin; all timers still advance). Caps 8-player bursts without slowing a single AI. |
+| `max_ai_route_lanes` | 1 | How many AI controllers may plan a route on the same tick. 1 serializes route planning across rivals. |
+| `route_budget_per_tick` | 1 | Route-planning unit orders one AI may issue per tick before queuing overflow. |
+| `max_group_chunk` | 1 | Units per AI move chunk (group moves split into deterministic chunks). |
+| `max_ai_units_per_frame` | 128 | Target unit slice size for the sliced threat scan (own and enemy slices); 100–150 keeps a 2,000-unit scan spread across ticks. |
+| `decision_interval_seconds` | 1.0 | Seconds between full AI decisions (seeded jitter applied on top). |
+| `attack_interval_seconds` | 4.0 | Seconds between attack/defense evaluations. |
+| `attack_army_threshold` | 0 | Minimum fighters before a new attack wave commits. 0 = legacy profile/progression-scaled minimum; a positive value raises the floor (e.g. 25–30 for a late timing). |
+| `target_workers` | 0 | Desired worker count override. 0 = selected AI profile's `target_workers`. |
+
+`AiSpatialGrid` (`scripts/ai/ai_spatial_grid.gd`) is the reusable incremental
+XZ spatial hash (12 m default cells, `upsert`/`erase`/`query_radius`/
+`has_within` using squared planar distances) used for allocation-free nearby
+queries (e.g. boar-danger checks in `AiEconomyPlanner`). Existing deterministic
+routing (`RoutePlanner`/`AiOrderGate`), `ThreatAssessor` grids and
+`SkirmishUnitSpacing` separation are preserved; `NavigationAgent3D/RVO` is not
+used because the simulation is deterministic and headless/server driven.
+
+Legacy unused helpers removed in Rev 107: `SpatialPartition`,
+`PathfindingOptimizer`, `HierarchicalPathfinding`, and their dependent
+`KinematicMovementSystem` / `PathfindingCollisionAvoidance` (no live callers).
+
+## 7. Known limitations / next steps
 
 - Stance requests (`request_set_stance`) are wired defensively but
   `SkirmishWorld` does not yet expose that intent; the controller no-ops on

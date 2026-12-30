@@ -37,6 +37,8 @@ var _decay_rate: float = DEFAULT_DECAY_RATE
 var _max_hotspots: int = DEFAULT_MAX_HOTSPOTS
 var _publish_enabled: bool = true
 var _publish_only_on_change: bool = false
+## Optional per-slice unit cap for [AiThreatScan] (0 = legacy slice constants).
+var _units_per_slice: int = 0
 var _threat_level: float = 0.0
 var _raw_threat_level: float = 0.0
 var _hotspots: Array[Dictionary] = []
@@ -63,11 +65,17 @@ func configure(player_id: int, options: Dictionary = {}) -> void:
 	_max_hotspots = maxi(int(options.get("max_hotspots", DEFAULT_MAX_HOTSPOTS)), 1)
 	_publish_enabled = bool(options.get("publish_enabled", true))
 	_publish_only_on_change = bool(options.get("publish_only_on_change", false))
+	_units_per_slice = maxi(int(options.get("units_per_slice", 0)), 0)
 	reset()
 
 
 func get_player_id() -> int:
 	return _player_id
+
+
+## Per-slice unit cap configured by AiRuntimeConfig (0 = built-in constants).
+func get_units_per_slice() -> int:
+	return _units_per_slice
 
 
 func get_threat_radius() -> float:
@@ -763,7 +771,10 @@ func _finalize_hotspots(
 		var own_near_value: float = 0.0
 		for idx: int in near_indices:
 			var own_position: Vector3 = own_positions[idx]
-			if _planar_distance(centroid, own_position) <= own_near_radius:
+			var own_dx: float = centroid.x - own_position.x
+			var own_dz: float = centroid.z - own_position.z
+			if absf(own_dx) <= own_near_radius and absf(own_dz) <= own_near_radius \
+					and sqrt(own_dx * own_dx + own_dz * own_dz) <= own_near_radius:
 				own_near_value += float(own_points[idx]["value"])
 		var proximity: float = clampf(1.0 - nearest_distance / _threat_radius, 0.0, 1.0)
 		var ratio: float = enemy_value / maxf(own_near_value + _reference_army_value, 0.001)

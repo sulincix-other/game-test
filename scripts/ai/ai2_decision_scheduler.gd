@@ -19,6 +19,11 @@ const CORE_STAGES: Array[StringName] = [&"plan_state", &"plan", &"naval", &"work
 var _ai: SkirmishAiController = null
 ## Remaining stages of the current decision, in execution order.
 var _stages: Array[StringName] = []
+## Remaining stages this advance() call may execute (-1 = unlimited). The
+## central [SkirmishAiManager] hands out a shared per-tick budget across AIs.
+var _stage_budget: int = -1
+## Stages/budgeted actions actually executed during the current advance() call.
+var _stages_used: int = 0
 
 
 func _init(ai: SkirmishAiController) -> void:
@@ -32,8 +37,8 @@ func reset_timers() -> void:
 	_ai._threat_evaluation_fresh = false
 	_ai._elapsed = 0.0
 	var stagger: float = _stagger_fraction()
-	_ai._decision_timer = _ai.DECISION_INTERVAL_SECONDS * stagger
-	_ai._attack_timer = _ai.ATTACK_INTERVAL_SECONDS + stagger
+	_ai._decision_timer = _decision_interval_seconds() * stagger
+	_ai._attack_timer = _attack_interval_seconds() + stagger
 	_ai._attack_last_target_id = 0
 	_ai._attack_last_target_health = -1.0
 	_ai._attack_last_centroid = Vector3.INF
@@ -87,28 +92,47 @@ func reset_timers() -> void:
 		_ai._home_position = camp.global_position
 
 
-## Advances AI timers/decisions by [param delta] seconds. Called by the world
-## tick and directly by tests for deterministic stepping.
+## Advances AI timers/decisions by [param delta] seconds. Called directly by
+## tests and for coarse (non-live) steps; runs at most one live stage per call.
 func advance(delta: float) -> void:
 	var prof: ProfilerScript = _ai._profiler as ProfilerScript
 	if prof == null:
-		_advance_impl(delta, null)
+		_advance_impl(delta, null, -1)
 		_ai._order_gate().end_tick()
 		return
 	var start: int = prof.mark()
-	_advance_impl(delta, prof)
+	_advance_impl(delta, prof, -1)
 	_ai._order_gate().end_tick()
 	prof.record_tick(float(prof.mark() - start) / 1000.0)
 
 
-func _advance_impl(delta: float, prof: ProfilerScript) -> void:
+## Budgeted live-tick advance used by [SkirmishAiManager]: timers always
+## advance, but at most [param stage_budget] decision stages/actions run.
+## Returns the number of budget units consumed (0 when only timers advanced).
+func advance_budgeted(delta: float, stage_budget: int) -> int:
+	var budget: int = maxi(stage_budget, 0)
+	var prof: ProfilerScript = _ai._profiler as ProfilerScript
+	if prof == null:
+		var used: int = _advance_impl(delta, null, budget)
+		_ai._order_gate().end_tick()
+		return used
+	var start: int = prof.mark()
+	var used_prof: int = _advance_impl(delta, prof, budget)
+	_ai._order_gate().end_tick()
+	prof.record_tick(float(prof.mark() - start) / 1000.0)
+	return used_prof
+
+
+func _advance_impl(delta: float, prof: ProfilerScript, stage_budget: int = -1) -> int:
+	_stage_budget = stage_budget
+	_stages_used = 0
 	if not _ai._enabled or _ai._world == null or delta <= 0.0 or not is_finite(delta):
-		return
+		return 0
 	if not _ai._world.is_match_started() or _ai._world.is_match_over():
-		return
+		return 0
 	_ai._elapsed += delta
 	if _ai._elapsed <= _ai.INITIAL_DELAY_SECONDS:
-		return
+		return 0
 	# The world may have spawned/removed entities since the last AI tick; the
 	# per-tick snapshot cache must never leak across ticks.
 	_ai._invalidate_world_cache()
@@ -126,40 +150,71 @@ func _advance_impl(delta: float, prof: ProfilerScript) -> void:
 	# a whole decision in the same call, in the same order.
 	if delta < PIPELINE_MAX_DELTA and _ai._order_gate().enabled:
 		_ai._order_gate().begin_tick()
-		if _advance_pipelined(prof):
-			return
+		if _has_stage_budget() and _advance_pipelined(prof):
+			return _stages_used
 	else:
 		var iterations: int = 0
 		while _ai._decision_timer <= 0.0 and iterations < _ai.MAX_CATCHUP_DECISIONS:
 			iterations += 1
-			_ai._decision_timer += _ai.DECISION_INTERVAL_SECONDS
+			_ai._decision_timer += _decision_interval_seconds()
 			if _flush_stages(prof):
-				return
+				return _stages_used
 			_stages.append(STAGE_THREAT)
 			_stages.append_array(CORE_STAGES)
 			if _flush_stages(prof):
-				return
+				return _stages_used
 		if _ai._decision_timer <= 0.0:
 			# The catch-up cap was reached (long hitch): drop the remaining backlog
 			# and resume the regular cadence on the next interval instead of
 			# replaying stale decisions across subsequent ticks.
-			_ai._decision_timer = _ai.DECISION_INTERVAL_SECONDS
+			_ai._decision_timer = _decision_interval_seconds()
 	# World death cleanup stops attackers immediately when their building/unit
 	# target dies. Re-run the attack step on the same tick so the squad acquires
 	# and orders the next target instead of idling until the 4 s attack timer.
 	var t2: int = prof.mark() if prof != null else 0
-	if _ai._should_retarget_after_target_lost():
+	if _has_stage_budget() and _ai._should_retarget_after_target_lost():
+		_consume_stage_budget()
 		_ai._run_attack_step()
 		if prof != null:
 			t2 = prof.lap(&"retarget_attack", t2)
 		if _ai._world.is_match_over():
-			return
+			return _stages_used
 	_ai._conversion_timer -= active_delta
-	if _ai._conversion_timer <= 0.0:
+	if _ai._conversion_timer <= 0.0 and _has_stage_budget():
+		_consume_stage_budget()
 		_ai._conversion_timer = _ai.CONVERSION_INTERVAL_SECONDS
 		_ai._run_conversion_step()
 		if prof != null:
 			prof.lap(&"conversion", t2)
+	return _stages_used
+
+
+func _has_stage_budget() -> bool:
+	return _stage_budget != 0
+
+
+func _consume_stage_budget() -> void:
+	if _stage_budget > 0:
+		_stage_budget -= 1
+	_stages_used += 1
+
+
+func _runtime_config() -> AiRuntimeConfig:
+	if _ai == null or _ai._world == null:
+		return null
+	if _ai._world.has_method("get_ai_runtime_config"):
+		return _ai._world.get_ai_runtime_config()
+	return null
+
+
+func _decision_interval_seconds() -> float:
+	var config: AiRuntimeConfig = _runtime_config()
+	return config.decision_interval_seconds if config != null else _ai.DECISION_INTERVAL_SECONDS
+
+
+func _attack_interval_seconds() -> float:
+	var config: AiRuntimeConfig = _runtime_config()
+	return config.attack_interval_seconds if config != null else _ai.ATTACK_INTERVAL_SECONDS
 
 
 ## True while a decision is being worked off stage by stage.
@@ -174,10 +229,12 @@ func pending_stages() -> Array[StringName]:
 ## One live tick: runs the next stage, or starts a due decision with its first
 ## threat-scan slice. Returns true when the match ended.
 func _advance_pipelined(prof: ProfilerScript) -> bool:
+	if not _has_stage_budget():
+		return false
 	if _stages.is_empty():
 		if _ai._decision_timer > 0.0:
 			return false
-		var interval: float = _ai._variety.jitter(_ai.DECISION_INTERVAL_SECONDS, 0.85, 1.2)
+		var interval: float = _ai._variety.jitter(_decision_interval_seconds(), 0.85, 1.2)
 		_ai._decision_timer = maxf(_ai._decision_timer + interval, interval * 0.5)
 		_stages.append(STAGE_THREAT)
 		_stages.append_array(CORE_STAGES)
@@ -187,6 +244,9 @@ func _advance_pipelined(prof: ProfilerScript) -> bool:
 ## Runs one stage. [param sliced] lets the threat scan span several ticks.
 ## Returns true when the match ended.
 func _run_next_stage(prof: ProfilerScript, sliced: bool) -> bool:
+	if not _has_stage_budget():
+		return false
+	_consume_stage_budget()
 	var stage: StringName = _stages.pop_front()
 	var director: StrategyDirectorScript = _ai._strategy_director
 	var t: int = prof.mark() if prof != null else 0
@@ -248,7 +308,7 @@ func _run_hero_and_timers() -> void:
 		if not holding and not opening and _ai._try_drill_worker():
 			_ai._drill_timer = _ai._variety.jitter(_ai.DRILL_INTERVAL_SECONDS, 0.75, 1.4)
 	if _ai._attack_timer <= 0.0:
-		_ai._attack_timer = _ai._variety.jitter(_ai.ATTACK_INTERVAL_SECONDS, 0.7, 1.35)
+		_ai._attack_timer = _ai._variety.jitter(_attack_interval_seconds(), 0.7, 1.35)
 		_stages.append(STAGE_ATTACK)
 
 

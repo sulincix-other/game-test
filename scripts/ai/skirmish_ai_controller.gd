@@ -117,6 +117,37 @@ func reset_timers() -> void:
 func advance(delta: float) -> void:
 	_decision_scheduler.advance(delta)
 
+
+## Time-sliced live-tick advance used by [SkirmishAiManager]. Always updates
+## timers; executes at most [param stage_budget] decision stages and returns
+## how many budget units were consumed.
+func advance_budgeted(delta: float, stage_budget: int) -> int:
+	return _decision_scheduler.advance_budgeted(delta, stage_budget)
+
+
+## Runtime performance/difficulty config shared by all AI controllers in the
+## world (null-safe fallback to defaults).
+func get_runtime_config() -> AiRuntimeConfig:
+	if _world != null and _world.has_method("get_ai_runtime_config"):
+		return _world.get_ai_runtime_config()
+	return null
+
+
+## Target worker count from the Inspector config override, or the profile value.
+func get_target_workers_goal() -> int:
+	var config: AiRuntimeConfig = get_runtime_config()
+	if config != null and config.target_workers > 0:
+		return config.target_workers
+	if _profile != null:
+		return _profile.target_workers
+	return TARGET_WORKERS
+
+
+## Optional explicit minimum attack-wave fighter threshold (0 = legacy scaling).
+func get_attack_army_threshold_override() -> int:
+	var config: AiRuntimeConfig = get_runtime_config()
+	return config.attack_army_threshold if config != null else 0
+
 func _stagger_fraction() -> float: return _decision_scheduler._stagger_fraction()
 
 func _invalidate_world_cache() -> void: return _query_cache._invalidate_world_cache()

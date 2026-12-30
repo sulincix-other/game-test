@@ -65,8 +65,9 @@ class TrackedEntity:
 	var was_hidden: bool = false
 	var visual_root: Node3D = null
 	var lod_idle: bool = false
-	## Accumulated delta for idle-LOD units skipped until their due phase.
+	## Deferred step + camera-distance LOD state for this record.
 	var lod_deferred_step: float = 0.0
+	var lod: SkirmishAnimationLod = SkirmishAnimationLod.new()
 	var attack_target_id: int = -1
 	var attack_target: Node3D = null
 	var attack_target_radius: float = -1.0
@@ -82,6 +83,8 @@ var _world_connections: Array = []   # [Signal, Callable]
 var _auto_process: bool = true
 var _signal_reconcile: bool = false
 var _visibility_provider: Callable = Callable()
+## `Callable() -> Camera3D` for distance LOD (unset = full cadence).
+var _camera_provider: Callable = Callable()
 var _ambient_animator: BuildingAmbientAnimator = null
 var _reconcile_elapsed: float = RECONCILE_INTERVAL
 var _animal_refresh_elapsed: float = ANIMAL_REFRESH_INTERVAL
@@ -141,6 +144,14 @@ func clear_visibility_provider() -> void:
 
 func has_visibility_provider() -> bool:
 	return _visibility_provider.is_valid()
+
+
+## `Callable() -> Camera3D` for far-distance animation LOD (cadence only).
+func set_camera_provider(provider: Callable) -> void:
+	_camera_provider = provider
+
+func clear_camera_provider() -> void:
+	_camera_provider = Callable()
 
 func _is_entity_visible(entity: Node3D, kind: StringName) -> bool:
 	var center: Vector3 = entity.global_position + Vector3(0.0, 1.4, 0.0)
@@ -579,16 +590,13 @@ func _ensure_tracked(entity: Node3D) -> void:
 
 # --- Deterministic tick -------------------------------------------------------
 
-## Advances every tracked animator by [param delta]. World reconciliation is
-## throttled to RECONCILE_INTERVAL (immediate first pass); order per tick:
-## validity/death -> mode mapping -> health-drop hit recoil (units only) ->
-## attack cooldown-jump pulse -> animator.advance(delta).
 func _clear_record_lod(record: TrackedEntity) -> void:
-	if record != null:
-		record.lod_deferred_step = 0.0
-		if record.lod_idle:
-			record.lod_idle = false
-			UnitMultiMeshBatch.set_binding_idle_lod(record.visual_root, false, 0)
+	if record == null:
+		return
+	record.lod_deferred_step = 0.0
+	record.lod_idle = false
+	record.lod.reset()
+	UnitMultiMeshBatch.set_binding_lod(record.visual_root, 1, 0)
 
 
 func _ensure_tracked_list() -> void:
@@ -615,6 +623,7 @@ func advance(delta: float) -> void:
 		refresh_from_world()
 	_ensure_tracked_list()
 	var has_provider: bool = _visibility_provider.is_valid()
+	var camera: Camera3D = SkirmishAnimationLod.resolve_camera(_camera_provider)
 	var index: int = _tracked_list.size() - 1
 	while index >= 0:
 		var record: TrackedEntity = _tracked_list[index]
@@ -641,22 +650,29 @@ func advance(delta: float) -> void:
 		if record.was_hidden:
 			record.was_hidden = false
 			_sync_hidden_baseline(record, entity)
+		if camera != null and record.kind == KIND_UNIT:
+			if not record.lod.checked or _clock >= record.lod.next_check:
+				record.lod.refresh(camera, entity, record.entity_id, _clock)
+			var far_divisor: int = record.lod.divisor
+			if far_divisor > 1 and (_lod_phase_tick % far_divisor) != posmod(record.entity_id, far_divisor):
+				record.lod_deferred_step += step
+				continue
+		elif record.lod.divisor != 1:
+			record.lod.divisor = 1
 		var defer_pose: bool = record.lod_idle and (
 			(_lod_phase_tick % UnitMultiMeshBatch.LOD_PHASES)
 			!= posmod(record.entity_id, UnitMultiMeshBatch.LOD_PHASES)
 		)
 		if not _try_advance_steady_idle(record, step, defer_pose):
+			var deferred_step: float = record.lod_deferred_step
 			record.lod_deferred_step = 0.0
-			_update_record(record, step)
+			_update_record(record, step + deferred_step)
 	get_ambient_animator().advance(step)
 	_get_sheep_tracker().advance(step)
 	_get_wild_tracker().advance(step)
 	_get_fish_tracker().advance(step)
 
 
-## Steady-idle non-worker unit fast path: skips task/mode/health/cooldown
-## branchwork when the unit has stayed in the cached idle pose (health and
-## hit-pulse baselines still update, anything unexpected falls back).
 func _try_advance_steady_idle(record: TrackedEntity, step: float, defer_pose: bool = false) -> bool:
 	var unit: SkirmishUnitEntity = record.unit_entity
 	if (
@@ -841,8 +857,7 @@ func _update_record(record: TrackedEntity, step: float) -> void:
 		var constructed: bool = SkirmishAnimationReaders._read_bool(entity, &"is_constructed", true)
 		get_ambient_animator().set_entity_active(record.entity_id, constructed and entity.is_visible_in_tree())
 	animator.advance(step)
-	# Mass battles stagger steady idle breathing and short idle settle blends to
-	# the shared 15 Hz MultiMesh bucket cadence; small battles stay full-rate.
+	# Mass-battle idle LOD cadence (small battles stay full-rate).
 	var mass_battle: bool = _tracked_list.size() > 64
 	var idle_lod_now: bool
 	if mass_battle:
@@ -860,7 +875,12 @@ func _update_record(record: TrackedEntity, step: float) -> void:
 			and not animator._ship_mode
 	if idle_lod_now != record.lod_idle:
 		record.lod_idle = idle_lod_now
-		UnitMultiMeshBatch.set_binding_idle_lod(record.visual_root, idle_lod_now, record.entity_id)
+	var target_lod_divisor: int = UnitMultiMeshBatch.LOD_PHASES if idle_lod_now else (
+		record.lod.divisor if record.kind == KIND_UNIT and record.lod.divisor > 1 else 1
+	)
+	if target_lod_divisor != record.lod.binding_divisor:
+		record.lod.binding_divisor = target_lod_divisor
+		UnitMultiMeshBatch.set_binding_lod(record.visual_root, target_lod_divisor, record.entity_id)
 
 
 ## Job-aware worker tool sync (presentation only): reads the worker's live

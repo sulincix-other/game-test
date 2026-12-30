@@ -1,46 +1,12 @@
 extends "res://tests/framework/test_case.gd"
-## Tests for kinematic movement helper and delta position encoding.
+## Tests for delta position encoding (the legacy unused KinematicMovementSystem
+## helper was removed together with its SpatialPartition dependency).
 
-var kinematic: KinematicMovementSystem
 var delta_comp: DeltaCompression
 
 
 func before_each() -> void:
-	kinematic = KinematicMovementSystem.new()
 	delta_comp = DeltaCompression.new()
-
-
-func test_kinematic_register_unit() -> void:
-	kinematic.register_unit(1, Vector3(10.0, 0.0, 10.0), 5.0, 0.5)
-	assert_eq(kinematic.get_unit_position(1), Vector3(10.0, 0.0, 10.0), "registered position")
-
-
-func test_kinematic_movement_to_target() -> void:
-	kinematic.register_unit(1, Vector3(0.0, 0.0, 0.0), 5.0, 0.5)
-	kinematic.set_unit_target(1, Vector3(10.0, 0.0, 0.0))
-	for i in range(20):
-		kinematic.tick_all(0.1)
-	var final_pos: Vector3 = kinematic.get_unit_position(1)
-	assert_less_equal(final_pos.distance_to(Vector3(10.0, 0.0, 0.0)), 0.1, "unit reaches target")
-
-
-func test_kinematic_collision_avoidance() -> void:
-	kinematic.register_unit(1, Vector3(0.0, 0.0, 0.0), 5.0, 0.5)
-	kinematic.register_unit(2, Vector3(1.0, 0.0, 0.0), 0.0, 0.5)
-	kinematic.set_unit_target(1, Vector3(10.0, 0.0, 0.0))
-	for i in range(20):
-		kinematic.tick_all(0.1)
-	var distance: float = kinematic.get_unit_position(1).distance_to(kinematic.get_unit_position(2))
-	assert_greater(distance, 0.9, "units keep separation")
-
-
-func test_kinematic_500_units() -> void:
-	for i in range(500):
-		kinematic.register_unit(
-			i, Vector3((i % 25) * 4.0, 0.0, int(i / 25) * 4.0), 5.0, 0.5
-		)
-	var updates: Dictionary = kinematic.tick_all(0.016)
-	assert_eq(updates.size(), 500, "all 500 units update")
 
 
 func test_delta_compression_positive_roundtrip() -> void:

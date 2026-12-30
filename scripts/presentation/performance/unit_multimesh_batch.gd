@@ -86,7 +86,9 @@ class _Binding:
 	var color_entries: Array[_Entry] = []
 	var hidden_written: bool = false
 	var visual_root: Node3D = null
-	var idle_lod: bool = false
+	## >1 = transform writes are staggered across `lod_divisor` frames (4 for
+	## idle LOD, 2-4 for far camera-distance LOD). 1 = full-rate writes.
+	var lod_divisor: int = 1
 	var lod_phase: int = 0
 
 
@@ -372,7 +374,6 @@ static func _tick() -> void:
 	if _bindings.is_empty():
 		return
 	_tick_frame += 1
-	var lod_slot: int = _tick_frame % LOD_PHASES
 	var binding_count: int = _bindings.size()
 	for index: int in range(binding_count - 1, -1, -1):
 		var binding: _Binding = _bindings[index]
@@ -390,7 +391,8 @@ static func _tick() -> void:
 		if not root.visible or (vroot != null and is_instance_valid(vroot) and not vroot.visible):
 			_write_binding_hidden(binding)
 			continue
-		if binding.idle_lod and not binding.hidden_written and binding.lod_phase != lod_slot:
+		if binding.lod_divisor > 1 and not binding.hidden_written \
+				and binding.lod_phase != (_tick_frame % binding.lod_divisor):
 			continue
 		binding.hidden_written = false
 		for domain: _DomainRef in binding.domains:
@@ -496,20 +498,39 @@ static func get_recolored_bucket_count(visual_root: Node) -> int:
 	return total
 
 
-## Marks a unit's MultiMesh binding as steady-idle so its per-frame transform
-## write is staggered across interleaved phases (~15 Hz at 60 fps). Moving,
-## attacking, hit, death and spawn-pop frames always pass false for full 60 Hz.
-static func set_binding_idle_lod(visual_root: Node, idle_lod: bool, phase_seed: int) -> void:
+## Staggers a unit's MultiMesh binding transform writes across [param divisor]
+## interleaved frame phases (1 = every frame, 4 = idle LOD / ~15 Hz at 60 fps).
+## The full 3D geometry and limb transforms stay on the node hierarchy; only
+## the MultiMesh instance-transform upload cadence changes.
+static func set_binding_lod(visual_root: Node, divisor: int, phase_seed: int) -> void:
 	if visual_root == null or not is_instance_valid(visual_root):
 		return
-	var phase: int = posmod(phase_seed, LOD_PHASES)
+	var clamped: int = maxi(divisor, 1)
+	var phase: int = 0 if clamped <= 1 else posmod(phase_seed, clamped)
 	for child: Node in visual_root.get_children():
 		if not child.has_meta(META_BINDING):
 			continue
 		var binding: _Binding = child.get_meta(META_BINDING) as _Binding
 		if binding != null:
-			binding.idle_lod = idle_lod
+			binding.lod_divisor = clamped
 			binding.lod_phase = phase
+
+
+## Backwards-compatible wrapper: idle LOD uses [constant LOD_PHASES] phases.
+static func set_binding_idle_lod(visual_root: Node, idle_lod: bool, phase_seed: int) -> void:
+	set_binding_lod(visual_root, LOD_PHASES if idle_lod else 1, phase_seed)
+
+
+## Current transform-write LOD divisor of a unit's first binding (1 = full).
+static func get_binding_lod_divisor(visual_root: Node) -> int:
+	if visual_root == null or not is_instance_valid(visual_root):
+		return 1
+	for child: Node in visual_root.get_children():
+		if child.has_meta(META_BINDING):
+			var binding: _Binding = child.get_meta(META_BINDING) as _Binding
+			if binding != null:
+				return binding.lod_divisor
+	return 1
 
 
 static func get_binding_count() -> int:

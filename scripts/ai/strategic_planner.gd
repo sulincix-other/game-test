@@ -41,6 +41,12 @@ var _last_decision: Dictionary = {}
 var _scoped_own_entries: Array[Dictionary] = []
 var _scoped_enemy_entries: Array[Dictionary] = []
 var _scoped_cache_active: bool = false
+var _scoped_own_value: float = 0.0
+var _scoped_health_sum: float = 0.0
+var _scoped_morale_sum: float = 0.0
+var _scoped_siege_units: int = 0
+var _scoped_enemy_value: float = 0.0
+var _scoped_fortifications: Array[Dictionary] = []
 
 
 ## Binds [param profile] and seeds the deterministic RNG. A null profile falls
@@ -175,12 +181,22 @@ func get_resource_priority(kind: StringName, state: Dictionary = {}) -> float:
 ## Splits [param worker_count] land workers across the six resources using
 ## largest-remainder apportionment over the profile resource priorities.
 func get_worker_allocation(worker_count: int, state: Dictionary = {}) -> Dictionary:
+	if worker_count <= 0:
+		return _empty_allocation()
+	return _allocate_workers(worker_count, get_resource_priorities(state))
+
+
+func _empty_allocation() -> Dictionary:
 	var allocation: Dictionary = {}
 	for kind: StringName in RESOURCE_KINDS:
 		allocation[kind] = 0
+	return allocation
+
+
+func _allocate_workers(worker_count: int, weights: Dictionary) -> Dictionary:
+	var allocation: Dictionary = _empty_allocation()
 	if worker_count <= 0:
 		return allocation
-	var weights: Dictionary = get_resource_priorities(state)
 	var eligible: Array[StringName] = []
 	for kind: StringName in RESOURCE_KINDS:
 		# Iron and mana are specialist layers: landed workers only gather them
@@ -295,7 +311,10 @@ func rank_production(state: Dictionary) -> Array[Dictionary]:
 		"definitions": state.get("definitions", {}) if state.get("definitions", null) is Dictionary else {},
 		"has_water": bool(state.get("has_water", true)),
 		"affordable_only": bool(state.get("affordable_only", false)),
-		"enemy_fortifications": _fortifications_from_state(state).size(),
+		"enemy_fortifications": (
+			_scoped_fortifications.size() if _scoped_cache_active
+			else _fortifications_from_state(state).size()
+		),
 	}
 	if state.get("resources", null) is Dictionary:
 		context["resources"] = state.get("resources", {}) as Dictionary
@@ -306,15 +325,17 @@ func rank_production(state: Dictionary) -> Array[Dictionary]:
 
 func plan_tick(state: Dictionary) -> Dictionary:
 	_tick_count += 1
-	# Normalize own/enemy army arrays once for every sub-decision this tick.
+	# Normalize own/enemy army arrays and aggregate math once for every
+	# sub-decision this tick (retreat/attack/siege/production).
 	_scoped_own_entries = _collect_army_entries(_first_array(state, ["own_army", "own_units"]))
 	_scoped_enemy_entries = _collect_army_entries(_first_enemy_array(state))
+	_compute_scoped_metrics(state)
 	_scoped_cache_active = true
 	var threat_level: float = _threat_level_from(state)
 	var hotspots: Array = _hotspots_from(state)
 	var resource_priorities: Dictionary = get_resource_priorities(state)
 	var worker_count: int = int(state.get("worker_count", state.get("workers", 0)))
-	var worker_allocation: Dictionary = get_worker_allocation(worker_count, state)
+	var worker_allocation: Dictionary = _allocate_workers(worker_count, resource_priorities)
 	var age_decision: bool = should_advance_age(state)
 	var production: Array[Dictionary] = rank_production(state)
 	var train_next: StringName = &""
@@ -387,8 +408,48 @@ func plan_tick(state: Dictionary) -> Dictionary:
 	_scoped_cache_active = false
 	_scoped_own_entries = []
 	_scoped_enemy_entries = []
+	_scoped_fortifications = []
 	_last_decision = packet
 	return packet.duplicate(true)
+
+
+func _compute_scoped_metrics(state: Dictionary) -> void:
+	var own_value: float = 0.0
+	var health_sum: float = 0.0
+	var morale_sum: float = 0.0
+	var siege_units: int = 0
+	for entry: Dictionary in _scoped_own_entries:
+		own_value += float(entry.get("value", 30.0))
+		health_sum += clampf(float(entry.get("health_ratio", 1.0)), 0.0, 1.0)
+		morale_sum += clampf(float(entry.get("morale", 100.0)), 0.0, 100.0)
+		if _entry_is_siege(entry):
+			siege_units += 1
+	var enemy_value: float = 0.0
+	for entry: Dictionary in _scoped_enemy_entries:
+		enemy_value += float(entry.get("value", 30.0)) * maxf(float(entry.get("count", 1.0)), 0.0)
+	if _scoped_enemy_entries.is_empty():
+		enemy_value = maxf(float(state.get("enemy_army_value", 0.0)), 0.0)
+	_scoped_own_value = own_value
+	_scoped_health_sum = health_sum
+	_scoped_morale_sum = morale_sum
+	_scoped_siege_units = siege_units
+	_scoped_enemy_value = enemy_value
+	_scoped_fortifications = _fortifications_from_state(state)
+
+
+func _entry_is_siege(entry: Dictionary) -> bool:
+	var role_raw: Variant = entry.get("role", &"")
+	if role_raw is StringName and (role_raw as StringName) == &"siege":
+		return true
+	if role_raw is String and StringName(role_raw as String) == &"siege":
+		return true
+	if bool(entry.get("is_siege", false)):
+		return true
+	var unit_id: String = String(entry.get("unit_id", &"")).to_lower()
+	return (
+		unit_id.contains("catapult") or unit_id.contains("trebuchet")
+		or unit_id.contains("ballista") or unit_id.contains("battering_ram")
+	)
 
 
 ## Retreat decision tree: losses, average health, average morale or being
@@ -396,14 +457,15 @@ func plan_tick(state: Dictionary) -> Dictionary:
 ## `{retreat, reason, loss_ratio, health_ratio, morale, own_value, enemy_value, advantage}`.
 func evaluate_retreat(state: Dictionary) -> Dictionary:
 	var own: Array[Dictionary] = _own_army_entries(state)
-	var own_value: float = 0.0
-	var health_sum: float = 0.0
-	var morale_sum: float = 0.0
-	for entry: Dictionary in own:
-		own_value += float(entry.get("value", 30.0))
-		health_sum += clampf(float(entry.get("health_ratio", 1.0)), 0.0, 1.0)
-		morale_sum += clampf(float(entry.get("morale", 100.0)), 0.0, 100.0)
-	var enemy_value: float = _enemy_army_value(state)
+	var own_value: float = _scoped_own_value if _scoped_cache_active else 0.0
+	var health_sum: float = _scoped_health_sum if _scoped_cache_active else 0.0
+	var morale_sum: float = _scoped_morale_sum if _scoped_cache_active else 0.0
+	var enemy_value: float = _scoped_enemy_value if _scoped_cache_active else _enemy_army_value(state)
+	if not _scoped_cache_active:
+		for entry: Dictionary in own:
+			own_value += float(entry.get("value", 30.0))
+			health_sum += clampf(float(entry.get("health_ratio", 1.0)), 0.0, 1.0)
+			morale_sum += clampf(float(entry.get("morale", 100.0)), 0.0, 100.0)
 	var health_ratio: float = health_sum / float(own.size()) if not own.is_empty() else 1.0
 	var morale: float = morale_sum / float(own.size()) if not own.is_empty() else 100.0
 	var start_value: float = float(state.get("army_start_value", maxf(own_value, float(state.get("peak_army_value", own_value)))))
@@ -445,10 +507,11 @@ func evaluate_retreat(state: Dictionary) -> Dictionary:
 ## opportunistic rush for highly aggressive profiles and home-threat hold.
 func evaluate_attack(state: Dictionary) -> Dictionary:
 	var own: Array[Dictionary] = _own_army_entries(state)
-	var own_value: float = 0.0
-	for entry: Dictionary in own:
-		own_value += float(entry.get("value", 30.0))
-	var enemy_value: float = _enemy_army_value(state)
+	var own_value: float = _scoped_own_value if _scoped_cache_active else 0.0
+	var enemy_value: float = _scoped_enemy_value if _scoped_cache_active else _enemy_army_value(state)
+	if not _scoped_cache_active:
+		for entry: Dictionary in own:
+			own_value += float(entry.get("value", 30.0))
 	var advantage: float = own_value / maxf(enemy_value, 1.0)
 	var elapsed: float = float(state.get("time", 0.0))
 	var attack: bool = false
@@ -486,8 +549,12 @@ func evaluate_attack(state: Dictionary) -> Dictionary:
 	var target_kind: StringName = &""
 	var target_position: Vector3 = Vector3.ZERO
 	if attack:
-		var forts: Array[Dictionary] = _fortifications_from_state(state)
-		var has_siege: bool = _count_siege_units(own) > 0
+		var forts: Array[Dictionary] = (
+			_scoped_fortifications if _scoped_cache_active else _fortifications_from_state(state)
+		)
+		var has_siege: bool = (
+			_scoped_siege_units > 0 if _scoped_cache_active else _count_siege_units(own) > 0
+		)
 		if not forts.is_empty() and has_siege:
 			target_kind = &"fortification"
 			var fort: Dictionary = _nearest_fortification(forts, _base_position(state))
@@ -514,14 +581,17 @@ func evaluate_attack(state: Dictionary) -> Dictionary:
 ## Siege decision tree: commit siege units against fortifications only with a
 ## profile-scaled advantage and at least one siege unit (or a huge rush lead).
 func evaluate_siege(state: Dictionary) -> Dictionary:
-	var forts: Array[Dictionary] = _fortifications_from_state(state)
+	var forts: Array[Dictionary] = (
+		_scoped_fortifications if _scoped_cache_active else _fortifications_from_state(state)
+	)
 	var own: Array[Dictionary] = _own_army_entries(state)
-	var own_value: float = 0.0
-	for entry: Dictionary in own:
-		own_value += float(entry.get("value", 30.0))
-	var enemy_value: float = _enemy_army_value(state)
+	var own_value: float = _scoped_own_value if _scoped_cache_active else 0.0
+	var enemy_value: float = _scoped_enemy_value if _scoped_cache_active else _enemy_army_value(state)
+	if not _scoped_cache_active:
+		for entry: Dictionary in own:
+			own_value += float(entry.get("value", 30.0))
 	var advantage: float = own_value / maxf(enemy_value, 1.0)
-	var siege_units: int = _count_siege_units(own)
+	var siege_units: int = _scoped_siege_units if _scoped_cache_active else _count_siege_units(own)
 	var threshold: float = 1.5
 	if _profile != null:
 		threshold = _profile.siege_advantage_threshold * (1.0 - SIEGE_AGGRESSION_DISCOUNT * _profile.aggression)

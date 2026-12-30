@@ -1,6 +1,7 @@
 extends "res://tests/framework/test_case.gd"
 ## Low-end hardware detection, graphics preset policy, manual-choice persistence,
-## Low light/shadow budget and adaptive battle quality governor guardrails.
+## Low light/shadow budget and fixed-quality guardrails (no FPS-driven quality
+## scaling: render scale, shadows and effects stay at the chosen preset).
 
 const TEST_CFG: String = "/tmp/opencode/test_graphics_settings_low_end.cfg"
 
@@ -175,55 +176,26 @@ func test_apply_to_scene_walks_once_and_handles_lights() -> void:
 	GraphicsSettingsApplier.invalidate_scene_cache()
 
 
-func test_adaptive_quality_governor_escalates_and_recovers_with_hysteresis() -> void:
-	var gov := AdaptiveQualityGovernor.new()
-	assert_eq(gov.get_level(), 0)
-	assert_false(gov.is_active())
-	# Ignored huge loading stall cannot trigger a drop.
-	gov.sample(1.5)
-	assert_eq(gov.get_level(), 0)
-	# Sustained 10 FPS escalates after the slow hold to REDUCED.
-	for _i: int in range(25):
-		gov.sample(0.1)
-	assert_eq(gov.get_level(), 1, "slow frames reduce nonessential presentation")
-	for _i: int in range(50):
-		gov.sample(0.1)
-	assert_eq(gov.get_level(), 2, "continued slow frames reach minimal")
-	# Occasional fast frames do not instantly restore; sustained fast time does.
-	for _i: int in range(10):
-		gov.sample(0.01)
-	assert_eq(gov.get_level(), 2, "short fast burst keeps hysteresis")
-	for _i: int in range(500):
-		gov.sample(0.01)
-	assert_eq(gov.get_level(), 1, "sustained fast frames step back up")
-	for _i: int in range(450):
-		gov.sample(0.01)
-	assert_eq(gov.get_level(), 0, "sustained fast frames restore full preset")
-	gov.reset()
-	assert_eq(gov.get_level(), 0)
-	assert_eq(gov.get_smoothed_frame_seconds(), 0.0)
-	assert_almost_eq(AdaptiveQualityGovernor.effective_render_scale(0.6, 2), 0.45, 0.0001)
-	assert_almost_eq(AdaptiveQualityGovernor.effective_render_scale(1.0, 2), 0.75, 0.0001)
-	assert_almost_eq(AdaptiveQualityGovernor.effective_render_scale(1.0, 1), 1.0, 0.0001)
-
-
-func test_settings_overlay_exposes_low_end_copy() -> void:
-	assert_true(SettingsOverlay.HELPER_GRAPHICS_QUALITY.contains("60%"),
-		"helper reflects Low render scale")
-	assert_true(SettingsOverlay.HELPER_GRAPHICS_QUALITY.contains("auto-selected"),
-		"helper mentions automatic low-end selection")
-	assert_true(SettingsOverlay.HELPER_GRAPHICS_QUALITY.contains("animations stay on"),
-		"helper preserves strict 3D/animation promise")
-
-
-func test_atmosphere_adaptive_visuals_restore_and_manual_quality_resets() -> void:
+func test_slow_frames_never_change_render_scale_or_preset() -> void:
 	GameSettings.set_value(&"graphics_quality", GameSettings.GRAPHICS_QUALITY_MEDIUM)
 	GameSettings.apply_to_engine()
+	# The fixed preset owns the 3D scale, and it must stay constant even after
+	# sustained very slow synthetic frames (no FPS-driven dynamic resolution).
+	var tree: SceneTree = Engine.get_main_loop() as SceneTree
+	if tree != null and tree.root != null:
+		GraphicsSettingsApplier.apply_to_viewport(tree.root, GameSettings.GRAPHICS_QUALITY_MEDIUM)
+	var expected_scale: float = GraphicsSettingsApplier.get_render_scale(
+		GameSettings.GRAPHICS_QUALITY_MEDIUM
+	)
+	var expected_msaa: Viewport.MSAA = GraphicsSettingsApplier.get_msaa_3d(
+		GameSettings.GRAPHICS_QUALITY_MEDIUM
+	)
 	var scene := Node3D.new()
 	add_root_node(scene)
 	var env := Environment.new()
 	env.glow_enabled = true
 	env.fog_enabled = true
+	env.ssao_enabled = true
 	var atmosphere := AtmosphereDirector.new()
 	atmosphere.name = "WorldEnvironment"
 	atmosphere.environment = env
@@ -238,21 +210,46 @@ func test_atmosphere_adaptive_visuals_restore_and_manual_quality_resets() -> voi
 	assert_true(env.glow_enabled and env.fog_enabled, "Medium atmosphere keeps glow/fog")
 	assert_true(sun.shadow_enabled, "Medium keeps sun shadows")
 	var base_distance: float = sun.directional_shadow_max_distance
-	# Sustained slow frames escalate presentation adaptation.
-	for _i: int in range(80):
+	for _i: int in range(120):
 		atmosphere._process(0.1)
-	assert_true(atmosphere.is_adaptive_quality_active(), "slow frame stream activates adaptation")
-	assert_eq(atmosphere.get_adaptive_quality_level(), AdaptiveQualityGovernor.LEVEL_MINIMAL)
-	assert_false(sun.shadow_enabled, "minimal adaptive level disables sun shadows")
-	assert_false(env.glow_enabled, "minimal adaptive level disables glow")
-	assert_false(env.fog_enabled, "minimal adaptive level disables fog")
-	# Manual quality change resets adaptation and restores the new preset.
+	if tree != null and tree.root != null:
+		assert_almost_eq(tree.root.scaling_3d_scale, expected_scale, 0.0001,
+			"slow frames never lower 3D render scale")
+		assert_eq(tree.root.msaa_3d, expected_msaa, "slow frames never change MSAA")
+	assert_true(sun.shadow_enabled, "slow frames never disable sun shadows")
+	assert_almost_eq(sun.directional_shadow_max_distance, base_distance, 0.01,
+		"slow frames never shorten shadow reach")
+	assert_true(env.glow_enabled, "slow frames never disable glow")
+	assert_true(env.fog_enabled, "slow frames never disable fog")
+	var contact_field: Node = atmosphere.get_contact_field()
+	if contact_field != null:
+		assert_true((contact_field as Node3D).visible, "contact shadows stay enabled")
+	# Changing the preset manually applies the new fixed preset; no hidden
+	# adaptive override resets or scales it afterwards.
 	GameSettings.set_value(&"graphics_quality", GameSettings.GRAPHICS_QUALITY_HIGH)
 	GameSettings.apply_to_engine()
+	if tree != null and tree.root != null:
+		GraphicsSettingsApplier.apply_to_viewport(tree.root, GameSettings.GRAPHICS_QUALITY_HIGH)
 	atmosphere._process(0.6)
-	assert_false(atmosphere.is_adaptive_quality_active(), "manual quality change resets adaptation")
-	assert_eq(atmosphere.get_adaptive_quality_level(), AdaptiveQualityGovernor.LEVEL_FULL)
-	assert_true(sun.shadow_enabled, "High restores sun shadows")
-	assert_true(env.glow_enabled and env.fog_enabled, "High restores glow/fog")
+	for _i: int in range(80):
+		atmosphere._process(0.1)
+	assert_true(sun.shadow_enabled, "High keeps sun shadows")
+	assert_true(env.glow_enabled and env.fog_enabled, "High keeps glow/fog")
 	assert_true(sun.directional_shadow_max_distance >= base_distance,
 		"High restores full shadow reach")
+	if tree != null and tree.root != null:
+		assert_almost_eq(
+			tree.root.scaling_3d_scale,
+			GraphicsSettingsApplier.get_render_scale(GameSettings.GRAPHICS_QUALITY_HIGH),
+			0.0001,
+			"High keeps its fixed render scale"
+		)
+
+
+func test_settings_overlay_exposes_low_end_copy() -> void:
+	assert_true(SettingsOverlay.HELPER_GRAPHICS_QUALITY.contains("60%"),
+		"helper reflects Low render scale")
+	assert_true(SettingsOverlay.HELPER_GRAPHICS_QUALITY.contains("auto-selected"),
+		"helper mentions automatic low-end selection")
+	assert_true(SettingsOverlay.HELPER_GRAPHICS_QUALITY.contains("animations stay on"),
+		"helper preserves strict 3D/animation promise")

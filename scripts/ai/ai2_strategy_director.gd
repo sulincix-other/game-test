@@ -20,11 +20,13 @@ func _init(ai: SkirmishAiController) -> void:
 func _ensure_threat_assessor() -> ThreatAssessor:
 	if _ai._threat_assessor == null:
 		_ai._threat_assessor = ThreatAssessor.new()
+		var runtime_config: AiRuntimeConfig = _ai.get_runtime_config()
 		_ai._threat_assessor.configure(_ai._player_id, {
 			"smoothing": 1.0,
 			"publish_enabled": false,
 			"threat_radius": _ai.HERO_DEFENSE_LEASH_RADIUS + _ai.HERO_DEFENSE_THREAT_RADIUS,
 			"hotspot_radius": _ai.HERO_DEFENSE_THREAT_RADIUS,
+			"units_per_slice": runtime_config.max_ai_units_per_frame if runtime_config != null else 0,
 		})
 	return _ai._threat_assessor
 
@@ -91,14 +93,25 @@ func _build_planner_state() -> Dictionary:
 	var own_army: Array = []
 	var own_value: float = 0.0
 	var own_worker_count: int = 0
+	var summary_health_sum: float = 0.0
+	var summary_morale_sum: float = 0.0
+	var summary_routed: int = 0
+	var cell_size: float = _ai.RETREAT_CONTACT_RADIUS
+	var battle_grid: Dictionary = {}
+	var centered_count: int = 0
+	var own_centroid := Vector3.ZERO
+	var contact_sq: float = cell_size * cell_size
 	for unit: SkirmishUnitEntity in _ai._own_units():
-		if unit == null or not unit.is_alive():
+		if unit == null:
 			continue
-		if unit.is_worker():
-			if not unit.is_naval():
+		var unit_state: UnitState = unit._state
+		if unit_state == null or not unit_state._is_alive:
+			continue
+		if unit._is_worker_cached:
+			if not unit._is_naval_cached:
 				own_worker_count += 1
 			continue
-		if unit.is_naval():
+		if unit._is_naval_cached:
 			continue
 		var definition: UnitDefinition = unit.definition
 		var unit_id: StringName = definition.unit_id if definition != null else &""
@@ -107,42 +120,114 @@ func _build_planner_state() -> Dictionary:
 		if morale_enabled and resolver != null:
 			morale_value = resolver.get_morale(unit.entity_id)
 			morale_state = resolver.get_morale_state(unit.entity_id)
+		var unit_value: float = _definition_value(definition)
+		var health_ratio: float = unit_state._current_health / maxf(unit_state.max_health, 1.0)
 		var entry: Dictionary = {
 			"unit_id": unit_id,
 			"role": definition.role if definition != null else &"",
-			"value": _definition_value(definition),
-			"health_ratio": unit.get_health() / maxf(unit.get_max_health(), 1.0),
+			"value": unit_value,
+			"health_ratio": health_ratio,
 			"morale": morale_value, "state": morale_state,
 			"position": unit.global_position,
 			"is_siege": definition != null and definition.role == &"siege",
 		}
 		own_army.append(entry)
-		own_value += float(entry["value"])
+		own_value += unit_value
+		var unit_position: Vector3 = entry["position"] as Vector3
+		own_centroid += unit_position
+		centered_count += 1
+		var grid_x: int = int(floor(unit_position.x / cell_size))
+		var grid_z: int = int(floor(unit_position.z / cell_size))
+		var grid_key: int = (grid_x & 0xffff) | ((grid_z & 0xffff) << 16)
+		var grid_bucket: Variant = battle_grid.get(grid_key)
+		if grid_bucket == null:
+			grid_bucket = [] as Array[Vector3]
+			battle_grid[grid_key] = grid_bucket
+		(grid_bucket as Array[Vector3]).append(unit_position)
+		summary_health_sum += clampf(health_ratio, 0.0, 1.0)
+		if morale_enabled:
+			var clamped_morale: float = clampf(morale_value, 0.0, 100.0)
+			summary_morale_sum += clamped_morale
+			if morale_state == MoraleRules.STATE_ROUTED \
+					or clamped_morale <= MoraleRules.ROUT_THRESHOLD:
+				summary_routed += 1
+		else:
+			summary_morale_sum += 100.0
 	_ai._army_peak_value = maxf(_ai._army_peak_value, own_value)
-	_ai._last_morale_summary = AiTacticsRules.summarize_army(own_army, morale_enabled)
+	var summary_count: int = own_army.size()
+	if summary_count <= 0:
+		_ai._last_morale_summary = {
+			"unit_count": 0, "average_morale": 100.0, "health_ratio": 1.0,
+			"routed_count": 0, "routed_ratio": 0.0, "morale_enabled": morale_enabled,
+		}
+	else:
+		_ai._last_morale_summary = {
+			"unit_count": summary_count,
+			"average_morale": summary_morale_sum / float(summary_count),
+			"health_ratio": summary_health_sum / float(summary_count),
+			"routed_count": summary_routed,
+			"routed_ratio": float(summary_routed) / float(summary_count),
+			"morale_enabled": morale_enabled,
+		}
 	var enemy_units: Array = []
 	var enemy_buildings: Array = []
+	var enemy_engaged: bool = false
+	var enemy_near_value: float = 0.0
 	var hostiles: Array[int] = _ai._hostile_player_ids()
 	var fog_visibility: bool = (
 		_ai._world.is_fog_enabled() and _ai._world.has_method("is_entity_visible_to")
 	)
 	for hostile_id: int in hostiles:
 		for unit: SkirmishUnitEntity in _ai._hostile_units(hostile_id):
-			if unit == null or not unit.is_alive() or unit.is_worker() or unit.is_naval():
+			if unit == null:
+				continue
+			var unit_state: UnitState = unit._state
+			if unit_state == null or not unit_state._is_alive:
+				continue
+			if unit._is_worker_cached or unit._is_naval_cached:
 				continue
 			if fog_visibility and not bool(_ai._world.is_entity_visible_to(_ai._player_id, unit)):
 				continue
 			var definition: UnitDefinition = unit.definition
 			var value: float = _definition_value(definition)
+			var enemy_position: Vector3 = unit.global_position
 			var entry: Dictionary = {
 				"unit_id": definition.unit_id if definition != null else &"",
 				"definition": definition,
-				"position": unit.global_position,
+				"position": enemy_position,
 				"value": value,
 			}
 			enemy_units.append(entry)
+			if centered_count > 0:
+				var enemy_cell_x: int = int(floor(enemy_position.x / cell_size))
+				var enemy_cell_z: int = int(floor(enemy_position.z / cell_size))
+				var enemy_close: bool = false
+				for dz: int in range(-1, 2):
+					var row_key: int = ((enemy_cell_z + dz) & 0xffff) << 16
+					for dx: int in range(-1, 2):
+						var bucket: Variant = battle_grid.get(
+							row_key | ((enemy_cell_x + dx) & 0xffff)
+						)
+						if bucket == null:
+							continue
+						for own_pos: Vector3 in bucket as Array[Vector3]:
+							var ox: float = own_pos.x - enemy_position.x
+							var oz: float = own_pos.z - enemy_position.z
+							if ox * ox + oz * oz <= contact_sq:
+								enemy_close = true
+								break
+						if enemy_close:
+							break
+					if enemy_close:
+						break
+				if enemy_close:
+					enemy_engaged = true
+					enemy_near_value += value
 		for building: BuildingEntity in _ai._hostile_buildings(hostile_id):
-			if building == null or not building.is_alive() or building.definition == null:
+			if building == null or building.definition == null:
+				continue
+			var building_state: UnitState = building._state
+			if building_state == null or not building_state._is_alive:
 				continue
 			if fog_visibility and not bool(_ai._world.is_entity_visible_to(_ai._player_id, building)):
 				continue
@@ -167,7 +252,17 @@ func _build_planner_state() -> Dictionary:
 	if next_age != null:
 		for required_id: StringName in next_age.required_buildings:
 			required_buildings.append(required_id)
-	var battle: Dictionary = _battle_context(own_army, enemy_units, _get_base_position(own_army))
+	var town_center: BuildingEntity = _ai._get_own_town_center()
+	var base_position: Vector3 = Vector3.INF
+	if town_center != null:
+		base_position = town_center.global_position
+	elif not own_army.is_empty():
+		base_position = own_army[0]["position"] as Vector3
+	var field_army: bool = (
+		base_position.is_finite() and centered_count > 0
+		and _ai._planar_distance(own_centroid / float(centered_count), base_position)
+			> _ai.RETREAT_FIELD_MIN_DISTANCE
+	)
 	var usable_resources: Dictionary = {}
 	for kind: StringName in AiProfileDefinition.RESOURCE_KINDS:
 		usable_resources[kind] = float(resources.get(kind, resources.get(String(kind), 0)))
@@ -192,9 +287,9 @@ func _build_planner_state() -> Dictionary:
 		"worker_count": own_worker_count,
 		"army_start_value": _ai._army_peak_value,
 		"enemy_fortifications": 0,
-		"in_battle": bool(battle.get("in_battle", false)),
-		"field_army": bool(battle.get("field_army", false)),
-		"enemy_near_value": float(battle.get("enemy_near_value", 0.0)),
+		"in_battle": enemy_engaged,
+		"field_army": field_army,
+		"enemy_near_value": enemy_near_value,
 	}
 
 
@@ -215,7 +310,7 @@ func _battle_context(own_army: Array, enemy_units: Array, base: Vector3) -> Dict
 	var cell_size: float = _ai.RETREAT_CONTACT_RADIUS
 	var grid: Dictionary = {}
 	for entry: Dictionary in own_army:
-		var position: Vector3 = entry.get("position", Vector3.ZERO) as Vector3
+		var position: Vector3 = entry["position"] as Vector3
 		centroid += position
 		var gx: int = int(floor(position.x / cell_size))
 		var gz: int = int(floor(position.z / cell_size))
@@ -230,7 +325,7 @@ func _battle_context(own_army: Array, enemy_units: Array, base: Vector3) -> Dict
 	var near_value: float = 0.0
 	var contact_sq: float = cell_size * cell_size
 	for entry: Dictionary in enemy_units:
-		var position: Vector3 = entry.get("position", Vector3.INF) as Vector3
+		var position: Vector3 = entry["position"] as Vector3
 		if not position.is_finite():
 			continue
 		var cell_x: int = int(floor(position.x / cell_size))
@@ -254,7 +349,7 @@ func _battle_context(own_army: Array, enemy_units: Array, base: Vector3) -> Dict
 				break
 		if close:
 			engaged = true
-			near_value += float(entry.get("value", 30.0))
+			near_value += float(entry["value"])
 	var field: bool = (
 		base.is_finite() and _ai._planar_distance(centroid, base) > _ai.RETREAT_FIELD_MIN_DISTANCE
 	)
@@ -262,8 +357,9 @@ func _battle_context(own_army: Array, enemy_units: Array, base: Vector3) -> Dict
 
 
 func _get_base_position(own_army: Array) -> Vector3:
-	if _ai._get_own_town_center() != null:
-		return _ai._get_own_town_center_position()
+	var town_center: BuildingEntity = _ai._get_own_town_center()
+	if town_center != null:
+		return town_center.global_position
 	for entry: Dictionary in own_army:
 		return entry.get("position", Vector3.ZERO) as Vector3
 	return Vector3.INF

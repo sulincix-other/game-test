@@ -12,6 +12,10 @@ enum Stage { OWN, INDEX, ENEMIES, CLUSTER, HOTSPOTS, DONE }
 var result: Dictionary = {}
 
 var _assessor: ThreatAssessor = null
+## Effective per-tick slice sizes (AiRuntimeConfig.max_ai_units_per_frame or
+## legacy constants when unset). Threat result is identical either way.
+var _own_per_slice: int = OWN_PER_SLICE
+var _enemies_per_slice: int = ENEMIES_PER_SLICE
 var _stage: Stage = Stage.OWN
 var _cursor: int = 0
 var _own_units: Array = []
@@ -30,6 +34,10 @@ var _previous_id: int = -1
 
 func _init(assessor: ThreatAssessor, world: SkirmishWorld, enemy_player_ids: Array[int]) -> void:
 	_assessor = assessor
+	var slice_cap: int = assessor.get_units_per_slice()
+	if slice_cap > 0:
+		_own_per_slice = slice_cap
+		_enemies_per_slice = slice_cap
 	_own_units = world.get_units(assessor.get_player_id())
 	_own_buildings = world.get_buildings(assessor.get_player_id())
 	for enemy_player_id: int in enemy_player_ids:
@@ -62,7 +70,7 @@ func step() -> bool:
 
 
 func _collect_own() -> void:
-	var end: int = mini(_cursor + OWN_PER_SLICE, _own_units.size())
+	var end: int = mini(_cursor + _own_per_slice, _own_units.size())
 	while _cursor < end:
 		var raw: Variant = _own_units[_cursor]
 		_cursor += 1
@@ -88,9 +96,12 @@ func _collect_own() -> void:
 
 func _add_own_point(entity_id: int, position: Vector3, kind: StringName, value: float) -> void:
 	_own_points.append({"id": entity_id, "position": position, "kind": kind, "value": value})
-	var flat := Vector2(position.x, position.z)
-	_min = _min.min(flat)
-	_max = _max.max(flat)
+	var px: float = position.x
+	var pz: float = position.z
+	if px < _min.x: _min.x = px
+	if px > _max.x: _max.x = px
+	if pz < _min.y: _min.y = pz
+	if pz > _max.y: _max.y = pz
 
 
 func _collect_enemies() -> void:
@@ -102,7 +113,7 @@ func _collect_enemies() -> void:
 	var inv_cell: float = float(_index["inv_cell"])
 	var cell: float = float(_index["cell"])
 	var no_tags: Array[StringName] = []
-	var end: int = mini(_cursor + ENEMIES_PER_SLICE, _enemies.size())
+	var end: int = mini(_cursor + _enemies_per_slice, _enemies.size())
 	while _cursor < end:
 		var raw: Variant = _enemies[_cursor]
 		_cursor += 1

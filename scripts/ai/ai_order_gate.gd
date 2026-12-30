@@ -71,7 +71,7 @@ func reset() -> void:
 	_pending.clear()
 	_pending_units.clear()
 	_pending_dest.clear()
-	_budget_remaining = ROUTE_BUDGET_PER_TICK
+	_budget_remaining = _configured_route_budget()
 	_budget_active = false
 	_tick = 0
 	_debt_ticks = 0
@@ -85,7 +85,7 @@ func reset() -> void:
 func begin_tick() -> void:
 	_budget_active = true
 	_tick += 1
-	_budget_remaining = ROUTE_BUDGET_PER_TICK if _may_plan_this_tick() else 0
+	_budget_remaining = _configured_route_budget() if _may_plan_this_tick() else 0
 	routes_this_tick = 0
 	if _pending.is_empty():
 		return
@@ -113,13 +113,36 @@ func begin_tick() -> void:
 ## work (ticks, expansions), never wall-clock, so matches stay deterministic.
 func _may_plan_this_tick() -> bool:
 	var rivals: int = _ai._world.get_ai_controller_count()
-	var stride: int = maxi(ceili(float(rivals) / float(ROUTE_LANES)), 1)
+	var stride: int = maxi(ceili(float(rivals) / float(_configured_route_lanes())), 1)
 	if posmod(_tick + _ai._player_id, stride) != 0:
 		return false
 	if _debt_ticks > 0:
 		_debt_ticks -= 1
 		return false
 	return true
+
+
+func _runtime_config() -> AiRuntimeConfig:
+	if _ai == null or _ai._world == null:
+		return null
+	if _ai._world.has_method("get_ai_runtime_config"):
+		return _ai._world.get_ai_runtime_config()
+	return null
+
+
+func _configured_route_budget() -> int:
+	var config: AiRuntimeConfig = _runtime_config()
+	return maxi(config.route_budget_per_tick, 1) if config != null else ROUTE_BUDGET_PER_TICK
+
+
+func _configured_route_lanes() -> int:
+	var config: AiRuntimeConfig = _runtime_config()
+	return maxi(config.max_ai_route_lanes, 1) if config != null else ROUTE_LANES
+
+
+func _configured_group_chunk() -> int:
+	var config: AiRuntimeConfig = _runtime_config()
+	return maxi(config.max_group_chunk, 1) if config != null else MAX_GROUP_CHUNK
 
 
 ## Ends the budgeted window; later direct calls issue immediately.
@@ -178,10 +201,11 @@ func request_move(ids: Array[int], destination: Vector3, tag: String = "") -> bo
 	_cancel_pending(issue)
 	var result: bool = true
 	var index: int = 0
+	var chunk_size: int = _configured_group_chunk()
 	var queueing: bool = not _pending.is_empty()
 	while index < issue.size():
-		var chunk: Array[int] = issue.slice(index, index + MAX_GROUP_CHUNK)
-		index += MAX_GROUP_CHUNK
+		var chunk: Array[int] = issue.slice(index, index + chunk_size)
+		index += chunk_size
 		if not queueing and (
 			_budget_remaining >= chunk.size()
 		):

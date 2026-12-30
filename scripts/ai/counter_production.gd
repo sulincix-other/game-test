@@ -191,8 +191,15 @@ static func score_candidate(
 	counter_weights: Dictionary = {},
 	context: Dictionary = {}
 ) -> float:
-	var info: Dictionary = _normalize_candidate(candidate, _definitions_from(context))
-	var enemy: Dictionary = _ensure_composition(enemy_composition, _definitions_from(context))
+	var definitions: Dictionary = _definitions_from(context)
+	var info: Dictionary = _normalize_candidate(candidate, definitions)
+	var enemy: Dictionary = _ensure_composition(enemy_composition, definitions)
+	return _score_prepared(info, enemy, counter_weights, context)
+
+
+static func _score_prepared(
+	info: Dictionary, enemy: Dictionary, counter_weights: Dictionary, context: Dictionary
+) -> float:
 	var score: float = 1.0
 	if float(enemy.get("total", 0.0)) > 0.0:
 		score += _heuristic_score(info, enemy, context)
@@ -232,7 +239,9 @@ static func rank_counters(
 	var normalized: Array[Dictionary] = []
 	for raw_unit: Variant in available_units:
 		normalized.append(_normalize_candidate(raw_unit, definitions))
-	var rules_picks: Array[StringName] = _counter_rules_picks(enemy, normalized)
+	var enemy_total: float = float(enemy.get("total", 0.0))
+	var enemy_target: Dictionary = _enemy_target_summary(enemy) if enemy_total > 0.0 else {}
+	var rules_picks: Array[StringName] = _counter_rules_picks(enemy, normalized, enemy_target)
 	var affordable_only: bool = bool(context.get("affordable_only", context.has("resources")))
 	var resources: Dictionary = context.get("resources", {}) as Dictionary if context.get("resources", null) is Dictionary else {}
 	var allow_naval: bool = bool(context.get("has_water", true))
@@ -249,7 +258,16 @@ static func rank_counters(
 		var cost: Dictionary = info["cost"] as Dictionary
 		if affordable_only and not resources.is_empty() and not _can_afford(cost, resources):
 			continue
-		var score: float = score_candidate(raw_unit, enemy, weights, context)
+		var score: float = 1.0
+		if enemy_total > 0.0:
+			score += _heuristic_score(info, enemy, context)
+			if not enemy_target.is_empty():
+				score += _counter_rules_bonus_prepared(
+					_candidate_summary(info), enemy_target
+				)
+		score = maxf(score, MIN_SCORE)
+		score *= _weight_multiplier(info, weights)
+		score = maxf(score, 0.0)
 		var reasons: Array[StringName] = []
 		if preferred.has(unit_id):
 			score *= PREFERRED_UNIT_MULTIPLIER
@@ -260,7 +278,7 @@ static func rank_counters(
 		if rules_picks.has(unit_id):
 			score += COUNTER_RULES_PICK_BOOST
 			reasons.append(&"counter_rules_pick")
-		if float(enemy.get("total", 0.0)) <= 0.0:
+		if enemy_total <= 0.0:
 			reasons.append(&"no_enemy_data")
 		else:
 			reasons.append(&"counter_score")
@@ -427,20 +445,27 @@ static func _weight_multiplier(info: Dictionary, weights: Dictionary) -> float:
 		return 1.0
 	var unit_id: StringName = info["unit_id"] as StringName
 	var role: StringName = info["role"] as StringName
-	for key: Variant in [unit_id, String(unit_id), role, String(role)]:
-		if weights.has(key):
-			return maxf(float(weights[key]), 0.0)
-	var best: float = 1.0
+	if weights.has(unit_id):
+		return maxf(float(weights[unit_id]), 0.0)
+	if weights.has(String(unit_id)):
+		return maxf(float(weights[String(unit_id)]), 0.0)
+	if weights.has(role):
+		return maxf(float(weights[role]), 0.0)
+	if weights.has(String(role)):
+		return maxf(float(weights[String(role)]), 0.0)
 	for tag: StringName in info["tags"] as Array[StringName]:
-		for key: Variant in [tag, String(tag)]:
-			if weights.has(key):
-				best = maxf(float(weights[key]), 0.0)
-				return best
-	return best
+		if weights.has(tag):
+			return maxf(float(weights[tag]), 0.0)
+		var tag_text: String = String(tag)
+		if weights.has(tag_text):
+			return maxf(float(weights[tag_text]), 0.0)
+	return 1.0
 
 
 static func _share(map: Dictionary, key: StringName) -> float:
-	var value: Variant = map.get(key, map.get(String(key), 0.0))
+	var value: Variant = map.get(key)
+	if value == null:
+		value = map.get(String(key), 0.0)
 	return clampf(float(value), 0.0, 1.0)
 
 
@@ -732,8 +757,14 @@ static func _dominant_key(shares: Dictionary) -> StringName:
 
 
 static func _counter_rules_bonus(info: Dictionary, enemy: Dictionary, _context: Dictionary) -> float:
+	return _counter_rules_bonus_prepared(_candidate_summary(info), _enemy_target_summary(enemy))
+
+
+static func _counter_rules_bonus_prepared(
+	candidate_summary: Dictionary, enemy_summary: Dictionary
+) -> float:
 	var outcome: Dictionary = _safe_static_call(
-		"get_counter_multiplier", [_candidate_summary(info), _enemy_target_summary(enemy), {}]
+		"get_counter_multiplier", [candidate_summary, enemy_summary, {}]
 	)
 	if not bool(outcome.get("ok", false)):
 		return 0.0
@@ -753,15 +784,19 @@ static func _counter_rules_bonus(info: Dictionary, enemy: Dictionary, _context: 
 	return 0.0
 
 
-static func _counter_rules_picks(enemy: Dictionary, infos: Array[Dictionary]) -> Array[StringName]:
+static func _counter_rules_picks(
+	enemy: Dictionary, infos: Array[Dictionary], enemy_summary: Dictionary = {}
+) -> Array[StringName]:
 	var picks: Array[StringName] = []
 	if infos.is_empty() or float(enemy.get("total", 0.0)) <= 0.0:
 		return picks
 	var attacker_summaries: Array = []
 	for info: Dictionary in infos:
 		attacker_summaries.append(_candidate_summary(info))
+	if enemy_summary.is_empty():
+		enemy_summary = _enemy_target_summary(enemy)
 	var outcome: Dictionary = _safe_static_call(
-		"get_counter_units", [_enemy_target_summary(enemy), attacker_summaries, {}]
+		"get_counter_units", [enemy_summary, attacker_summaries, {}]
 	)
 	if not bool(outcome.get("ok", false)):
 		return picks

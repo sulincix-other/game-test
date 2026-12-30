@@ -78,27 +78,47 @@ static func collect_candidates(
 ## this tick (updates its cached health baselines in place). Typed hot path:
 ## damaged/attacking/selected units exit early before polling extra callables.
 static func try_skip_calm_unit(entry: WorldHealthBarLayer.Entry, entity: Node3D, clock: float) -> bool:
+	# Typed direct-field fast path for mass skirmish armies (avoids 4 Callable
+	# dispatches per candidate per quarter-pass); callable fallback for others.
+	var unit: SkirmishUnitEntity = entry.unit_entity
 	var h_now: float = entry.last_health
-	if entry.health_callable.is_valid():
-		var raw_health: Variant = entry.health_callable.call()
-		if raw_health is float or raw_health is int:
-			h_now = float(raw_health)
 	var max_hp: float = entry.last_max_health
-	var ratio_now: float = clampf(h_now / max_hp, 0.0, 1.0) if max_hp > 0.0 else 0.0
+	var ratio_now: float = 0.0
+	var task_now: StringName = &""
+	var selected: bool = false
+	var cooldown_active: bool = false
+	if unit != null:
+		var ustate: UnitState = unit._state
+		if ustate == null:
+			return false
+		h_now = ustate._current_health
+		max_hp = ustate.max_health if ustate.max_health > 0.0 else max_hp
+		ratio_now = clampf(h_now / max_hp, 0.0, 1.0) if max_hp > 0.0 else 0.0
+		task_now = unit._task
+		selected = unit._selected
+		cooldown_active = unit._attack_cooldown > HealthBarRules.ATTACK_COOLDOWN_EPSILON
+	else:
+		if entry.health_callable.is_valid():
+			var raw_health: Variant = entry.health_callable.call()
+			if raw_health is float or raw_health is int:
+				h_now = float(raw_health)
+		ratio_now = clampf(h_now / max_hp, 0.0, 1.0) if max_hp > 0.0 else 0.0
+		if entry.task_callable.is_valid():
+			var raw_task: Variant = entry.task_callable.call()
+			if raw_task is StringName:
+				task_now = raw_task as StringName
+			elif raw_task is String:
+				task_now = StringName(raw_task)
+		if entry.selected_callable.is_valid() and bool(entry.selected_callable.call()):
+			selected = true
+		if entry.cooldown_callable.is_valid():
+			var raw_cd: Variant = entry.cooldown_callable.call()
+			if (raw_cd is float or raw_cd is int) and float(raw_cd) > HealthBarRules.ATTACK_COOLDOWN_EPSILON:
+				cooldown_active = true
 	if ratio_now < 1.0 - HealthBarRules.DAMAGED_EPSILON:
 		return false
-	var task_now: StringName = &""
-	if entry.task_callable.is_valid():
-		var raw_task: Variant = entry.task_callable.call()
-		if raw_task is StringName:
-			task_now = raw_task as StringName
-		elif raw_task is String:
-			task_now = StringName(raw_task)
 	if task_now == HealthBarRules.ATTACK_TASK_ID:
 		return false
-	var selected: bool = false
-	if entry.selected_callable.is_valid() and bool(entry.selected_callable.call()):
-		selected = true
 	if selected:
 		return false
 	if (
@@ -106,12 +126,11 @@ static func try_skip_calm_unit(entry: WorldHealthBarLayer.Entry, entity: Node3D,
 		or clock - entry.last_combat_time <= HealthBarRules.UNIT_COMBAT_LINGER + 0.0001
 	):
 		return false
-	if entry.cooldown_callable.is_valid():
-		var raw_cd: Variant = entry.cooldown_callable.call()
-		if (raw_cd is float or raw_cd is int) and float(raw_cd) > HealthBarRules.ATTACK_COOLDOWN_EPSILON:
-			return false
+	if cooldown_active:
+		return false
 	entry.last_ratio = ratio_now
 	entry.last_health = h_now
+	entry.last_max_health = max_hp
 	entry.needed = false
 	return true
 

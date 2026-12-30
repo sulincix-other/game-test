@@ -429,10 +429,15 @@ func _tick_tracked(step: float) -> void:
 	if _tower_scratch.size() > tower_count:
 		_tower_scratch.resize(tower_count)
 	var stagger_units: bool = _tracked.size() > 64
+	# Massive battles spread the presentation-only state scan over 4 phases
+	# (500 units/pass at 2,000 units) instead of 2; small/medium battles keep
+	# the 2-phase cadence and VFX timing tests unchanged.
+	var stagger_mask: int = 3 if _tracked.size() > 512 else 1
 	for record: VfxRecords.TrackedEntity in _sorted_records:
 		if record == null:
 			continue
-		if stagger_units and record.kind == &"unit" and ((record.entity_id + _scan_frame) & 1) != 0:
+		if stagger_units and record.kind == &"unit" \
+				and ((record.entity_id + _scan_frame) & stagger_mask) != 0:
 			continue
 		var entity: Node3D = record.entity
 		if not is_instance_valid(entity):

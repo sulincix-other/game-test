@@ -2,6 +2,15 @@
 
 All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the Semantic Versioning policy in `docs/RELEASE.md` §2. Latest product release: **[1.5.3]** (build label `release`, tag `v1.5.3`; prior releases [1.5.2], [1.5.1], [1.5.0], [1.4.0], [1.3.0], [1.2.2], [1.2.1], [1.2.0], [1.1.0] and [1.0.0] historical). Entries summarize verified wave commits; exact per-file details are in `git log` and `docs/integration/*.md`. Release docs are synced at scorecard Rev 101 — snapshot **96.9/100** (weighted 96.91); 1.5.2 packages the Rev 101 async/thread loading wave (`54bf64c`; release metadata Rev 102) on top of 1.5.1 (Rev 96–99 waves). Historical pre-1.0.0 wave sections are kept below as an audit trail.
 
+## [Unreleased] — Rev 107 (2026-12-30, no version bump)
+
+### Changed
+
+- **Fixed graphics quality:** removed the FPS-driven `AdaptiveQualityGovernor`; `AtmosphereDirector` no longer lowers 3D render scale, MSAA, shadow reach/enable, glow/fog/SSAO/volumetric fog or hides contact shadows on slow frames. Graphics stay at the player's persisted Low/Medium/High preset; tests updated to guard 120 slow frames.
+- **AI runtime core (Option A, retained 7-file AI WIP):** new `AiRuntimeConfig` resource + `data/ai_runtime/default.tres` Inspector knobs (stage budget, route lanes/budget/chunk, threat slice units, decision/attack cadence, optional attack-army/worker overrides), central deterministic `SkirmishAiManager` (max 3 decision stages per live tick across all AIs, timers still advance), `AiSpatialGrid` incremental XZ spatial hash; `AiOrderGate`/`AiThreatScan`/controller read config. Removed unused legacy `SpatialPartition`, `PathfindingOptimizer`, `HierarchicalPathfinding`, `KinematicMovementSystem`, `PathfindingCollisionAvoidance` and their obsolete tests.
+- **2,000-unit FPS wave:** camera-distance animation + MultiMesh LOD (2–4 phase cadence, full 3D/limb animation preserved), health-bar typed direct-field calm fast path, 4-phase mass VFX scan, culling 16-pass node refresh + fog-off filter bypass, spacing massive-battle 1/3 apply cadence, pushout every-2nd-tick massive cadence, squared reach/leash checks.
+- **Evidence:** clean X11 1000v1000 112.850→91.670 ms / 9.336→11.882 FPS (same-host; -18.8% frame, +27.3% FPS); 8p AI burst p99 15.672→6.317 ms; animation_advance 18.14→10.27 ms; VFX node 13.25→4.76 ms; spacing 5.2→4.0 ms; process_span 79.0→~53–59 ms. Details `docs/HANDOFF.md` Rev 107 + `docs/performance/post_1_3_0_optimization.md`.
+
 ## [1.5.3] — 2026-12-30 (build label `release`; tag `v1.5.3`)
 
 ### Changed

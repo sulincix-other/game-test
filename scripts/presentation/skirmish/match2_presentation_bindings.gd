@@ -120,10 +120,13 @@ func configure_visibility_culling() -> void:
 	if bool(_match._spectator_mode):
 		# Observer mode shows the whole battlefield regardless of player fog.
 		culler.set_visibility_filter()
-	elif world != null and world.has_method("is_entity_visible_to") and world.has_method("is_position_visible_to"):
+	elif world != null and world.has_method("is_entity_visible_to") and world.has_method("is_position_visible_to") \
+			and (not world.has_method("is_fog_enabled") or bool(world.call("is_fog_enabled"))):
 		var filters: Array = _make_visibility_filters(world, _match, int(_match.LOCAL_PLAYER_ID))
 		culler.set_visibility_filter(filters[0] as Callable, filters[1] as Callable)
 	else:
+		# Fog disabled for this match: frustum-only culling avoids a per-entity
+		# Callable + state refresh for all 2,000 units on every culling pass.
 		culler.set_visibility_filter()
 	var animations: SkirmishAnimationController = _match._animations as SkirmishAnimationController
 	var vfx: BattlefieldVfxController = _match._vfx as BattlefieldVfxController
@@ -131,6 +134,7 @@ func configure_visibility_culling() -> void:
 	if camera != null:
 		if animations != null and is_instance_valid(animations):
 			animations.set_visibility_provider(culler.is_position_visible)
+			animations.set_camera_provider(Callable(culler, "get_camera"))
 		if vfx != null and is_instance_valid(vfx):
 			vfx.set_visibility_provider(culler.is_position_visible)
 		if tree_fx != null and is_instance_valid(tree_fx):
@@ -138,6 +142,7 @@ func configure_visibility_culling() -> void:
 	else:
 		if animations != null and is_instance_valid(animations):
 			animations.clear_visibility_provider()
+			animations.clear_camera_provider()
 		if vfx != null and is_instance_valid(vfx):
 			vfx.clear_visibility_provider()
 		if tree_fx != null and is_instance_valid(tree_fx):

@@ -8,7 +8,7 @@ extends RefCounted
 ## Works on loaded Resource instances and flat Dictionary fixtures alike.
 
 const SEMANTIC_FOLDERS: Array[String] = [
-	"abilities", "ai_profiles", "events", "heroes", "maps", "relics", "weather", "territory",
+	"abilities", "ai_profiles", "ai_runtime", "events", "heroes", "maps", "relics", "weather", "territory",
 ]
 const TERRITORY_FOLDER: String = "res://data/territory"
 

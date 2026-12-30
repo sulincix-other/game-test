@@ -22,6 +22,11 @@ const FALLBACK_BOUNDS: Rect2 = Rect2(-128.0, -128.0, 256.0, 256.0)
 ## (1/30 s) of extra body overlap during a crush.
 const LARGE_BATTLE_SPACING_THRESHOLD: int = 256
 const LARGE_BATTLE_SPACING_PERIOD: int = 2
+## Massive 1,000+ per-side battles resolve separation every third tick (~10 Hz
+## at 30 Hz simulation) while still rebuilding the query grid every tick; cuts
+## the dominant apply-pass spike with at most two ticks of extra soft overlap.
+const MASSIVE_BATTLE_SPACING_THRESHOLD: int = 1024
+const MASSIVE_BATTLE_SPACING_PERIOD: int = 3
 
 var _spacing_pass_index: int = 0
 
@@ -265,9 +270,15 @@ func get_all_bounds() -> Rect2:
 func _resolve_spacing_domain(domain: StringName, list: Array[SkirmishUnitEntity]) -> void:
 	var count: int = list.size()
 	var is_land: bool = domain != &"naval"
+	var spacing_period: int = (
+		MASSIVE_BATTLE_SPACING_PERIOD if count >= MASSIVE_BATTLE_SPACING_THRESHOLD
+		else LARGE_BATTLE_SPACING_PERIOD
+	)
+	# Exactly one pass in `spacing_period` applies (pass index 1 of 2 or 1 of 3);
+	# the other passes only refresh the cell/scatter grid for queries.
 	var apply_pass: bool = (
 		count < LARGE_BATTLE_SPACING_THRESHOLD
-		or (_spacing_pass_index % LARGE_BATTLE_SPACING_PERIOD) != 0
+		or (_spacing_pass_index % spacing_period) == 1
 	)
 	# Non-apply large-battle passes still rebuild the cell grid/scatter arrays
 	# (cheap next to pair resolution) so wildlife/tower rect queries keep using
@@ -489,8 +500,9 @@ func _resolve_spacing_domain(domain: StringName, list: Array[SkirmishUnitEntity]
 			aminx, amaxx, aminz, amaxz
 		)
 		return
-	# Odd passes apply so large-battle separation alternates with the idle
-	# auto-attack acquisition pass instead of stacking on the same tick.
+	# Large battles apply on 1 of every 2-3 passes (massive 1,000+ battles use
+	# period 3) so separation cost spreads across ticks; the cell grid still
+	# refreshes every tick for exact wildlife/tower/spacing queries.
 	var gap: float = UnitSpacingRules.SEPARATION_GAP
 	for cell_id: int in range(cell_count):
 		var start: int = cell_starts[cell_id]

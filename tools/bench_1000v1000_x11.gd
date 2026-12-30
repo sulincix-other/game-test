@@ -950,6 +950,27 @@ func _run_world_phase_probes(world: Node, iterations: int) -> void:
 	_time_callable("world_tick_units", iterations, func() -> void:
 		world.call("_tick_units", BenchLib.TICK_DELTA)
 	)
+	var probe_units: Array[SkirmishUnitEntity] = []
+	var raw_active: Variant = world.call("get_active_player_ids")
+	if raw_active is Array:
+		for player_id: Variant in raw_active as Array:
+			var player_units: Array = world.call("get_units", int(player_id)) as Array
+			for raw_unit: Variant in player_units:
+				if raw_unit is SkirmishUnitEntity:
+					probe_units.append(raw_unit as SkirmishUnitEntity)
+	if not probe_units.is_empty():
+		_time_callable("world_resolve_unit_spacing", iterations, func() -> void:
+			world.call("_resolve_unit_spacing", probe_units)
+		)
+		_time_callable("world_tick_auto_attack", iterations, func() -> void:
+			world.call("_tick_auto_attack", probe_units)
+		)
+		_time_callable("world_resolve_units_inside_buildings", iterations, func() -> void:
+			world.call("_resolve_units_inside_solid_buildings")
+		)
+		_time_callable("world_enforce_bounds", iterations, func() -> void:
+			world.call("enforce_world_bounds", true)
+		)
 	_time_callable("world_tick_resource_nodes", iterations, func() -> void:
 		world.call("_tick_resource_nodes", BenchLib.TICK_DELTA)
 	)

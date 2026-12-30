@@ -140,6 +140,9 @@ func _run_attack_step() -> void:
 	var min_force: int = AiProgressionRules.min_attack_force(
 		_ai._own_age_order(), _ai._elapsed, _ai.MIN_ATTACK_ARMY, _ai._attack_failed_waves
 	)
+	var explicit_threshold: int = _ai.get_attack_army_threshold_override()
+	if explicit_threshold > 0:
+		min_force = maxi(min_force, explicit_threshold)
 	# Each wave rolls its own style and force so its size, target and approach
 	# cannot be anticipated from the previous one.
 	if _ai._wave_spent and not _ai._assault_engaged:
@@ -373,9 +376,17 @@ func _current_army_value() -> float:
 		return 0.0
 	var total: float = 0.0
 	for unit: SkirmishUnitEntity in _ai._own_units():
-		if unit == null or not unit.is_alive() or unit.is_worker() or unit.is_naval():
+		if unit == null:
 			continue
-		total += ThreatAssessor.estimate_unit_value({"definition": unit.definition})
+		var unit_state: UnitState = unit._state
+		if unit_state == null or not unit_state._is_alive:
+			continue
+		if unit._is_worker_cached or unit._is_naval_cached or unit.definition == null:
+			continue
+		if _ai._threat_assessor != null:
+			total += _ai._threat_assessor._cached_definition_value(unit.definition)
+		else:
+			total += ThreatAssessor.estimate_definition_value(unit.definition)
 	return total
 
 

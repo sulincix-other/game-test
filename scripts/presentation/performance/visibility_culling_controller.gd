@@ -635,7 +635,8 @@ func _apply_entity_visibility_fast() -> void:
 	var d0: float = p0.d; var d1: float = p1.d; var d2: float = p2.d
 	var d3: float = p3.d; var d4: float = p4.d; var d5: float = p5.d
 	var offset: Vector3 = ENTITY_CENTER_OFFSET
-	var refresh_pass: bool = (_update_count & 3) == 0
+	# Late visual/indicator node refresh is a safety net only; 16-pass cadence.
+	var refresh_pass: bool = (_update_count & 15) == 0
 	var has_filter: bool = _entity_filter.is_valid()
 	var entity_filter: Callable = _entity_filter
 	var index: int = _entity_records.size() - 1
@@ -684,7 +685,7 @@ func _apply_entity_visibility_fast() -> void:
 
 func _update_entity_visibility(record: EntityRecord) -> void:
 	var entity: Node3D = record.entity
-	if record.culled or (_update_count & 3) == 0 or record.visual_root == null:
+	if record.culled or (_update_count & 15) == 0 or record.visual_root == null:
 		_refresh_entity_nodes(record)
 	var center: Vector3 = entity.global_position + ENTITY_CENTER_OFFSET
 	var radius: float = record.radius

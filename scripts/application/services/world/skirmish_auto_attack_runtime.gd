@@ -754,9 +754,10 @@ func _within_leash(anchor: Vector3, target_pos: Vector3, vision_range: float) ->
 	var radius: float = vision_range * AutoAttackRules.LEASH_MULTIPLIER
 	if radius <= 0.0:
 		return false
+	var limit: float = radius + AutoAttackRules.DISTANCE_EPSILON
 	var dx: float = anchor.x - target_pos.x
 	var dz: float = anchor.z - target_pos.z
-	return sqrt(dx * dx + dz * dz) <= radius + AutoAttackRules.DISTANCE_EPSILON
+	return dx * dx + dz * dz <= limit * limit
 
 
 ## Per-tick hostile-owner lookup cache for auto-attack candidate filtering.

@@ -3,11 +3,11 @@ extends WorldEnvironment
 ## Presentation-only lighting/shadow director attached to the match
 ## WorldEnvironment. Keeps the directional shadow cascade scaled to the map
 ## bounds (maps can grow via OPEN-MAP presets), tunes PSSM splits, penumbra and
-## bias for clean soft shadows, gates post-processing per graphics preset,
-## adapts nonessential presentation when sustained frame time is slow (via
-## [AdaptiveQualityGovernor], never touching 3D models/animations or saved
-## settings), and spawns the [ContactShadowField] that grounds units, buildings
-## and trees with cheap radial blobs.
+## bias for clean soft shadows, gates post-processing strictly by the player's
+## persisted graphics preset (never by frame rate), and spawns the
+## [ContactShadowField] that grounds units, buildings and trees with cheap
+## radial blobs. Graphics quality stays fixed at the manual Low/Medium/High
+## selection: slow frames never reduce render scale, shadows or effects.
 ##
 ## Renderer notes: the environment resource also authors SSAO and light
 ## volumetric fog for Forward+/Mobile. Under the Compatibility (OpenGL/WebGL)
@@ -50,8 +50,6 @@ var _last_extent: Vector2 = Vector2.ZERO
 var _last_quality: int = -1
 var _recheck_elapsed: float = 0.0
 var _setup_done: bool = false
-var _governor: AdaptiveQualityGovernor = AdaptiveQualityGovernor.new()
-var _adaptive_level: int = AdaptiveQualityGovernor.LEVEL_FULL
 
 
 func _ready() -> void:
@@ -64,16 +62,6 @@ func get_contact_field() -> ContactShadowField:
 
 func get_effective_shadow_distance() -> float:
 	return _sun.directional_shadow_max_distance if _sun != null else 0.0
-
-
-## Current adaptive battle quality level (0 full preset, 1 reduced, 2 minimal).
-func get_adaptive_quality_level() -> int:
-	return _adaptive_level
-
-
-## True while frame-time adaptation has reduced nonessential presentation.
-func is_adaptive_quality_active() -> bool:
-	return _adaptive_level > AdaptiveQualityGovernor.LEVEL_FULL
 
 
 ## Re-applies the current graphics quality preset to the atmosphere and sun.
@@ -106,10 +94,6 @@ func _refresh_scene_refs(parent: Node) -> void:
 func _process(delta: float) -> void:
 	if not _setup_done:
 		return
-	var sampled_level: int = _governor.sample(delta)
-	if sampled_level != _adaptive_level:
-		_adaptive_level = sampled_level
-		_apply_shadow_setup()
 	_recheck_elapsed += delta
 	if _recheck_elapsed < RECHECK_INTERVAL:
 		return
@@ -119,8 +103,6 @@ func _process(delta: float) -> void:
 		if parent != null:
 			_refresh_scene_refs(parent)
 	if GameSettings.get_graphics_quality() != _last_quality:
-		_governor.reset()
-		_adaptive_level = _governor.get_level()
 		_apply_shadow_setup()
 	else:
 		var extent: Vector2 = _current_extent()
@@ -143,12 +125,7 @@ func _apply_shadow_setup() -> void:
 	_last_quality = quality
 	if environment != null:
 		GraphicsSettingsApplier.apply_to_environment(environment, quality)
-		if _adaptive_level >= AdaptiveQualityGovernor.LEVEL_MINIMAL:
-			if environment.glow_enabled:
-				environment.glow_enabled = false
-			if environment.fog_enabled:
-				environment.fog_enabled = false
-		_apply_environment_post_process(environment, quality, _adaptive_level)
+		_apply_environment_post_process(environment, quality)
 	if _sun != null and is_instance_valid(_sun):
 		var extent: Vector2 = _current_extent()
 		_last_extent = extent
@@ -157,8 +134,8 @@ func _apply_shadow_setup() -> void:
 		if diagonal > 0.0:
 			distance = clampf(diagonal * SHADOW_DISTANCE_RATIO, SHADOW_DISTANCE_MIN, SHADOW_DISTANCE_MAX)
 		# Two cascades instead of four halve shadow-map draw passes while keeping
-		# near-field contact shadows crisp; the graphics preset caps reach (Low 36m
-		# disabled, Medium 65m, High up to 96m).
+		# near-field contact shadows crisp; the graphics preset caps reach
+		# (Low 36m, Medium 65m, High up to 96m).
 		_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 		_sun.directional_shadow_split_1 = SPLIT_2
 		_sun.directional_shadow_blend_splits = false
@@ -169,47 +146,16 @@ func _apply_shadow_setup() -> void:
 		_sun.shadow_normal_bias = SHADOW_NORMAL_BIAS
 		_sun.shadow_opacity = 1.0
 		GraphicsSettingsApplier.apply_to_directional_light(_sun, quality, distance)
-		if _adaptive_level >= AdaptiveQualityGovernor.LEVEL_REDUCED:
-			_sun.directional_shadow_max_distance = maxf(
-				1.0,
-				_sun.directional_shadow_max_distance
-				* AdaptiveQualityGovernor.ADAPTIVE_SHADOW_DISTANCE_SCALE
-			)
-		if _adaptive_level >= AdaptiveQualityGovernor.LEVEL_MINIMAL:
-			_sun.shadow_enabled = false
-	_apply_adaptive_viewport(quality)
 	_apply_contact_shadow_state()
-
-
-## Battle adaptation only overrides presentation state: full 3D models and
-## ordered limb/pose animation remain enabled at every level.
-func _apply_adaptive_viewport(quality: int) -> void:
-	if GraphicsSettingsApplier.is_headless():
-		return
-	var tree: SceneTree = Engine.get_main_loop() as SceneTree
-	if tree == null or tree.root == null:
-		return
-	var target_scale: float = AdaptiveQualityGovernor.effective_render_scale(
-		GraphicsSettingsApplier.get_render_scale(quality), _adaptive_level
-	)
-	if not is_equal_approx(tree.root.scaling_3d_scale, target_scale):
-		tree.root.scaling_3d_scale = target_scale
-	var target_msaa: Viewport.MSAA = (
-		Viewport.MSAA_DISABLED if _adaptive_level >= AdaptiveQualityGovernor.LEVEL_MINIMAL
-		else GraphicsSettingsApplier.get_msaa_3d(quality)
-	)
-	if tree.root.msaa_3d != target_msaa:
-		tree.root.msaa_3d = target_msaa
 
 
 func _apply_contact_shadow_state() -> void:
 	if _field == null or not is_instance_valid(_field):
 		return
-	var active: bool = _adaptive_level == AdaptiveQualityGovernor.LEVEL_FULL
-	if _field.visible != active:
-		_field.visible = active
-	if _field.is_processing() != active:
-		_field.set_process(active)
+	if not _field.visible:
+		_field.visible = true
+	if not _field.is_processing():
+		_field.set_process(true)
 
 
 ## Current rendering method ("forward_plus", "mobile" or "gl_compatibility").
@@ -228,18 +174,15 @@ static func renderer_supports_volumetric_fog() -> bool:
 	return current_rendering_method() == RENDERER_FORWARD_PLUS
 
 
-## Gates SSAO/SSIL/volumetric fog per graphics preset, renderer capability and
-## adaptive battle level, keeping the authored look where supported. Glow and
-## depth fog are already handled by [GraphicsSettingsApplier.apply_to_environment].
-## Every preset keeps the same authored lighting (SSAO, SSIL and volumetric
-## fog) so Low looks like Medium/High; presets only differ in render scale,
-## MSAA and shadow budget. Under the Compatibility renderer (OpenGL/WebGL)
-## SSAO, SSIL and volumetric fog are switched off because the engine ignores
-## them. Adaptive REDUCED turns volumetric fog off; MINIMAL disables optional
-## post-processing on slow frames.
-func _apply_environment_post_process(
-	env: Environment, quality: int, adaptive_level: int = AdaptiveQualityGovernor.LEVEL_FULL
-) -> void:
+## Gates SSAO/SSIL/volumetric fog per graphics preset and renderer capability,
+## keeping the authored look where supported. Glow and depth fog are handled by
+## [GraphicsSettingsApplier.apply_to_environment]. Every preset keeps the same
+## authored lighting (SSAO, SSIL and volumetric fog) so Low looks like
+## Medium/High; presets only differ in render scale, MSAA and shadow budget.
+## Under the Compatibility renderer (OpenGL/WebGL) SSAO, SSIL and volumetric
+## fog are off because the engine ignores them. Quality is fixed by the
+## player's preset and never lowered automatically on slow frames.
+func _apply_environment_post_process(env: Environment, quality: int) -> void:
 	GraphicsSettingsApplier.normalize_quality(quality)
 	if not env.has_meta(META_BASE_SSAO_ENABLED):
 		env.set_meta(META_BASE_SSAO_ENABLED, env.ssao_enabled)
@@ -248,13 +191,9 @@ func _apply_environment_post_process(
 	var base_ssil: bool = bool(env.get_meta(META_BASE_SSIL_ENABLED))
 	var can_ssao: bool = renderer_supports_ssao()
 	var can_volumetric: bool = renderer_supports_volumetric_fog()
-	var reduced: bool = adaptive_level >= AdaptiveQualityGovernor.LEVEL_REDUCED
-	var minimal: bool = adaptive_level >= AdaptiveQualityGovernor.LEVEL_MINIMAL
-	var target_ssao: bool = base_ssao and can_ssao and not minimal
-	var target_ssil: bool = base_ssil and can_ssao and not minimal
-	var target_volumetric: bool = (
-		AUTHORED_VOLUMETRIC_FOG_ENABLED and can_volumetric and not reduced
-	)
+	var target_ssao: bool = base_ssao and can_ssao
+	var target_ssil: bool = base_ssil and can_ssao
+	var target_volumetric: bool = AUTHORED_VOLUMETRIC_FOG_ENABLED and can_volumetric
 	if env.ssao_enabled != target_ssao:
 		env.ssao_enabled = target_ssao
 	if env.ssil_enabled != target_ssil:

@@ -39,6 +39,10 @@ var _solid_def_ids: Array[StringName] = []
 var _solid_positions: Array[Vector3] = []
 var _solid_yaws: Array[float] = []
 var _solid_cell_map: Dictionary = {}
+## Union of every blocker broadphase rect; lets the per-tick safety net skip
+## units far from any building in O(1) before any grid lookup.
+var _solid_union_rect: Rect2 = Rect2()
+var _solid_union_valid: bool = false
 
 
 func configure(world: SkirmishWorld) -> void:
@@ -91,10 +95,16 @@ func _rebuild_cache(live: Array[BuildingEntity]) -> void:
 	_solid_positions.clear()
 	_solid_yaws.clear()
 	_solid_cell_map.clear()
+	_solid_union_valid = false
 	for building: BuildingEntity in live:
 		var index: int = _solid_blockers.size()
 		var obb: Dictionary = _world.get_building_obb(building)
 		var bounds_rect: Rect2 = FootprintCollision.obb_bounds(obb).grow(BROAD_REACH)
+		if not _solid_union_valid:
+			_solid_union_rect = bounds_rect
+			_solid_union_valid = true
+		else:
+			_solid_union_rect = _solid_union_rect.merge(bounds_rect)
 		_solid_blockers.append(building)
 		_solid_obbs.append(obb)
 		_solid_obb_bounds.append(bounds_rect)
@@ -182,8 +192,13 @@ func push_overlapping_units_out(
 ## exceptions are never pushed.
 func resolve_units_inside_solid_buildings() -> int:
 	ensure_solid_blocker_cache()
-	if _solid_blockers.is_empty():
+	if _solid_blockers.is_empty() or not _solid_union_valid:
 		return 0
+	var move_rect: Rect2 = _solid_union_rect
+	var min_x: float = move_rect.position.x
+	var max_x: float = move_rect.end.x
+	var min_z: float = move_rect.position.y
+	var max_z: float = move_rect.end.y
 	var moved_count: int = 0
 	for unit: SkirmishUnitEntity in _world._unit_entities:
 		if not is_instance_valid(unit):
@@ -194,9 +209,11 @@ func resolve_units_inside_solid_buildings() -> int:
 		var pos: Vector3 = unit.global_position
 		var px: float = pos.x
 		var pz: float = pos.z
+		if px < min_x or px > max_x or pz < min_z or pz > max_z:
+			continue
 		var key: int = (
-			((floori(px / SOLID_CELL_SIZE) & 0xffff) << 16)
-			| (floori(pz / SOLID_CELL_SIZE) & 0xffff)
+			((floori(px * 0.125) & 0xffff) << 16)
+			| (floori(pz * 0.125) & 0xffff)
 		)
 		var bucket_variant: Variant = _solid_cell_map.get(key)
 		if not (bucket_variant is Array):

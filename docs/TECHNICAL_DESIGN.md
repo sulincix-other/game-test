@@ -173,7 +173,7 @@ Skirmish unit/building collision and build-placement checks use gameplay-level t
 
 ## Rendering presets
 
-Low/Medium/High keep identical authored lighting (`GraphicsSettingsApplier.apply_to_environment`, `AtmosphereDirector._apply_environment_post_process`: glow, depth fog, volumetric fog, SSAO, SSIL and sun shadows). Presets only change cost controls: 3D render scale (0.6 / 1.0 / 1.0), MSAA (off/off/2x), directional shadow reach/atlas size/filter quality and point-light shadows (off on Low). The adaptive governor still drops volumetric fog and optional post-processing when frames stay slow.
+Low/Medium/High keep identical authored lighting (`GraphicsSettingsApplier.apply_to_environment`, `AtmosphereDirector._apply_environment_post_process`: glow, depth fog, volumetric fog, SSAO, SSIL and sun shadows). Presets only change cost controls: 3D render scale (0.6 / 1.0 / 1.0), MSAA (off/off/2x), directional shadow reach/atlas size/filter quality and point-light shadows (off on Low). Graphics quality is fixed at the player's persisted preset: the former FPS-driven `AdaptiveQualityGovernor` (auto render-scale/shadow/fog/glow/MSAA reduction) was removed in Rev 107, so slow frames never lower resolution or visual effects. Presentation-only LOD (camera-distance animation/MultiMesh cadence, mass-battle VFX scan cadence) changes update frequency only, never disables full 3D models or limb animations.
 
 ## Authority boundaries
 
