@@ -1,4 +1,4 @@
-# NEXT TODO — Wars of Zurna (Rev 104, AI structure review, island colonies, Low lighting parity)
+# NEXT TODO — Wars of Zurna (Rev 105, 1.5.3 release packaging)
 
 > **Rev 102 (2026-12-30): 1.5.2 patch release metadata on top of Rev 101 `54bf64c` — no score change (snapshot remains 96.9/100 weighted 96.91; #37 stays 99, 60 FPS open).** Version 1.5.2 across project/presets/menu/BuildInfo/Android code 10; `docs/RELEASE_NOTES_1.5.2.md`; CHANGELOG `[1.5.2]`; README/RELEASE/ARTIFACTS/CHECKLIST/KNOWN_LIMITATIONS/GAME_DESIGN/TECHNICAL_DESIGN/SCORECARD Rev 102/github_release_pages synced; hosted v1.5.1 verified (52713225660/52713225757/52713225772, 8 assets); local gate inherited from Rev 101: **83 suites / 719 tests / 719 passed / 0 failed / 18,867 assertions PASS**, validator 226 `.tres` 0/0, hygiene 4/4, staged-load max gap 1751.5→649.4 ms; push triggers `release.yml` auto-tag/release `v1.5.2`.
 >
@@ -19,6 +19,13 @@
 > **Rev 94 (2026-12-30, wave commit `2bb2869` pushed; packaged as 1.5.0; 1.4.0 released `f905fdf`).** Snapshot **96.9 / 100**, weighted **96.91** (#1 97→98, #4 98→99, #13 96→97, #16 96→97, #19 97→98; #34 and #37 stay 99 — 60 FPS open). Full suite **79 suites / 703 tests / 703 passed / 0 failed / 18,724 assertions PASS**; validator 0 errors/0 warnings; hygiene 4/4. Wave: wall→gate conversion fix, upgrade-only building lineage (Command Post/Siege Foundry/Forgehold/Grand Armory, Reinforced/Great Wall), building-edge stuck fix, cannon/artillery projectile VFX, AI decision spike gate + AI conversions, merged Worker tab, sheep carry controls (`carry_sheep` C; network allowlist **38 actions**). Details `docs/PROJECT_SCORECARD.md` Rev 94 + `docs/performance/post_1_3_0_optimization.md` "AI decision spike wave".
 >
 > Previous: **1.4.0 release (`f905fdf`, hosted verified: release run 52607971457, CI 52607971505, Pages 52607971465/52608168537, 8 assets) — Rev 92 wave + Rev 93 release metadata (2026-12-29).** Rev 92 snapshot 96.8 / weighted 96.78; full suite 70 suites / 655 tests / 17,296 assertions PASS.
+
+### Rev 105 checklist
+
+- [x] **1.5.3 release metadata:** project.godot 1.5.3, Windows preset 1.5.3.0, Android code 11 / name 1.5.3, menu `RELEASE  ·  v1.5.3`, BuildInfo, `docs/RELEASE_NOTES_1.5.3.md`, CHANGELOG `[1.5.3]`, docs synced; CODEBASE_MAP `c9b5475-rev105`.
+- [x] Local gate inherited from Rev 104 `4ecf4e6`: 88 suites / 740 tests / 20,655 assertions PASS; validator 226 `.tres` 0/0; hygiene 4/4.
+- [ ] Hosted `v1.5.3` release/CI/Pages result recorded after push.
+- [ ] Free audio asset research + sound improvements; async roadmap; 60 FPS target.
 
 ### Rev 104 checklist
 

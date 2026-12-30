@@ -2,7 +2,7 @@
 
 Use this gate before tagging or distributing any build. Rules: `AGENTS.md` §0.2/§15.3 (targeted tests; rerun **only** the failing test/method via `TEST_FILTER`), `docs/RELEASE.md` (policy/commands), `docs/RELEASE_ARTIFACTS.md` (artifacts/checksums/pipeline), `docs/KNOWN_LIMITATIONS.md` (accepted gaps). Record exact commands/results and exceptions in the sign-off log at the bottom.
 
-Current version: **1.5.2** (`release`) · Engine: **Godot 4.8.stable.official.6b1d9928d** · Release commit: the 1.5.2 version-bump commit on top of `54bf64c` (scorecard **Rev 101 — 96.9/100**, 40 categories, weighted 96.91; Rev 102 = release metadata only; current tree: 83 headless suites / 719 tests / 18,867 assertions, 226 `.tres`, 49 buildings, 69 units, 8 heroes, 15 selectable map types = 13 concrete + unknown/random + authored Test Valley, 38-action network allowlist). CI workflows: `.github/workflows/ci.yml` (fast gate + manual Linux release smoke), `.github/workflows/release.yml` (Linux/Windows/server + Web + Android debug artifacts + checksums + packaged smoke + advisory Windows smoke) and `.github/workflows/pages.yml` (WebGL Pages). 1.5.2 packages the Rev 101 async/thread loading wave + 1.5.1 Rev 96–99 performance/stability waves (1.5.0 Rev 94 content remains included): wall→gate conversion on any two adjacent same-tier walls, upgrade-only building lineage (Reinforced/Great Wall, Command Post, Siege Foundry, Forgehold, Grand Armory), building-edge stuck fix, visible cannon/artillery projectiles, AI decision spike gate + AI conversions, merged Worker tab + `C` sheep carry (60 FPS at 1000v1000 still open); earlier 1.4.0/1.3.0/1.2.x feature/optimization/refactor/WebGL/cross-play waves remain included.
+Current version: **1.5.3** (`release`) · Engine: **Godot 4.8.stable.official.6b1d9928d** · Release commit: the 1.5.3 version-bump commit on top of `c9b5475` (scorecard **Rev 104 — 96.9/100**, 40 categories, weighted 96.91; Rev 105 = release metadata only; current tree: 88 headless suites / 740 tests / 20,655 assertions).
 
 ## 0. Release decision & scope freeze
 
@@ -152,6 +152,13 @@ See `docs/RELEASE_ARTIFACTS.md` §3/§3c, `docs/integration/github_release_pages
 - [x] Release gate inherited from Rev 99 `b13460c`: full suite **81 suites / 714 tests / 714 passed / 0 failed / 18,819 assertions PASS**; validator **226 `.tres` 0/0**; hygiene **4/4**; deterministic hashes unchanged (`1588333385`, `855348440`); version-string greps + `git diff --check` clean.
 - [x] Hosted v1.5.0 historical verification recorded: release run 52619689642 success, CI 52619689751 success, Pages 52619689759 success, target `91fc1a6`, 8 assets.
 - [x] Hosted `release.yml` auto-tag/release `v1.5.1` + CI + Pages + advisory Windows smoke result recorded below and in `docs/integration/github_release_pages.md`: release run 52713225660 success (all 4 jobs incl. Linux packaged smoke + advisory Windows smoke), CI 52713225757 success, Pages 52713225772 success, pages deploy 52713394129 success, 8 assets, target `c5fb509`, published 2026-12-30T08:38:57Z.
+
+## Rev 105 — 1.5.3 release metadata checklist (2026-12-30)
+
+- [x] Version bumped: `project.godot` `config/version="1.5.3"`, Windows preset `file_version`/`product_version="1.5.3.0"`, Android `version/code=11` / `version/name="1.5.3"`, main menu `RELEASE  ·  v1.5.3`, `BuildInfo` examples 1.5.3.
+- [x] `docs/RELEASE_NOTES_1.5.3.md` finalized; README/RELEASE/RELEASE_ARTIFACTS/RELEASE_CHECKLIST/KNOWN_LIMITATIONS/CHANGELOG/GAME_DESIGN/TECHNICAL_DESIGN/PROJECT_SCORECARD Rev 105/github_release_pages/HANDOFF/NEXT_TODO/LEAD_CHECKLIST synced; `CODEBASE_MAP` `c9b5475-rev105`.
+- [x] Release gate inherited from Rev 104 `4ecf4e6`: full suite **88 suites / 740 tests / 740 passed / 20,655 assertions PASS**; validator **226 `.tres` 0/0**; hygiene **4/4**; version greps + diff/check + map check clean.
+- [ ] Hosted `release.yml` auto-tag/release `v1.5.3` + CI + Pages + advisory Windows smoke result recorded after push.
 
 ## Rev 102 — 1.5.2 release metadata checklist (2026-12-30)
 

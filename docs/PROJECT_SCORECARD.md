@@ -5,6 +5,12 @@
 > olandan başla. kategori sayısını arttır ve daha detaylı analiz et." · always report the
 > FULL table; test rule: rerun only the failing test, never whole passing batches.
 
+## Revision 105 — 1.5.3 release packaging (2026-12-30)
+
+- **No score change: scoring snapshot remains Rev 104/94 — 96.9 / 100 (weighted 96.91, 40 categories); #37 stays 99 (60 FPS still open).** Rev 105 is release-metadata/packaging for the Rev 103–104 AI/naval/colony/lighting waves; strict 3D/limb animation and server authority unchanged.
+- **1.5.3 patch release trigger:** `project.godot` `config/version="1.5.3"`, Windows preset `file_version`/`product_version="1.5.3.0"`, Android `version/code=11` / `version/name="1.5.3"`, main menu `RELEASE  ·  v1.5.3`, `BuildInfo` examples; finalized `docs/RELEASE_NOTES_1.5.3.md`; README/RELEASE/RELEASE_ARTIFACTS/RELEASE_CHECKLIST/KNOWN_LIMITATIONS/CHANGELOG/GAME_DESIGN/TECHNICAL_DESIGN/HANDOFF/NEXT_TODO/LEAD_CHECKLIST/github_release_pages synced; `CODEBASE_MAP` `c9b5475-rev105`.
+- **Validation (inherited from Rev 104 `4ecf4e6`):** full suite **88 suites / 740 tests / 740 passed / 0 failed / 20,655 assertions PASS**; validator 226 `.tres` 0/0; hygiene 4/4; AI benches sea 25.2 ms / 1000v1000 25.5 ms / 8p 39.3 ms; version greps + diff/check + map check clean. Push triggers `release.yml` auto-tag/release `v1.5.3` + CI + Pages; hosted result recorded after completion.
+
 ## Revision 104 — AI structure review, island colonies, rule audit & Low lighting parity (2026-12-30)
 
 - **No score change: 96.9 / 100 (weighted 96.91); #37 stays 99 while 60 FPS is open.**
