@@ -172,6 +172,31 @@ func test_trigger_attack_does_not_snap() -> void:
 	await get_scene_tree().process_frame
 
 
+func test_cached_attack_pose_matches_first_animator() -> void:
+	ProceduralAnimatorPoses._attack_pose_cache.clear()
+	ProceduralAnimatorPoses._attack_pose_cache_count = 0
+	var rig_a: Dictionary = _spawn(&"unit.swordsman")
+	var rig_b: Dictionary = _spawn(&"unit.swordsman")
+	var anim_a: ProceduralAnimator = rig_a["animator"] as ProceduralAnimator
+	var anim_b: ProceduralAnimator = rig_b["animator"] as ProceduralAnimator
+	anim_a.set_mode(ProceduralAnimator.Mode.ATTACK)
+	anim_b.set_mode(ProceduralAnimator.Mode.ATTACK)
+	for _step: int in range(30):
+		anim_a.advance(DT)
+		anim_b.advance(DT)
+		var snap_a: Dictionary = _pose_snapshot(anim_a)
+		var snap_b: Dictionary = _pose_snapshot(anim_b)
+		assert_almost_eq((snap_a["root_pos"] as Vector3).distance_to(snap_b["root_pos"] as Vector3), 0.0, 0.0001, "cached attack root pos parity")
+		assert_almost_eq((snap_a["root_rot"] as Vector3).distance_to(snap_b["root_rot"] as Vector3), 0.0, 0.0001, "cached attack root rot parity")
+		var limbs_a: Dictionary = snap_a["limbs"] as Dictionary
+		var limbs_b: Dictionary = snap_b["limbs"] as Dictionary
+		for slot: StringName in SLOTS:
+			assert_almost_eq((limbs_a[slot] as Vector3).distance_to(limbs_b[slot] as Vector3), 0.0, 0.0001, "cached attack limb parity %s" % String(slot))
+	(rig_a["host"] as Node).queue_free()
+	(rig_b["host"] as Node).queue_free()
+	await get_scene_tree().process_frame
+
+
 func _snapshot_delta(a: Dictionary, b: Dictionary) -> float:
 	var worst: float = 0.0
 	worst = maxf(worst, ((a["root_pos"] as Vector3) - (b["root_pos"] as Vector3)).length())

@@ -408,19 +408,14 @@ func _try_train_ships() -> void:
 
 
 func _count_ships() -> int:
-	var count: int = 0
-	for unit: SkirmishUnitEntity in _ai._own_units():
-		if unit.is_alive() and unit.is_naval():
-			count += 1
-	return count
+	return (
+		_ai._query_cache._own_ship_units().size()
+		+ _ai._query_cache._own_boat_units().size()
+	)
 
 
 func _count_fishing_boats() -> int:
-	var count: int = 0
-	for unit: SkirmishUnitEntity in _ai._own_units():
-		if unit.is_alive() and unit.is_naval() and unit.is_worker():
-			count += 1
-	return count
+	return _ai._query_cache._own_boat_units().size()
 
 
 func _constructed_dock_or_shipyard() -> BuildingEntity:

@@ -86,6 +86,9 @@ var _cells_precomputed: bool = false
 var _flood_gen: PackedInt32Array = PackedInt32Array()
 var _flood_stack: PackedInt32Array = PackedInt32Array()
 var _flood_search_gen: int = 0
+## Cells in a connected component larger than POCKET_PROBE_LIMIT for the
+## current grid version: later queries skip the bounded pocket flood from them.
+var _large_component_cells: PackedByteArray = PackedByteArray()
 ## Run-length connected components, cached once per grid version.
 var _components_ready: bool = false
 var _run_row_begin: PackedInt32Array = PackedInt32Array()
@@ -148,6 +151,9 @@ func ensure_grid(
 	_run_end = PackedInt32Array()
 	_comp_parent = PackedInt32Array()
 	_safe_rect = bounds.grow(-_inset)
+	if _large_component_cells.size() != _cols * _rows:
+		_large_component_cells.resize(_cols * _rows)
+	_large_component_cells.fill(0)
 	if _g_gen.size() != _cols * _rows:
 		_flood_gen = PackedInt32Array()
 		_flood_gen.resize(_cols * _rows)
@@ -282,6 +288,8 @@ func line_clear(from: Vector2, to: Vector2) -> bool:
 	var usable: bool = true
 	var flagged: bool = not _cell_flags.is_empty()
 	var inv_cell: float = 1.0 / _cell_size
+	var callback: Callable = _is_blocked
+	var evals: int = callback_evaluations
 	for step: int in range(steps + 1):
 		var t: float = float(step) / float(steps)
 		var point: Vector2 = from + delta * t
@@ -294,10 +302,11 @@ func line_clear(from: Vector2, to: Vector2) -> bool:
 			):
 				continue
 		# _safe_rect is convex and both endpoints were checked above.
-		callback_evaluations += 1
-		if bool(_is_blocked.call(point.x, point.y)):
+		evals += 1
+		if bool(callback.call(point.x, point.y)):
 			usable = false
 			break
+	callback_evaluations = evals
 	return usable
 
 
@@ -446,19 +455,19 @@ func _is_block_blocked(x: float, z: float) -> bool:
 	return false
 
 
-func _in_grid(point: Vector2) -> bool:
-	return _cell_inside(world_to_cell(point))
+func _in_grid(point: Vector2) -> bool: return _cell_inside(world_to_cell(point))
 
 
 func _cell_inside(cell: Vector2i) -> bool:
 	return cell.x >= 0 and cell.y >= 0 and cell.x < _cols and cell.y < _rows
-
 
 func _goal_in_tiny_closed_pocket(start_cell: Vector2i, goal_cell: Vector2i) -> bool:
 	var cols: int = _cols
 	var rows: int = _rows
 	var start_index: int = start_cell.y * cols + start_cell.x
 	var goal_index: int = goal_cell.y * cols + goal_cell.x
+	if _large_component_cells[goal_index] != 0:
+		return false
 	_flood_search_gen += 1
 	if _flood_search_gen >= 2147483000:
 		_flood_gen.fill(0)
@@ -480,6 +489,7 @@ func _goal_in_tiny_closed_pocket(start_cell: Vector2i, goal_cell: Vector2i) -> b
 			var n: int = current - 1
 			if _flood_gen[n] != gen and _flood_passable(n, cx - 1, cy, precomputed):
 				if tail > POCKET_PROBE_LIMIT:
+					_mark_large_component(gen)
 					return false
 				_flood_gen[n] = gen
 				_flood_stack[tail] = n
@@ -488,6 +498,7 @@ func _goal_in_tiny_closed_pocket(start_cell: Vector2i, goal_cell: Vector2i) -> b
 			var n: int = current + 1
 			if _flood_gen[n] != gen and _flood_passable(n, cx + 1, cy, precomputed):
 				if tail > POCKET_PROBE_LIMIT:
+					_mark_large_component(gen)
 					return false
 				_flood_gen[n] = gen
 				_flood_stack[tail] = n
@@ -496,6 +507,7 @@ func _goal_in_tiny_closed_pocket(start_cell: Vector2i, goal_cell: Vector2i) -> b
 			var n: int = current - cols
 			if _flood_gen[n] != gen and _flood_passable(n, cx, cy - 1, precomputed):
 				if tail > POCKET_PROBE_LIMIT:
+					_mark_large_component(gen)
 					return false
 				_flood_gen[n] = gen
 				_flood_stack[tail] = n
@@ -504,11 +516,22 @@ func _goal_in_tiny_closed_pocket(start_cell: Vector2i, goal_cell: Vector2i) -> b
 			var n: int = current + cols
 			if _flood_gen[n] != gen and _flood_passable(n, cx, cy + 1, precomputed):
 				if tail > POCKET_PROBE_LIMIT:
+					_mark_large_component(gen)
 					return false
 				_flood_gen[n] = gen
 				_flood_stack[tail] = n
 				tail += 1
 	return true
+
+
+func _mark_large_component(gen: int) -> void:
+	var cells: PackedByteArray = _large_component_cells
+	var stack: PackedInt32Array = _flood_stack
+	for index: int in range(mini(stack.size(), POCKET_PROBE_LIMIT + 2)):
+		var cell: int = stack[index]
+		if _flood_gen[cell] == gen:
+			cells[cell] = 1
+	_large_component_cells = cells
 
 
 func _flood_passable(index: int, cell_x: int, cell_y: int, precomputed: bool) -> bool:
@@ -741,12 +764,12 @@ func _astar(
 						continue
 			if _closed_gen[next_index] == gen:
 				continue
-			if not _edge_is_clear_idx(current_x, current_y, nx, ny, dx, dy):
-				continue
 			var step_cost: float = SQRT2 if diagonal else 1.0
 			var tentative: float = current_g + step_cost
 			var old_g: float = _g_score[next_index] if _g_gen[next_index] == gen else INF
 			if tentative >= old_g:
+				continue
+			if not _edge_is_clear_idx(current_x, current_y, nx, ny, dx, dy):
 				continue
 			_g_gen[next_index] = gen
 			_g_score[next_index] = tentative
@@ -830,17 +853,32 @@ func _edge_is_clear_idx(
 			_edge_state[base_index] = _edge_state[base_index] | (_EDGE_CLEAR << shift)
 			return true
 	last_edge_checks += 1
-	var from: Vector2 = _origin + (Vector2(float(cx), float(cy)) + Vector2(0.5, 0.5)) * _cell_size
-	var to: Vector2 = _origin + (Vector2(float(nx), float(ny)) + Vector2(0.5, 0.5)) * _cell_size
+	var cell_size: float = _cell_size
+	var from: Vector2 = _origin + (Vector2(float(cx), float(cy)) + Vector2(0.5, 0.5)) * cell_size
+	var to: Vector2 = _origin + (Vector2(float(nx), float(ny)) + Vector2(0.5, 0.5)) * cell_size
 	var delta: Vector2 = to - from
 	var distance: float = delta.length()
 	var steps: int = maxi(1, ceili(distance / LINE_STEP))
 	var clear: bool = true
+	var min_x: float = _safe_rect.position.x
+	var min_z: float = _safe_rect.position.y
+	var max_x: float = _safe_rect.end.x
+	var max_z: float = _safe_rect.end.y
+	var rect_valid: bool = max_x > min_x and max_z > min_z
+	var callback: Callable = _is_blocked
+	var evals: int = callback_evaluations
 	for step: int in range(1, steps):
 		var point: Vector2 = from + delta * (float(step) / float(steps))
-		if not _in_safe_rect(point) or not is_clear_at(point):
+		if not rect_valid or point.x < min_x or point.x >= max_x \
+				or point.y < min_z or point.y >= max_z:
 			clear = false
 			break
+		if callback.is_valid():
+			evals += 1
+			if bool(callback.call(point.x, point.y)):
+				clear = false
+				break
+	callback_evaluations = evals
 	_edge_state[base_index] = _edge_state[base_index] | ((_EDGE_CLEAR if clear else _EDGE_BLOCKED) << shift)
 	return clear
 

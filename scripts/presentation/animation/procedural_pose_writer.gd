@@ -86,7 +86,12 @@ static func apply_limbs(
 ## solved wrist offsets never jump between ±PI branches (allocation-free scalar
 ## implementation of the original three-candidate shift search).
 static func nearest_euler_equivalent(basis: Basis, ref: Vector3) -> Vector3:
-	var e: Vector3 = basis.get_euler()
+	return nearest_euler_equivalent_from_euler(basis.get_euler(), ref)
+
+
+## Same as [method nearest_euler_equivalent] when the basis Euler angles are
+## already available (cached attack pose wrist templates skip Basis.get_euler).
+static func nearest_euler_equivalent_from_euler(e: Vector3, ref: Vector3) -> Vector3:
 	var rx: float = ref.x
 	var ry: float = ref.y
 	var rz: float = ref.z
@@ -181,7 +186,9 @@ static func apply_weapon_wrist_targets(animator: ProceduralAnimator) -> void:
 				and animator._wc_rest_l == animator._wrist_rest_axis_l:
 			offsets[12] = animator._wc_out_l
 			animator._last_wrist_mode_l = animator._mode
-		else:
+		elif not _try_cached_wrist_aim(
+			animator, true, arm_l_total, animator._weapon_aim_l, animator._wrist_rest_axis_l
+		):
 			_solve_wrist_aim(animator, true, animator._weapon_aim_l, animator._wrist_rest_axis_l)
 	if animator._weapon_aim_r_requested and (mask & 8192) != 0:
 		var arm_r_total: Vector3 = animator._arm_r_base + offsets[1]
@@ -190,8 +197,52 @@ static func apply_weapon_wrist_targets(animator: ProceduralAnimator) -> void:
 				and animator._wc_rest_r == animator._wrist_rest_axis_r:
 			offsets[13] = animator._wc_out_r
 			animator._last_wrist_mode_r = animator._mode
-		else:
+		elif not _try_cached_wrist_aim(
+			animator, false, arm_r_total, animator._weapon_aim_r, animator._wrist_rest_axis_r
+		):
 			_solve_wrist_aim(animator, false, animator._weapon_aim_r, animator._wrist_rest_axis_r)
+
+
+## Reuses the shared attack pose cache's precomputed wrist Euler template for
+## synchronized formations. The template is validated against the arm pose,
+## aim direction and rest axis so mismatched rigs fall back to a full solve.
+static func _try_cached_wrist_aim(
+	animator: ProceduralAnimator, left_side: bool,
+	arm_total: Vector3, target_dir: Vector3, rest_axis: Vector3
+) -> bool:
+	var entry_variant: Variant = animator._attack_pose_entry
+	if not (entry_variant is Array):
+		return false
+	var entry: Array = entry_variant as Array
+	var index: int = 7 if left_side else 8
+	if index >= entry.size():
+		return false
+	var template_variant: Variant = entry[index]
+	if not (template_variant is Array):
+		return false
+	var template: Array = template_variant as Array
+	if template.size() < 4:
+		return false
+	var rest: Vector3 = rest_axis if rest_axis.length_squared() > 0.000001 else Vector3.UP
+	if (template[0] as Vector3) != arm_total or (template[1] as Vector3) != target_dir \
+			or (template[2] as Vector3) != rest:
+		return false
+	_finalize_wrist_aim(animator, left_side, arm_total, target_dir, rest, template[3] as Vector3)
+	return true
+
+
+static func _store_wrist_template(
+	animator: ProceduralAnimator, left_side: bool, arm_total: Vector3,
+	target_dir: Vector3, rest: Vector3, basis_euler: Vector3
+) -> void:
+	var entry_variant: Variant = animator._attack_pose_entry
+	if not (entry_variant is Array):
+		return
+	var entry: Array = entry_variant as Array
+	var index: int = 7 if left_side else 8
+	if index >= entry.size() or entry[index] != null:
+		return
+	entry[index] = [arm_total, target_dir, rest, basis_euler]
 
 
 static func _solve_wrist_aim(
@@ -258,9 +309,18 @@ static func _solve_wrist_aim(
 					wrist_q, ProceduralAnimator.MAX_WRIST_ANGLE / maxf(angle, 0.0001)
 				)
 				wrist_basis = Basis(wrist_q)
+	var basis_euler: Vector3 = wrist_basis.get_euler()
+	_store_wrist_template(animator, left_side, arm_total, target_dir, rest, basis_euler)
+	_finalize_wrist_aim(animator, left_side, arm_total, target_dir, rest, basis_euler)
+
+
+static func _finalize_wrist_aim(
+	animator: ProceduralAnimator, left_side: bool, arm_total: Vector3,
+	target_dir: Vector3, rest: Vector3, basis_euler: Vector3
+) -> void:
 	var prev: Vector3 = animator._last_wrist_euler_l if left_side else animator._last_wrist_euler_r
 	var prev_mode: int = animator._last_wrist_mode_l if left_side else animator._last_wrist_mode_r
-	var solved: Vector3 = nearest_euler_equivalent(wrist_basis, prev)
+	var solved: Vector3 = nearest_euler_equivalent_from_euler(basis_euler, prev)
 	var clamped: bool = false
 	var budget: float = animator._wrist_slew_budget
 	if budget > 0.0 and prev_mode == animator._mode:

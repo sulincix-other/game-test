@@ -65,6 +65,8 @@ class TrackedEntity:
 	var was_hidden: bool = false
 	var visual_root: Node3D = null
 	var lod_idle: bool = false
+	## Accumulated delta for idle-LOD units skipped until their due phase.
+	var lod_deferred_step: float = 0.0
 	var attack_target_id: int = -1
 	var attack_target: Node3D = null
 	var attack_target_radius: float = -1.0
@@ -84,6 +86,7 @@ var _ambient_animator: BuildingAmbientAnimator = null
 var _reconcile_elapsed: float = RECONCILE_INTERVAL
 var _animal_refresh_elapsed: float = ANIMAL_REFRESH_INTERVAL
 var _clock: float = 0.0
+var _lod_phase_tick: int = 0
 var _candidate_scratch: Array = []
 var _seen_scratch: Dictionary = {}
 var _tracked_list: Array[TrackedEntity] = []
@@ -581,9 +584,11 @@ func _ensure_tracked(entity: Node3D) -> void:
 ## validity/death -> mode mapping -> health-drop hit recoil (units only) ->
 ## attack cooldown-jump pulse -> animator.advance(delta).
 func _clear_record_lod(record: TrackedEntity) -> void:
-	if record != null and record.lod_idle:
-		record.lod_idle = false
-		UnitMultiMeshBatch.set_binding_idle_lod(record.visual_root, false, 0)
+	if record != null:
+		record.lod_deferred_step = 0.0
+		if record.lod_idle:
+			record.lod_idle = false
+			UnitMultiMeshBatch.set_binding_idle_lod(record.visual_root, false, 0)
 
 
 func _ensure_tracked_list() -> void:
@@ -599,6 +604,7 @@ func _ensure_tracked_list() -> void:
 func advance(delta: float) -> void:
 	var step: float = maxf(delta, 0.0)
 	_clock += step
+	_lod_phase_tick += 1
 	_animal_refresh_elapsed += step
 	_reconcile_elapsed += step
 	# Mass battles reconcile less often: entity_spawned/removed signals already
@@ -625,6 +631,7 @@ func advance(delta: float) -> void:
 			continue
 		if has_provider and not _record_visible(record):
 			record.was_hidden = true
+			record.lod_deferred_step = 0.0
 			if record.kind == KIND_BUILDING:
 				get_ambient_animator().set_entity_active(record.entity_id, false)
 			if _clock >= record.next_hidden_baseline:
@@ -634,7 +641,12 @@ func advance(delta: float) -> void:
 		if record.was_hidden:
 			record.was_hidden = false
 			_sync_hidden_baseline(record, entity)
-		if not _try_advance_steady_idle(record, step):
+		var defer_pose: bool = record.lod_idle and (
+			(_lod_phase_tick % UnitMultiMeshBatch.LOD_PHASES)
+			!= posmod(record.entity_id, UnitMultiMeshBatch.LOD_PHASES)
+		)
+		if not _try_advance_steady_idle(record, step, defer_pose):
+			record.lod_deferred_step = 0.0
 			_update_record(record, step)
 	get_ambient_animator().advance(step)
 	_get_sheep_tracker().advance(step)
@@ -645,7 +657,7 @@ func advance(delta: float) -> void:
 ## Steady-idle non-worker unit fast path: skips task/mode/health/cooldown
 ## branchwork when the unit has stayed in the cached idle pose (health and
 ## hit-pulse baselines still update, anything unexpected falls back).
-func _try_advance_steady_idle(record: TrackedEntity, step: float) -> bool:
+func _try_advance_steady_idle(record: TrackedEntity, step: float, defer_pose: bool = false) -> bool:
 	var unit: SkirmishUnitEntity = record.unit_entity
 	if (
 		unit == null or record.kind != KIND_UNIT or record.is_worker_unit
@@ -669,7 +681,17 @@ func _try_advance_steady_idle(record: TrackedEntity, step: float) -> bool:
 		return false
 	if record.seen_hit_count != animator._hit_pulse_count:
 		return false
-	if not ProceduralAnimatorPoses.try_advance_idle_controller(animator, step):
+	if defer_pose:
+		# Idle MultiMesh bindings are sampled at LOD_PHASES cadence; accumulate
+		# the breathing/blend time and evaluate it on the unit's due phase.
+		record.lod_deferred_step += step
+		record.last_health = health_now
+		record.last_task = unit._task
+		record.last_cooldown = unit._attack_cooldown
+		return true
+	var total_step: float = step + record.lod_deferred_step
+	record.lod_deferred_step = 0.0
+	if not ProceduralAnimatorPoses.try_advance_idle_controller(animator, total_step):
 		return false
 	record.last_health = health_now
 	record.last_task = unit._task

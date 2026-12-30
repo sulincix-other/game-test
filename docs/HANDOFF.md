@@ -1,4 +1,16 @@
-# AGENTS.md Devir Teslim — Sonraki Ajan İçin Görev Listesi (Rev 105, 1.5.3 release packaging; base Rev 104 `c9b5475`)
+# AGENTS.md Devir Teslim — Sonraki Ajan İçin Görev Listesi (Rev 106, performans + AI optimizasyon dalgası; base `d3a2382`/Rev 105)
+
+## Rev 106 — World/AI/animation/route optimization wave (2026-12-30, no version bump)
+
+- **World (P0):** `SkirmishUnitSpacing` non-apply large-battle passes now still rebuild the cell grid/scatter + bounds (only skip pair resolution/apply), so wildlife/tower/rect queries no longer fall back to full live-unit scans (`resource_tick` 17.57→0.86 ms, deer 11.62→0.14, boar 4.29→0.11, livestock 3.58→0.27, towers 2.14→0.05 ms). `TerritoryService` single-pass typed team presence + cached definitions (`territory` 2.08→1.32–1.45 ms).
+- **Animation (P0):** attack pose cache precomputed wrist-solve templates (+exact parity test) and controller idle-LOD deferred pose evaluation on the 4-phase MultiMesh cadence (per-tick task/move/alive/health/hit checks kept, flush on state change). X11 1000v1000 `animation_advance` 24.096→18.628 ms avg (p50 21.028→15.555), `animation_animators_only` 19.273→15.156, `animation_advance_plus_multimesh` 33.484→26.410.
+- **Route (P1):** `RoutePlanner` skips edge-clear when g cannot improve, caches large-component cells to skip repeated pocket floods, inlines safe-rect/callback sampling. Fast 25-query: avg 56.609→48.347 ms, p50 15.276→10.951, max 358.034→274.291, edge checks -29%, callbacks -20%; expansions 1675.1/waypoints 2.12 exact.
+- **AI (P1):** hero hotspot centroid skip + escort count reuse, packed battle-context cell keys, cached definition values, boat query cache/early-out, island gold-starved transport saving recoverability guard (`is_saving_for_transport`, 15 s backoff when unobtainable; no cheats). 1000v1000 25 s decision avg 3.477→3.071 / p95 7.097→6.028, hero phase sum 264.4→98.1 ms, hash `83412487` same; 8p hash `1083817414` same.
+- **X11 1000v1000 (RX 7900 XT, 1280×720, 40+10, probes):** frame **132.538→103.909 ms / 7.963→10.023 FPS** (p50 128.636→99.970), `world_advance` 38.985→24.714 avg (p50 38.755→19.465), process_span 84.333→71.140, state_hash `1588333385` same; screenshot `/tmp/opencode/after2_1000.png` saved (not manually inspected). Headless 1000v1000 tick 25.434→17.570 avg / p95 42.471→27.597.
+- **Validation:** targeted 15 suites / 91 tests PASS (incl. animation continuity + new cached-attack-parity test, AI suites, route/mask, naval crossing, harvest/worker, frame/unit perf); validator 226 `.tres` 0/0; hygiene 4/4 last. Full suite NOT rerun (Rev 104 inherited 88/740). Docs: SCORECARD Rev106, NEXT_TODO, LEAD_CHECKLIST, performance report, AI strength report, CODEBASE_MAP regenerated.
+- **Kalan:** 60 FPS hedefi açık (frame 103.9 ms); building site spawn ~12–25 ms `stage.place`; snapshot/wire net frame ~37/41 ms unchanged; MultiMesh ~6.5 ms/culling ~8 ms/HUD-VFX; no legal resource exchange for zero-gold island AI (guard now prevents deadlock but transport still needs legal gold); full suite + hosted release not rerun.
+
+## Rev 105 — 1.5.3 release packaging (2026-12-30)
 
 ## Rev 105 — 1.5.3 release packaging (2026-12-30)
 

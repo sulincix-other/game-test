@@ -75,6 +75,7 @@ func _init(ai: SkirmishAiController) -> void:
 
 
 func reset() -> void:
+	_transport_save_blocked_until = -1.0
 	_voyages.clear()
 	_target_island = -1
 	_target_since = 0.0
@@ -283,6 +284,80 @@ func _army_transport_goal() -> int:
 ## Trains transports for the current army. Returns true while optional spending
 ## must wait so the first transport becomes affordable; it only waits once there
 ## is a squad to carry, otherwise ships would starve the army they should move.
+const TRANSPORT_SAVE_RETRY_SECONDS: float = 15.0
+var _transport_save_blocked_until: float = -1.0
+
+
+## Effective transport cost while one is missing/trainable, else {}.
+func _missing_transport_cost() -> Dictionary:
+	if _ai._world == null or _transport_goal() <= 0:
+		return {}
+	var dock: BuildingEntity = _ai._constructed_dock_or_shipyard()
+	if dock == null or dock.definition == null or not dock.definition.trains.has(_ai.TRANSPORT_SHIP_ID):
+		return {}
+	if not _ai._world.is_unit_unlocked(_ai._player_id, _ai.TRANSPORT_SHIP_ID):
+		return {}
+	var queue: Array[StringName] = _ai._world.get_production_queue(dock.entity_id)
+	var owned: int = _count_transport_ships() + queue.count(_ai.TRANSPORT_SHIP_ID)
+	if owned > 0 or _ai._queue_length(dock) >= _ai.MAX_QUEUE_PER_BUILDING:
+		return {}
+	return _ai._unit_cost(_ai.TRANSPORT_SHIP_ID)
+
+
+## True when every resource still missing from [param cost] can still be
+## produced through normal gathering or passive/trade income on the home island.
+## Prevents an island AI with exhausted gold from holding all optional spending
+## forever while waiting for a transport it can never afford.
+func _transport_cost_obtainable(cost: Dictionary) -> bool:
+	if _ai._world == null:
+		return false
+	var resources: Dictionary = _ai._world.get_player_resources(_ai._player_id)
+	for raw_kind: Variant in cost.keys():
+		var kind: StringName = StringName(String(raw_kind))
+		var needed: int = maxi(int(cost[raw_kind]), 0)
+		if needed <= 0 or int(resources.get(kind, 0)) >= needed:
+			continue
+		match kind:
+			&"gold":
+				if _ai._world.get_player_gold_income_per_second(_ai._player_id) > 0.0:
+					continue
+				if _ai._world.get_player_trade_gold_per_second(_ai._player_id) > 0.0:
+					continue
+				if not _ai._economy_planner._nodes_of_kind(
+					_ai._resource_nodes(), &"gold"
+				).is_empty():
+					continue
+				return false
+			&"food":
+				if _ai._world.get_player_food_income_per_second(_ai._player_id) > 0.0:
+					continue
+				if not _ai._economy_planner._nodes_of_kind(
+					_ai._resource_nodes(), &"food"
+				).is_empty():
+					continue
+				return false
+			&"wood", &"stone":
+				if not _ai._economy_planner._nodes_of_kind(
+					_ai._resource_nodes(), kind
+				).is_empty():
+					continue
+				return false
+			_:
+				return false
+	return true
+
+
+## True while optional worker/specialization spending should wait for the first
+## missing transport instead of consuming its reserved wood/gold.
+func is_saving_for_transport() -> bool:
+	var cost: Dictionary = _missing_transport_cost()
+	if cost.is_empty() or _ai._elapsed < _transport_save_blocked_until:
+		return false
+	if _ai._can_afford_cost(cost, _ai._world.get_player_resources(_ai._player_id)):
+		return true
+	return _transport_cost_obtainable(cost)
+
+
 func _ensure_crossing_transport() -> bool:
 	if _ai._world == null or _transport_goal() <= 0:
 		return false
@@ -305,7 +380,14 @@ func _ensure_crossing_transport() -> bool:
 		return false
 	var cost: Dictionary = _ai._unit_cost(_ai.TRANSPORT_SHIP_ID)
 	if not _ai._can_afford_cost(cost, _ai._world.get_player_resources(_ai._player_id)):
-		return owned == 0
+		if owned != 0:
+			return false
+		if _ai._elapsed < _transport_save_blocked_until:
+			return false
+		if _transport_cost_obtainable(cost):
+			return true
+		_transport_save_blocked_until = _ai._elapsed + TRANSPORT_SAVE_RETRY_SECONDS
+		return false
 	var result: Dictionary = _ai._world.request_train(
 		_ai._player_id, dock.entity_id, _ai.TRANSPORT_SHIP_ID
 	)

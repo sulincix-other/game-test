@@ -25,6 +25,7 @@ func _invalidate_world_cache() -> void:
 	_ai._cached_own_heroes.clear()
 	_ai._cached_own_fighters.clear()
 	_ai._cached_own_ships.clear()
+	_ai._cached_own_boats.clear()
 	_ai._cached_own_town_center = null
 
 
@@ -52,11 +53,14 @@ func _rebuild_derived_caches() -> void:
 	_ai._cached_own_heroes.clear()
 	_ai._cached_own_fighters.clear()
 	_ai._cached_own_ships.clear()
+	_ai._cached_own_boats.clear()
 	for unit: SkirmishUnitEntity in _ai._cached_own_units:
 		if unit == null or not unit.is_alive():
 			continue
 		if unit.is_worker():
-			if not unit.is_naval():
+			if unit.is_naval():
+				_ai._cached_own_boats.append(unit)
+			else:
 				_ai._cached_own_workers.append(unit)
 			continue
 		if unit.is_naval():
@@ -191,6 +195,12 @@ func _own_fighter_units() -> Array[SkirmishUnitEntity]:
 func _own_ship_units() -> Array[SkirmishUnitEntity]:
 	_ensure_world_cache()
 	return _ai._cached_own_ships
+
+
+## Per-tick cached own living naval Workers / fishing boats (do not mutate).
+func _own_boat_units() -> Array[SkirmishUnitEntity]:
+	_ensure_world_cache()
+	return _ai._cached_own_boats
 
 
 ## First own Town Center from the per-tick building snapshot (null when none).

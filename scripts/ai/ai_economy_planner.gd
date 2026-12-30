@@ -119,13 +119,16 @@ func _next_specialization_id(miner_count: int, farmer_count: int, builder_count:
 
 
 func _assign_idle_boats() -> void:
+	var boats: Array[SkirmishUnitEntity] = _ai._query_cache._own_boat_units()
+	if boats.is_empty():
+		return
 	var fish_nodes: Array[ResourceNodeEntity] = []
 	for node: ResourceNodeEntity in _ai._resource_nodes():
 		if node.is_alive() and node.get_remaining() > 0 and node.is_naval_kind():
 			fish_nodes.append(node)
 	if fish_nodes.is_empty():
 		return
-	for unit: SkirmishUnitEntity in _ai._own_units():
+	for unit: SkirmishUnitEntity in boats:
 		if not unit.is_alive() or not unit.is_worker() or not unit.is_naval():
 			continue
 		var task: StringName = unit.get_worker_task()

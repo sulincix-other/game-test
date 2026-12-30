@@ -244,6 +244,7 @@ static func apply_attack_pose_cached(a: ProceduralAnimator) -> void:
 		a._weapon_aim_l_requested = bool(entry[4])
 		a._weapon_aim_r = entry[5] as Vector3
 		a._weapon_aim_r_requested = bool(entry[6])
+		a._attack_pose_entry = entry
 		return
 	WeaponStancePoses.apply_ready_stance(a, a._weapon_kind, a._offhand_kind, a._tool_kind, 0.0)
 	a._add_attack_pose(p)
@@ -251,10 +252,13 @@ static func apply_attack_pose_cached(a: ProceduralAnimator) -> void:
 	off_copy.resize(ProceduralAnimator.SLOT_COUNT)
 	for slot_index: int in range(ProceduralAnimator.SLOT_COUNT):
 		off_copy[slot_index] = a._off[slot_index]
-	entries[p] = [
+	var entry: Array = [
 		a._root_pos_offset, a._root_rot_offset, off_copy,
 		a._weapon_aim_l, a._weapon_aim_l_requested, a._weapon_aim_r, a._weapon_aim_r_requested,
+		null, null,
 	]
+	entries[p] = entry
+	a._attack_pose_entry = entry
 	_attack_pose_cache_count += 1
 	if _attack_pose_cache_count > 8192:
 		_attack_pose_cache.clear()

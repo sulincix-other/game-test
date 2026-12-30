@@ -120,6 +120,10 @@ var _stance_request_r: bool = false
 var _sync_hook: Callable = Callable()
 var _attack_pose_model_key: String = ""
 var _attack_pose_equip_key: String = ""
+## Active shared attack pose cache entry for the current _apply_pose call; holds
+## precomputed wrist solve templates so synchronized formations skip repeated
+## basis/quaternion math.
+var _attack_pose_entry: Variant = null
 var _root_pos_offset: Vector3 = Vector3.ZERO
 var _root_rot_offset: Vector3 = Vector3.ZERO
 var _idle_off_cache: Array[Vector3] = []
@@ -770,6 +774,7 @@ func _apply_pose(allow_idle_fast: bool = false) -> void:
 		_apply_root_only()
 		return
 	_clear_offsets()
+	_attack_pose_entry = null
 	if _ship_mode and _mode != Mode.DEAD:
 		_ship_pose.apply_pose(
 			_mode_time + _phase_offset, _mode == Mode.ATTACK, _mode == Mode.MOVE,

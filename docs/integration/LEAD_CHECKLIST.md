@@ -812,3 +812,10 @@ Pending wiring tasks collected from agent reports; do them when the owning files
 
 - [x] 1.5.3 metadata + `RELEASE_NOTES_1.5.3.md` + docs synced; CODEBASE_MAP `c9b5475-rev105`; local gate inherited from Rev 104 `4ecf4e6` (88 suites / 740 tests / 20,655 assertions, validator 226 `.tres` 0/0, hygiene 4/4).
 - [x] Hosted v1.5.3 verified: release 52743353129 success (8 assets, target 65c050e), CI 52743353365 success, Pages 52743353331 success, deploy 52743513871 success.
+
+## Rev 106 — World/AI/animation/route optimization wave (2026-12-30)
+
+- [x] Spacing non-apply grid rebuild + territory typed presence; animation wrist templates/idle-LOD defer; RoutePlanner edge skip/pocket cache/inlined sampling; AI hero/worker/battle-cell cuts + island transport saving guard.
+- [x] Evidence: X11 1000v1000 frame 132.5→103.9 ms (7.96→10.02 FPS), world_advance 39.0→24.7 avg, animation_advance 24.1→18.6, state_hash 1588333385 same; 1000v1000 AI tick 25.43→17.57, hash 83412487 same; 8p hash 1083817414 same; route fast avg 56.6→48.3/p50 15.3→11.0/max 358→274, expansions/waypoints exact.
+- [x] Validation: targeted 15 suites/91 tests PASS; validator 226 `.tres` 0/0; hygiene 4/4; full suite not rerun (Rev 104 88/740 inherited); CODEBASE_MAP regenerated.
+- [ ] Remaining: 60 FPS open; building site `stage.place` 12–24 ms; net snapshot/wire ~37/41 ms; no legal resource exchange for zero-gold island AI; full suite/hosted release not rerun.

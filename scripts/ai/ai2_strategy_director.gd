@@ -110,7 +110,7 @@ func _build_planner_state() -> Dictionary:
 		var entry: Dictionary = {
 			"unit_id": unit_id,
 			"role": definition.role if definition != null else &"",
-			"value": ThreatAssessor.estimate_definition_value(definition),
+			"value": _definition_value(definition),
 			"health_ratio": unit.get_health() / maxf(unit.get_max_health(), 1.0),
 			"morale": morale_value, "state": morale_state,
 			"position": unit.global_position,
@@ -133,7 +133,7 @@ func _build_planner_state() -> Dictionary:
 			if fog_visibility and not bool(_ai._world.is_entity_visible_to(_ai._player_id, unit)):
 				continue
 			var definition: UnitDefinition = unit.definition
-			var value: float = ThreatAssessor.estimate_definition_value(definition)
+			var value: float = _definition_value(definition)
 			var entry: Dictionary = {
 				"unit_id": definition.unit_id if definition != null else &"",
 				"definition": definition,
@@ -198,9 +198,16 @@ func _build_planner_state() -> Dictionary:
 	}
 
 
+func _definition_value(definition: UnitDefinition) -> float:
+	if _ai._threat_assessor != null:
+		return _ai._threat_assessor._cached_definition_value(definition)
+	return ThreatAssessor.estimate_definition_value(definition)
+
+
 ## True when own and enemy armies are in contact and when the army fights away
-## from home, so retreat only reacts to real battles. Uses an 18 m cell hash so
-## thousands of units stay linear instead of one enemy-vs-army quadratic scan.
+## from home, so retreat only reacts to real battles. Uses an 18 m packed-key
+## cell hash so thousands of units stay linear without per-lookup Vector2i
+## allocations on every enemy's 3x3 neighbourhood.
 func _battle_context(own_army: Array, enemy_units: Array, base: Vector3) -> Dictionary:
 	if own_army.is_empty():
 		return {"in_battle": false, "field_army": false, "enemy_near_value": 0.0}
@@ -210,10 +217,14 @@ func _battle_context(own_army: Array, enemy_units: Array, base: Vector3) -> Dict
 	for entry: Dictionary in own_army:
 		var position: Vector3 = entry.get("position", Vector3.ZERO) as Vector3
 		centroid += position
-		var key := Vector2i(int(floor(position.x / cell_size)), int(floor(position.z / cell_size)))
-		if not grid.has(key):
-			grid[key] = [] as Array[Vector3]
-		(grid[key] as Array[Vector3]).append(position)
+		var gx: int = int(floor(position.x / cell_size))
+		var gz: int = int(floor(position.z / cell_size))
+		var key: int = (gx & 0xffff) | ((gz & 0xffff) << 16)
+		var bucket: Variant = grid.get(key)
+		if bucket == null:
+			bucket = [] as Array[Vector3]
+			grid[key] = bucket
+		(bucket as Array[Vector3]).append(position)
 	centroid /= float(own_army.size())
 	var engaged: bool = false
 	var near_value: float = 0.0
@@ -226,8 +237,9 @@ func _battle_context(own_army: Array, enemy_units: Array, base: Vector3) -> Dict
 		var cell_z: int = int(floor(position.z / cell_size))
 		var close: bool = false
 		for dz: int in range(-1, 2):
+			var row_key: int = ((cell_z + dz) & 0xffff) << 16
 			for dx: int in range(-1, 2):
-				var bucket: Variant = grid.get(Vector2i(cell_x + dx, cell_z + dz))
+				var bucket: Variant = grid.get(row_key | ((cell_x + dx) & 0xffff))
 				if bucket == null:
 					continue
 				for own_pos: Vector3 in bucket as Array[Vector3]:
@@ -352,7 +364,9 @@ func stage_upkeep() -> bool:
 		return false
 	_ai._try_age_progression()
 	t = _lap(prof, &"try_age_progression", t)
-	_ai._assign_worker_specializations()
+	var saving_transport: bool = _ai._naval_crossing.is_saving_for_transport()
+	if not saving_transport:
+		_ai._assign_worker_specializations()
 	t = _lap(prof, &"assign_worker_specializations", t)
 	var dock_rush: bool = _ai._try_start_dock_if_feudal()
 	t = _lap(prof, &"try_start_dock_if_feudal", t)
@@ -360,7 +374,8 @@ func stage_upkeep() -> bool:
 		return false
 	# Extra Workers are queued before construction spends the wood pile so the
 	# economy reaches its 5-6 Worker target before optional buildings.
-	_ai._try_train_workers_early()
+	if not saving_transport:
+		_ai._try_train_workers_early()
 	t = _lap(prof, &"try_train_workers_early", t)
 	# Enemies on another island: hold optional spending while a waiting squad
 	# still has no transport ship.

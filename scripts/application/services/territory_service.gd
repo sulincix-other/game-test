@@ -35,6 +35,7 @@ const EXCLUDE_NAVAL: bool = true
 var _enabled: bool = false
 var _world: Node = null
 var _definitions: Array[CaptureSiteDefinition] = []
+var _definition_by_id: Dictionary = {}
 var _sites: Dictionary = {}          # site_id StringName -> runtime state Dictionary
 var _site_order: Array[StringName] = []
 var _team_scores: Dictionary = {}    # int team_id -> float score
@@ -60,6 +61,10 @@ func configure(world: Node, enabled: bool, options: Dictionary = {}) -> void:
 ## separately by [method place_sites] once the world has spawned its forces.
 func reset(options: Dictionary = {}) -> void:
 	_definitions = CaptureSiteRegistry.get_definitions()
+	_definition_by_id.clear()
+	for definition: CaptureSiteDefinition in _definitions:
+		if definition != null:
+			_definition_by_id[definition.site_id] = definition
 	_sites.clear()
 	_site_order.clear()
 	_team_scores.clear()
@@ -297,6 +302,10 @@ func get_result(winner_player_id: int) -> Dictionary:
 
 
 func _active_player_ids() -> Array[int]:
+	if _world is SkirmishWorld:
+		var typed: Array[int] = (_world as SkirmishWorld).get_active_player_ids()
+		typed.sort()
+		return typed
 	if _world != null and _world.has_method("get_active_player_ids"):
 		var raw: Variant = _world.call("get_active_player_ids")
 		if raw is Array:
@@ -327,6 +336,8 @@ func _team_of(player_id: int) -> int:
 
 
 func _snapshot_team_presence(active_ids: Array[int]) -> Array[Dictionary]:
+	if _world is SkirmishWorld:
+		return _snapshot_team_presence_skirmish(_world as SkirmishWorld, active_ids)
 	var presence: Array[Dictionary] = []
 	for player_id: int in active_ids:
 		if _world.has_method("is_player_eliminated") and bool(_world.call("is_player_eliminated", player_id)):
@@ -359,6 +370,44 @@ func _snapshot_team_presence(active_ids: Array[int]) -> Array[Dictionary]:
 	return presence
 
 
+## Typed fast path: one pass over the world's unit list fills every player's
+## position buffer instead of calling get_units (which rescans all units per
+## player and allocates an intermediate array on every territory tick).
+func _snapshot_team_presence_skirmish(
+	world: SkirmishWorld, active_ids: Array[int]
+) -> Array[Dictionary]:
+	var presence: Array[Dictionary] = []
+	var entry_by_owner: Dictionary = {}
+	var positions_by_entry: Array[PackedVector3Array] = []
+	for player_id: int in active_ids:
+		if world.is_player_eliminated(player_id):
+			continue
+		var team_id: int = world.get_player_team(player_id)
+		if team_id <= 0:
+			continue
+		entry_by_owner[player_id] = presence.size()
+		presence.append({"team": team_id, "positions": PackedVector3Array()})
+		positions_by_entry.append(PackedVector3Array())
+	for raw_unit: SkirmishUnitEntity in world._unit_entities:
+		if not is_instance_valid(raw_unit):
+			continue
+		if raw_unit._is_naval_cached:
+			continue
+		var unit_state: UnitState = raw_unit._state
+		if unit_state == null or not unit_state._is_alive:
+			continue
+		var entry_index: Variant = entry_by_owner.get(raw_unit.owner_player_id)
+		if entry_index == null:
+			continue
+		var index_int: int = int(entry_index)
+		var entry_positions: PackedVector3Array = positions_by_entry[index_int]
+		entry_positions.append(raw_unit.global_position)
+		positions_by_entry[index_int] = entry_positions
+	for index: int in range(presence.size()):
+		presence[index]["positions"] = positions_by_entry[index]
+	return presence
+
+
 func _collect_team_counts(site_position: Vector3, radius: float, team_presence: Array[Dictionary]) -> Dictionary:
 	var counts: Dictionary = {}
 	if radius <= 0.0 or not is_finite(radius):
@@ -381,10 +430,7 @@ func _collect_team_counts(site_position: Vector3, radius: float, team_presence: 
 
 
 func _definition_for(site_id: StringName) -> CaptureSiteDefinition:
-	for definition: CaptureSiteDefinition in _definitions:
-		if definition != null and definition.site_id == site_id:
-			return definition
-	return null
+	return _definition_by_id.get(site_id) as CaptureSiteDefinition
 
 
 func _accrue_site_score(

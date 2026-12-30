@@ -314,6 +314,7 @@ var _cached_own_colonists: Array[SkirmishUnitEntity] = []
 var _cached_own_heroes: Array[SkirmishUnitEntity] = []
 var _cached_own_fighters: Array[SkirmishUnitEntity] = []
 var _cached_own_ships: Array[SkirmishUnitEntity] = []
+var _cached_own_boats: Array[SkirmishUnitEntity] = []
 var _cached_own_town_center: BuildingEntity = null
 ## True while _last_threat_evaluation matches the current world tick.
 var _threat_evaluation_fresh: bool = false

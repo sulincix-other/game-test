@@ -70,6 +70,11 @@ Outcome:
 - After: P1 age times **Feudal 155.1 s / Castle 305.8 s / Imperial 489.7 s**, P2 **Feudal 181.3 s**; match decided at **540.0 s** (winner P1, elimination), P2 trained 7 workers + 8 militia + 3 spearmen, total requests 107 (29 gather orders vs 579 before), 1 failed request, 0 repeated failures.
 - Deterministic repeat (same-process two consecutive 240 s simulations): `DET_IDENTICAL=true`, 0 script errors (`/tmp/opencode/ai_strength/determinism_final.log`).
 
+## Rev 106 AI updates (2026-12-30)
+
+- **Decision cost (no rule/output changes):** hero defense skips hotspots whose centroid is beyond `leash + 2×hotspot radius`; `_should_commit_hero_to_attack` reuses the already-filtered fighter list count; planner `_battle_context` uses packed int cell keys and cached definition values; query cache tracks naval worker boats and `_assign_idle_boats` early-outs when none. 1000v1000 25 s: decision avg 3.477→3.071 ms / p95 7.097→6.028, hero phase sum 264.4→98.1 ms, workers 194.8→173.8 ms, fingerprint `83412487` identical. 8p 120 s: decision p95 2.101→2.037 ms, fingerprint `1083817414` identical (tick avg 7.917→8.683 noise; no gain claimed).
+- **Island gold-starved transport guard (`AiNavalCrossing`):** `is_saving_for_transport()` holds optional specialization/worker spending while the first transport is missing/trainable and its wood/gold can still be produced by home-island nodes or passive/trade income; `_ensure_crossing_transport` also holds build/research/train spending in that case. If the missing resource is truly unobtainable (exhausted gold, no income), saving backs off for 15 s and optional spending resumes instead of freezing the AI. No cheated resources or hidden info; all requests still go through public `SkirmishWorld.request_*`. Residual: no legal resource-exchange rule exists, so a zero-gold island AI still cannot pay the transport's gold cost until a legal gold source exists; it no longer deadlocks its whole economy/tech.
+
 ## 4. Validation
 
 - `--check-only` on all 10 changed/new AI scripts + new test: **11/11 OK**.

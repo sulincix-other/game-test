@@ -5,6 +5,16 @@
 > olandan başla. kategori sayısını arttır ve daha detaylı analiz et." · always report the
 > FULL table; test rule: rerun only the failing test, never whole passing batches.
 
+## Revision 106 — World/AI/animation/route optimization wave (2026-12-30)
+
+- **No score change: snapshot 96.9 / 100 (weighted 96.91, 40 categories); #37 stays 99 while 60 FPS is open.** Post-1.5.3 wave on `d3a2382`; no version bump; strict full-3D/limb animation and server authority preserved.
+- **World:** spacing non-apply passes rebuild the exact cell grid/scatter (only skipping pair resolution/apply), eliminating full live-unit fallback scans for wildlife/tower/rect queries (`resource_tick` 17.57→0.86 ms, towers 2.14→0.05 ms, deer 11.62→0.14, boar 4.29→0.11, livestock 3.58→0.27); `TerritoryService` typed single-pass team presence + cached definitions (2.08→1.32–1.45 ms/tick).
+- **Animation/render:** attack pose cache precomputed wrist-solve templates (exact parity test added) + controller idle-LOD deferred pose evaluation at MultiMesh cadence with per-tick state validation; X11 1000v1000 `animation_advance` 24.096→18.628 avg (p50 21.028→15.555), `animation_animators_only` 19.273→15.156, `animation_advance_plus_multimesh` 33.484→26.410, `unit_multimesh_tick` 7.643→6.481 ms.
+- **Route:** edge-check skip when g cannot improve, large-component pocket-flood cache, inlined sampling; fast 25-query avg 56.609→48.347 ms, p50 15.276→10.951, max 358.034→274.291, edge checks -29%, callbacks -20%, expansions/waypoints exact.
+- **AI:** hero hotspot centroid filter + escort count reuse + packed battle cells + cached definition values + boat cache + island gold-starved transport saving backoff (no cheats); 1000v1000 25 s decision avg 3.477→3.071 / p95 7.097→6.028, hero phase sum 264.4→98.1 ms, hash `83412487` same; 8p hash `1083817414` same.
+- **X11 1000v1000 (RX 7900 XT, 1280×720, 40+10, probes):** frame **132.538→103.909 ms / 7.963→10.023 FPS** (p50 128.636→99.970), `world_advance` 38.985→24.714 avg (p50 38.755→19.465), process_span 84.333→71.140, state_hash `1588333385` same; screenshot `/tmp/opencode/after2_1000.png` saved (not manually inspected). Headless 1000v1000 tick 25.434→17.570 avg / p95 42.471→27.597.
+- **Validation:** targeted 15 suites / 91 tests PASS; validator 226 `.tres` 0/0; hygiene 4/4 last; full suite not rerun (Rev 104 inherited 88/740); CODEBASE_MAP regenerated.
+
 ## Revision 105 — 1.5.3 release packaging (2026-12-30)
 
 - **No score change: scoring snapshot remains Rev 104/94 — 96.9 / 100 (weighted 96.91, 40 categories); #37 stays 99 (60 FPS still open).** Rev 105 is release-metadata/packaging for the Rev 103–104 AI/naval/colony/lighting waves; strict 3D/limb animation and server authority unchanged.
@@ -556,7 +566,7 @@
   100 only when every listed criterion is implemented, verified and documented with no
   material known limitation. Current total: **96.9 / 100** (Rev 94; 40 categories; weighted 96.91).
 
-## Score at Rev 94 — 40 categories (weighted total 96.91; snapshot 96.9)
+## Score at Rev 106 — 40 categories (weighted total 96.91; snapshot 96.9; scores unchanged from Rev 94)
 
 | # | Category | Weight | Score | Wtd | Detailed analysis (evidence → gaps to 100) |
 |---:|---|---:|---:|---:|---|

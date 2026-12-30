@@ -44,13 +44,10 @@ func _should_commit_hero_to_attack(army_ids: Array[int] = []) -> bool:
 	if army_ids.is_empty():
 		escorts = _army_fighter_ids().size()
 	else:
-		for entity_id: int in army_ids:
-			var unit: SkirmishUnitEntity = _ai._world.get_unit_by_id(entity_id)
-			if (
-				unit != null and unit.is_alive() and not unit.is_worker()
-				and not unit.is_naval() and not _ai._is_hero_unit(unit)
-			):
-				escorts += 1
+		# Callers pass _army_fighter_ids()/_run_attack_step fighters, which are
+		# already living non-worker non-naval non-hero land units; avoid one
+		# world lookup per fighter just to recount the same filtered list.
+		escorts = army_ids.size()
 	var home_threatened: bool = _find_hero_defense_target(get_hero_defense_post_position()) != null
 	return _ai.is_hero_release_allowed(_ai._elapsed, _ai._own_age_order(), escorts, home_threatened)
 
@@ -113,10 +110,18 @@ func _find_hero_defense_target(post: Vector3) -> SkirmishUnitEntity:
 	var origin: Vector3 = hero.global_position if hero != null else post
 	var best: SkirmishUnitEntity = null
 	var best_distance: float = INF
+	var hotspot_skip_radius: float = (
+		_ai.HERO_DEFENSE_LEASH_RADIUS + _ai.HERO_DEFENSE_THREAT_RADIUS * 2.0
+	)
 	for hotspot_raw: Variant in hotspots:
 		if not (hotspot_raw is Dictionary):
 			continue
 		var hotspot: Dictionary = hotspot_raw as Dictionary
+		var hotspot_position: Vector3 = hotspot.get("position", Vector3.ZERO) as Vector3
+		# Cluster members lie within two hotspot radii of the cluster centroid;
+		# a centroid beyond leash + 2r cannot contain an enemy inside the leash.
+		if _ai._planar_distance(hotspot_position, post) > hotspot_skip_radius:
+			continue
 		var enemy_ids: Array = hotspot.get("enemy_ids", []) as Array
 		for raw_id: Variant in enemy_ids:
 			var enemy: SkirmishUnitEntity = _ai._world.get_unit_by_id(int(raw_id))
