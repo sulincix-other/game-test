@@ -480,10 +480,9 @@ func _process(delta: float) -> void:
 		return
 	var interval: float = RESOURCE_INSIGHTS_INTERVAL
 	if not _selection_present and _resource_insights.get_idle_worker_count() <= 0:
-		# With no selection and no idle workers, the expensive unit scan only
-		# needs to catch newly idle workers; half-frequency keeps the button fresh
-		# without a 2 Hz scan of 500+ units during large battles.
-		interval = maxf(RESOURCE_INSIGHTS_INTERVAL, 1.0)
+		# Signal bridge refreshes on worker/economy events; the fallback scan
+		# only catches rare depletion-idle transitions, so keep it slow.
+		interval = maxf(RESOURCE_INSIGHTS_INTERVAL, 2.0)
 	if _resource_insights.advance(delta, interval):
 		refresh_resource_insights()
 	if bool(_selection_ctx.get("has_own_worker", false)) and _has_world_method(&"get_demolish_summary"):
@@ -718,6 +717,8 @@ func press_research_tile(tech_id: StringName) -> bool:
 	return _commands().press_research_tile(tech_id)
 func get_active_research_text() -> String:
 	return _state_updates().active_research_text()
+func is_progression_active() -> bool:
+	return _age_advancing or _research_active_id != &""
 
 # --- Building upgrade --------------------------------------------------------
 func show_upgrade_option(

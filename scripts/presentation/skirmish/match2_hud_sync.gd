@@ -17,8 +17,7 @@ var _last_hint_context: String = "__init__"
 var _last_build_menu_available: bool = false
 var _last_rally_hidden: bool = false
 var _last_aura_empty: bool = false
-var _last_territory_refresh_ms: int = -100000
-const TERRITORY_HUD_INTERVAL_MS: int = 250
+var _progression_dirty: bool = true
 
 
 func setup(match_node: Node3D) -> void:
@@ -32,7 +31,7 @@ func setup(match_node: Node3D) -> void:
 	_last_build_menu_available = false
 	_last_rally_hidden = false
 	_last_aura_empty = false
-	_last_territory_refresh_ms = -100000
+	_progression_dirty = true
 
 
 func sync_initial_state() -> void:
@@ -63,12 +62,26 @@ func sync_initial_state() -> void:
 	_match._refresh_guided_tutorial(true)
 
 
+func mark_progression_dirty() -> void:
+	_progression_dirty = true
+
+
+func progression_needs_update() -> bool:
+	if _progression_dirty:
+		return true
+	var hud: SkirmishHud = _match._hud as SkirmishHud
+	return hud != null and hud.is_progression_active()
+
+
+## Event/action-driven full HUD refresh. Never called from a fixed poll: only
+## own-world events, UI intents, coalesced event callbacks and initial sync.
 func refresh_hud(force_train_panel: bool) -> void:
 	var hud: SkirmishHud = _match._hud as SkirmishHud
 	var previous_used: int = int(_match._population.get("used", 0))
 	var previous_cap: int = int(_match._population.get("cap", 0))
 	hud.begin_menu_batch()
-	read_world_state()
+	if force_train_panel:
+		read_world_state()
 	if force_train_panel or _match._resources != _last_resources:
 		_last_resources = _match._resources.duplicate()
 		hud.update_resources(
@@ -88,25 +101,48 @@ func refresh_hud(force_train_panel: bool) -> void:
 	sync_train_panel(force_train_panel)
 	sync_worker_panel(force_train_panel)
 	update_build_hint()
-	sync_progression(false)
-	_match._sync_combat_log()
+	if force_train_panel or _progression_dirty:
+		sync_progression(false)
 	_refresh_rally_cached(force_train_panel)
-	if _match._carry_indicators != null:
-		_match._carry_indicators.refresh()
 	hud.end_menu_batch()
-	var now_ms: int = Time.get_ticks_msec()
-	if force_train_panel or now_ms - _last_territory_refresh_ms >= TERRITORY_HUD_INTERVAL_MS:
-		_last_territory_refresh_ms = now_ms
-		hud.refresh_territory_hud()
-	if force_train_panel:
-		_match._refresh_minimap()
-	_match._refresh_relic_visuals()
 	var selection_empty: bool = _last_selection_empty
 	if force_train_panel or not (selection_empty and _last_aura_empty):
 		_last_aura_empty = selection_empty
 		_match._sync_income_aura_layer()
 	_match._refresh_guided_tutorial(force_train_panel)
 
+
+## 10 Hz selected-entity-only sync: refreshes only panels driven by the current
+## selection (selection card, production queue/progress, worker actions, order
+## queue, rally marker, build hint). No world-state reads, progression, combat
+## log, relic/territory/minimap or unselected panel work.
+func refresh_selected_entity() -> void:
+	if bool(_match._match_over) or _match._selection == null or _match._selection.get_count() == 0:
+		return
+	var hud: SkirmishHud = _match._hud as SkirmishHud
+	if hud == null:
+		return
+	hud.begin_menu_batch()
+	refresh_selection_card(false)
+	refresh_order_queue_strip(false)
+	sync_train_panel(false)
+	sync_worker_panel(false)
+	update_build_hint()
+	_refresh_rally_cached(false)
+	hud.end_menu_batch()
+
+
+## Updates only the age/research progression panel when it is dirty or an age
+## advance/research is actively ticking; idle worlds pay zero world calls.
+func refresh_progression_if_due() -> void:
+	if not progression_needs_update():
+		return
+	var hud: SkirmishHud = _match._hud as SkirmishHud
+	if hud == null:
+		return
+	hud.begin_menu_batch()
+	sync_progression(false)
+	hud.end_menu_batch()
 
 func read_world_state() -> void:
 	var resources_raw: Variant = _match._world_call(&"get_player_resources", [int(_match.LOCAL_PLAYER_ID)])
@@ -304,6 +340,7 @@ func sync_progression(force: bool = false) -> void:
 		_match._hud, _match._world, int(_match.LOCAL_PLAYER_ID), _match._resources,
 		_match._population, force
 	)
+	_progression_dirty = false
 
 
 func unit_display_name(unit_id: StringName) -> String:

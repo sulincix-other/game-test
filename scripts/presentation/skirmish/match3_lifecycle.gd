@@ -273,12 +273,18 @@ func process(delta: float) -> void:
 	if territory != null and is_instance_valid(territory):
 		territory.advance(delta)
 	_match._territory_sync_accumulator = float(_match._territory_sync_accumulator) + maxf(delta, 0.0)
+	_match._carry_refresh_accumulator = float(_match._carry_refresh_accumulator) + delta
+	if float(_match._carry_refresh_accumulator) >= 0.25:
+		_match._carry_refresh_accumulator = fmod(float(_match._carry_refresh_accumulator), 0.25)
+		if _match._carry_indicators != null:
+			_match._carry_indicators.refresh()
 	_match._refresh_accumulator = float(_match._refresh_accumulator) + delta
 	var refresh_interval: float = float(_match.HUD_REFRESH_INTERVAL)
 	if float(_match._refresh_accumulator) < refresh_interval:
 		return
 	_match._refresh_accumulator = fmod(float(_match._refresh_accumulator), refresh_interval)
-	_match._selection.prune_invalid()
+	if _match._selection != null:
+		_match._selection.prune_invalid()
 	var cursor_controller: SkirmishCursorController = _match._cursor_controller as SkirmishCursorController
 	if cursor_controller != null and not cursor_controller.is_processing():
 		cursor_controller.update_now()
@@ -289,7 +295,15 @@ func process(delta: float) -> void:
 	):
 		_match._territory_sync_accumulator = fmod(float(_match._territory_sync_accumulator), sync_interval)
 		territory.sync_from_world(_match._world as Node3D)
-	_match._refresh_hud(false)
+	# Event-driven HUD: only selected-entity dynamic panels tick at 10 Hz.
+	# Idle/no-selection HUD does no polling; world signals/UI intents refresh on
+	# demand, progression only while dirty/advancing, minimap keeps its own cadence.
+	if _match._selection != null and _match._selection.get_count() > 0:
+		_match._hud_sync.refresh_selected_entity()
+	var tutorial_mode: StringName = StringName(_match._tutorial_mode)
+	if tutorial_mode != &"inactive" and tutorial_mode != &"launcher" and tutorial_mode != &"completed":
+		_match._refresh_guided_tutorial(false)
+	_match._hud_sync.refresh_progression_if_due()
 
 
 func navigation_force_update() -> void:

@@ -11,7 +11,10 @@ class StubMatch extends Node3D:
 	var _spectator_mode: bool = false
 	var _stats_tracker: Variant = null
 	var refreshes: int = 0
-	func _refresh_hud(_force: bool) -> void: refreshes += 1
+	var last_force: bool = true
+	func _refresh_hud(force: bool) -> void:
+		refreshes += 1
+		last_force = force
 	func _sync_garrison_aura_layer() -> void: pass
 	func _is_military_tutorial_unit(_unit: Variant) -> bool: return false
 
@@ -56,3 +59,19 @@ func test_spectator_refresh_is_coalesced() -> void:
 	assert_eq(stub.refreshes, 0, "refresh is deferred out of the simulation tick")
 	await get_scene_tree().process_frame
 	assert_eq(stub.refreshes, 1, "many events cause one refresh")
+
+
+func test_coalesced_event_refresh_is_not_forced_full_rebuild() -> void:
+	var stub := StubMatch.new()
+	stub._spectator_mode = true
+	add_root_node(stub)
+	var unit := StubEntity.new()
+	unit.owner_player_id = 2
+	add_root_node(unit)
+	var handler: RefCounted = SIGNALS_SCRIPT.new()
+	handler.setup(stub)
+	handler.on_unit_trained(unit)
+	assert_eq(stub.refreshes, 0, "coalesced event does not refresh in the signal tick")
+	await get_scene_tree().process_frame
+	assert_eq(stub.refreshes, 1, "coalesced refresh runs once")
+	assert_false(stub.last_force, "coalesced event refresh does not force minimap/all panels")

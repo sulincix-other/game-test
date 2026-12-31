@@ -77,6 +77,7 @@ var _winner_player_id: int = 0
 var _resources: Dictionary = {"wood": 0, "stone": 0, "gold": 0, "food": 0}
 var _population: Dictionary = {"used": 0, "cap": 0}
 var _refresh_accumulator: float = 0.0
+var _carry_refresh_accumulator: float = 0.0
 var _train_panel_signature: String = ""
 var _selected_building_for_train: Variant = null
 var _pause_menu: PauseMenu = null
@@ -828,6 +829,10 @@ func _sync_initial_state() -> void:
 
 func _refresh_hud(force_train_panel: bool) -> void:
 	_hud_sync.refresh_hud(force_train_panel)
+
+
+func _mark_progression_dirty() -> void:
+	_hud_sync.mark_progression_dirty()
 
 # --- RTS command layer wiring (HUD intents + under-attack alerts) -----------
 

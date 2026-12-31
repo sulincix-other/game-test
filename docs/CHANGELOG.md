@@ -2,6 +2,13 @@
 
 All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the Semantic Versioning policy in `docs/RELEASE.md` §2. Latest product release: **[1.5.5]** (build label `release`, tag `v1.5.5`; prior releases [1.5.4], [1.5.3], [1.5.2], [1.5.1], [1.5.0], [1.4.0], [1.3.0], [1.2.2], [1.2.1], [1.2.0], [1.1.0] and [1.0.0] historical). Entries summarize verified wave commits; exact per-file details are in `git log` and `docs/integration/*.md`. Release docs are synced at scorecard Rev 111 — snapshot **96.9/100** (weighted 96.91); 1.5.5 packages the Rev 109–110 2,000-unit performance waves (`d84e34a`, `1fb318d`; release metadata Rev 111) on top of 1.5.4. Historical pre-1.0.0 wave sections are kept below as an audit trail.
 
+## [Unreleased] — Rev 115 (2026-12-31, no version bump; base `8cab927`)
+
+### Changed
+
+- **Event-driven HUD refresh (minimap untouched):** replaced unconditional 10 Hz full `refresh_hud(false)` polling in `match3_lifecycle.process` with selected-entity-only dynamic sync (`refresh_selected_entity`: selection card, order queue, train queue/progress, worker panel, rally, build hint). Idle/no-selection lifecycle runs zero full HUD refreshes. Progression sync is dirty/active-age-research gated (`is_progression_active`, signal dirty marks on resources/food/pop/research/age/building events); event/UI refresh paths no longer force minimap, relic visuals, territory HUD, combat-log snapshots or world-state reads; world signal refreshes coalesce to non-forced `refresh_hud(false)` (own worker-specialized contract kept immediate); carry indicators update at 4 Hz; resource-insights idle fallback poll slows 1 s→2 s while its event bridge stays live. `TerritoryHudPanel` and minimap keep their own event/timer cadence.
+- **Evidence/validation:** full suite **89 suites / 723 tests / 723 passed / 0 failed / 23,893 assertions PASS**; new lifecycle idle-vs-selected test and coalesced non-forced event refresh test PASS; targeted HUD/presentation/selection 55 tests PASS; validator **227 `.tres` 0/0**; hygiene **4/4**; `git diff --check` clean; `CODEBASE_MAP` `8cab927-rev115`. Structural HUD work: idle full-refresh polling **10 Hz → 0**, event refresh trimmed, selected-only 10 Hz retained; minimap cadence unchanged.
+
 ## [Unreleased] — Rev 114 (2026-12-31, no version bump; base `e16bd7f`)
 
 ### Changed

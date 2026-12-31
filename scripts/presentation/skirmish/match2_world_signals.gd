@@ -28,7 +28,12 @@ func _request_coalesced_hud_refresh() -> void:
 func _run_coalesced_hud_refresh() -> void:
 	_hud_refresh_queued = false
 	if _match != null and is_instance_valid(_match) and _match.is_inside_tree():
-		_match._refresh_hud(true)
+		_match._refresh_hud(false)
+
+
+func _mark_progression_dirty() -> void:
+	if _match != null and is_instance_valid(_match) and _match.has_method("_mark_progression_dirty"):
+		_match._mark_progression_dirty()
 
 
 func on_resources_changed(player_id: int, wood: int, stone: int, gold: int) -> void:
@@ -41,6 +46,7 @@ func on_resources_changed(player_id: int, wood: int, stone: int, gold: int) -> v
 	_match._resources = resources
 	_match._hud.update_resources(wood, stone, gold, int(resources["food"]))
 	_match._update_build_hint()
+	_mark_progression_dirty()
 
 
 func on_food_changed(player_id: int, food: int) -> void:
@@ -49,6 +55,7 @@ func on_food_changed(player_id: int, food: int) -> void:
 	_match._resources["food"] = food
 	_match._hud.update_food(food)
 	_match._update_build_hint()
+	_mark_progression_dirty()
 
 
 func on_population_changed(player_id: int, used: int, cap: int) -> void:
@@ -56,6 +63,7 @@ func on_population_changed(player_id: int, used: int, cap: int) -> void:
 		return
 	_match._population = {"used": used, "cap": cap}
 	_match._hud.update_population(used, cap)
+	_mark_progression_dirty()
 
 
 func on_rally_point_changed(_building_entity_id: int, _rally_point: Vector3) -> void:
@@ -126,7 +134,7 @@ func on_entity_removed(entity_id: int) -> void:
 		int(_match._selection.get_count()) if _match._selection != null else 0
 	)
 	if has_selection != had_selection:
-		_match._refresh_hud(true)
+		_request_coalesced_hud_refresh()
 
 
 func on_site_owner_changed(
@@ -195,7 +203,8 @@ func on_building_completed(building: Variant) -> void:
 		display_name = str(building.call("get_display_name"))
 	_match._hud.show_feedback("%s completed." % display_name, false)
 	log_feedback_message("%s completed." % display_name)
-	_match._refresh_hud(true)
+	_mark_progression_dirty()
+	_request_coalesced_hud_refresh()
 
 
 func on_unit_trained(unit: Variant) -> void:
@@ -216,7 +225,7 @@ func on_unit_trained(unit: Variant) -> void:
 		display_name = str(unit.call("get_display_name"))
 	_match._hud.show_feedback("%s trained." % display_name, false)
 	log_feedback_message("%s trained." % display_name)
-	_match._refresh_hud(true)
+	_request_coalesced_hud_refresh()
 
 
 func on_unit_converted(unit: Variant, _from_player_id: int, _to_player_id: int, _duration_seconds: float) -> void:
@@ -353,7 +362,7 @@ func on_hero_relic_changed(_player_id: int, _relic_id: StringName, _position: Ve
 func on_hero_died(player_id: int, _hero_id: StringName) -> void:
 	if player_id != int(_match.LOCAL_PLAYER_ID) or bool(_match._match_over):
 		return
-	_match._refresh_hud(true)
+	_request_coalesced_hud_refresh()
 
 
 func on_hero_spawned(player_id: int, _hero: Variant) -> void:
@@ -361,7 +370,7 @@ func on_hero_spawned(player_id: int, _hero: Variant) -> void:
 		_match._stats_tracker.record_hero_spawned(player_id)
 	if player_id != int(_match.LOCAL_PLAYER_ID) or bool(_match._match_over):
 		return
-	_match._refresh_hud(true)
+	_request_coalesced_hud_refresh()
 
 
 func on_hero_skill_used(payload: Dictionary) -> void:
@@ -372,7 +381,7 @@ func on_hero_skill_used(payload: Dictionary) -> void:
 		return
 	if player_id != int(_match.LOCAL_PLAYER_ID):
 		return
-	_match._refresh_hud(true)
+	_request_coalesced_hud_refresh()
 
 
 func on_hero_mount_changed(player_id: int, _mounted: bool) -> void:
@@ -380,7 +389,7 @@ func on_hero_mount_changed(player_id: int, _mounted: bool) -> void:
 		_match._tutorial_hero_skill_used = true
 	if player_id != int(_match.LOCAL_PLAYER_ID) or bool(_match._match_over):
 		return
-	_match._refresh_hud(true)
+	_request_coalesced_hud_refresh()
 
 
 func on_worker_specialized(worker: Variant, _specialization_id: StringName) -> void:
@@ -397,6 +406,7 @@ func on_worker_specialized(worker: Variant, _specialization_id: StringName) -> v
 func on_research_started(player_id: int, _tech_id: StringName) -> void:
 	if player_id != int(_match.LOCAL_PLAYER_ID) or bool(_match._match_over):
 		return
+	_mark_progression_dirty()
 	_request_coalesced_hud_refresh()
 
 
@@ -404,12 +414,14 @@ func on_research_completed(player_id: int, _tech_id: StringName) -> void:
 	if player_id != int(_match.LOCAL_PLAYER_ID) or bool(_match._match_over):
 		return
 	_match._selection_presenter.invalidate_counter_cache()
+	_mark_progression_dirty()
 	_request_coalesced_hud_refresh()
 
 
 func on_age_advance_started(player_id: int, _target_age_id: StringName) -> void:
 	if player_id != int(_match.LOCAL_PLAYER_ID) or bool(_match._match_over):
 		return
+	_mark_progression_dirty()
 	_request_coalesced_hud_refresh()
 
 
@@ -417,6 +429,7 @@ func on_age_advanced(player_id: int, _previous_age_id: StringName, _new_age_id: 
 	if player_id != int(_match.LOCAL_PLAYER_ID) or bool(_match._match_over):
 		return
 	_match._selection_presenter.invalidate_counter_cache()
+	_mark_progression_dirty()
 	_request_coalesced_hud_refresh()
 
 
@@ -426,14 +439,15 @@ func on_building_upgraded(building: Variant, _previous_id: StringName, _new_id: 
 	if building != null and typeof(building) == TYPE_OBJECT and is_instance_valid(building):
 		if int(building.get("owner_player_id")) != int(_match.LOCAL_PLAYER_ID):
 			return
-	_match._refresh_hud(true)
+	_mark_progression_dirty()
+	_request_coalesced_hud_refresh()
 
 
 func on_garrison_alarm_changed(player_id: int, _host_ids: Array[int], _active: bool) -> void:
 	if bool(_match._spectator_mode):
 		_request_coalesced_hud_refresh()
 	elif player_id == int(_match.LOCAL_PLAYER_ID):
-		_match._refresh_hud(true)
+		_request_coalesced_hud_refresh()
 	_match._sync_garrison_aura_layer()
 
 
@@ -463,4 +477,4 @@ func on_unit_morale_changed(payload: Dictionary) -> void:
 		_match._hud.show_feedback("%s routed — falling back to recover!" % label, true)
 	elif recovered:
 		_match._hud.show_feedback("%s recovered from rout." % label, false)
-	_match._refresh_hud(true)
+	_request_coalesced_hud_refresh()

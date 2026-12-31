@@ -872,3 +872,10 @@ Pending wiring tasks collected from agent reports; do them when the owning files
 - [x] Evidence: paired headless 8p 480 s (`rev114_ai8_p7.log` → `rev114_ai8_p12.log`): window tick avg **4.639→3.964 / 5.259→4.102 / 7.709→5.189 / 8.084→6.083 ms**, world_advance 8.337→6.439, route avg 5.625→4.278/max 18.624→14.158, resolve max 11.39→0.194, territory probe 2.16→0.27, fingerprint `912750744` stable; 0 SCRIPT ERROR.
 - [x] Validation: full suite **89/721/721/0 (23,890 assertions)**; validator **227 `.tres` 0/0**; hygiene **4/4**; `git diff --check` clean; `CODEBASE_MAP` `e16bd7f-rev114` (`--check` clean).
 - [ ] Remaining: 8p late-game max tick 51–74 ms spikes (contested site/HUD + placement/route/AI stacking) and long route ~10–15 ms; 1000v1000 60 FPS open (~39.8 ms avg); X11 8p/1000v1000 not rerun in this headless wave.
+
+## Rev 115 — Event-driven HUD refresh (2026-12-31)
+
+- [x] Removed 10 Hz unconditional full HUD polling in `match3_lifecycle.process`; idle/no-selection HUD runs zero full refreshes; selected entity only gets selection card/order queue/train queue/worker panel/rally/build hint at 10 Hz.
+- [x] Gated progression sync by dirty flag or active age/research; signal dirty marks for resources/food/pop/research/age/building events; removed forced minimap/relic/territory/combat-log/world-state work from event refresh; coalesced world events use non-forced refresh; carry indicators 4 Hz; idle resource-insights fallback 1 s→2 s; minimap event bridge/cadence unchanged.
+- [x] Tests: new lifecycle idle-vs-selected and coalesced non-forced refresh tests; full suite **89/723/723/0 (23,893 assertions)**; validator **227 `.tres` 0/0**; hygiene **4/4**; `CODEBASE_MAP` `8cab927-rev115`; `git diff --check` clean.
+- [ ] Remaining: X11 HUD wall-clock benchmark not rerun in this headless change; selected-entity 10 Hz card/panel still rebuilds on selection; 1000v1000 60 FPS open.

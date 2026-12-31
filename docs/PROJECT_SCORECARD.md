@@ -1,5 +1,12 @@
 # Wars of Zurna — Project Readiness Scorecard (40-category detailed rubric)
 
+## Revision 115 — Event-driven HUD refresh (no minimap polling change) (2026-12-31)
+
+- **No score change: snapshot 96.9 / 100 (weighted 96.91, 40 categories); #37 stays 99 while 1000v1000 60 FPS is open.** Post-Rev114 HUD presentation wave on `8cab927`; no version bump; server authority, deterministic `RoutePlanner`, AI profiles/time-slicing, fixed manual graphics quality, strict 3D/limb animation and minimap event/timer cadence unchanged.
+- **Why HUD was expensive/continuous:** `match3_lifecycle.process` called full `refresh_hud(false)` every `0.1 s` regardless of selection/state; each call performed `read_world_state` (2 world calls), `sync_progression` (~10 world calls + signatures), combat-log snapshot, rally/carry indicator scans, territory HUD 4 Hz refresh, relic visual layer sync, tutorial visibility work and forced minimap refresh on `force` events; local/AI events called forced `refresh_hud(true)`; `SkirmishHud._process` polled idle-worker/resource insights; `TerritoryHudPanel` and minimap had independent cadences (minimap intentionally left untouched).
+- **Event-driven HUD:** 10 Hz lifecycle now calls only `refresh_selected_entity()` when a selection exists (selection card, order queue, train queue/progress, worker panel, rally, build hint); no selection = zero full HUD polling. Progression sync runs only when dirty or age/research is actively advancing (`SkirmishHud.is_progression_active`); resource/food/population/research/age/building signals mark progression dirty; event/UI refreshes no longer force minimap, relic layer, territory HUD, combat-log snapshot or world-state read; carry indicators move to 4 Hz; idle resource-insight fallback scan slows from 1 s→2 s (event bridge remains); world signal handlers coalesce non-forced refreshes (`_refresh_hud(false)`) except own worker-specialized contract; selected-unit dynamic updates stay 10 Hz only for the selected entity. Minimap retains its event bridge/idle cadence and explicit selection refresh.
+- **Validation:** full suite **89 suites / 723 tests / 723 passed / 0 failed / 23,893 assertions PASS** (`tests/run_tests.gd`); new lifecycle test verifies idle lifecycle calls zero full HUD refreshes and selected tick uses selected-entity path; new coalesced-refresh test verifies non-forced event refresh; targeted HUD/presentation/selection 55 tests PASS; validator **227 `.tres` 0 errors / 0 warnings**; hygiene **4/4**; `git diff --check` clean; `CODEBASE_MAP` regenerated (`8cab927-rev115`). Structural reduction: idle HUD full-refresh polling **10 Hz → 0**, event refreshes non-forced and trimmed, selected-only path unchanged at 10 Hz; wall-clock HUD X11 benchmark not rerun in this headless change.
+
 ## Revision 114 — 8-player AI late-game world/route/visual-performance wave (2026-12-31)
 
 - **No score change: snapshot 96.9 / 100 (weighted 96.91, 40 categories); #37 stays 99 while 1000v1000 60 FPS is open.** Post-1.5.5 wave on `e16bd7f`; no version bump; server authority, deterministic `RoutePlanner`, 5 AI profiles, `AiRuntimeConfig` time-slicing/route budget, fixed manual graphics quality and strict full-3D/limb animation unchanged.
@@ -617,9 +624,9 @@
   server `free()->queue_free()` fix, AGENTS.md test-efficiency rule `0a13e1e`.
 - **Scale:** 0–100 per category; weighted total uses weights summing to 100. A category is
   100 only when every listed criterion is implemented, verified and documented with no
-  material known limitation. Current total: **96.9 / 100** (Rev 114; 40 categories; weighted 96.91).
+  material known limitation. Current total: **96.9 / 100** (Rev 115; 40 categories; weighted 96.91).
 
-## Score at Rev 114 — 40 categories (weighted total 96.91; snapshot 96.9; scores unchanged from Rev 94)
+## Score at Rev 115 — 40 categories (weighted total 96.91; snapshot 96.9; scores unchanged from Rev 94)
 
 | # | Category | Weight | Score | Wtd | Detailed analysis (evidence → gaps to 100) |
 |---:|---|---:|---:|---:|---|

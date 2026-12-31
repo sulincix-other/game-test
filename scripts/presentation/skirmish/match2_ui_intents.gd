@@ -30,6 +30,7 @@ func on_selection_changed() -> void:
 		_match._build_placer.cancel(false)
 		_match._hud.show_feedback("Placement cancelled — no Worker selected.", true)
 	_match._update_build_hint()
+	_match._mark_progression_dirty()
 
 
 func on_build_button_pressed(building_id: StringName) -> void:

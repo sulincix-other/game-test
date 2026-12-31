@@ -1,7 +1,7 @@
 # Wars of Zurna — Codebase Map (variables, scripts, scenes, data)
 
 > Auto-generated from the live filesystem by `tools/generate_codebase_map.py`; do not edit by hand. Regenerate after structural changes.
-> Generated: 2026-12-31 | Revision: `e16bd7f-rev114` | Scope: live tree scan (816 `.gd`, 19 `.tscn`, 227 `.tres`).
+> Generated: 2026-12-31 | Revision: `8cab927-rev115` | Scope: live tree scan (816 `.gd`, 19 `.tscn`, 227 `.tres`).
 > Structural inventory only; runtime wiring, rules and limitations live in `docs/TECHNICAL_DESIGN.md`, `docs/GAME_DESIGN.md`, `docs/integration/*.md` and `docs/KNOWN_LIMITATIONS.md`.
 > Reproducible refresh: `python3 tools/generate_codebase_map.py --date YYYY-MM-DD --revision REV`; verify with `--check`.
 
@@ -17,10 +17,10 @@
 | `data/` | 229 | 0 | 0 | 227 | 0 | 0 |
 | `docs/` | 73 | 0 | 0 | 0 | 0 | 0 |
 | `scenes/` | 19 | 0 | 19 | 0 | 0 | 0 |
-| `scripts/` | 709 | 702 | 0 | 0 | 0 | 256,449 |
-| `tests/` | 93 | 93 | 0 | 0 | 89 | 21,205 |
+| `scripts/` | 709 | 702 | 0 | 0 | 0 | 256,521 |
+| `tests/` | 93 | 93 | 0 | 0 | 89 | 21,281 |
 | `tools/` | 34 | 21 | 0 | 0 | 0 | 9,245 |
-| **Total** | 1,252 | 816 | 19 | 227 | 89 | 286,899 |
+| **Total** | 1,252 | 816 | 19 | 227 | 89 | 287,047 |
 
 ## 2. Scenes (`.tscn`) inventory
 
@@ -48,7 +48,7 @@
 
 ## 3. Scripts by layer (line counts, `class_name`)
 
-> 702 scripts in `scripts/`, 256,449 lines, 640 with `class_name` (`—` = none). Paths are relative to each layer directory and sorted by feature folder.
+> 702 scripts in `scripts/`, 256,521 lines, 640 with `class_name` (`—` = none). Paths are relative to each layer directory and sorted by feature folder.
 
 ### `scripts/ai/` — 33 scripts, 14,150 lines
 - `ai2_action_memory.gd` 172L `AiActionMemory` · `ai2_asset_maintenance.gd` 159L — · `ai2_controller_state.gd` 529L — · `ai2_cost_rules.gd` 72L —
@@ -179,7 +179,7 @@
   `skirmish/skirmish_view_sync.gd` 328L `SkirmishViewSync` · `skirmish/skirmish_wire.gd` 947L `SkirmishWire` · `skirmish/skirmish_wire_decode.gd` 838L `SkirmishWireDecode`
   `skirmish/skirmish_wire_details.gd` 584L `SkirmishWireDetails` · `skirmish/skirmish_wire_relics.gd` 160L `SkirmishWireRelics`
 
-### `scripts/presentation/` — 413 scripts, 146,277 lines
+### `scripts/presentation/` — 413 scripts, 146,349 lines
 - `animation/battlefield_vfx_controller.gd` 938L `BattlefieldVfxController` · `animation/combat_animation_feedback.gd` 67L `CombatAnimationFeedback`
   `animation/fish_shoal_animator.gd` 286L `FishShoalAnimator` · `animation/fish_shoal_tracker.gd` 272L `FishShoalTracker`
   `animation/procedural_animation_binder.gd` 515L `ProceduralAnimationBinder` · `animation/procedural_animator.gd` 980L `ProceduralAnimator`
@@ -304,9 +304,9 @@
   `skirmish/hud_result_overlay.gd` 183L — · `skirmish/hud_selection_view.gd` 110L — · `skirmish/hud_theme_badges.gd` 65L `HudThemeResourceBadge`
   `skirmish/hud_theme_frame_overlay.gd` 144L `HudThemeFrameOverlay` · `skirmish/hud_theme_motion.gd` 108L `HudThemeMotion` · `skirmish/hud_theme_runtime.gd` 261L `HudThemeRuntime`
   `skirmish/hud_theme_tokens.gd` 182L `HudThemeTokens` · `skirmish/hud_upgrade_state.gd` 317L — · `skirmish/hud_worker_actions_view.gd` 235L —
-  `skirmish/income_aura_visual_layer.gd` 572L `IncomeAuraVisualLayer` · `skirmish/match2_hud_sync.gd` 341L — · `skirmish/match2_menu_flow.gd` 349L —
-  `skirmish/match2_presentation_bindings.gd` 471L — · `skirmish/match2_scene_setup.gd` 442L — · `skirmish/match2_tutorial.gd` 279L — · `skirmish/match2_ui_intents.gd` 485L —
-  `skirmish/match2_world_signals.gd` 466L — · `skirmish/match3_lifecycle.gd` 300L — · `skirmish/match3_presentation_proxies.gd` 118L —
+  `skirmish/income_aura_visual_layer.gd` 572L `IncomeAuraVisualLayer` · `skirmish/match2_hud_sync.gd` 378L — · `skirmish/match2_menu_flow.gd` 349L —
+  `skirmish/match2_presentation_bindings.gd` 471L — · `skirmish/match2_scene_setup.gd` 442L — · `skirmish/match2_tutorial.gd` 279L — · `skirmish/match2_ui_intents.gd` 486L —
+  `skirmish/match2_world_signals.gd` 480L — · `skirmish/match3_lifecycle.gd` 314L — · `skirmish/match3_presentation_proxies.gd` 118L —
   `skirmish/match_order_presenter.gd` 215L `MatchOrderPresenter` · `skirmish/match_presentation_queries.gd` 47L `MatchPresentationQueries`
   `skirmish/match_progression_presenter.gd` 334L `MatchProgressionPresenter` · `skirmish/match_result_model.gd` 411L `MatchResultModel`
   `skirmish/match_result_panel.gd` 260L `MatchResultPanel` · `skirmish/match_selection_presenter.gd` 946L `MatchSelectionPresenter`
@@ -324,10 +324,10 @@
   `skirmish/skirmish_command_menu_cost_strip.gd` 192L `SkirmishCommandMenuCostStrip` · `skirmish/skirmish_command_menu_styles.gd` 119L `SkirmishCommandMenuStyles`
   `skirmish/skirmish_command_menu_tiles.gd` 785L `SkirmishCommandMenuTiles` · `skirmish/skirmish_command_section.gd` 562L `SkirmishCommandSectionPanel`
   `skirmish/skirmish_cursor_controller.gd` 657L `SkirmishCursorController` · `skirmish/skirmish_cursor_rules.gd` 323L `SkirmishCursorRules`
-  `skirmish/skirmish_hover_pick_cache.gd` 155L `SkirmishHoverPickCache` · `skirmish/skirmish_hud.gd` 1196L `SkirmishHud` · `skirmish/skirmish_hud_decor.gd` 279L `SkirmishHudDecor`
+  `skirmish/skirmish_hover_pick_cache.gd` 155L `SkirmishHoverPickCache` · `skirmish/skirmish_hud.gd` 1197L `SkirmishHud` · `skirmish/skirmish_hud_decor.gd` 279L `SkirmishHudDecor`
   `skirmish/skirmish_hud_format.gd` 752L `SkirmishHudFormat` · `skirmish/skirmish_hud_icons.gd` 54L `SkirmishHudIcons`
   `skirmish/skirmish_input_controller.gd` 986L `SkirmishInputController` · `skirmish/skirmish_inspect_live_fields.gd` 215L `SkirmishInspectLiveFields`
-  `skirmish/skirmish_livestock_input.gd` 87L `SkirmishLivestockInput` · `skirmish/skirmish_match.gd` 979L `SkirmishMatch`
+  `skirmish/skirmish_livestock_input.gd` 87L `SkirmishLivestockInput` · `skirmish/skirmish_match.gd` 984L `SkirmishMatch`
   `skirmish/skirmish_match_result_adapter.gd` 124L `SkirmishMatchResultAdapter` · `skirmish/skirmish_minimap.gd` 870L `SkirmishMinimap`
   `skirmish/skirmish_order_requests.gd` 264L `SkirmishOrderRequests` · `skirmish/skirmish_order_router.gd` 87L `SkirmishOrderRouter`
   `skirmish/skirmish_pick_event_bridge.gd` 58L `SkirmishPickEventBridge` · `skirmish/skirmish_picking.gd` 458L `SkirmishPicking`
@@ -454,7 +454,7 @@
 
 ## 5. Tests inventory (`tests/**`)
 
-> 89 test suites (86 unit, 3 integration, 0 other), 20,800 lines, 721 `func test_*` cases; plus 4 framework/runner scripts.
+> 89 test suites (86 unit, 3 integration, 0 other), 20,876 lines, 723 `func test_*` cases; plus 4 framework/runner scripts.
 
 ### Test suites
 
@@ -466,7 +466,7 @@
 - `tests/unit/test_ai_attack_retarget.gd` — 162 L, 2 tests
 - `tests/unit/test_ai_conversion_upgrades.gd` — 189 L, 4 tests
 - `tests/unit/test_ai_decision_budget.gd` — 229 L, 5 tests
-- `tests/unit/test_ai_events_do_not_stall_hud.gd` — 58 L, 2 tests
+- `tests/unit/test_ai_events_do_not_stall_hud.gd` — 77 L, 3 tests
 - `tests/unit/test_ai_planner_retreat.gd` — 54 L, 2 tests
 - `tests/unit/test_ai_production_planning_diversity.gd` — 320 L, 7 tests
 - `tests/unit/test_ai_runtime_config.gd` — 83 L, 4 tests
@@ -498,7 +498,7 @@
 - `tests/unit/test_harvest_logic.gd` — 321 L, 8 tests
 - `tests/unit/test_hero_damage_modifiers.gd` — 136 L, 26 tests
 - `tests/unit/test_hero_selection.gd` — 275 L, 4 tests
-- `tests/unit/test_hud_perf_optimizations.gd` — 142 L, 4 tests
+- `tests/unit/test_hud_perf_optimizations.gd` — 199 L, 5 tests
 - `tests/unit/test_hud_visual_anchors.gd` — 422 L, 8 tests
 - `tests/unit/test_input_picking_performance.gd` — 294 L, 6 tests
 - `tests/unit/test_input_rebinding_persistence.gd` — 120 L, 7 tests
@@ -620,4 +620,4 @@ bench_fast_rev77.json · bench_fast_rev80.json · bench_latest.json · environme
 post_1_3_0_optimization.md · wall_upgrade_economics_report.md · webgl_report.md
 ```
 
-<!-- summary: 702 scripts/256449 lines/640 class_names; 19 scenes; 227 resources; 89 suites/93 test .gd; 34 tool files; 73 docs -->
+<!-- summary: 702 scripts/256521 lines/640 class_names; 19 scenes; 227 resources; 89 suites/93 test .gd; 34 tool files; 73 docs -->

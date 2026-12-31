@@ -3,6 +3,45 @@ extends "res://tests/framework/test_case.gd"
 ## constant hidden command-menu fast path and the live-match thumbnail guard.
 
 const HUD_SCENE_PATH: String = "res://scenes/ui/skirmish_hud.tscn"
+const LIFECYCLE_SCRIPT: GDScript = preload("res://scripts/presentation/skirmish/match3_lifecycle.gd")
+
+
+class PassiveSelection extends RefCounted:
+	var count: int = 0
+	var prune_calls: int = 0
+	func get_count() -> int: return count
+	func prune_invalid() -> void: prune_calls += 1
+
+
+class PassiveHudSync extends RefCounted:
+	var selected_calls: int = 0
+	var progression_checks: int = 0
+	func refresh_selected_entity() -> void: selected_calls += 1
+	func refresh_progression_if_due() -> void: progression_checks += 1
+
+
+class PassiveMatch extends Node3D:
+	const HUD_REFRESH_INTERVAL: float = 0.1
+	const TERRITORY_VISUAL_SYNC_INTERVAL: float = 0.2
+	var _backend_ready: bool = true
+	var _menu_paused: bool = false
+	var _tutorial_refresh_accumulator: float = 0.0
+	var _territory_sync_accumulator: float = 0.0
+	var _refresh_accumulator: float = 0.0
+	var _carry_refresh_accumulator: float = 0.0
+	var _tutorial_mode: StringName = &"inactive"
+	var _selection: PassiveSelection = PassiveSelection.new()
+	var _hud_sync: PassiveHudSync = PassiveHudSync.new()
+	var _threat_provider: Variant = null
+	var _combat_log_provider: Variant = null
+	var _territory_visuals: Variant = null
+	var _carry_indicators: Variant = null
+	var _cursor_controller: Variant = null
+	var _world: Variant = null
+	var full_hud_refresh_calls: int = 0
+	func _advance_tutorial_timer(_delta: float) -> void: pass
+	func _refresh_guided_tutorial(_force: bool) -> void: pass
+	func _refresh_hud(_force: bool) -> void: full_hud_refresh_calls += 1
 
 
 func _spawn_hud() -> SkirmishHud:
@@ -140,3 +179,21 @@ func test_live_hud_group_marks_match_active_for_thumbnail_guard() -> void:
 		BuildingThumbnailCache.live_match_hud_active(tree),
 		"live match guard clears after HUD cleanup"
 	)
+
+
+func test_lifecycle_ticks_hud_only_for_selected_entity_or_progression() -> void:
+	var stub := PassiveMatch.new()
+	add_root_node(stub)
+	var lifecycle: RefCounted = LIFECYCLE_SCRIPT.new()
+	lifecycle.setup(stub)
+	for _index: int in range(30):
+		lifecycle.process(1.0 / 30.0)
+	assert_eq(stub.full_hud_refresh_calls, 0, "idle lifecycle never runs full HUD polling")
+	assert_eq(stub._hud_sync.selected_calls, 0, "empty selection does not rebuild selection panels")
+	assert_greater(float(stub._hud_sync.progression_checks), 0.0, "progression check is cheap and still runs")
+	stub._selection.count = 1
+	for _index: int in range(15):
+		lifecycle.process(1.0 / 30.0)
+	assert_eq(stub.full_hud_refresh_calls, 0, "selected tick uses selected-entity path, not full HUD refresh")
+	assert_greater(float(stub._hud_sync.selected_calls), 0.0, "selected entity dynamic panel tick runs")
+	stub.queue_free()
