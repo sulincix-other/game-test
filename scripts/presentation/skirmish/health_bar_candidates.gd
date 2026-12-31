@@ -315,3 +315,65 @@ static func rank_observations(
 	var kept: Array[HealthBarRules.Observation] = []
 	kept.assign(observations)
 	return kept
+
+## Mass-battle observation fast path for existing non-hero, non-worker military
+## unit entries: skips generic duck-typed branches and static-field rewrites,
+## updating only dynamic health/combat/timer state with direct typed fields.
+static func observe_mass_unit(
+	layer: WorldHealthBarLayer, entry: WorldHealthBarLayer.Entry,
+	observations: Array[HealthBarRules.Observation], token: int
+) -> bool:
+	var unit: SkirmishUnitEntity = entry.unit_entity
+	if unit == null:
+		return false
+	var ustate: UnitState = unit._state
+	if ustate == null:
+		return false
+	var obs: HealthBarRules.Observation = entry.observation
+	var health: float = ustate._current_health
+	var max_health: float = ustate.max_health
+	var ratio: float = clampf(health / max_health, 0.0, 1.0) if max_health > 0.0 else 0.0
+	var owner_id: int = unit.owner_player_id
+	if entry.hostile_owner != owner_id:
+		entry.hostile_owner = owner_id
+		entry.hostile_cached = layer._is_hostile(owner_id)
+	obs.owner_player_id = owner_id
+	obs.hostile = entry.hostile_cached
+	obs.alive = true
+	obs.visible_to_local = true
+	obs.health = health
+	obs.max_health = max_health
+	obs.health_ratio = ratio
+	obs.selected = false if layer._selection_empty else unit._selected
+	obs.hero_mode_active = layer._hero_mode_active
+	obs.in_attack_task = unit._task == HealthBarRules.ATTACK_TASK_ID
+	obs.attack_cooldown_active = unit._attack_cooldown > HealthBarRules.ATTACK_COOLDOWN_EPSILON
+	entry.seen_token = token
+	var clock: float = layer._clock
+	if ratio < entry.last_ratio - HealthBarRules.HEALTH_DROP_EPSILON:
+		entry.last_damage_time = clock
+		entry.last_combat_time = clock
+	if obs.in_attack_task or obs.attack_cooldown_active:
+		entry.last_combat_time = clock
+	entry.last_ratio = ratio
+	entry.last_health = health
+	entry.last_max_health = max_health
+	entry.last_constructed = true
+	var elapsed_damage: float = HealthBarRules.UNIT_COMBAT_LINGER + 1000.0
+	if entry.last_damage_time > -500000.0:
+		elapsed_damage = maxf(clock - entry.last_damage_time, 0.0)
+	var elapsed_combat: float = HealthBarRules.UNIT_COMBAT_LINGER + 1000.0
+	if entry.last_combat_time > -500000.0:
+		elapsed_combat = maxf(clock - entry.last_combat_time, 0.0)
+	obs.elapsed_since_damage = elapsed_damage
+	obs.elapsed_since_combat = elapsed_combat
+	var needed: bool = (
+		obs.selected or obs.in_attack_task or obs.attack_cooldown_active
+		or elapsed_combat <= HealthBarRules.UNIT_COMBAT_LINGER + 0.0001
+		or elapsed_damage <= HealthBarRules.UNIT_COMBAT_LINGER + 0.0001
+		or ratio < 1.0 - HealthBarRules.DAMAGED_EPSILON
+	)
+	entry.needed = needed
+	if needed:
+		observations.append(obs)
+	return true

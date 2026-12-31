@@ -1,7 +1,7 @@
 # Wars of Zurna — Codebase Map (variables, scripts, scenes, data)
 
 > Auto-generated from the live filesystem by `tools/generate_codebase_map.py`; do not edit by hand. Regenerate after structural changes.
-> Generated: 2026-12-30 | Revision: `1fb318d-rev111` | Scope: live tree scan (805 `.gd`, 19 `.tscn`, 227 `.tres`).
+> Generated: 2026-12-31 | Revision: `7525c23-rev112` | Scope: live tree scan (808 `.gd`, 19 `.tscn`, 227 `.tres`).
 > Structural inventory only; runtime wiring, rules and limitations live in `docs/TECHNICAL_DESIGN.md`, `docs/GAME_DESIGN.md`, `docs/integration/*.md` and `docs/KNOWN_LIMITATIONS.md`.
 > Reproducible refresh: `python3 tools/generate_codebase_map.py --date YYYY-MM-DD --revision REV`; verify with `--check`.
 
@@ -17,10 +17,10 @@
 | `data/` | 229 | 0 | 0 | 227 | 0 | 0 |
 | `docs/` | 73 | 0 | 0 | 0 | 0 | 0 |
 | `scenes/` | 19 | 0 | 19 | 0 | 0 | 0 |
-| `scripts/` | 699 | 692 | 0 | 0 | 0 | 254,166 |
-| `tests/` | 92 | 92 | 0 | 0 | 88 | 21,064 |
+| `scripts/` | 701 | 694 | 0 | 0 | 0 | 254,812 |
+| `tests/` | 93 | 93 | 0 | 0 | 89 | 21,205 |
 | `tools/` | 34 | 21 | 0 | 0 | 0 | 9,041 |
-| **Total** | 1,241 | 805 | 19 | 227 | 88 | 284,271 |
+| **Total** | 1,244 | 808 | 19 | 227 | 89 | 285,058 |
 
 ## 2. Scenes (`.tscn`) inventory
 
@@ -48,46 +48,47 @@
 
 ## 3. Scripts by layer (line counts, `class_name`)
 
-> 692 scripts in `scripts/`, 254,166 lines, 630 with `class_name` (`—` = none). Paths are relative to each layer directory and sorted by feature folder.
+> 694 scripts in `scripts/`, 254,812 lines, 632 with `class_name` (`—` = none). Paths are relative to each layer directory and sorted by feature folder.
 
-### `scripts/ai/` — 32 scripts, 13,955 lines
-- `ai2_action_memory.gd` 172L `AiActionMemory` · `ai2_asset_maintenance.gd` 159L — · `ai2_controller_state.gd` 528L — · `ai2_cost_rules.gd` 72L —
-  `ai2_decision_scheduler.gd` 361L — · `ai2_progression_rules.gd` 214L `AiProgressionRules` · `ai2_query_cache.gd` 281L — · `ai2_strategy_director.gd` 737L —
+### `scripts/ai/` — 33 scripts, 14,116 lines
+- `ai2_action_memory.gd` 172L `AiActionMemory` · `ai2_asset_maintenance.gd` 159L — · `ai2_controller_state.gd` 529L — · `ai2_cost_rules.gd` 72L —
+  `ai2_decision_scheduler.gd` 361L — · `ai2_progression_rules.gd` 214L `AiProgressionRules` · `ai2_query_cache.gd` 286L — · `ai2_strategy_director.gd` 768L —
   `ai_army_composition.gd` 357L — · `ai_colony_planner.gd` 479L `AiColonyPlanner` · `ai_combat_strategy.gd` 926L `AiCombatStrategy`
-  `ai_construction_planner.gd` 892L `AiConstructionPlanner` · `ai_crossing_combat.gd` 173L `AiCrossingCombat` · `ai_decision_profiler.gd` 57L —
-  `ai_economy_planner.gd` 982L `AiEconomyPlanner` · `ai_hero_behavior.gd` 315L `AiHeroBehavior` · `ai_manager.gd` 101L `SkirmishAiManager`
-  `ai_naval_crossing.gd` 950L `AiNavalCrossing` · `ai_nearest_point_index.gd` 200L — · `ai_order_gate.gd` 374L — · `ai_placement_planner.gd` 464L `AiPlacementPlanner`
-  `ai_production_planner.gd` 585L `AiProductionPlanner` · `ai_profile_catalog.gd` 114L `AiProfileCatalog` · `ai_scan_gate.gd` 69L — · `ai_spatial_grid.gd` 147L `AiSpatialGrid`
-  `ai_tactics_rules.gd` 500L `AiTacticsRules` · `ai_threat_scan.gd` 156L — · `ai_variety.gd` 98L `AiVariety` · `counter_production.gd` 817L `CounterProduction`
-  `skirmish_ai_controller.gd` 960L `SkirmishAiController` · `strategic_planner.gd` 819L `StrategicPlanner` · `threat_assessor.gd` 896L `ThreatAssessor`
+  `ai_construction_planner.gd` 898L `AiConstructionPlanner` · `ai_crossing_combat.gd` 173L `AiCrossingCombat` · `ai_decision_profiler.gd` 57L —
+  `ai_economy_planner.gd` 856L `AiEconomyPlanner` · `ai_hero_behavior.gd` 315L `AiHeroBehavior` · `ai_manager.gd` 101L `SkirmishAiManager`
+  `ai_naval_crossing.gd` 950L `AiNavalCrossing` · `ai_nearest_point_index.gd` 200L — · `ai_order_gate.gd` 374L — · `ai_placement_planner.gd` 428L `AiPlacementPlanner`
+  `ai_production_planner.gd` 585L `AiProductionPlanner` · `ai_profile_catalog.gd` 114L `AiProfileCatalog` · `ai_resource_selection.gd` 280L `AiResourceSelection`
+  `ai_scan_gate.gd` 69L — · `ai_spatial_grid.gd` 147L `AiSpatialGrid` · `ai_tactics_rules.gd` 500L `AiTacticsRules` · `ai_threat_scan.gd` 156L — · `ai_variety.gd` 98L `AiVariety`
+  `counter_production.gd` 817L `CounterProduction` · `skirmish_ai_controller.gd` 960L `SkirmishAiController` · `strategic_planner.gd` 819L `StrategicPlanner`
+  `threat_assessor.gd` 896L `ThreatAssessor`
 
-### `scripts/application/` — 54 scripts, 32,515 lines
+### `scripts/application/` — 55 scripts, 32,902 lines
 - `services/ability_service.gd` 900L `AbilityService` · `services/age_service.gd` 381L `AgeService` · `services/conversion_service.gd` 360L `ConversionService`
   `services/hero_ranged_attack_service.gd` 555L `HeroRangedAttackService` · `services/hero_rpg_service.gd` 785L `HeroRpgService`
   `services/hero_skill_service.gd` 999L `HeroSkillService` · `services/skirmish_combat_resolver.gd` 239L `SkirmishCombatResolver`
   `services/skirmish_content_registry.gd` 943L `SkirmishContentRegistry` · `services/skirmish_hero_rpg_service.gd` 703L `SkirmishHeroRpgService`
   `services/skirmish_production_service.gd` 230L `SkirmishProductionService` · `services/skirmish_tech_bonuses.gd` 225L `SkirmishTechBonuses`
-  `services/skirmish_worker_service.gd` 970L `SkirmishWorkerService` · `services/skirmish_world.gd` 6814L `SkirmishWorld` · `services/stance_controller.gd` 273L `StanceController`
+  `services/skirmish_worker_service.gd` 970L `SkirmishWorkerService` · `services/skirmish_world.gd` 6853L `SkirmishWorld` · `services/stance_controller.gd` 273L `StanceController`
   `services/tactics_service.gd` 520L `TacticsService` · `services/technology_service.gd` 302L `TechnologyService` · `services/territory_service.gd` 551L `TerritoryService`
   `services/visibility_service.gd` 318L `VisibilityService` · `services/worker_gather_telemetry.gd` 52L `WorkerGatherTelemetry`
   `services/worker_retarget_rules.gd` 116L `WorkerRetargetRules` · `services/world/skirmish_auto_attack_runtime.gd` 855L `SkirmishAutoAttackRuntime`
   `services/world/skirmish_bridge_rules.gd` 54L `SkirmishBridgeRules` · `services/world/skirmish_ditch_navigation.gd` 186L `SkirmishDitchNavigation`
   `services/world/skirmish_error_message_service.gd` 318L `SkirmishErrorMessageService` · `services/world/skirmish_garrison_service.gd` 611L `SkirmishGarrisonService`
   `services/world/skirmish_land_clear_cache.gd` 446L `SkirmishLandClearCache` · `services/world/skirmish_land_route_relaxation.gd` 183L `SkirmishLandRouteRelaxation`
-  `services/world/skirmish_move_route_cache.gd` 60L `SkirmishMoveRouteCache` · `services/world/skirmish_placement_service.gd` 745L `SkirmishPlacementService`
+  `services/world/skirmish_move_route_cache.gd` 60L `SkirmishMoveRouteCache` · `services/world/skirmish_placement_service.gd` 750L `SkirmishPlacementService`
   `services/world/skirmish_spacing_bounds.gd` 97L `SkirmishSpacingBounds` · `services/world/skirmish_transport_service.gd` 570L `SkirmishTransportService`
   `services/world/skirmish_unit_spacing.gd` 971L `SkirmishUnitSpacing` · `services/world/skirmish_visibility_runtime.gd` 733L `SkirmishVisibilityRuntime`
-  `services/world/skirmish_wall_passage_rules.gd` 155L — · `services/world/skirmish_wildlife_service.gd` 823L `SkirmishWildlifeService`
+  `services/world/skirmish_wall_passage_rules.gd` 155L — · `services/world/skirmish_wildlife_service.gd` 826L `SkirmishWildlifeService`
   `services/world/skirmish_worker_routing.gd` 46L `SkirmishWorkerRouteHelpers` · `services/world/skirmish_world_navigation.gd` 985L `SkirmishWorldNavigation`
   `services/world/visibility_raster_chunk.gd` 125L `VisibilityRasterChunk` · `services/world/wall_gate_upgrade_service.gd` 233L `WallGateUpgradeService`
   `services/world/world3_build_production_service.gd` 772L `World3BuildProductionService` · `services/world/world3_building_pushout_service.gd` 592L `World3BuildingPushoutService`
   `services/world/world3_combat_service.gd` 531L `World3CombatService` · `services/world/world3_command_service.gd` 659L `World3CommandService`
   `services/world/world3_demolition_service.gd` 480L `World3DemolitionService` · `services/world/world3_economy_service.gd` 430L `World3EconomyService`
-  `services/world/world3_entity_hooks_service.gd` 777L `World3EntityHooksService` · `services/world/world3_hero_service.gd` 783L `World3HeroService`
+  `services/world/world3_entity_hooks_service.gd` 786L `World3EntityHooksService` · `services/world/world3_hero_service.gd` 783L `World3HeroService`
   `services/world/world3_lifecycle_service.gd` 696L `World3LifecycleService` · `services/world/world3_match_service.gd` 288L `World3MatchService`
   `services/world/world3_nation_tech_service.gd` 616L `World3NationTechService` · `services/world/world3_query_service.gd` 155L `World3QueryService`
-  `services/world/world3_tick_service.gd` 449L `World3TickService` · `services/world/world3_worker_orders_service.gd` 521L `World3WorkerOrdersService`
-  `services/world_sim_service.gd` 334L `WorldSimService`
+  `services/world/world3_resource_index.gd` 331L `World3ResourceIndex` · `services/world/world3_tick_service.gd` 449L `World3TickService`
+  `services/world/world3_worker_orders_service.gd` 521L `World3WorkerOrdersService` · `services/world_sim_service.gd` 334L `WorldSimService`
 
 ### `scripts/core/` — 2 scripts, 148 lines
 - `collision_layers.gd` 15L `CollisionLayers` · `event_bus.gd` 133L `EventBus`
@@ -174,15 +175,15 @@
   `skirmish/skirmish_view_sync.gd` 328L `SkirmishViewSync` · `skirmish/skirmish_wire.gd` 947L `SkirmishWire` · `skirmish/skirmish_wire_decode.gd` 838L `SkirmishWireDecode`
   `skirmish/skirmish_wire_details.gd` 584L `SkirmishWireDetails` · `skirmish/skirmish_wire_relics.gd` 160L `SkirmishWireRelics`
 
-### `scripts/presentation/` — 412 scripts, 145,656 lines
+### `scripts/presentation/` — 412 scripts, 145,754 lines
 - `animation/battlefield_vfx_controller.gd` 862L `BattlefieldVfxController` · `animation/combat_animation_feedback.gd` 67L `CombatAnimationFeedback`
   `animation/fish_shoal_animator.gd` 286L `FishShoalAnimator` · `animation/fish_shoal_tracker.gd` 272L `FishShoalTracker`
-  `animation/procedural_animation_binder.gd` 512L `ProceduralAnimationBinder` · `animation/procedural_animator.gd` 976L `ProceduralAnimator`
+  `animation/procedural_animation_binder.gd` 515L `ProceduralAnimationBinder` · `animation/procedural_animator.gd` 980L `ProceduralAnimator`
   `animation/procedural_animator_poses.gd` 300L `ProceduralAnimatorPoses` · `animation/procedural_attack_poses.gd` 300L `ProceduralAttackPoses`
   `animation/procedural_pose_blender.gd` 120L `ProceduralPoseBlender` · `animation/procedural_pose_writer.gd` 352L `ProceduralPoseWriter`
   `animation/procedural_ship_pose.gd` 196L `ProceduralShipPose` · `animation/sheep_animator.gd` 655L `SheepAnimator` · `animation/sheep_tracker.gd` 224L —
   `animation/skirmish_anim_record.gd` 58L `SkirmishAnimRecord` · `animation/skirmish_anim_unit_updater.gd` 66L `SkirmishAnimUnitUpdater`
-  `animation/skirmish_animation_controller.gd` 987L `SkirmishAnimationController` · `animation/skirmish_animation_lod.gd` 98L `SkirmishAnimationLod`
+  `animation/skirmish_animation_controller.gd` 999L `SkirmishAnimationController` · `animation/skirmish_animation_lod.gd` 98L `SkirmishAnimationLod`
   `animation/skirmish_animation_readers.gd` 143L `SkirmishAnimationReaders` · `animation/skirmish_worker_animation_sync.gd` 56L —
   `animation/tree_felling_fx_controller.gd` 694L `TreeFellingFxController` · `animation/unit_gait_rules.gd` 301L `UnitGaitRules` · `animation/vfx_constants.gd` 127L `VfxConstants`
   `animation/vfx_entity_readers.gd` 296L `VfxEntityReaders` · `animation/vfx_math.gd` 18L `VfxMath` · `animation/vfx_mesh_material_cache.gd` 144L `VfxMeshMaterialCache`
@@ -197,7 +198,7 @@
   `audio/procedural_audio_synth.gd` 444L `ProceduralAudioSynth` · `bounds/map_edge_void.gd` 500L `MapEdgeVoid`
   `buildings/building_ambient_animator.gd` 216L `BuildingAmbientAnimator` · `buildings/building_ambient_kit.gd` 377L `BuildingAmbientKit`
   `buildings/building_ambient_specs.gd` 354L `BuildingAmbientSpecs` · `buildings/building_aura_visual.gd` 501L `BuildingAuraVisual`
-  `buildings/building_construction_visual.gd` 427L `BuildingConstructionVisual` · `camera/rts_camera_controller.gd` 437L `RtsCameraController`
+  `buildings/building_construction_visual.gd` 440L `BuildingConstructionVisual` · `camera/rts_camera_controller.gd` 437L `RtsCameraController`
   `content/building_core_fort_factory.gd` 496L `BuildingCoreFortFactory` · `content/building_core_hall_factory.gd` 772L `BuildingCoreHallFactory`
   `content/building_core_kit.gd` 218L `BuildingCoreKit` · `content/building_frontier_models_a.gd` 175L `BuildingFrontierModelsA`
   `content/building_frontier_models_b.gd` 212L `BuildingFrontierModelsB` · `content/building_frontier_models_c.gd` 318L `BuildingFrontierModelsC`
@@ -282,7 +283,7 @@
   `rendering/occlusion_culling.gd` 119L `OcclusionCulling` · `selection/world_picker.gd` 115L `WorldPicker`
   `skirmish/behind_building_marker_layer.gd` 972L `BehindBuildingMarkerLayer` · `skirmish/behind_building_marker_math.gd` 99L `BehindBuildingMarkerMath`
   `skirmish/garrison_alarm_input.gd` 69L `GarrisonAlarmInput` · `skirmish/garrison_aura_visual_layer.gd` 383L `GarrisonAuraVisualLayer`
-  `skirmish/guided_tutorial_panel.gd` 540L `GuidedTutorialPanel` · `skirmish/health_bar_candidates.gd` 317L — · `skirmish/health_bar_painter.gd` 200L —
+  `skirmish/guided_tutorial_panel.gd` 540L `GuidedTutorialPanel` · `skirmish/health_bar_candidates.gd` 379L — · `skirmish/health_bar_painter.gd` 200L —
   `skirmish/health_bar_rules.gd` 485L `HealthBarRules` · `skirmish/health_bar_scheduling.gd` 213L — · `skirmish/hero_camera_occlusion_math.gd` 43L `HeroCameraOcclusionMath`
   `skirmish/hero_mode_overlay.gd` 977L `HeroModeOverlay` · `skirmish/hero_third_person_controller.gd` 999L `HeroThirdPersonController` · `skirmish/hud3_commands.gd` 360L —
   `skirmish/hud3_input.gd` 146L — · `skirmish/hud3_layout.gd` 157L — · `skirmish/hud3_queries.gd` 71L — · `skirmish/hud3_setup.gd` 143L — · `skirmish/hud3_state_updates.gd` 253L —
@@ -331,7 +332,7 @@
   `skirmish/skirmish_tutorial_adapter.gd` 261L `SkirmishTutorialAdapter` · `skirmish/territory_hud_model.gd` 392L `TerritoryHudModel`
   `skirmish/territory_hud_panel.gd` 663L `TerritoryHudPanel` · `skirmish/territory_site_visual.gd` 159L `TerritorySiteVisual`
   `skirmish/territory_site_visual_layer.gd` 218L `TerritorySiteVisualLayer` · `skirmish/unit_selection_radius_rules.gd` 70L `UnitSelectionRadiusRules`
-  `skirmish/wall_chain_ghost_preview.gd` 920L `WallChainGhostPreview` · `skirmish/world_health_bar_layer.gd` 971L `WorldHealthBarLayer`
+  `skirmish/wall_chain_ghost_preview.gd` 920L `WallChainGhostPreview` · `skirmish/world_health_bar_layer.gd` 975L `WorldHealthBarLayer`
   `ui/controller_hint_bar.gd` 246L `ControllerHintBar` · `ui/guided_tutorial_state.gd` 108L `GuidedTutorialState` · `ui/help_content_builder.gd` 921L `HelpContentBuilder`
   `ui/help_content_sections.gd` 528L `HelpContentSections` · `ui/help_overlay.gd` 662L `HelpOverlay` · `ui/inspect_building_tier_info.gd` 198L `InspectBuildingTierInfo`
   `ui/inspect_character_guide.gd` 974L `InspectCharacterGuide` · `ui/inspect_content_builder.gd` 996L `InspectContentBuilder`
@@ -449,7 +450,7 @@
 
 ## 5. Tests inventory (`tests/**`)
 
-> 88 test suites (85 unit, 3 integration, 0 other), 20,659 lines, 717 `func test_*` cases; plus 4 framework/runner scripts.
+> 89 test suites (86 unit, 3 integration, 0 other), 20,800 lines, 721 `func test_*` cases; plus 4 framework/runner scripts.
 
 ### Test suites
 
@@ -519,6 +520,7 @@
 - `tests/unit/test_presentation_event_driven.gd` — 591 L, 12 tests
 - `tests/unit/test_procedural_animation_continuity.gd` — 490 L, 12 tests
 - `tests/unit/test_repair_rules.gd` — 57 L, 4 tests
+- `tests/unit/test_resource_index.gd` — 141 L, 4 tests
 - `tests/unit/test_resource_scarcity_rules.gd` — 95 L, 6 tests
 - `tests/unit/test_route_block_mask_incremental.gd` — 175 L, 5 tests
 - `tests/unit/test_route_planner.gd` — 118 L, 6 tests
@@ -614,4 +616,4 @@ bench_fast_rev77.json · bench_fast_rev80.json · bench_latest.json · environme
 post_1_3_0_optimization.md · wall_upgrade_economics_report.md · webgl_report.md
 ```
 
-<!-- summary: 692 scripts/254166 lines/630 class_names; 19 scenes; 227 resources; 88 suites/92 test .gd; 34 tool files; 73 docs -->
+<!-- summary: 694 scripts/254812 lines/632 class_names; 19 scenes; 227 resources; 89 suites/93 test .gd; 34 tool files; 73 docs -->

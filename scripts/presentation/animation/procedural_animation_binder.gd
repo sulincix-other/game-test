@@ -103,7 +103,9 @@ static func attach_to_building(building: Node, auto_process: bool = true) -> Pro
 	# animator attaches (new site spawned at 0.35). Pass the entity's finished
 	# base scale so the squash is applied once and a site built from 0% finishes
 	# at full height instead of staying at 0.35.
-	var animator: ProceduralAnimator = _create_animator(building, auto_process, _entity_base_scale(building))
+	var animator: ProceduralAnimator = _create_animator(
+		building, auto_process, _entity_base_scale(building), false, false
+	)
 	animator.set_meta(META_ROLE, ROLE_BUILDING)
 	animator.set_idle_bob_enabled(false)
 	animator.set_build_root_motion_enabled(false)
@@ -276,13 +278,14 @@ static func _create_animator(
 	entity: Node,
 	auto_process: bool,
 	base_scale_override: Vector3 = Vector3.ZERO,
-	ship_mode: bool = false
+	ship_mode: bool = false,
+	discover_limbs: bool = true
 ) -> ProceduralAnimator:
 	var animator: ProceduralAnimator = ProceduralAnimator.new()
 	animator.name = ANIMATOR_NAME
 	if ship_mode:
 		animator.set_ship_mode(true)
-	animator.configure(entity, null, base_scale_override)
+	animator.configure(entity, null, base_scale_override, discover_limbs)
 	animator.set_auto_process(false)
 	entity.add_child(animator)
 	entity.set_meta(META_ANIMATOR, animator)

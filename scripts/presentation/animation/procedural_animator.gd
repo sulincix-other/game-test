@@ -208,7 +208,10 @@ func set_auto_process(enabled: bool) -> void:
 ## [param base_scale_override] (non-zero) replaces the VisualRoot scale captured
 ## as the pose base; buildings pass their finished scale so an animator attached
 ## to a squashed construction site never bakes that squash in.
-func configure(host: Node, visual_root: Node3D = null, base_scale_override: Vector3 = Vector3.ZERO) -> void:
+func configure(
+	host: Node, visual_root: Node3D = null, base_scale_override: Vector3 = Vector3.ZERO,
+	discover_limbs: bool = true
+) -> void:
 	restore_base_pose()
 	_host_id = host.get_instance_id() if host != null and is_instance_valid(host) else 0
 	var resolved: Node3D = visual_root
@@ -233,7 +236,8 @@ func configure(host: Node, visual_root: Node3D = null, base_scale_override: Vect
 		_root_base_scale = _visual_root.scale
 		if base_scale_override.x > 0.0 and base_scale_override.y > 0.0 and base_scale_override.z > 0.0:
 			_root_base_scale = base_scale_override
-		_discover_limbs(_visual_root)
+		if discover_limbs:
+			_discover_limbs(_visual_root)
 		_gait_quad = _limbs.has(&"quad_fl") or _limbs.has(&"quad_fr") \
 			or _limbs.has(&"quad_rl") or _limbs.has(&"quad_rr")
 		_stance_valid = false

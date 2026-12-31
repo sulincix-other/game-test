@@ -16,7 +16,6 @@ func _invalidate_world_cache() -> void:
 	_ai._world_cache_valid = false
 	_ai._cached_own_units.clear()
 	_ai._cached_own_buildings.clear()
-	_ai._cached_resource_nodes.clear()
 	_ai._cached_hostile_ids.clear()
 	_ai._cached_hostile_units.clear()
 	_ai._cached_hostile_buildings.clear()
@@ -35,7 +34,13 @@ func _ensure_world_cache() -> void:
 	_ai._world_cache_valid = true
 	_ai._cached_own_units = _ai._world.get_units(_ai._player_id)
 	_ai._cached_own_buildings = _ai._world.get_buildings(_ai._player_id)
-	_ai._cached_resource_nodes = _ai._world.get_resource_nodes()
+	var resource_revision: int = _ai._world._resource_node_revision
+	if _ai._resource_cache_revision != resource_revision:
+		_ai._resource_cache_revision = resource_revision
+		if _ai._world.has_method("get_ai_resource_nodes"):
+			_ai._cached_resource_nodes = _ai._world.get_ai_resource_nodes()
+		else:
+			_ai._cached_resource_nodes = _ai._world.get_resource_nodes()
 	var hostiles: Array[int] = _ai._world.get_hostile_player_ids(_ai._player_id)
 	hostiles.sort()
 	_ai._cached_hostile_ids = hostiles

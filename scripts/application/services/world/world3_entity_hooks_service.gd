@@ -4,10 +4,12 @@ extends RefCounted
 ## Owns no state; all authoritative state stays on the world facade.
 
 var _world: SkirmishWorld = null
+var _resource_index: World3ResourceIndex = World3ResourceIndex.new()
 
 
 func configure(world: SkirmishWorld) -> void:
 	_world = world
+	_resource_index.configure(world)
 
 
 var _boar_unit_grid: Dictionary = {}
@@ -66,58 +68,62 @@ func _boar_prefilter_candidates(
 	return subset
 
 
-var _cached_resource_revision: int = -1
-var _cached_animal_nodes: Array[ResourceNodeEntity] = []
-var _cached_sheep_nodes: Array[ResourceNodeEntity] = []
-var _cached_deer_nodes: Array[ResourceNodeEntity] = []
-var _cached_boar_nodes: Array[ResourceNodeEntity] = []
-var _cached_sapling_nodes: Array[ResourceNodeEntity] = []
-var _cached_berry_nodes: Array[ResourceNodeEntity] = []
+func rebuild_resource_index() -> void:
+	_resource_index.rebuild()
 
 
-## Rebuilds the dynamic resource-node category lists. Called lazily only when
-## [_resource_node_revision] changed (spawn/remove/kind change), replacing the
-## per-tick scan over every static tree/rock/gold node.
-func _rebuild_dynamic_resource_cache() -> void:
-	_cached_animal_nodes.clear()
-	_cached_sheep_nodes.clear()
-	_cached_deer_nodes.clear()
-	_cached_boar_nodes.clear()
-	_cached_sapling_nodes.clear()
-	_cached_berry_nodes.clear()
-	for resource_entity: ResourceNodeEntity in _world._resource_node_entities:
-		if resource_entity == null:
-			continue
-		var kind: StringName = resource_entity.resource_kind
-		if kind == &"sheep":
-			_cached_animal_nodes.append(resource_entity)
-			_cached_sheep_nodes.append(resource_entity)
-		elif kind == &"deer":
-			_cached_animal_nodes.append(resource_entity)
-			_cached_deer_nodes.append(resource_entity)
-		elif kind == &"boar":
-			_cached_animal_nodes.append(resource_entity)
-			_cached_boar_nodes.append(resource_entity)
-		elif kind == &"sapling":
-			_cached_sapling_nodes.append(resource_entity)
-		elif kind == &"berry":
-			_cached_berry_nodes.append(resource_entity)
-	_cached_resource_revision = _world._resource_node_revision
+func on_resource_node_registered(node: ResourceNodeEntity) -> void:
+	_resource_index.on_resource_node_registered(node)
+
+
+func on_resource_node_unregistered(node: ResourceNodeEntity) -> void:
+	_resource_index.on_resource_node_unregistered(node)
+
+
+func on_resource_node_reclassified(node: ResourceNodeEntity, old_kind: StringName) -> void:
+	_resource_index.on_resource_node_reclassified(node, old_kind)
+
+
+func on_resource_node_state_changed(node: ResourceNodeEntity) -> void:
+	_resource_index.on_resource_node_state_changed(node)
+
+
+func get_alive_resource_nodes() -> Array[ResourceNodeEntity]:
+	return _resource_index.get_alive_resource_nodes()
+
+
+func get_resource_nodes_by_category(category: StringName) -> Array[ResourceNodeEntity]:
+	return _resource_index.get_resource_nodes_by_category(category)
+
+
+func collect_resource_nodes_in_rect(
+	rect: Rect2, out_nodes: Array[ResourceNodeEntity], include_saplings: bool = false
+) -> void:
+	_resource_index.collect_resource_nodes_in_rect(rect, out_nodes, include_saplings)
+
+
+func get_boar_resource_nodes() -> Array[ResourceNodeEntity]:
+	return _resource_index.get_boar_resource_nodes()
 
 
 func _tick_resource_nodes(delta: float) -> void:
 	if _world._resource_node_entities.is_empty():
+		_resource_index.ensure_ready()
 		return
-	if _cached_resource_revision != _world._resource_node_revision:
-		_rebuild_dynamic_resource_cache()
+	var animal_nodes: Array[ResourceNodeEntity] = _resource_index.get_animal_nodes()
+	var sheep_nodes: Array[ResourceNodeEntity] = _resource_index.get_sheep_nodes()
+	var deer_nodes: Array[ResourceNodeEntity] = _resource_index.get_deer_nodes()
+	var boar_nodes: Array[ResourceNodeEntity] = _resource_index.get_boar_nodes()
+	var sapling_nodes: Array[ResourceNodeEntity] = _resource_index.get_sapling_nodes()
+	var berry_nodes: Array[ResourceNodeEntity] = _resource_index.get_berry_nodes()
 	var has_distressed_sheep: bool = false
-	for sheep_probe: ResourceNodeEntity in _cached_sheep_nodes:
+	for sheep_probe: ResourceNodeEntity in sheep_nodes:
 		if sheep_probe.is_sheep_distressed():
 			has_distressed_sheep = true
 			break
 	var has_calm_boar: bool = false
 	var has_enraged_boar: bool = false
-	for boar_probe: ResourceNodeEntity in _cached_boar_nodes:
+	for boar_probe: ResourceNodeEntity in boar_nodes:
 		if boar_probe.is_boar_enraged():
 			has_enraged_boar = true
 		else:
@@ -125,7 +131,7 @@ func _tick_resource_nodes(delta: float) -> void:
 	var units: Array[SkirmishUnitEntity] = _empty_unit_list
 	var need_units: bool = (
 		has_distressed_sheep or has_enraged_boar
-		or (not _cached_sheep_nodes.is_empty() and _world._wildlife.requires_unit_list(delta))
+		or (not sheep_nodes.is_empty() and _world._wildlife.requires_unit_list(delta))
 	)
 	if need_units:
 		var units_buffer: Array[SkirmishUnitEntity] = _world._tick_resource_unit_buffer
@@ -142,12 +148,12 @@ func _tick_resource_nodes(delta: float) -> void:
 	var unit_bounds: Rect2 = (
 		_world._unit_spacing.get_all_bounds() if has_unit_bounds else Rect2()
 	)
-	_world._startle_deer_herds(_cached_animal_nodes, units, unit_bounds, has_unit_bounds)
+	_world._startle_deer_herds(animal_nodes, units, unit_bounds, has_unit_bounds)
 	var boar_reach: float = AnimalBehaviorBridge.boar_prefilter_reach(delta) if has_calm_boar else 0.0
-	for node: ResourceNodeEntity in _cached_sapling_nodes:
+	for node: ResourceNodeEntity in sapling_nodes:
 		if is_instance_valid(node) and node.advance_sapling_growth(delta):
 			_mature_sapling_node(node)
-	for node: ResourceNodeEntity in _cached_sheep_nodes:
+	for node: ResourceNodeEntity in sheep_nodes:
 		if not is_instance_valid(node):
 			continue
 		node.advance_behavior(
@@ -155,12 +161,12 @@ func _tick_resource_nodes(delta: float) -> void:
 			map_context, false
 		)
 		handle_game_killed(node, false, 0)
-	for node: ResourceNodeEntity in _cached_deer_nodes:
+	for node: ResourceNodeEntity in deer_nodes:
 		if not is_instance_valid(node):
 			continue
 		node.advance_behavior(delta, _empty_unit_list, map_context, true)
 		handle_game_killed(node, false, 0)
-	for node: ResourceNodeEntity in _cached_boar_nodes:
+	for node: ResourceNodeEntity in boar_nodes:
 		if not is_instance_valid(node):
 			continue
 		var boar_units: Array = _empty_unit_list
@@ -181,14 +187,14 @@ func _tick_resource_nodes(delta: float) -> void:
 			boar_units = boar_candidates
 		node.advance_behavior(delta, boar_units, map_context, false)
 		handle_game_killed(node, false, 0)
-	for node: ResourceNodeEntity in _cached_berry_nodes:
+	for node: ResourceNodeEntity in berry_nodes:
 		if not is_instance_valid(node):
 			continue
 		if node.get_stage() == ResourceNodeEntity.STAGE_REGROWING:
 			node.advance_behavior(delta, _empty_unit_list, map_context)
 		if node.consume_regrow_event():
 			_on_berry_bush_regrown(node)
-	_world._tick_livestock(delta, _cached_sheep_nodes, units)
+	_world._tick_livestock(delta, sheep_nodes, units)
 
 
 ## In-place insertion sort by entity id (avoids per-tick SortCustom lambda
@@ -216,7 +222,7 @@ func _mature_sapling_node(node: ResourceNodeEntity) -> void:
 		return
 	if not node.mature_sapling():
 		return
-	_world.mark_resource_nodes_dirty()
+	_world.notify_resource_node_reclassified(node, &"sapling")
 	var owner_id: int = node.get_owner_player_id()
 	var planter_id: int = int(_world._sapling_planters.get(node.entity_id, 0))
 	_world._sapling_planters.erase(node.entity_id)
@@ -248,6 +254,7 @@ func handle_resource_node_depleted(node: ResourceNodeEntity, player_id: int = 0)
 		# Berry bushes survive picking: the entity stays and regrows later.
 		node.set_selected(false)
 		_world._sync_natural_obstacle_node(node)
+		_world.notify_resource_node_state_changed(node)
 		var bush_pos: Vector3 = _ground_position(node.global_position)
 		_world.berry_bush_depleted.emit(node.entity_id, bush_pos)
 		EventBus.publish(&"berry_bush_depleted", {
@@ -358,6 +365,7 @@ func handle_game_killed(node: ResourceNodeEntity, by_combat: bool, killer_player
 	})
 	if killer_player_id != 0:
 		_world._emit_feedback(killer_player_id, HarvestState.get_kill_feedback(kind, by_combat), false)
+	_world.notify_resource_node_state_changed(node)
 	return true
 
 
@@ -399,6 +407,7 @@ func _on_berry_bush_regrown(node: ResourceNodeEntity) -> void:
 	if node == null or not is_instance_valid(node) or _world._entities.get(node.entity_id) != node:
 		return
 	_world._sync_natural_obstacle_node(node)
+	_world.notify_resource_node_state_changed(node)
 	var ground_pos: Vector3 = _ground_position(node.global_position)
 	_world.berry_bush_regrown.emit(node.entity_id, ground_pos)
 	EventBus.publish(&"berry_bush_regrown", {

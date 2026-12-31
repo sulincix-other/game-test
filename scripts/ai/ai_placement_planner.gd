@@ -7,13 +7,8 @@ extends RefCounted
 const ProfilerScript = preload("res://scripts/ai/ai_decision_profiler.gd")
 
 var _ai: SkirmishAiController = null
-## Resource spatial hash for exact pre-rejection before full placement checks.
-const _RESOURCE_CELL_SIZE: float = 4.0
-var _resource_grid_time: float = -1.0
-var _resource_grid: Dictionary = {}
-var _resource_x: PackedFloat32Array = PackedFloat32Array()
-var _resource_z: PackedFloat32Array = PackedFloat32Array()
-var _resource_radius: PackedFloat32Array = PackedFloat32Array()
+## Scratch buffer reused by the shared resource-index broadphase.
+var _resource_query_buffer: Array[ResourceNodeEntity] = []
 ## building_id/scan key -> simulated time before which a failed search is not
 ## retried.
 const FAILED_RETRY_SECONDS: float = 5.0
@@ -147,41 +142,8 @@ func _cached_water_placement_is_valid(
 	)
 
 
-func _ensure_resource_grid() -> void:
-	var now: float = _ai._world._world_sim_time
-	if _resource_grid_time == now:
-		return
-	_resource_grid_time = now
-	_resource_grid.clear()
-	_resource_x.clear()
-	_resource_z.clear()
-	_resource_radius.clear()
-	var nodes: Array[ResourceNodeEntity] = _ai._resource_nodes()
-	for node: ResourceNodeEntity in nodes:
-		if node == null or not is_instance_valid(node) or not node.is_alive() or node.is_carried():
-			continue
-		var index: int = _resource_x.size()
-		_resource_x.append(node.position.x)
-		_resource_z.append(node.position.z)
-		_resource_radius.append(node.get_selection_radius())
-		var cx: int = floori(node.position.x / _RESOURCE_CELL_SIZE)
-		var cz: int = floori(node.position.z / _RESOURCE_CELL_SIZE)
-		var key: int = ((cx & 0xffff) << 16) | (cz & 0xffff)
-		var bucket_variant: Variant = _resource_grid.get(key)
-		var bucket: Array[int]
-		if bucket_variant is Array:
-			bucket = bucket_variant as Array[int]
-		else:
-			bucket = [] as Array[int]
-			_resource_grid[key] = bucket
-		bucket.append(index)
-
-
 func _candidate_blocked_by_resources(definition: BuildingDefinition, candidate: Vector3) -> bool:
 	if definition == null or definition.is_bridge or definition.is_ditch or definition.blocks_movement:
-		return false
-	_ensure_resource_grid()
-	if _resource_x.is_empty():
 		return false
 	var snapped: Vector3 = BuildGrid.snap_for_definition(definition, candidate)
 	var obb: Dictionary = FootprintCollision.make_obb(
@@ -190,25 +152,27 @@ func _candidate_blocked_by_resources(definition: BuildingDefinition, candidate: 
 	var broad: Rect2 = FootprintCollision.obb_bounds(obb).grow(
 		SkirmishWorld.PLACEMENT_GAP + ResourceNodeEntity.DEFAULT_SELECTION_RADIUS
 	)
-	var min_cx: int = floori(broad.position.x / _RESOURCE_CELL_SIZE)
-	var max_cx: int = floori(broad.end.x / _RESOURCE_CELL_SIZE)
-	var min_cz: int = floori(broad.position.y / _RESOURCE_CELL_SIZE)
-	var max_cz: int = floori(broad.end.y / _RESOURCE_CELL_SIZE)
-	for cz: int in range(min_cz, max_cz + 1):
-		var z_bits: int = (cz & 0xffff) << 16
-		for cx: int in range(min_cx, max_cx + 1):
-			var bucket_variant: Variant = _resource_grid.get(z_bits | (cx & 0xffff))
-			if not (bucket_variant is Array):
-				continue
-			for index: int in (bucket_variant as Array[int]):
-				var px: float = _resource_x[index]
-				var pz: float = _resource_z[index]
-				if px < broad.position.x or px > broad.end.x or pz < broad.position.y or pz > broad.end.y:
-					continue
-				if FootprintCollision.circle_overlap(
-					obb, Vector2(px, pz), _resource_radius[index], SkirmishWorld.PLACEMENT_GAP
-				):
-					return true
+	var nodes: Array[ResourceNodeEntity] = _resource_query_buffer
+	if _ai._world.has_method("collect_resource_nodes_in_rect"):
+		_ai._world.collect_resource_nodes_in_rect(broad, nodes, true)
+	else:
+		nodes.clear()
+		nodes.append_array(_ai._resource_nodes())
+	for node: ResourceNodeEntity in nodes:
+		if node == null or not is_instance_valid(node):
+			continue
+		if not node.is_alive() or node.is_carried():
+			continue
+		var pos: Vector3 = node.position
+		if (
+			pos.x < broad.position.x or pos.x > broad.end.x
+			or pos.z < broad.position.y or pos.z > broad.end.y
+		):
+			continue
+		if FootprintCollision.circle_overlap(
+			obb, Vector2(pos.x, pos.z), node.get_selection_radius(), SkirmishWorld.PLACEMENT_GAP
+		):
+			return true
 	return false
 
 

@@ -639,6 +639,7 @@ func _apply_livestock_owner(sheep: ResourceNodeEntity, new_owner: int) -> void:
 	if previous == normalized:
 		return
 	sheep.set_owner_player_id(normalized)
+	_world.notify_resource_node_state_changed(sheep)
 	if normalized > 0:
 		var owner_color: Color = _livestock_owner_color(normalized)
 		if not owner_color.is_equal_approx(TeamColors.get_team_color(normalized)):
@@ -726,6 +727,7 @@ func _tick_carry_task(unit: SkirmishUnitEntity, delta: float) -> void:
 		return
 	var owner_id: int = sheep.get_owner_player_id()
 	sheep.set_carried_by(unit)
+	_world.notify_resource_node_state_changed(sheep)
 	unit.set_carried_sheep_id(sheep.entity_id)
 	_carried_carriers[unit.entity_id] = true
 	unit.order_stop()
@@ -810,6 +812,7 @@ func _drop_carried_sheep(unit: SkirmishUnitEntity) -> ResourceNodeEntity:
 		)
 	sheep.global_position = drop_pos
 	sheep.clear_carried_by()
+	_world.notify_resource_node_state_changed(sheep)
 	sheep.set_home_position(drop_pos)
 	var owner_id: int = sheep.get_owner_player_id()
 	if owner_id == 0 or _livestock_is_hostile(unit.owner_player_id, owner_id):

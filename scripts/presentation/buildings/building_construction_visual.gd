@@ -89,7 +89,9 @@ func update_state(progress: float, constructed: bool) -> int:
 		return STAGE_COMPLETE
 	_set_finished_model_visible(false)
 	if not _built:
-		_build_stages()
+		_init_stages_root()
+	if stage >= _stage_nodes.size() or _stage_nodes[stage] == null:
+		_build_stage(stage)
 	_show_stage(stage)
 	_stage_index = stage
 	visible = true
@@ -204,29 +206,40 @@ func _compute_metrics() -> void:
 	_wall_height = clampf(_model_height * 0.34, 0.55, 1.5)
 
 
-func _build_stages() -> void:
+func _init_stages_root() -> void:
 	_clear_stage_geometry()
 	_compute_metrics()
 	_stages_root = Node3D.new()
 	_stages_root.name = "Stages"
 	add_child(_stages_root)
-	var stage0: Node3D = _create_stage_node(STAGE_NODE_NAMES[0])
-	_add_ground_pad(stage0, _extent_x, _extent_z)
-	_add_scaffold_frame(stage0, _extent_x - 0.16, _extent_z - 0.16, _scaffold_height, true)
-	_stage_nodes.append(stage0)
-	var stage1: Node3D = _create_stage_node(STAGE_NODE_NAMES[1])
-	_add_ground_pad(stage1, _extent_x, _extent_z)
-	_add_partial_walls(stage1)
-	# Walls raise the scaffold one course above stage 0 so progress reads as growth.
-	_add_scaffold_frame(stage1, _extent_x - 0.16, _extent_z - 0.16, _scaffold_height + 0.30, true)
-	_stage_nodes.append(stage1)
-	var stage2: Node3D = _create_stage_node(STAGE_NODE_NAMES[2])
-	_add_ground_pad(stage2, _extent_x, _extent_z)
-	_add_partial_shell(stage2)
-	_add_scaffold_frame(stage2, _frame_x, _frame_z, clampf(_model_height + 0.32, 1.8, 6.6), false)
-	_add_roof_frame(stage2, clampf(_model_height + 0.32, 1.8, 6.6))
-	_stage_nodes.append(stage2)
+	_stage_nodes.resize(STAGE_COUNT)
 	_built = true
+
+
+## Builds only the stage geometry currently needed; later construction stages
+## are created lazily when progress crosses their threshold instead of paying
+## all three models (and the partial-shell duplicate) at placement time.
+func _build_stage(stage: int) -> void:
+	if _stages_root == null or stage < 0 or stage >= STAGE_COUNT:
+		return
+	var node: Node3D = _create_stage_node(STAGE_NODE_NAMES[stage])
+	match stage:
+		STAGE_PAD_SCAFFOLD:
+			_add_ground_pad(node, _extent_x, _extent_z)
+			_add_scaffold_frame(node, _extent_x - 0.16, _extent_z - 0.16, _scaffold_height, true)
+		STAGE_WALLS_SCAFFOLD:
+			_add_ground_pad(node, _extent_x, _extent_z)
+			_add_partial_walls(node)
+			_add_scaffold_frame(
+				node, _extent_x - 0.16, _extent_z - 0.16, _scaffold_height + 0.30, true
+			)
+		STAGE_SHELL_SCAFFOLD:
+			_add_ground_pad(node, _extent_x, _extent_z)
+			_add_partial_shell(node)
+			var top_y: float = clampf(_model_height + 0.32, 1.8, 6.6)
+			_add_scaffold_frame(node, _frame_x, _frame_z, top_y, false)
+			_add_roof_frame(node, top_y)
+	_stage_nodes[stage] = node
 
 
 func _create_stage_node(node_name: String) -> Node3D:

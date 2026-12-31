@@ -4,15 +4,14 @@ extends RefCounted
 ## Operates only on controller state/world queries and intent-only world
 ## requests; all decisions remain deterministic and server-authoritative.
 
+const ProfilerScript = preload("res://scripts/ai/ai_decision_profiler.gd")
 const STUCK_DETECT_SECONDS: float = 6.0
 const STUCK_MOVE_EPSILON: float = 0.25
 const NODE_BLOCK_SECONDS: float = 45.0
 const BOAR_DANGER_RADIUS: float = 8.0
 
 var _ai: SkirmishAiController = null
-## Per-decision filtered resource-node cache (kind -> alive, non-empty nodes).
-var _kind_nodes_time: float = -1.0
-var _kind_nodes_cache: Dictionary = {}
+var _selection: AiResourceSelection = null
 var _boar_positions_time: float = -1.0
 var _boar_positions_cache: Array[Vector3] = []
 ## Spatial hash of live boars for allocation-free danger queries.
@@ -21,6 +20,7 @@ var _boar_grid: AiSpatialGrid = AiSpatialGrid.new()
 
 func _init(ai: SkirmishAiController) -> void:
 	_ai = ai
+	_selection = AiResourceSelection.new(ai)
 
 
 func _assign_worker_specializations() -> void:
@@ -128,7 +128,7 @@ func _assign_idle_boats() -> void:
 		return
 	var fish_nodes: Array[ResourceNodeEntity] = []
 	for node: ResourceNodeEntity in _ai._resource_nodes():
-		if node.is_alive() and node.get_remaining() > 0 and node.is_naval_kind():
+		if node.is_alive() and not node.is_carried() and node.get_remaining() > 0 and node.is_naval_kind():
 			fish_nodes.append(node)
 	if fish_nodes.is_empty():
 		return
@@ -159,8 +159,6 @@ func _assign_idle_boats() -> void:
 
 
 func _assign_idle_workers() -> void:
-	_kind_nodes_time = -1.0
-	_kind_nodes_cache.clear()
 	_boar_positions_time = -1.0
 	_boar_positions_cache.clear()
 	_boar_grid.clear()
@@ -170,10 +168,14 @@ func _assign_idle_workers() -> void:
 	var nodes: Array[ResourceNodeEntity] = _ai._resource_nodes()
 	if nodes.is_empty():
 		return
+	var prof: ProfilerScript = _ai._profiler as ProfilerScript
+	var t: int = prof.mark() if prof != null else 0
 	var desired: Dictionary = _desired_worker_distribution(workers.size())
+	t = prof.lap(&"workers.dist", t) if prof != null else t
 	var assigned: Dictionary = {&"wood": 0, &"stone": 0, &"gold": 0, &"food": 0}
 	var occupied: Dictionary = _gather_node_occupancy(workers, 0)
 	var boar_positions: Array[Vector3] = _live_boar_positions(nodes)
+	t = prof.lap(&"workers.boars", t) if prof != null else t
 	var idle_workers: Array[SkirmishUnitEntity] = []
 	for worker: SkirmishUnitEntity in workers:
 		var task: StringName = worker.get_worker_task()
@@ -222,6 +224,7 @@ func _assign_idle_workers() -> void:
 			idle_workers.append(worker)
 		elif task == SkirmishUnitEntity.TASK_IDLE or task == SkirmishUnitEntity.TASK_MOVE:
 			idle_workers.append(worker)
+	t = prof.lap(&"workers.scan", t) if prof != null else t
 	var field_slots: Dictionary = _ready_field_slots()
 	for worker: SkirmishUnitEntity in idle_workers:
 		var kind: StringName = _pick_needed_kind(worker, assigned, desired, nodes)
@@ -236,10 +239,13 @@ func _assign_idle_workers() -> void:
 		# Field tending only takes workers with no unmet gathering slot so the
 		# farm/Field loop cannot starve wood or gold income.
 		_assign_worker_to_field(worker, field_slots)
+	t = prof.lap(&"workers.idleloop", t) if prof != null else t
 	for kind: StringName in _ai.RESOURCE_KIND_ORDER:
 		var deficit: int = int(desired.get(kind, 0)) - int(assigned.get(kind, 0))
 		if deficit > 0 and _has_node_of_kind(nodes, kind):
 			_rebalance_gatherer(kind, assigned, desired, nodes, occupied, boar_positions)
+	if prof != null:
+		prof.lap(&"workers.rebalance", t)
 
 
 func _ai_wants_field_now() -> bool:
@@ -418,7 +424,10 @@ func _live_boar_positions(nodes: Array[ResourceNodeEntity]) -> Array[Vector3]:
 	_boar_positions_time = _ai._elapsed
 	_boar_positions_cache.clear()
 	_boar_grid.clear()
-	for node: ResourceNodeEntity in nodes:
+	var boar_nodes: Array[ResourceNodeEntity] = nodes
+	if _ai._world != null and _ai._world.has_method("get_boar_resource_nodes"):
+		boar_nodes = _ai._world.get_boar_resource_nodes()
+	for node: ResourceNodeEntity in boar_nodes:
 		if node == null or node.resource_kind != &"boar":
 			continue
 		if not node.is_alive() or node.get_remaining() <= 0:
@@ -501,74 +510,13 @@ func _request_gather_with_memory(worker: SkirmishUnitEntity, node: ResourceNodeE
 	return false
 
 
-## Picks the nearest matching node skipping nodes blocked for this worker,
-## boar-danger nodes and nodes already occupied by another gatherer. Falls back
-## to occupied nodes (but never blocked/dangerous ones) when all are busy.
 func _pick_safe_node_of_kind(
 	nodes: Array[ResourceNodeEntity], kind: StringName, from: Vector3, occupied: Dictionary,
 	boar_positions: Array[Vector3], worker_id: int, allow_danger_fallback: bool = false
 ) -> ResourceNodeEntity:
-	if kind == &"food":
-		# Preserve food tier preference: sheep/berry, then deer, then boar.
-		var tier_docile: Array[ResourceNodeEntity] = []
-		var tier_deer: Array[ResourceNodeEntity] = []
-		var tier_boar: Array[ResourceNodeEntity] = []
-		for node: ResourceNodeEntity in _nodes_of_kind(nodes, kind):
-			if _is_worker_node_blocked(worker_id, node.entity_id):
-				continue
-			if _is_near_boar(node.global_position, boar_positions):
-				continue
-			var node_kind: StringName = node.resource_kind
-			if node_kind == &"sheep" or node_kind == &"berry":
-				tier_docile.append(node)
-			elif node_kind == &"deer":
-				tier_deer.append(node)
-			elif node_kind == &"boar":
-				tier_boar.append(node)
-		for tier_nodes: Array[ResourceNodeEntity] in [tier_docile, tier_deer, tier_boar]:
-			var picked: ResourceNodeEntity = _pick_node_prefer_unoccupied(tier_nodes, from, occupied)
-			if picked != null:
-				return picked
-		return null
-	var candidates: Array[ResourceNodeEntity] = []
-	for node: ResourceNodeEntity in _nodes_of_kind(nodes, kind):
-		if _is_worker_node_blocked(worker_id, node.entity_id):
-			continue
-		# Boars only threaten food gathering (hunters); ignoring a gold or tree
-		# node just because a boar grazes nearby would stall miners forever.
-		if kind == &"food" and _is_near_boar(node.global_position, boar_positions):
-			continue
-		candidates.append(node)
-	var best: ResourceNodeEntity = _pick_node_prefer_unoccupied(candidates, from, occupied)
-	if best != null:
-		return best
-	if allow_danger_fallback:
-		return _pick_node_of_kind(nodes, kind, from)
-	return null
-
-
-func _pick_node_prefer_unoccupied(
-	candidates: Array[ResourceNodeEntity], from: Vector3, occupied: Dictionary
-) -> ResourceNodeEntity:
-	var best_free: ResourceNodeEntity = null
-	var best_free_distance: float = INF
-	var best_busy: ResourceNodeEntity = null
-	var best_busy_distance: float = INF
-	for node: ResourceNodeEntity in candidates:
-		var pos: Vector3 = node.global_position
-		var dx: float = pos.x - from.x
-		var dz: float = pos.z - from.z
-		var distance: float = sqrt(dx * dx + dz * dz)
-		if int(occupied.get(node.entity_id, 0)) > 0:
-			if distance < best_busy_distance:
-				best_busy_distance = distance
-				best_busy = node
-		elif distance < best_free_distance:
-			best_free_distance = distance
-			best_free = node
-	if best_free != null:
-		return best_free
-	return best_busy
+	return _selection.pick_safe_node_of_kind(
+		nodes, kind, from, occupied, boar_positions, worker_id, allow_danger_fallback
+	)
 
 
 func _desired_worker_distribution(worker_count: int) -> Dictionary:
@@ -886,97 +834,23 @@ func _is_hostile_owned_live_sheep(node: ResourceNodeEntity) -> bool:
 	return owner_id != _ai._player_id
 
 
-## Rebuilds all gather categories in one node pass. The previous per-kind
-## version rescanned the full node list up to four times per decision and
-## re-evaluated island classification for every node on every kind request.
-func _rebuild_kind_nodes_cache(nodes: Array[ResourceNodeEntity]) -> void:
-	_kind_nodes_time = _ai._elapsed
-	_kind_nodes_cache.clear()
-	var is_island: bool = _ai._colony_planner.is_island_map()
-	var home_island: int = _ai._naval_crossing.home_island() if is_island else -1
-	for node: ResourceNodeEntity in nodes:
-		if node == null or not is_instance_valid(node):
-			continue
-		if not node.is_alive() or node.get_remaining() <= 0:
-			continue
-		var kind: StringName
-		if node.is_naval_kind():
-			kind = &"fish"
-		else:
-			if _is_hostile_owned_live_sheep(node):
-				continue
-			var gathered: StringName = node.get_gathered_kind()
-			match gathered:
-				&"berry", &"sheep", &"deer", &"boar":
-					kind = &"food"
-				_:
-					kind = gathered
-		if kind == &"":
-			continue
-		if kind != &"fish" and is_island \
-				and _ai._naval_crossing.island_of(node.global_position) != home_island:
-			continue
-		var list_variant: Variant = _kind_nodes_cache.get(kind)
-		var result: Array[ResourceNodeEntity]
-		if list_variant is Array:
-			result = list_variant as Array[ResourceNodeEntity]
-		else:
-			result = [] as Array[ResourceNodeEntity]
-			_kind_nodes_cache[kind] = result
-		result.append(node)
-
-
-func _nodes_of_kind(nodes: Array[ResourceNodeEntity], kind: StringName) -> Array[ResourceNodeEntity]:
-	if _kind_nodes_time != _ai._elapsed:
-		_rebuild_kind_nodes_cache(nodes)
-	var cached_variant: Variant = _kind_nodes_cache.get(kind)
-	if cached_variant is Array:
-		return cached_variant as Array[ResourceNodeEntity]
-	return [] as Array[ResourceNodeEntity]
+func _nodes_of_kind(
+	nodes: Array[ResourceNodeEntity], kind: StringName
+) -> Array[ResourceNodeEntity]:
+	return _selection.nodes_of_kind(nodes, kind)
 
 
 func _has_node_of_kind(nodes: Array[ResourceNodeEntity], kind: StringName) -> bool:
-	return not _nodes_of_kind(nodes, kind).is_empty()
+	return _selection.has_node_of_kind(nodes, kind)
 
 
 func _pick_node_of_kind(
 	nodes: Array[ResourceNodeEntity], kind: StringName, from: Vector3
 ) -> ResourceNodeEntity:
-	# Food-gatherers prefer docile sheep/berry bushes, then deer, then boar.
-	if kind == &"food":
-		for allowed: Array[StringName] in [
-			[&"sheep", &"berry"] as Array[StringName],
-			[&"deer"] as Array[StringName],
-			[&"boar"] as Array[StringName],
-		]:
-			var pick: ResourceNodeEntity = _nearest_node_matching(nodes, allowed, from)
-			if pick != null:
-				return pick
-		return null
-	var best: ResourceNodeEntity = null
-	var best_distance: float = INF
-	for node: ResourceNodeEntity in _nodes_of_kind(nodes, kind):
-		var distance: float = _ai._planar_distance(node.global_position, from)
-		if distance < best_distance:
-			best_distance = distance
-			best = node
-	return best
+	return _selection.pick_node_of_kind(nodes, kind, from)
 
 
 func _nearest_node_matching(
 	nodes: Array[ResourceNodeEntity], kinds: Array[StringName], from: Vector3
 ) -> ResourceNodeEntity:
-	var best: ResourceNodeEntity = null
-	var best_distance: float = INF
-	for node: ResourceNodeEntity in nodes:
-		if not node.is_alive() or node.get_remaining() <= 0 or node.is_naval_kind():
-			continue
-		if _is_hostile_owned_live_sheep(node):
-			continue
-		if not kinds.has(node.resource_kind) or not _ai._query_cache._on_home_island(node.global_position):
-			continue
-		var distance: float = _ai._planar_distance(node.global_position, from)
-		if distance < best_distance:
-			best_distance = distance
-			best = node
-	return best
+	return _selection.nearest_node_matching(nodes, kinds, from)

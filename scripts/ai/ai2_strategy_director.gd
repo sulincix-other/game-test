@@ -408,7 +408,10 @@ func stage_plan_state() -> void:
 	if _ai._planner == null or _ai._profile == null:
 		return
 	if _ai._scan_gate().try_begin("plan_refresh", _ai._elapsed, _ai.PLAN_REFRESH_COOLDOWN_SECONDS):
+		var prof: ProfilerScript = _ai._profiler as ProfilerScript
+		var t: int = prof.mark() if prof != null else 0
 		_pending_planner_state = _build_planner_state()
+		_lap(prof, &"plan.state", t)
 
 
 func stage_plan() -> void:
@@ -436,10 +439,16 @@ func stage_naval() -> void:
 
 
 func stage_workers() -> void:
+	var prof: ProfilerScript = _ai._profiler as ProfilerScript
+	var t: int = prof.mark() if prof != null else 0
 	_ai._assign_idle_workers()
+	t = _lap(prof, &"workers.idle", t)
 	_ai._assign_idle_boats()
+	t = _lap(prof, &"workers.boats", t)
 	_ai._assign_builders_to_unfinished()
+	t = _lap(prof, &"workers.builders", t)
 	_ai._colony_planner.run_colonies()
+	_lap(prof, &"workers.colonies", t)
 
 
 ## Rebuild/repair, age, specialization and early Worker training. Returns true
@@ -512,23 +521,34 @@ func stage_build() -> bool:
 func stage_research() -> void:
 	if _ai._get_own_town_center() == null or _ai._colony_planner.is_saving_for_depot():
 		return
+	var prof: ProfilerScript = _ai._profiler as ProfilerScript
+	var t: int = prof.mark() if prof != null else 0
 	_ai._try_research()
+	t = _lap(prof, &"research.try", t)
 	if not _is_saving_for_required_building():
 		_ai._try_upgrade_production_buildings()
+		t = _lap(prof, &"research.production_upgrades", t)
 		_ai._construction_planner._try_conversion_upgrades()
+		_lap(prof, &"research.conversions", t)
 
 
 func stage_train() -> void:
 	if _ai._get_own_town_center() == null:
 		return
+	var prof: ProfilerScript = _ai._profiler as ProfilerScript
+	var t: int = prof.mark() if prof != null else 0
 	# Units/workers keep training while banking for a required building: its
 	# internal holding logic stops extra fighters once a small guard exists.
 	_ai._try_train_units()
+	t = _lap(prof, &"train.units", t)
 	if not _is_saving_for_required_building():
 		if not _ai._colony_planner.is_saving_for_depot():
 			_ai._try_train_ships()
+			t = _lap(prof, &"train.ships", t)
 			_ai._try_fortifications()
+			t = _lap(prof, &"train.fortifications", t)
 		_ai._try_upgrade_economy_buildings()
+		_lap(prof, &"train.economy_upgrades", t)
 
 
 static func _lap(prof: ProfilerScript, phase: StringName, since: int) -> int:
@@ -592,7 +612,10 @@ func _try_age_progression() -> void:
 	for required_id: StringName in next_definition.required_buildings:
 		if not _has_building_or_site(required_id):
 			return
+	var prof: ProfilerScript = _ai._profiler as ProfilerScript
+	var t: int = prof.mark() if prof != null else 0
 	var check: Dictionary = _ai._world.can_advance_age(_ai._player_id)
+	t = prof.lap(&"age.check", t) if prof != null else t
 	if not bool(check.get("ok", false)):
 		return
 	var cost: Dictionary = _ai._world.get_age_advance_cost(_ai._player_id)
@@ -607,7 +630,10 @@ func _try_age_progression() -> void:
 		return
 	if int(cost.get("food", 0)) > 0 and int(resources.get("food", 0)) - int(cost.get("food", 0)) < _ai.AGE_RESERVE_FOOD:
 		return
+	t = prof.lap(&"age.prep", t) if prof != null else t
 	_ai._world.request_advance_age(_ai._player_id)
+	if prof != null:
+		prof.lap(&"age.request", t)
 
 
 ## Starts the highest-priority available research the AI can afford while
@@ -617,7 +643,10 @@ func _try_research() -> void:
 		return
 	if _ai._world.get_active_research(_ai._player_id) != &"":
 		return
+	var prof: ProfilerScript = _ai._profiler as ProfilerScript
+	var t: int = prof.mark() if prof != null else 0
 	var available: Array[StringName] = _ai._world.get_available_research_ids(_ai._player_id)
+	t = prof.lap(&"research.available", t) if prof != null else t
 	if available.is_empty():
 		return
 	# Resources cannot change until a request succeeds (success returns below),
@@ -634,6 +663,7 @@ func _try_research() -> void:
 		var pending_def: BuildingDefinition = _ai._world.get_building_definition(resolved_pending)
 		if pending_def != null:
 			pending_cost = pending_def.get_cost()
+	t = prof.lap(&"research.prep", t) if prof != null else t
 	for tech_id: StringName in _ai.RESEARCH_PRIORITY:
 		if not available.has(tech_id):
 			continue
@@ -664,6 +694,7 @@ func _try_research() -> void:
 				):
 					continue
 		var result: Dictionary = _ai._world.request_research(_ai._player_id, tech_id)
+		t = prof.lap(&"research.request", t) if prof != null else t
 		if bool(result.get("ok", false)):
 			_ai._action_memory.record_success(key)
 			if saving_age:

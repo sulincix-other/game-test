@@ -342,6 +342,8 @@ func _ambient_unregister(entity_id: int) -> void:
 ## Registers (or re-registers after a visual rebuild) the building's primary
 ## model with the ambient animator. Presentation only; cheap per-tick check.
 func _ambient_sync_model(entity: Node3D, entity_id: int) -> void:
+	if not SkirmishAnimationReaders._read_bool(entity, &"is_constructed", true):
+		return
 	var ambient: BuildingAmbientAnimator = get_ambient_animator()
 	var model_root: Node3D = SkirmishAnimationReaders._read_building_model_root(entity)
 	if model_root == null:
@@ -605,7 +607,7 @@ func advance(delta: float) -> void:
 	var step3: float = step2 + _step_history[(_step_cursor - 2) & 3]
 	var step4: float = step3 + _step_history[(_step_cursor - 3) & 3]
 	var reconcile_interval: float = (
-		2.0 if _signal_reconcile and _tracked.size() > 64
+		10.0 if _signal_reconcile and _tracked.size() > 64
 		else (1.0 if _signal_reconcile else RECONCILE_INTERVAL)
 	)
 	if _reconcile_elapsed >= reconcile_interval:
@@ -692,7 +694,17 @@ func advance(delta: float) -> void:
 				due_step = step4
 		var steady_idle: bool = record.lod_idle and record.kind == KIND_UNIT \
 			and record.unit_entity != null and not record.is_worker_unit
-		var defer_pose: bool = steady_idle and phase4 != (record.entity_id & 3)
+		var defer_pose: bool = false
+		if steady_idle:
+			var lod_div: int = record.lod_divisor
+			if lod_div >= 4:
+				# Far steady-idle units update root breathing on the same 8-frame
+				# cadence as their root-only MultiMesh binding upload.
+				defer_pose = (_lod_phase_tick & 7) != (record.entity_id & 7)
+			elif lod_div == 3:
+				defer_pose = (_lod_phase_tick % 12) != (record.entity_id % 12)
+			else:
+				defer_pose = phase4 != (record.entity_id & 3)
 		if not steady_idle or not _try_advance_steady_idle(record, due_step, defer_pose):
 			var deferred_step: float = record.lod_deferred_step
 			record.lod_deferred_step = 0.0

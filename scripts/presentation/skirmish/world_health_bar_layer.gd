@@ -613,6 +613,10 @@ func _collect_observations(
 			if HEALTH_BAR_CANDIDATES.try_skip_calm_unit(entry, entity, _clock):
 				entry.seen_token = token
 				continue
+		if mass and entry.unit_entity != null and entry.static_cached \
+				and not entry.is_worker and not entry.is_hero:
+			if HEALTH_BAR_CANDIDATES.observe_mass_unit(self, entry, observations, token):
+				continue
 		entry.seen_token = token
 		var obs: HealthBarRules.Observation = entry.observation
 		_observe_into(entity, entity_id, entry.kind, entry, obs)

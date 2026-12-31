@@ -14,6 +14,8 @@ var _footprint_offsets_cache: Dictionary = {}
 ## (is_water, is_blocked_mountain, slope_degrees) for placement probes.
 var _terrain_sample_cache: Dictionary = {}
 var _terrain_sample_cache_map: MapDefinition = null
+## Reused resource-node broadphase scratch (no per-query allocation).
+var _resource_query_buffer: Array[ResourceNodeEntity] = []
 
 
 func configure(world: SkirmishWorld) -> void:
@@ -161,46 +163,49 @@ func can_place_building(
 		definition.is_bridge
 		and _bridge_footprint_spans_water(definition, snapped, effective_yaw)
 	)
-	var resource_broad: Rect2 = FootprintCollision.obb_bounds(obb).grow(
-		SkirmishWorld.PLACEMENT_GAP + ResourceNodeEntity.DEFAULT_SELECTION_RADIUS
-	)
-	for node: ResourceNodeEntity in _world._resource_node_entities:
-		if not is_instance_valid(node):
-			continue
-		var node_x: float = node.position.x
-		var node_z: float = node.position.z
-		if (
-			node_x < resource_broad.position.x or node_x > resource_broad.end.x
-			or node_z < resource_broad.position.y or node_z > resource_broad.end.y
-		):
-			continue
-		if definition.is_bridge:
-			# Water/shoreline bridges ignore fish shoals and land-only nodes
-			# near the bank (e.g. bank trees) so chains reach shore cleanly.
-			# Blocking land resource nodes (trees, rocks, bushes, wood/log
-			# piles) still block an all-land bridge.
-			if not node.blocks_land_movement() or bridge_spans_water:
+	if not wall_like:
+		var resource_broad: Rect2 = FootprintCollision.obb_bounds(obb).grow(
+			SkirmishWorld.PLACEMENT_GAP + ResourceNodeEntity.DEFAULT_SELECTION_RADIUS
+		)
+		var query_nodes: Array[ResourceNodeEntity] = _resource_query_buffer
+		if _world.has_method("collect_resource_nodes_in_rect"):
+			_world.collect_resource_nodes_in_rect(resource_broad, query_nodes, true)
+		else:
+			query_nodes.clear()
+			query_nodes.assign(_world._resource_node_entities)
+		for node: ResourceNodeEntity in query_nodes:
+			if node == null or not is_instance_valid(node):
 				continue
-		if ditch_like:
-			# Fish shoals and other non-blocking water resources never prevent
-			# digging at the shoreline; blocking land nodes (trees, rocks,
-			# bushes, wood/log piles) still block ditch excavation.
-			if not node.blocks_land_movement():
-				continue
-		if wall_like:
-			# Walls and gates may overlap natural obstacles so they can seal
-			# gap-free against trees, rocks, bushes and wood/log piles.
-			continue
-		if node.is_alive() and not node.is_carried():
-			var node_radius: float = node.get_selection_radius()
-			if FootprintCollision.circle_overlap(
-				obb, Vector2(node_x, node_z), node_radius, SkirmishWorld.PLACEMENT_GAP
+			var node_x: float = node.position.x
+			var node_z: float = node.position.z
+			if (
+				node_x < resource_broad.position.x or node_x > resource_broad.end.x
+				or node_z < resource_broad.position.y or node_z > resource_broad.end.y
 			):
-				return {
-					"ok": false, "reason": &"blocked",
-					"missing_prerequisites": [] as Array[StringName],
-					"position": snapped, "yaw": effective_yaw,
-				}
+				continue
+			if definition.is_bridge:
+				# Water/shoreline bridges ignore fish shoals and land-only nodes
+				# near the bank (e.g. bank trees) so chains reach shore cleanly.
+				# Blocking land resource nodes (trees, rocks, bushes, wood/log
+				# piles) still block an all-land bridge.
+				if not node.blocks_land_movement() or bridge_spans_water:
+					continue
+			if ditch_like:
+				# Fish shoals and other non-blocking water resources never prevent
+				# digging at the shoreline; blocking land nodes (trees, rocks,
+				# bushes, wood/log piles) still block ditch excavation.
+				if not node.blocks_land_movement():
+					continue
+			if node.is_alive() and not node.is_carried():
+				var node_radius: float = node.get_selection_radius()
+				if FootprintCollision.circle_overlap(
+					obb, Vector2(node_x, node_z), node_radius, SkirmishWorld.PLACEMENT_GAP
+				):
+					return {
+						"ok": false, "reason": &"blocked",
+						"missing_prerequisites": [] as Array[StringName],
+						"position": snapped, "yaw": effective_yaw,
+					}
 	if include_cost:
 		var cost_check: Dictionary = _world.can_build_building(player_id, building_id, true)
 		if not bool(cost_check["ok"]):

@@ -305,6 +305,7 @@ var _world_cache_valid: bool = false
 var _cached_own_units: Array[SkirmishUnitEntity] = []
 var _cached_own_buildings: Array[BuildingEntity] = []
 var _cached_resource_nodes: Array[ResourceNodeEntity] = []
+var _resource_cache_revision: int = -1
 var _cached_hostile_ids: Array[int] = []
 var _cached_hostile_units: Dictionary = {}
 var _cached_hostile_buildings: Dictionary = {}

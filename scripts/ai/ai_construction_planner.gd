@@ -4,6 +4,7 @@ extends RefCounted
 ## Operates only on controller state/world queries and intent-only world
 ## requests; all decisions remain deterministic and server-authoritative.
 
+const ProfilerScript = preload("res://scripts/ai/ai_decision_profiler.gd")
 const BUILD_ORDER_CORE: Array[StringName] = [&"building.resource_camp", &"building.barracks"]
 const ROLE_NEED_BUILDINGS: Dictionary = {
 	&"ranged": [&"building.archery_range"],
@@ -447,7 +448,10 @@ func _place_building(builder_id: int, resolved_id: StringName, placement: Vector
 	var memory_key: String = "build:%s" % String(resolved_id)
 	var ids: Array[int] = [builder_id]
 	_ai._action_memory.record_attempt(memory_key)
+	var prof: ProfilerScript = _ai._profiler as ProfilerScript
+	var t: int = prof.mark() if prof != null else 0
 	var result: Dictionary = _ai._world.request_build(_ai._player_id, ids, resolved_id, placement)
+	t = prof.lap(&"build.request_build", t) if prof != null else t
 	var ok: bool = bool(result.get("ok", false))
 	if ok:
 		_ai._action_memory.record_success(memory_key)
@@ -463,6 +467,8 @@ func _place_building(builder_id: int, resolved_id: StringName, placement: Vector
 		_ai._placement_rotation[resolved_id] = int(_ai._placement_rotation.get(resolved_id, 0)) + 3
 		_ai._placement_cache.erase(resolved_id)
 		_ai._invalidate_world_cache()
+	if prof != null:
+		prof.lap(&"build.post", t)
 	return ok
 
 

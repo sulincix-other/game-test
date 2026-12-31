@@ -534,9 +534,9 @@ var _passive_income_version: int = 0
 ## Bumped whenever a resource node registers/unregisters or changes dynamic
 ## category (e.g. sapling matures) so wildlife tick buffers rebuild lazily.
 var _resource_node_revision: int = 0
-## Bounds-check cache: static resource nodes are validated once per resource
-## revision while only living animals are rechecked each simulation tick.
-var _bounds_resource_revision: int = -1
+## Bounds-check cache: static resource nodes are validated once on registration
+## while only living animals are rechecked each simulation tick.
+var _bounds_new_resource_nodes: Array[ResourceNodeEntity] = []
 var _bounds_dynamic_resource_nodes: Array[ResourceNodeEntity] = []
 var _field_depletion_notified: Dictionary = {}
 var _food_income_accumulators: Dictionary = {}
@@ -1838,8 +1838,11 @@ func _register_entity(entity: Node3D, entity_id: int) -> void:
 		_invalidate_passive_income()
 		_visibility.mark_dirty()
 	elif entity is ResourceNodeEntity:
-		_resource_node_entities.append(entity as ResourceNodeEntity)
+		var registered_resource: ResourceNodeEntity = entity as ResourceNodeEntity
+		_resource_node_entities.append(registered_resource)
 		_resource_node_revision += 1
+		_world3_entity_hooks.on_resource_node_registered(registered_resource)
+		_bounds_new_resource_nodes.append(registered_resource)
 	add_child(entity)
 	entity_spawned.emit(entity)
 
@@ -1860,13 +1863,31 @@ func _unregister_entity(entity_id: int, entity: Node3D) -> void:
 		_invalidate_passive_income()
 		_visibility.mark_dirty()
 	elif entity is ResourceNodeEntity:
-		_resource_node_entities.erase(entity as ResourceNodeEntity)
+		var removed_resource: ResourceNodeEntity = entity as ResourceNodeEntity
+		_resource_node_entities.erase(removed_resource)
 		_resource_node_revision += 1
+		_world3_entity_hooks.on_resource_node_unregistered(removed_resource)
+		_bounds_new_resource_nodes.erase(removed_resource)
+		_bounds_dynamic_resource_nodes.erase(removed_resource)
 
 
 ## Marks the cached dynamic resource-node sets stale (call after mutating node
-## kinds/stages outside register/unregister, e.g. sapling maturity).
+## kinds/stages outside register/unregister).
 func mark_resource_nodes_dirty() -> void:
+	_resource_node_revision += 1
+	_world3_entity_hooks.rebuild_resource_index()
+
+
+## Reconciles one resource node's shared index membership after a state change
+## (carry pickup/drop, depletion/regrow, ownership or kill transition).
+func notify_resource_node_state_changed(node: ResourceNodeEntity) -> void:
+	_world3_entity_hooks.on_resource_node_state_changed(node)
+	_resource_node_revision += 1
+
+
+## Reconciles one resource node after its resource kind changed in place.
+func notify_resource_node_reclassified(node: ResourceNodeEntity, old_kind: StringName) -> void:
+	_world3_entity_hooks.on_resource_node_reclassified(node, old_kind)
 	_resource_node_revision += 1
 
 
@@ -2092,7 +2113,6 @@ func _spawn_building(
 	if definition.is_ditch:
 		_recompute_ditch_water_state()
 	return building
-
 
 # --- Gate state machine -------------------------------------------------------
 
@@ -5782,6 +5802,29 @@ func _tick_resource_nodes(delta: float) -> void:
 	_world3_entity_hooks._tick_resource_nodes(delta)
 
 
+## Live boar resource nodes (dynamic category cache; used by AI danger grid).
+func get_boar_resource_nodes() -> Array[ResourceNodeEntity]:
+	return _world3_entity_hooks.get_boar_resource_nodes()
+
+
+## Read-only shared list of eligible resource nodes (alive, remaining > 0, not
+## carried). Callers must not mutate the returned array.
+func get_ai_resource_nodes() -> Array[ResourceNodeEntity]:
+	return _world3_entity_hooks.get_alive_resource_nodes()
+
+
+## Read-only shared list of eligible resource nodes for one gathered category.
+func get_resource_nodes_by_category(category: StringName) -> Array[ResourceNodeEntity]:
+	return _world3_entity_hooks.get_resource_nodes_by_category(category)
+
+
+## Collects eligible resource nodes whose local XZ position lies inside [param rect].
+func collect_resource_nodes_in_rect(
+	rect: Rect2, out_nodes: Array[ResourceNodeEntity], include_saplings: bool = false
+) -> void:
+	_world3_entity_hooks.collect_resource_nodes_in_rect(rect, out_nodes, include_saplings)
+
+
 func _is_resource_position_dry(x: float, z: float) -> bool:
 	return _world3_entity_hooks._is_resource_position_dry(x, z)
 
@@ -6716,23 +6759,18 @@ func enforce_world_bounds(use_spacing_bounds: bool = false) -> int:
 	var node_max_x: float = bounds.end.x - node_inset
 	var node_min_z: float = bounds.position.y + node_inset
 	var node_max_z: float = bounds.end.y - node_inset
-	var revision_changed: bool = _bounds_resource_revision != _resource_node_revision
-	var scan_all_nodes: bool = revision_changed
-	if revision_changed:
-		_bounds_resource_revision = _resource_node_revision
-		_bounds_dynamic_resource_nodes.clear()
-	if scan_all_nodes:
+	if not _bounds_new_resource_nodes.is_empty():
 		# Trees/rocks/berry/fish/logs never move: validate each static node once
-		# per resource revision and keep only moving animals for per-tick checks.
-		for node: ResourceNodeEntity in _resource_node_entities:
-			if node == null:
+		# on registration and keep only moving animals for per-tick checks.
+		for node: ResourceNodeEntity in _bounds_new_resource_nodes:
+			if node == null or not is_instance_valid(node):
+				continue
+			if _entities.get(node.entity_id) != node:
 				continue
 			var node_kind: StringName = node.resource_kind
-			var node_is_dynamic: bool = (
-				node_kind == &"sheep" or node_kind == &"deer" or node_kind == &"boar"
-			)
-			if node_is_dynamic:
-				_bounds_dynamic_resource_nodes.append(node)
+			if node_kind == &"sheep" or node_kind == &"deer" or node_kind == &"boar":
+				if not _bounds_dynamic_resource_nodes.has(node):
+					_bounds_dynamic_resource_nodes.append(node)
 				continue
 			if node.has_meta(&"world_bounds_checked"):
 				continue
@@ -6742,6 +6780,7 @@ func enforce_world_bounds(use_spacing_bounds: bool = false) -> int:
 			):
 				moved += 1
 			node.set_meta(&"world_bounds_checked", true)
+		_bounds_new_resource_nodes.clear()
 	var dynamic_count: int = _bounds_dynamic_resource_nodes.size()
 	for dynamic_index: int in range(dynamic_count):
 		var dynamic_node: ResourceNodeEntity = _bounds_dynamic_resource_nodes[dynamic_index]
