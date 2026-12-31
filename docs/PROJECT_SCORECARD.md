@@ -1,5 +1,11 @@
 # Wars of Zurna — Project Readiness Scorecard (40-category detailed rubric)
 
+## Revision 120 — 1.5.7 release packaging (2026-12-31)
+
+- **No score change: snapshot 96.9 / 100 (weighted 96.91, 40 categories); #37 stays 99 while 1000v1000 60 FPS is open.** 1.5.7 is release-metadata/packaging for the Rev 119 visual batching/construction fixes + expensive optional behind-building marker removal (`9ff896d`) on top of 1.5.6's Rev 112/114/115/116/117 performance waves; strict 3D/limb animation, server authority, deterministic `RoutePlanner`, 5 AI profiles/`AiRuntimeConfig`, fixed manual graphics quality and 28/44/56 m animation LOD unchanged.
+- **Release metadata:** `project.godot` `config/version="1.5.7"`, Windows preset `file_version`/`product_version="1.5.7.0"`, Android `version/code=15` / `version/name="1.5.7"`, main menu fallback `RELEASE  ·  v1.5.7`, `BuildInfo` doc examples 1.5.7; new `docs/RELEASE_NOTES_1.5.7.md`; CHANGELOG `[1.5.7]` consolidates Rev 119 fixes/marker removal; README/RELEASE/RELEASE_ARTIFACTS/RELEASE_CHECKLIST/KNOWN_LIMITATIONS/GAME_DESIGN/PROJECT_SCORECARD Rev 120/HANDOFF/NEXT_TODO/LEAD_CHECKLIST/github_release_pages synced; `CODEBASE_MAP` refreshed (`9ff896d-rev120`, `--check` clean).
+- **Validation:** full suite **92 suites / 733 tests / 733 passed / 0 failed / 24,041 assertions PASS**; validator **227 `.tres` 0 errors / 0 warnings**; hygiene **4/4**; version-string greps + `git diff --check` clean. Includes construction stage template fix (two-site stage0 22 meshes), carcass world-position fix, idle limb attachment fix (no root-only skip), cached template rig path rebinding, and behind-building marker removal. Hosted `v1.5.7` release/CI/Pages result recorded after push.
+
 ## Revision 119 — Visual batching/construction fixes + expensive optional behind-building markers removed (2026-12-31)
 
 - **No score change: snapshot 96.9 / 100 (weighted 96.91, 40 categories); #37 stays 99 while 1000v1000 60 FPS is open.** Post-1.5.6 fix wave on `831d2ad`; no version bump in this commit (fixes target next patch). Server authority, deterministic `RoutePlanner`, 5 AI profiles/`AiRuntimeConfig`, fixed manual graphics quality, 28/44/56 m animation LOD (2/3/4 cadence) and full 3D/limb animation preserved; no `NavigationAgent3D/RVO`.
@@ -653,9 +659,9 @@
   server `free()->queue_free()` fix, AGENTS.md test-efficiency rule `0a13e1e`.
 - **Scale:** 0–100 per category; weighted total uses weights summing to 100. A category is
   100 only when every listed criterion is implemented, verified and documented with no
-  material known limitation. Current total: **96.9 / 100** (Rev 119; 40 categories; weighted 96.91).
+  material known limitation. Current total: **96.9 / 100** (Rev 120; 40 categories; weighted 96.91).
 
-## Score at Rev 119 — 40 categories (weighted total 96.91; snapshot 96.9; scores unchanged from Rev 94)
+## Score at Rev 120 — 40 categories (weighted total 96.91; snapshot 96.9; scores unchanged from Rev 94)
 
 | # | Category | Weight | Score | Wtd | Detailed analysis (evidence → gaps to 100) |
 |---:|---|---:|---:|---:|---|
