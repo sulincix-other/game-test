@@ -263,17 +263,20 @@ func flush_visibility_presentation() -> void:
 
 
 func setup_providers() -> void:
-	_match._combat_log_provider = CombatLogProvider.new(64)
-	# Enemy actions must never reach the local combat log: only events that
-	# concern LOCAL_PLAYER_ID (owner fields or resolved entity owners) and
-	# global world topics are stored. Resolved lazily at event time.
-	_match._combat_log_provider.set_local_player_id(int(_match.LOCAL_PLAYER_ID))
-	_match._combat_log_provider.set_entity_owner_resolver(Callable(_match, "_resolve_entity_owner_player_id"))
-	var bounds := Rect2(-22.0, -19.0, 44.0, 38.0)
-	var bounds_raw: Variant = _match._world_call(&"get_bounds", [])
-	if bounds_raw is Rect2 and (bounds_raw as Rect2).size.x > 0.0 and (bounds_raw as Rect2).size.y > 0.0:
-		bounds = bounds_raw as Rect2
-	_match._threat_provider = MinimapThreatProvider.new(bounds, 32)
+	_match._combat_log_provider = null
+	_match._threat_provider = null
+	if bool(_match.has_local_human_viewer()):
+		_match._combat_log_provider = CombatLogProvider.new(64)
+		# Enemy actions must never reach the local combat log: only events that
+		# concern LOCAL_PLAYER_ID (owner fields or resolved entity owners) and
+		# global world topics are stored. Resolved lazily at event time.
+		_match._combat_log_provider.set_local_player_id(int(_match.LOCAL_PLAYER_ID))
+		_match._combat_log_provider.set_entity_owner_resolver(Callable(_match, "_resolve_entity_owner_player_id"))
+		var bounds := Rect2(-22.0, -19.0, 44.0, 38.0)
+		var bounds_raw: Variant = _match._world_call(&"get_bounds", [])
+		if bounds_raw is Rect2 and (bounds_raw as Rect2).size.x > 0.0 and (bounds_raw as Rect2).size.y > 0.0:
+			bounds = bounds_raw as Rect2
+		_match._threat_provider = MinimapThreatProvider.new(bounds, 32)
 	_match._counter_hints = CounterHintProvider.new()
 	_match._audio_cues = AudioCueService.new()
 	_match._audio_cues.name = "AudioCueService"
@@ -285,6 +288,11 @@ func configure_minimap() -> void:
 	var hud: SkirmishHud = _match._hud as SkirmishHud
 	var minimap: SkirmishMinimap = hud.get_minimap() if hud != null else null
 	if minimap == null:
+		return
+	if not bool(_match.has_local_human_viewer()):
+		# AI-only spectator: no human minimap view to maintain.
+		minimap.set_auto_process(false)
+		minimap.visible = false
 		return
 	var map: TestValleyMap = _match._map as TestValleyMap
 	minimap.set_map_name(str(_match._map_title_with_seed()))
@@ -302,6 +310,8 @@ func configure_minimap() -> void:
 
 
 func refresh_minimap() -> void:
+	if not bool(_match.has_local_human_viewer()):
+		return
 	var hud: SkirmishHud = _match._hud as SkirmishHud
 	var minimap: SkirmishMinimap = hud.get_minimap() if hud != null else null
 	if minimap != null and is_instance_valid(minimap):

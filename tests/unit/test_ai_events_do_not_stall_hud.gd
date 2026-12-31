@@ -46,7 +46,7 @@ func test_enemy_events_skip_the_local_hud() -> void:
 	assert_eq(stub.refreshes, 1, "own events still refresh immediately")
 
 
-func test_spectator_refresh_is_coalesced() -> void:
+func test_spectator_ai_events_skip_local_hud() -> void:
 	var stub := StubMatch.new()
 	stub._spectator_mode = true
 	add_root_node(stub)
@@ -56,21 +56,16 @@ func test_spectator_refresh_is_coalesced() -> void:
 	var handler: RefCounted = SIGNALS_SCRIPT.new()
 	handler.setup(stub)
 	_emit_ai_events(handler, unit)
-	assert_eq(stub.refreshes, 0, "refresh is deferred out of the simulation tick")
 	await get_scene_tree().process_frame
-	assert_eq(stub.refreshes, 1, "many events cause one refresh")
+	assert_eq(stub.refreshes, 0, "AI-only spectator events never rebuild the HUD")
 
 
 func test_coalesced_event_refresh_is_not_forced_full_rebuild() -> void:
 	var stub := StubMatch.new()
-	stub._spectator_mode = true
 	add_root_node(stub)
-	var unit := StubEntity.new()
-	unit.owner_player_id = 2
-	add_root_node(unit)
 	var handler: RefCounted = SIGNALS_SCRIPT.new()
 	handler.setup(stub)
-	handler.on_unit_trained(unit)
+	handler.on_garrison_alarm_changed(1, [] as Array[int], true)
 	assert_eq(stub.refreshes, 0, "coalesced event does not refresh in the signal tick")
 	await get_scene_tree().process_frame
 	assert_eq(stub.refreshes, 1, "coalesced refresh runs once")

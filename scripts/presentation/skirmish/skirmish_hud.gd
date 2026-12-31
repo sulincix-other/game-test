@@ -223,6 +223,7 @@ var _onboarding_hints: HUD_ONBOARDING_HINT_SCRIPT = HUD_ONBOARDING_HINT_SCRIPT.n
 var _world: Node3D = null
 var _building_thumbnails: IconThumbnailCache = null
 var _hud_visible: bool = true
+var _ai_only_view: bool = false
 var _hero_mode_hud_active: bool = false
 var _input_blocked: bool = false
 var _controls_visible: bool = false
@@ -467,7 +468,7 @@ func _make_toast_style() -> StyleBox: return _setup().make_toast_style()
 func _preload_building_thumbnails() -> void: _setup().preload_building_thumbnails()
 
 func _process(delta: float) -> void:
-	if not is_node_ready():
+	if not is_node_ready() or bool(_ai_only_view):
 		return
 	advance_under_attack_alert(delta)
 	if _result_visible and _result_prompt_label != null:
@@ -540,6 +541,25 @@ func set_hud_visible(visible_now: bool) -> void:
 func toggle_hud() -> bool:
 	return _visibility().toggle_hud()
 func is_hud_visible() -> bool: return _hud_visible
+## AI-only spectator view (no human seat): hide the dynamic HUD/minimap and
+## stop its event/insight/territory work; static labels + result overlay remain.
+func is_ai_only_view() -> bool:
+	return _ai_only_view
+func set_ai_only_view(enabled: bool) -> void:
+	if _ai_only_view == enabled:
+		return
+	_ai_only_view = enabled
+	_resource_event_bridge.dispose()
+	if not is_node_ready():
+		return
+	_territory_panel.set_auto_process(not enabled)
+	if enabled:
+		_apply_hud_visibility_view()
+		return
+	_resource_event_bridge.bind(_world, Callable(_resource_insights, "request_refresh"))
+	if _world != null and is_instance_valid(_world):
+		refresh_resource_insights()
+	_apply_hud_visibility_view()
 ## Hero camera mode hides only the bottom RTS band (minimap, command menu,
 ## resource stack, idle-worker button and queue strips); top-bar indicators stay
 ## readable. Manual HUD visibility (_hud_visible) is never overwritten and the

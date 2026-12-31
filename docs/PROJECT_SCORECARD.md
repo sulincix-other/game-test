@@ -1,5 +1,12 @@
 # Wars of Zurna — Project Readiness Scorecard (40-category detailed rubric)
 
+## Revision 116 — AI seats skip HUD/minimap/fog work (2026-12-31)
+
+- **No score change: snapshot 96.9 / 100 (weighted 96.91, 40 categories); #37 stays 99 while 1000v1000 60 FPS is open.** Post-Rev115 wave on `cc633ab`; no version bump; server authority, deterministic `RoutePlanner`, 5 AI profiles/`AiRuntimeConfig` time-slicing, fixed manual graphics quality, strict 3D/limb animation and human fog/HUD/minimap behavior unchanged.
+- **AI seats do not need HUD/minimap/fog:** fog grids are now configured only for human roster seats (`SkirmishWorld.get_fog_viewer_ids` filters `MatchRoster.get_human_player_ids`; legacy no-roster fallback is human seat 1). AI player ids have no `FogGrid` and all world fog queries (`is_position_visible_to`/`is_position_explored_to`/`get_fog_state_at`/`is_entity_visible_to`) and auto-attack fast paths bypass fog and report visible/explored; 1-human + 7-AI matches rasterise **8 grids → 1**, all-AI matches **0**. Roster/AI-takeover updates reconcile the viewer set (`VisibilityService.set_viewer_ids` keeps retained human explored grids, drops taken-over seats; auto-attack visibility caches invalidate). Human players still get normal fog; network per-human-viewer interest/snapshots unchanged.
+- **All-AI spectator skips HUD/minimap:** `SkirmishMatch.has_local_human_viewer()` is false for all-AI/spectator matches with no human local seat. `SkirmishHud.set_ai_only_view()` hides the HUD root, disables its `_process`/resource-insight/territory-panel/event-bridge work and skips thumbnail preloads; `match3_lifecycle` skips selected/progression/carry/tutorial/combat-log/threat-provider work while keeping territory/relic 3D visuals and camera/pause; `match2_presentation_bindings` skips combat-log and minimap-threat providers and hides/disables the minimap (no timer/event processing/refresh) for AI-only view; `match2_hud_sync`/`match2_world_signals` skip dynamic HUD projection, stats tracking and feedback toasts in AI-only matches. Static spectator labels/banner remain accurate and `on_match_ended` restores the HUD for the result overlay. Human vs AI matches keep full HUD/minimap/fog.
+- **Validation/evidence:** full suite **90 suites / 727 tests / 727 passed / 0 failed / 23,951 assertions PASS** (`tests/run_tests.gd`); new `test_ai_fog_viewers.gd` 3 tests cover human-only grids, AI query bypass, empty all-AI viewers and AI-takeover grid drop; updated HUD/lifecycle/spectator-wiring tests; targeted 33 tests PASS; validator **227 `.tres` 0 errors / 0 warnings**; hygiene **4/4**; `git diff --check` clean; `CODEBASE_MAP` regenerated (`cc633ab-rev116`). Local headless perf runner (`PERF_SKIP_SCENE=1`, `/tmp/opencode/rev116_perf.json`) world_8p avg **6.679 ms** (p95 9.895, max 16.914, 30 samples, budget 33.3 pass) vs stored `docs/performance/bench_latest.json` 11.396 ms (different host/run; indicative); X11 8p/1000v1000 wall-clock not rerun in this headless change; 1000v1000 60 FPS remains open.
+
 ## Revision 115 — Event-driven HUD refresh (no minimap polling change) (2026-12-31)
 
 - **No score change: snapshot 96.9 / 100 (weighted 96.91, 40 categories); #37 stays 99 while 1000v1000 60 FPS is open.** Post-Rev114 HUD presentation wave on `8cab927`; no version bump; server authority, deterministic `RoutePlanner`, AI profiles/time-slicing, fixed manual graphics quality, strict 3D/limb animation and minimap event/timer cadence unchanged.
@@ -624,9 +631,9 @@
   server `free()->queue_free()` fix, AGENTS.md test-efficiency rule `0a13e1e`.
 - **Scale:** 0–100 per category; weighted total uses weights summing to 100. A category is
   100 only when every listed criterion is implemented, verified and documented with no
-  material known limitation. Current total: **96.9 / 100** (Rev 115; 40 categories; weighted 96.91).
+  material known limitation. Current total: **96.9 / 100** (Rev 116; 40 categories; weighted 96.91).
 
-## Score at Rev 115 — 40 categories (weighted total 96.91; snapshot 96.9; scores unchanged from Rev 94)
+## Score at Rev 116 — 40 categories (weighted total 96.91; snapshot 96.9; scores unchanged from Rev 94)
 
 | # | Category | Weight | Score | Wtd | Detailed analysis (evidence → gaps to 100) |
 |---:|---|---:|---:|---:|---|

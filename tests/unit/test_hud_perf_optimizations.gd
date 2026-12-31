@@ -20,11 +20,18 @@ class PassiveHudSync extends RefCounted:
 	func refresh_progression_if_due() -> void: progression_checks += 1
 
 
+class PassiveProvider extends RefCounted:
+	var advances: int = 0
+	func advance(_delta: float) -> void:
+		advances += 1
+
+
 class PassiveMatch extends Node3D:
 	const HUD_REFRESH_INTERVAL: float = 0.1
 	const TERRITORY_VISUAL_SYNC_INTERVAL: float = 0.2
 	var _backend_ready: bool = true
 	var _menu_paused: bool = false
+	var _human_view: bool = true
 	var _tutorial_refresh_accumulator: float = 0.0
 	var _territory_sync_accumulator: float = 0.0
 	var _refresh_accumulator: float = 0.0
@@ -39,6 +46,7 @@ class PassiveMatch extends Node3D:
 	var _cursor_controller: Variant = null
 	var _world: Variant = null
 	var full_hud_refresh_calls: int = 0
+	func has_local_human_viewer() -> bool: return _human_view
 	func _advance_tutorial_timer(_delta: float) -> void: pass
 	func _refresh_guided_tutorial(_force: bool) -> void: pass
 	func _refresh_hud(_force: bool) -> void: full_hud_refresh_calls += 1
@@ -185,7 +193,7 @@ func test_lifecycle_ticks_hud_only_for_selected_entity_or_progression() -> void:
 	var stub := PassiveMatch.new()
 	add_root_node(stub)
 	var lifecycle: RefCounted = LIFECYCLE_SCRIPT.new()
-	lifecycle.setup(stub)
+	lifecycle.set("_match", stub)
 	for _index: int in range(30):
 		lifecycle.process(1.0 / 30.0)
 	assert_eq(stub.full_hud_refresh_calls, 0, "idle lifecycle never runs full HUD polling")
@@ -196,4 +204,25 @@ func test_lifecycle_ticks_hud_only_for_selected_entity_or_progression() -> void:
 		lifecycle.process(1.0 / 30.0)
 	assert_eq(stub.full_hud_refresh_calls, 0, "selected tick uses selected-entity path, not full HUD refresh")
 	assert_greater(float(stub._hud_sync.selected_calls), 0.0, "selected entity dynamic panel tick runs")
+	stub.queue_free()
+
+
+func test_ai_only_lifecycle_skips_hud_providers_and_panels() -> void:
+	var stub := PassiveMatch.new()
+	stub._human_view = false
+	stub._selection.count = 1
+	var threat := PassiveProvider.new()
+	var combat_log := PassiveProvider.new()
+	stub._threat_provider = threat
+	stub._combat_log_provider = combat_log
+	add_root_node(stub)
+	var lifecycle: RefCounted = LIFECYCLE_SCRIPT.new()
+	lifecycle.set("_match", stub)
+	for _index: int in range(30):
+		lifecycle.process(1.0 / 30.0)
+	assert_eq(stub.full_hud_refresh_calls, 0, "AI-only lifecycle never full-refreshes HUD")
+	assert_eq(stub._hud_sync.selected_calls, 0, "AI-only lifecycle skips selected panels")
+	assert_eq(stub._hud_sync.progression_checks, 0, "AI-only lifecycle skips progression polling")
+	assert_eq(threat.advances, 0, "minimap threat provider not advanced without minimap")
+	assert_eq(combat_log.advances, 0, "combat log provider not advanced without HUD")
 	stub.queue_free()

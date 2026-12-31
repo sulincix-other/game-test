@@ -74,6 +74,12 @@ func configure(world: SkirmishWorld) -> void:
 	_world = world
 
 
+## Clears fog-grid lookup caches after a roster/AI-takeover viewer change.
+func invalidate_visibility_caches() -> void:
+	_visibility_caches.clear()
+	_grid_cache.clear()
+
+
 ## Clears all tracked auto-attacks and per-tick caches at match start.
 func reset() -> void:
 	_state.clear()

@@ -36,7 +36,19 @@ func _mark_progression_dirty() -> void:
 		_match._mark_progression_dirty()
 
 
+## AI-only / spectator views have no human HUD or minimap: skip all HUD-bound
+## projections and feedback while keeping world/3D visuals and results.
+func _hud_active() -> bool:
+	if _match == null or not is_instance_valid(_match):
+		return false
+	if _match.has_method("has_local_human_viewer"):
+		return bool(_match.call("has_local_human_viewer"))
+	return not bool(_match.get("_spectator_mode"))
+
+
 func on_resources_changed(player_id: int, wood: int, stone: int, gold: int) -> void:
+	if not _hud_active():
+		return
 	if player_id != int(_match.LOCAL_PLAYER_ID):
 		return
 	var resources: Dictionary = {
@@ -50,6 +62,8 @@ func on_resources_changed(player_id: int, wood: int, stone: int, gold: int) -> v
 
 
 func on_food_changed(player_id: int, food: int) -> void:
+	if not _hud_active():
+		return
 	if player_id != int(_match.LOCAL_PLAYER_ID):
 		return
 	_match._resources["food"] = food
@@ -59,6 +73,8 @@ func on_food_changed(player_id: int, food: int) -> void:
 
 
 func on_population_changed(player_id: int, used: int, cap: int) -> void:
+	if not _hud_active():
+		return
 	if player_id != int(_match.LOCAL_PLAYER_ID):
 		return
 	_match._population = {"used": used, "cap": cap}
@@ -67,11 +83,13 @@ func on_population_changed(player_id: int, used: int, cap: int) -> void:
 
 
 func on_rally_point_changed(_building_entity_id: int, _rally_point: Vector3) -> void:
+	if not _hud_active():
+		return
 	_match._refresh_rally_marker()
 
 
 func on_world_feedback(player_id: int, message: String, is_error: bool) -> void:
-	if bool(_match._spectator_mode):
+	if not _hud_active():
 		return
 	if player_id != int(_match.LOCAL_PLAYER_ID) and player_id != 0:
 		return
@@ -82,7 +100,7 @@ func on_world_feedback(player_id: int, message: String, is_error: bool) -> void:
 
 
 func on_feedback(message: String, is_error: bool) -> void:
-	if bool(_match._spectator_mode):
+	if not _hud_active():
 		return
 	if bool(_match._match_over) and is_error:
 		return
@@ -111,6 +129,8 @@ func sync_combat_log() -> void:
 
 
 func on_entity_spawned(entity: Variant) -> void:
+	if not _hud_active():
+		return
 	if _match._stats_tracker != null:
 		_match._stats_tracker.record_entity_spawned(entity)
 	if entity_owner_player_id(entity) == int(_match.LOCAL_PLAYER_ID):
@@ -118,6 +138,8 @@ func on_entity_spawned(entity: Variant) -> void:
 
 
 func on_entity_removed(entity_id: int) -> void:
+	if not _hud_active():
+		return
 	if _match._stats_tracker != null:
 		_match._stats_tracker.record_entity_removed(entity_id)
 	var had_selection: int = (
@@ -170,6 +192,8 @@ func on_score_changed(_team_id: int, _score: float) -> void:
 
 func refresh_territory_views() -> void:
 	_match._configure_territory_visuals()
+	if not _hud_active():
+		return
 	if _match._hud != null:
 		_match._hud.refresh_territory_hud()
 	_match._refresh_minimap()
@@ -187,11 +211,10 @@ func resolve_entity_owner_player_id(entity_id: int) -> int:
 
 
 func on_building_completed(building: Variant) -> void:
+	if not _hud_active():
+		return
 	if _match._stats_tracker != null:
 		_match._stats_tracker.record_building_completed(building)
-	if bool(_match._spectator_mode):
-		_request_coalesced_hud_refresh()
-		return
 	if bool(_match._match_over):
 		return
 	# Only the local player's own completions toast, enter the log and rebuild
@@ -208,11 +231,10 @@ func on_building_completed(building: Variant) -> void:
 
 
 func on_unit_trained(unit: Variant) -> void:
+	if not _hud_active():
+		return
 	if _match._stats_tracker != null:
 		_match._stats_tracker.record_unit_trained(unit)
-	if bool(_match._spectator_mode):
-		_request_coalesced_hud_refresh()
-		return
 	if entity_owner_player_id(unit) == int(_match.LOCAL_PLAYER_ID) and _match._is_military_tutorial_unit(unit):
 		_match._tutorial_military_trained = int(_match._tutorial_military_trained) + 1
 	if bool(_match._match_over):
@@ -229,12 +251,16 @@ func on_unit_trained(unit: Variant) -> void:
 
 
 func on_unit_converted(unit: Variant, _from_player_id: int, _to_player_id: int, _duration_seconds: float) -> void:
+	if not _hud_active():
+		return
 	if _match._stats_tracker != null:
 		_match._stats_tracker.record_unit_owner_changed(unit, entity_owner_player_id(unit))
 	handle_unit_owner_changed(unit)
 
 
 func on_unit_conversion_reverted(unit: Variant, _to_player_id: int) -> void:
+	if not _hud_active():
+		return
 	if _match._stats_tracker != null:
 		_match._stats_tracker.record_unit_owner_changed(unit, entity_owner_player_id(unit))
 	handle_unit_owner_changed(unit)
@@ -243,6 +269,8 @@ func on_unit_conversion_reverted(unit: Variant, _to_player_id: int) -> void:
 ## Drops selected units the local player no longer owns and refreshes panels.
 ## Team-color visuals are re-tinted by SkirmishUnitEntity.set_owner_player_id.
 func handle_unit_owner_changed(_unit: Variant) -> void:
+	if not _hud_active():
+		return
 	if bool(_match._match_over) or _match._selection == null:
 		return
 	for selected: Variant in _match._selection.get_selected():
@@ -306,6 +334,8 @@ func on_match_ended(winner_player_id: int) -> void:
 	hud.show_worker_actions([], [])
 	hud.close_research_panel()
 	hud.set_combat_log_open(false)
+	if hud.has_method("set_ai_only_view"):
+		hud.set_ai_only_view(false)
 	hud.set_hud_visible(true)
 	if _match._pause_menu != null:
 		_match._pause_menu.set_surrender_available(false)
@@ -356,16 +386,21 @@ func player_team_id(player_id: int) -> int:
 
 func on_hero_relic_changed(_player_id: int, _relic_id: StringName, _position: Vector3) -> void:
 	_match._refresh_relic_visuals()
-	_match._refresh_minimap()
+	if _hud_active():
+		_match._refresh_minimap()
 
 
 func on_hero_died(player_id: int, _hero_id: StringName) -> void:
+	if not _hud_active():
+		return
 	if player_id != int(_match.LOCAL_PLAYER_ID) or bool(_match._match_over):
 		return
 	_request_coalesced_hud_refresh()
 
 
 func on_hero_spawned(player_id: int, _hero: Variant) -> void:
+	if not _hud_active():
+		return
 	if _match._stats_tracker != null:
 		_match._stats_tracker.record_hero_spawned(player_id)
 	if player_id != int(_match.LOCAL_PLAYER_ID) or bool(_match._match_over):
@@ -374,6 +409,8 @@ func on_hero_spawned(player_id: int, _hero: Variant) -> void:
 
 
 func on_hero_skill_used(payload: Dictionary) -> void:
+	if not _hud_active():
+		return
 	var player_id: int = int(payload.get("player_id", _match.LOCAL_PLAYER_ID))
 	if player_id == int(_match.LOCAL_PLAYER_ID):
 		_match._tutorial_hero_skill_used = true
@@ -385,6 +422,8 @@ func on_hero_skill_used(payload: Dictionary) -> void:
 
 
 func on_hero_mount_changed(player_id: int, _mounted: bool) -> void:
+	if not _hud_active():
+		return
 	if player_id == int(_match.LOCAL_PLAYER_ID):
 		_match._tutorial_hero_skill_used = true
 	if player_id != int(_match.LOCAL_PLAYER_ID) or bool(_match._match_over):
@@ -393,10 +432,7 @@ func on_hero_mount_changed(player_id: int, _mounted: bool) -> void:
 
 
 func on_worker_specialized(worker: Variant, _specialization_id: StringName) -> void:
-	if bool(_match._match_over):
-		return
-	if bool(_match._spectator_mode):
-		_request_coalesced_hud_refresh()
+	if not _hud_active() or bool(_match._match_over):
 		return
 	if entity_owner_player_id(worker) != int(_match.LOCAL_PLAYER_ID):
 		return
@@ -404,6 +440,8 @@ func on_worker_specialized(worker: Variant, _specialization_id: StringName) -> v
 
 
 func on_research_started(player_id: int, _tech_id: StringName) -> void:
+	if not _hud_active():
+		return
 	if player_id != int(_match.LOCAL_PLAYER_ID) or bool(_match._match_over):
 		return
 	_mark_progression_dirty()
@@ -411,6 +449,8 @@ func on_research_started(player_id: int, _tech_id: StringName) -> void:
 
 
 func on_research_completed(player_id: int, _tech_id: StringName) -> void:
+	if not _hud_active():
+		return
 	if player_id != int(_match.LOCAL_PLAYER_ID) or bool(_match._match_over):
 		return
 	_match._selection_presenter.invalidate_counter_cache()
@@ -419,6 +459,8 @@ func on_research_completed(player_id: int, _tech_id: StringName) -> void:
 
 
 func on_age_advance_started(player_id: int, _target_age_id: StringName) -> void:
+	if not _hud_active():
+		return
 	if player_id != int(_match.LOCAL_PLAYER_ID) or bool(_match._match_over):
 		return
 	_mark_progression_dirty()
@@ -426,6 +468,8 @@ func on_age_advance_started(player_id: int, _target_age_id: StringName) -> void:
 
 
 func on_age_advanced(player_id: int, _previous_age_id: StringName, _new_age_id: StringName) -> void:
+	if not _hud_active():
+		return
 	if player_id != int(_match.LOCAL_PLAYER_ID) or bool(_match._match_over):
 		return
 	_match._selection_presenter.invalidate_counter_cache()
@@ -434,7 +478,7 @@ func on_age_advanced(player_id: int, _previous_age_id: StringName, _new_age_id: 
 
 
 func on_building_upgraded(building: Variant, _previous_id: StringName, _new_id: StringName) -> void:
-	if bool(_match._match_over):
+	if not _hud_active() or bool(_match._match_over):
 		return
 	if building != null and typeof(building) == TYPE_OBJECT and is_instance_valid(building):
 		if int(building.get("owner_player_id")) != int(_match.LOCAL_PLAYER_ID):
@@ -444,6 +488,8 @@ func on_building_upgraded(building: Variant, _previous_id: StringName, _new_id: 
 
 
 func on_garrison_alarm_changed(player_id: int, _host_ids: Array[int], _active: bool) -> void:
+	if not _hud_active():
+		return
 	if bool(_match._spectator_mode):
 		_request_coalesced_hud_refresh()
 	elif player_id == int(_match.LOCAL_PLAYER_ID):
@@ -454,6 +500,8 @@ func on_garrison_alarm_changed(player_id: int, _host_ids: Array[int], _active: b
 func on_under_attack_alert(
 	player_id: int, entity_id: int, position: Vector3, severity: StringName
 ) -> void:
+	if not _hud_active():
+		return
 	ORDER_PRESENTER.show_under_attack_alert(
 		_match._world, _match._hud, bool(_match._match_over), int(_match.LOCAL_PLAYER_ID),
 		player_id, entity_id, position, severity
@@ -462,6 +510,8 @@ func on_under_attack_alert(
 
 ## Own-unit morale transitions surface as feedback toasts (rout/recovery only).
 func on_unit_morale_changed(payload: Dictionary) -> void:
+	if not _hud_active():
+		return
 	if int(payload.get("owner_player_id", 0)) != int(_match.LOCAL_PLAYER_ID):
 		return
 	var became_routed: bool = bool(payload.get("became_routed", false))

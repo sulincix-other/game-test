@@ -68,6 +68,8 @@ func ready() -> void:
 func configure(world: Node3D) -> void:
 	_host._world = world
 	_host._resource_insights.set_world(world)
+	if bool(_host._ai_only_view):
+		return
 	_host._resource_event_bridge.bind(world, Callable(_host._resource_insights, "request_refresh"))
 	if _host.is_node_ready():
 		_host._territory_panel.configure(_host._world, _host._local_player_id)

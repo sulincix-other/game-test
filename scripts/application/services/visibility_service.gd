@@ -34,14 +34,15 @@ func configure(
 	enabled: bool,
 	start_explored: bool = false,
 	cell_size: float = 2.0,
-	viewer_ids: Array[int] = []
+	viewer_ids: Array[int] = [],
+	allow_empty_viewers: bool = false
 ) -> void:
 	_bounds = bounds
 	_enabled = enabled
 	_start_explored = start_explored
 	_cell_size = cell_size if is_finite(cell_size) and cell_size > 0.0 else DEFAULT_CELL_SIZE
 	_configured = true
-	_viewer_ids = _sanitize_viewer_ids(viewer_ids)
+	_viewer_ids = _sanitize_viewer_ids(viewer_ids, allow_empty_viewers)
 	_last_sources.clear()
 	_source_cache.clear()
 	_grids.clear()
@@ -51,20 +52,37 @@ func configure(
 		_grids[viewer_id] = grid
 
 
-func _sanitize_viewer_ids(raw: Array[int]) -> Array[int]:
+func _sanitize_viewer_ids(raw: Array[int], allow_empty: bool = false) -> Array[int]:
 	var result: Array[int] = []
-	if raw.is_empty():
-		for viewer_id: int in VIEWER_IDS:
-			result.append(viewer_id)
-		return result
 	for raw_id: int in raw:
 		if raw_id > 0 and not result.has(raw_id):
 			result.append(raw_id)
 	result.sort()
-	if result.is_empty():
+	if result.is_empty() and not allow_empty:
 		for viewer_id: int in VIEWER_IDS:
 			result.append(viewer_id)
 	return result
+
+
+## Updates the active viewer set (roster/AI takeover changes). Retained viewer
+## grids keep their explored memory; removed viewer grids are freed.
+func set_viewer_ids(raw: Array[int]) -> void:
+	var next_ids: Array[int] = _sanitize_viewer_ids(raw, true)
+	if next_ids == _viewer_ids:
+		return
+	var next_grids: Dictionary = {}
+	for viewer_id: int in next_ids:
+		var existing: FogGrid = _grids.get(viewer_id, null) as FogGrid
+		if existing != null:
+			next_grids[viewer_id] = existing
+		else:
+			var grid := FogGrid.new()
+			grid.configure(_bounds, _cell_size, _start_explored)
+			next_grids[viewer_id] = grid
+	_viewer_ids = next_ids
+	_grids = next_grids
+	_last_sources.clear()
+	_source_cache.clear()
 
 
 func is_configured() -> bool:

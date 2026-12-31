@@ -158,6 +158,7 @@ func on_map_build_progress(fraction: float, label: String) -> void:
 func _prepare_hud_and_world() -> Node3D:
 	var hud: SkirmishHud = _match._hud as SkirmishHud
 	hud.set_map_name(_hud_map_name())
+	hud.set_ai_only_view(not bool(_match.has_local_human_viewer()))
 	var world: Node3D = _match._world as Node3D
 	hud.configure(world)
 	hud.set_controls_visible(bool(GameSettings.get_value(&"show_controls_in_match")))
@@ -261,23 +262,28 @@ func refresh_hud() -> void:
 func process(delta: float) -> void:
 	if not bool(_match._backend_ready) or bool(_match._menu_paused):
 		return
-	_match._tutorial_refresh_accumulator = float(_match._tutorial_refresh_accumulator) + maxf(delta, 0.0)
-	_match._advance_tutorial_timer(delta)
-	var threat_provider: MinimapThreatProvider = _match._threat_provider as MinimapThreatProvider
-	if threat_provider != null:
-		threat_provider.advance(delta)
-	var combat_log_provider: CombatLogProvider = _match._combat_log_provider as CombatLogProvider
-	if combat_log_provider != null:
-		combat_log_provider.advance(delta)
+	var human_view: bool = true
+	if _match.has_method("has_local_human_viewer"):
+		human_view = bool(_match.call("has_local_human_viewer"))
+	if human_view:
+		_match._tutorial_refresh_accumulator = float(_match._tutorial_refresh_accumulator) + maxf(delta, 0.0)
+		_match._advance_tutorial_timer(delta)
+		var threat_provider: MinimapThreatProvider = _match._threat_provider as MinimapThreatProvider
+		if threat_provider != null:
+			threat_provider.advance(delta)
+		var combat_log_provider: CombatLogProvider = _match._combat_log_provider as CombatLogProvider
+		if combat_log_provider != null:
+			combat_log_provider.advance(delta)
 	var territory: TerritorySiteVisualLayer = _match._territory_visuals as TerritorySiteVisualLayer
 	if territory != null and is_instance_valid(territory):
 		territory.advance(delta)
 	_match._territory_sync_accumulator = float(_match._territory_sync_accumulator) + maxf(delta, 0.0)
-	_match._carry_refresh_accumulator = float(_match._carry_refresh_accumulator) + delta
-	if float(_match._carry_refresh_accumulator) >= 0.25:
-		_match._carry_refresh_accumulator = fmod(float(_match._carry_refresh_accumulator), 0.25)
-		if _match._carry_indicators != null:
-			_match._carry_indicators.refresh()
+	if human_view:
+		_match._carry_refresh_accumulator = float(_match._carry_refresh_accumulator) + delta
+		if float(_match._carry_refresh_accumulator) >= 0.25:
+			_match._carry_refresh_accumulator = fmod(float(_match._carry_refresh_accumulator), 0.25)
+			if _match._carry_indicators != null:
+				_match._carry_indicators.refresh()
 	_match._refresh_accumulator = float(_match._refresh_accumulator) + delta
 	var refresh_interval: float = float(_match.HUD_REFRESH_INTERVAL)
 	if float(_match._refresh_accumulator) < refresh_interval:
@@ -295,6 +301,8 @@ func process(delta: float) -> void:
 	):
 		_match._territory_sync_accumulator = fmod(float(_match._territory_sync_accumulator), sync_interval)
 		territory.sync_from_world(_match._world as Node3D)
+	if not human_view:
+		return
 	# Event-driven HUD: only selected-entity dynamic panels tick at 10 Hz.
 	# Idle/no-selection HUD does no polling; world signals/UI intents refresh on
 	# demand, progression only while dirty/advancing, minimap keeps its own cadence.

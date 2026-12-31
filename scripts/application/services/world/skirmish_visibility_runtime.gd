@@ -84,6 +84,24 @@ func is_enabled() -> bool:
 	return _service.is_enabled()
 
 
+## Reconciles configured fog viewers with the current human-seat roster (e.g.
+## AI takeover of a disconnected human slot drops that viewer's grid).
+func sync_viewer_ids() -> void:
+	if _world == null:
+		return
+	var viewer_ids: Array[int] = _world.get_fog_viewer_ids()
+	if viewer_ids == _service._viewer_ids:
+		return
+	_service.set_viewer_ids(viewer_ids)
+	_source_caches.clear()
+	_pending_caches.clear()
+	_job_viewer_id = -1
+	_job_cache = null
+	_job_index = 0
+	_init_viewer_schedule()
+	_all_viewers_due = true
+
+
 func is_position_visible(player_id: int, world_position: Vector3) -> bool:
 	return _service.is_position_visible(player_id, world_position)
 
@@ -103,12 +121,16 @@ func is_entity_visible(player_id: int, owner_id: int, world_position: Vector3) -
 func setup_visibility() -> void:
 	var bounds: Rect2 = _world.get_bounds()
 	_source_caches.clear()
+	# Fog is only computed for human viewers. AI players have no HUD/minimap
+	# view and do not need path/entity fog queries; a missing grid makes every
+	# VisibilityService query report visible/explored for them.
 	_service.configure(
 		bounds,
 		bool(_world._match_options["fog_of_war_enabled"]),
 		bool(_world._match_options["fog_start_explored"]),
 		SkirmishWorld.FOG_CELL_SIZE,
-		_world._active_player_ids.duplicate()
+		_world.get_fog_viewer_ids(),
+		true
 	)
 	update_visibility()
 	_init_viewer_schedule()

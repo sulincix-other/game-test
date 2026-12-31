@@ -106,6 +106,10 @@ func apply_hero_mode_bottom_hud_view() -> void:
 
 
 func apply_hud_visibility_view() -> void:
+	if bool(_host._ai_only_view):
+		_host._root.visible = false
+		_host._hud_hidden_hint.visible = false
+		return
 	_host._root.visible = _host._hud_visible
 	_host._hud_hidden_hint.visible = not _host._hud_visible
 	apply_hero_mode_bottom_hud_view()

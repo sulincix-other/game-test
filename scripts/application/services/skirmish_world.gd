@@ -726,6 +726,10 @@ func set_roster(roster: MatchRoster) -> void:
 		_apply_active_player_ids(_roster.get_active_player_ids())
 	else:
 		_apply_active_player_ids([PLAYER_ID, ENEMY_ID])
+	if _is_match_live() and _visibility != null and _visibility.is_enabled():
+		_visibility.sync_viewer_ids()
+		if _auto_attack_runtime != null:
+			_auto_attack_runtime.invalidate_visibility_caches()
 	_rebuild_ai_controllers()
 	_apply_roster_nations()
 	# Re-apply the configured starting age so roster rebuilds and restarts
@@ -1324,6 +1328,20 @@ func is_fog_enabled() -> bool:
 	return bool(_match_options["fog_of_war_enabled"])
 
 
+## Active viewer ids that need fog grids: human seats only. AI players do not
+## use HUD/minimap/fog views, so their grids are never built or rasterised.
+func get_fog_viewer_ids() -> Array[int]:
+	var viewer_ids: Array[int] = []
+	if _roster != null:
+		for player_id: int in _roster.get_human_player_ids():
+			if is_active_player(player_id) and not viewer_ids.has(player_id):
+				viewer_ids.append(player_id)
+	elif is_active_player(PLAYER_ID):
+		viewer_ids.append(PLAYER_ID)
+	viewer_ids.sort()
+	return viewer_ids
+
+
 func is_auto_attack_enabled() -> bool:
 	return bool(_match_options["auto_attack_enabled"])
 
@@ -1346,14 +1364,20 @@ func get_entity_vision_range(entity: Node3D) -> float:
 
 
 func is_position_visible_to(player_id: int, world_position: Vector3) -> bool:
+	if not is_fog_enabled() or is_ai_player(player_id):
+		return true
 	return _visibility.is_position_visible(player_id, world_position)
 
 
 func is_position_explored_to(player_id: int, world_position: Vector3) -> bool:
+	if not is_fog_enabled() or is_ai_player(player_id):
+		return true
 	return _visibility.is_position_explored(player_id, world_position)
 
 
 func get_fog_state_at(player_id: int, world_position: Vector3) -> int:
+	if not is_fog_enabled() or is_ai_player(player_id):
+		return FogGrid.STATE_VISIBLE
 	return _visibility.get_state_at(player_id, world_position)
 
 
@@ -1369,6 +1393,8 @@ func is_entity_visible_to(player_id: int, entity_or_id: Variant) -> bool:
 		entity = get_entity_by_id(int(entity_or_id))
 	if entity == null or not is_instance_valid(entity):
 		return false
+	if is_ai_player(player_id):
+		return true
 	var raw_owner: Variant = entity.get("owner_player_id")
 	var owner_id: int = int(raw_owner) if (raw_owner is int or raw_owner is float) else 0
 	if owner_id > 0 and owner_id == player_id:

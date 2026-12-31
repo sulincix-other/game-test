@@ -2,6 +2,13 @@
 
 All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the Semantic Versioning policy in `docs/RELEASE.md` §2. Latest product release: **[1.5.5]** (build label `release`, tag `v1.5.5`; prior releases [1.5.4], [1.5.3], [1.5.2], [1.5.1], [1.5.0], [1.4.0], [1.3.0], [1.2.2], [1.2.1], [1.2.0], [1.1.0] and [1.0.0] historical). Entries summarize verified wave commits; exact per-file details are in `git log` and `docs/integration/*.md`. Release docs are synced at scorecard Rev 111 — snapshot **96.9/100** (weighted 96.91); 1.5.5 packages the Rev 109–110 2,000-unit performance waves (`d84e34a`, `1fb318d`; release metadata Rev 111) on top of 1.5.4. Historical pre-1.0.0 wave sections are kept below as an audit trail.
 
+## [Unreleased] — Rev 116 (2026-12-31, no version bump; base `cc633ab`)
+
+### Changed
+
+- **AI seats skip HUD/minimap/fog work:** fog viewer grids are limited to human roster seats (`get_fog_viewer_ids`; legacy fallback seat 1) with `allow_empty_viewers`; AI players get no `FogGrid` and all world fog queries plus auto-attack fast paths return visible/explored for AI. 1 human + 7 AI rasterises 8→1 grids, all-AI 0; roster/AI takeover reconciles viewers via `VisibilityService.set_viewer_ids` (retained human grids keep explored memory, takeover grid dropped) and invalidates auto-attack visibility caches. All-AI spectator (`has_local_human_viewer() == false`) hides the HUD root, disables HUD process/resource insights/territory panel/event bridge/thumbnail preload, skips HUD providers (combat log, minimap threat), minimap processing/refresh, selected/progression/carry/tutorial projections, stats tracking and feedback toasts; static spectator labels/banner and 3D territory/relic visuals remain, result overlay re-enables HUD at match end. Human matches retain full HUD/minimap/fog.
+- **Evidence/validation:** full suite **90 suites / 727 tests / 727 passed / 0 failed / 23,951 assertions PASS**; new `test_ai_fog_viewers.gd` 3 tests + updated HUD/spectator tests; targeted 33 PASS; validator **227 `.tres` 0/0**; hygiene **4/4**; `git diff --check` clean; `CODEBASE_MAP` `cc633ab-rev116`. Local headless perf (`/tmp/opencode/rev116_perf.json`, `PERF_SKIP_SCENE=1`): world_8p avg 6.679 ms (p95 9.895/max 16.914) vs stored `bench_latest.json` 11.396 ms (different host/run); X11 not rerun.
+
 ## [Unreleased] — Rev 115 (2026-12-31, no version bump; base `8cab927`)
 
 ### Changed

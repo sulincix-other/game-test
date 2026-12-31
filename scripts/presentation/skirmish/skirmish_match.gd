@@ -314,6 +314,17 @@ func is_spectator_mode() -> bool:
 	return _spectator_mode
 
 
+## True when the local seat is a human viewer that needs the HUD/minimap.
+## All-AI spectator matches have no human HUD seat: dynamic HUD panels and the
+## minimap are skipped (the static spectator banner and result overlay remain).
+func has_local_human_viewer() -> bool:
+	if bool(_spectator_mode):
+		return false
+	if _match_roster == null:
+		return true
+	return _match_roster.get_human_player_ids().has(int(LOCAL_PLAYER_ID))
+
+
 ## Active roster used to configure the world (copy), or null for bare legacy
 ## stubs that never resolved setup.
 func get_match_roster() -> MatchRoster:

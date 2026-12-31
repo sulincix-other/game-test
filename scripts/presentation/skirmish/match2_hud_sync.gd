@@ -34,7 +34,20 @@ func setup(match_node: Node3D) -> void:
 	_progression_dirty = true
 
 
+func _human_hud_view() -> bool:
+	if _match == null or not is_instance_valid(_match):
+		return false
+	if _match.has_method("has_local_human_viewer"):
+		return bool(_match.call("has_local_human_viewer"))
+	return true
+
+
 func sync_initial_state() -> void:
+	if not _human_hud_view():
+		# AI-only spectator: keep 3D world visuals, skip HUD/minimap state.
+		_match._configure_territory_visuals()
+		_match._refresh_relic_visuals()
+		return
 	var hud: SkirmishHud = _match._hud as SkirmishHud
 	hud.begin_menu_batch()
 	read_world_state()
@@ -67,6 +80,8 @@ func mark_progression_dirty() -> void:
 
 
 func progression_needs_update() -> bool:
+	if not _human_hud_view():
+		return false
 	if _progression_dirty:
 		return true
 	var hud: SkirmishHud = _match._hud as SkirmishHud
@@ -76,6 +91,8 @@ func progression_needs_update() -> bool:
 ## Event/action-driven full HUD refresh. Never called from a fixed poll: only
 ## own-world events, UI intents, coalesced event callbacks and initial sync.
 func refresh_hud(force_train_panel: bool) -> void:
+	if not _human_hud_view():
+		return
 	var hud: SkirmishHud = _match._hud as SkirmishHud
 	var previous_used: int = int(_match._population.get("used", 0))
 	var previous_cap: int = int(_match._population.get("cap", 0))
@@ -117,6 +134,8 @@ func refresh_hud(force_train_panel: bool) -> void:
 ## queue, rally marker, build hint). No world-state reads, progression, combat
 ## log, relic/territory/minimap or unselected panel work.
 func refresh_selected_entity() -> void:
+	if not _human_hud_view():
+		return
 	if bool(_match._match_over) or _match._selection == null or _match._selection.get_count() == 0:
 		return
 	var hud: SkirmishHud = _match._hud as SkirmishHud
@@ -135,6 +154,8 @@ func refresh_selected_entity() -> void:
 ## Updates only the age/research progression panel when it is dirty or an age
 ## advance/research is actively ticking; idle worlds pay zero world calls.
 func refresh_progression_if_due() -> void:
+	if not _human_hud_view():
+		return
 	if not progression_needs_update():
 		return
 	var hud: SkirmishHud = _match._hud as SkirmishHud
