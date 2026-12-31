@@ -793,11 +793,8 @@ func _move_ids_toward(ids: Array[int], target_position: Vector3, attack_target_i
 
 
 func _is_target_observable(entity: Node3D) -> bool:
-	if entity == null or not is_instance_valid(entity) or not entity.is_inside_tree():
-		return false
-	if not _ai._world.is_fog_enabled() or not _ai._world.has_method("is_entity_visible_to"):
-		return true
-	return bool(_ai._world.is_entity_visible_to(_ai._player_id, entity))
+	# AI seats have no fog-of-war view/grid; valid tree entities are observable.
+	return entity != null and is_instance_valid(entity) and entity.is_inside_tree()
 
 
 func _target_is_usable(target: Node3D) -> bool:

@@ -174,9 +174,6 @@ func _build_planner_state() -> Dictionary:
 	var enemy_engaged: bool = false
 	var enemy_near_value: float = 0.0
 	var hostiles: Array[int] = _ai._hostile_player_ids()
-	var fog_visibility: bool = (
-		_ai._world.is_fog_enabled() and _ai._world.has_method("is_entity_visible_to")
-	)
 	for hostile_id: int in hostiles:
 		for unit: SkirmishUnitEntity in _ai._hostile_units(hostile_id):
 			if unit == null:
@@ -186,8 +183,7 @@ func _build_planner_state() -> Dictionary:
 				continue
 			if unit._is_worker_cached or unit._is_naval_cached:
 				continue
-			if fog_visibility and not bool(_ai._world.is_entity_visible_to(_ai._player_id, unit)):
-				continue
+			# AI seats never have fog grids; every living hostile is observed.
 			var definition: UnitDefinition = unit.definition
 			var value: float = _definition_value(definition)
 			var enemy_position: Vector3 = unit.position
@@ -228,8 +224,6 @@ func _build_planner_state() -> Dictionary:
 				continue
 			var building_state: UnitState = building._state
 			if building_state == null or not building_state._is_alive:
-				continue
-			if fog_visibility and not bool(_ai._world.is_entity_visible_to(_ai._player_id, building)):
 				continue
 			enemy_buildings.append({
 				"building_id": building.definition.building_id,
@@ -433,6 +427,8 @@ func _run_economy_step() -> void:
 
 
 func stage_naval() -> void:
+	if not _ai._colony_planner.is_island_map():
+		return
 	_ai._update_naval_crossing_target()
 	_ai._colony_planner.update_expedition()
 	_ai._run_naval_crossing_step()

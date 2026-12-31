@@ -403,38 +403,50 @@ func connect_world_signals() -> void:
 	var world: Node3D = _match._world as Node3D
 	if world == null:
 		return
-	var bindings: Array[Array] = [
-		[&"resources_changed", "_on_world_resources_changed"],
-		[&"food_changed", "_on_world_food_changed"],
-		[&"population_changed", "_on_world_population_changed"],
-		[&"match_ended", "_on_world_match_ended"],
-		[&"feedback", "_on_world_feedback"],
-		[&"entity_spawned", "_on_world_entity_spawned"],
-		[&"entity_removed", "_on_world_entity_removed"],
-		[&"building_completed", "_on_world_building_completed"],
-		[&"unit_trained", "_on_world_unit_trained"],
-		[&"worker_specialized", "_on_world_worker_specialized"],
-		[&"research_started", "_on_world_research_started"],
-		[&"research_completed", "_on_world_research_completed"],
-		[&"age_advance_started", "_on_world_age_advance_started"],
-		[&"age_advanced", "_on_world_age_advanced"],
-		[&"building_upgraded", "_on_world_building_upgraded"],
-		[&"garrison_alarm_changed", "_on_world_garrison_alarm_changed"],
-		[&"rally_point_changed", "_on_world_rally_point_changed"],
-		[&"unit_converted", "_on_world_unit_converted"],
-		[&"unit_conversion_reverted", "_on_world_unit_conversion_reverted"],
-		[&"hero_died", "_on_world_hero_died"],
-		[&"hero_spawned", "_on_world_hero_spawned"],
-		[&"hero_relic_picked_up", "_on_world_relic_changed"],
-		[&"hero_relic_dropped", "_on_world_relic_changed"],
-		[&"hero_skill_used", "_on_world_hero_skill_used"],
-		[&"hero_mount_changed", "_on_world_hero_mount_changed"],
-		[&"capture_site_owner_changed", "_on_world_site_owner_changed"],
-		[&"capture_site_contested_changed", "_on_world_site_contested_changed"],
-		[&"match_score_changed", "_on_world_score_changed"],
-		[&"under_attack_alert", "_on_world_under_attack_alert"],
-		[&"unit_morale_changed", "_on_world_unit_morale_changed"],
-	]
+	var bindings: Array[Array]
+	if bool(_match.has_local_human_viewer()):
+		bindings = [
+			[&"resources_changed", "_on_world_resources_changed"],
+			[&"food_changed", "_on_world_food_changed"],
+			[&"population_changed", "_on_world_population_changed"],
+			[&"match_ended", "_on_world_match_ended"],
+			[&"feedback", "_on_world_feedback"],
+			[&"entity_spawned", "_on_world_entity_spawned"],
+			[&"entity_removed", "_on_world_entity_removed"],
+			[&"building_completed", "_on_world_building_completed"],
+			[&"unit_trained", "_on_world_unit_trained"],
+			[&"worker_specialized", "_on_world_worker_specialized"],
+			[&"research_started", "_on_world_research_started"],
+			[&"research_completed", "_on_world_research_completed"],
+			[&"age_advance_started", "_on_world_age_advance_started"],
+			[&"age_advanced", "_on_world_age_advanced"],
+			[&"building_upgraded", "_on_world_building_upgraded"],
+			[&"garrison_alarm_changed", "_on_world_garrison_alarm_changed"],
+			[&"rally_point_changed", "_on_world_rally_point_changed"],
+			[&"unit_converted", "_on_world_unit_converted"],
+			[&"unit_conversion_reverted", "_on_world_unit_conversion_reverted"],
+			[&"hero_died", "_on_world_hero_died"],
+			[&"hero_spawned", "_on_world_hero_spawned"],
+			[&"hero_relic_picked_up", "_on_world_relic_changed"],
+			[&"hero_relic_dropped", "_on_world_relic_changed"],
+			[&"hero_skill_used", "_on_world_hero_skill_used"],
+			[&"hero_mount_changed", "_on_world_hero_mount_changed"],
+			[&"capture_site_owner_changed", "_on_world_site_owner_changed"],
+			[&"capture_site_contested_changed", "_on_world_site_contested_changed"],
+			[&"match_score_changed", "_on_world_score_changed"],
+			[&"under_attack_alert", "_on_world_under_attack_alert"],
+			[&"unit_morale_changed", "_on_world_unit_morale_changed"],
+		]
+	else:
+		# AI-only spectator: only result flow and 3D world visuals need signals;
+		# HUD/minimap/stats/feedback signals are not connected at all.
+		bindings = [
+			[&"match_ended", "_on_world_match_ended"],
+			[&"hero_relic_picked_up", "_on_world_relic_changed"],
+			[&"hero_relic_dropped", "_on_world_relic_changed"],
+			[&"capture_site_owner_changed", "_on_world_site_owner_changed"],
+			[&"capture_site_contested_changed", "_on_world_site_contested_changed"],
+		]
 	for binding: Array in bindings:
 		var signal_name: StringName = binding[0]
 		var callback: Callable = Callable(_match, StringName(binding[1]))

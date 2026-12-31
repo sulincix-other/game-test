@@ -35,6 +35,10 @@ var _blocked_until: Dictionary = {}
 var _next_placement_time: Dictionary = {}
 var _cache_time: float = -1.0
 var _cached_nodes: Dictionary = {}
+## Cached map island predicate; MapDefinition identity is the cache key.
+var _island_map_definition: MapDefinition = null
+var _island_map_cached: bool = false
+var _island_map_valid: bool = false
 
 
 func _init(ai: SkirmishAiController) -> void:
@@ -48,6 +52,9 @@ func reset() -> void:
 	_next_placement_time.clear()
 	_cache_time = -1.0
 	_cached_nodes.clear()
+	_island_map_definition = null
+	_island_map_cached = false
+	_island_map_valid = false
 
 
 ## True on maps where separate islands exist at all.
@@ -55,7 +62,14 @@ func is_island_map() -> bool:
 	if _ai._world == null:
 		return false
 	var definition: MapDefinition = _ai._world.get_map_definition()
-	return definition != null and definition.has_ocean() and definition.land_centers.size() >= 2
+	if _island_map_valid and definition == _island_map_definition:
+		return _island_map_cached
+	_island_map_definition = definition
+	_island_map_cached = (
+		definition != null and definition.has_ocean() and definition.land_centers.size() >= 2
+	)
+	_island_map_valid = true
+	return _island_map_cached
 
 
 ## Island awaiting settlers, or -1.

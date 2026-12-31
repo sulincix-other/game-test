@@ -2,6 +2,13 @@
 
 All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the Semantic Versioning policy in `docs/RELEASE.md` §2. Latest product release: **[1.5.5]** (build label `release`, tag `v1.5.5`; prior releases [1.5.4], [1.5.3], [1.5.2], [1.5.1], [1.5.0], [1.4.0], [1.3.0], [1.2.2], [1.2.1], [1.2.0], [1.1.0] and [1.0.0] historical). Entries summarize verified wave commits; exact per-file details are in `git log` and `docs/integration/*.md`. Release docs are synced at scorecard Rev 111 — snapshot **96.9/100** (weighted 96.91); 1.5.5 packages the Rev 109–110 2,000-unit performance waves (`d84e34a`, `1fb318d`; release metadata Rev 111) on top of 1.5.4. Historical pre-1.0.0 wave sections are kept below as an audit trail.
 
+## [Unreleased] — Rev 117 (2026-12-31, no version bump; base `1437eda`)
+
+### Changed
+
+- **AI hot-path unnecessary-work cuts:** world `is_ai_player` uses an O(1) roster AI bitmask; sorted hostile/allied id lists cached and cleared on roster changes. AI query cache invalidates via flag only (no per-tick 12-array clears), loads hostile id lists and hostile unit/building snapshots lazily (own-only stages never copy enemy lists), and AI planner/query/hero/combat code no longer queries fog visibility. `SkirmishAiManager` caches sorted controller ids; controllers with no shared stage budget use a timer/route-stride-preserving idle tick fast path. Economy planner builds field slots lazily and validates fields directly; colony planner caches the island-map predicate; `stage_naval` exits early on non-island maps; construction planner caches the seeded ordered build plan (reset-invalidated). AI-only spectator connects only result/relic/capture-site 3D visual world signals (no HUD/stats/feedback fan-out).
+- **Evidence/validation:** sequential same-host headless 8p all-AI 90 s seed 4242: world tick avg **8.209→4.068 ms** (p95 12.099→6.011, p99 20.549→10.686, wall 22,239→11,007 ms), AI decision avg **0.499→0.266 ms**, burst avg **0.909→0.386 ms** (p99 4.054→2.249, >8 ms ticks 2→0), fingerprint `1340097304` identical. Full suite **91 suites / 729 tests / 729 passed / 0 failed / 23,978 assertions PASS**; new `test_ai_unneeded_work.gd` 2 tests; targeted 43 PASS; validator **227 `.tres` 0/0**; hygiene **4/4**; `CODEBASE_MAP` `1437eda-rev117`; X11 not rerun.
+
 ## [Unreleased] — Rev 116 (2026-12-31, no version bump; base `cc633ab`)
 
 ### Changed

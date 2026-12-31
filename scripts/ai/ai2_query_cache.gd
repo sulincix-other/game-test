@@ -10,22 +10,10 @@ func _init(ai: SkirmishAiController) -> void:
 	_ai = ai
 
 
-## Drops the per-tick snapshot cache (called at tick start, on reset and after
-## any request that can add/remove own units or buildings).
+## Marks the per-tick snapshot stale without clearing every cached array on
+## each of the 30 Hz AI ticks; the next world query rebuilds lazily.
 func _invalidate_world_cache() -> void:
 	_ai._world_cache_valid = false
-	_ai._cached_own_units.clear()
-	_ai._cached_own_buildings.clear()
-	_ai._cached_hostile_ids.clear()
-	_ai._cached_hostile_units.clear()
-	_ai._cached_hostile_buildings.clear()
-	_ai._cached_own_workers.clear()
-	_ai._cached_own_colonists.clear()
-	_ai._cached_own_heroes.clear()
-	_ai._cached_own_fighters.clear()
-	_ai._cached_own_ships.clear()
-	_ai._cached_own_boats.clear()
-	_ai._cached_own_town_center = null
 
 
 func _ensure_world_cache() -> void:
@@ -41,12 +29,10 @@ func _ensure_world_cache() -> void:
 			_ai._cached_resource_nodes = _ai._world.get_ai_resource_nodes()
 		else:
 			_ai._cached_resource_nodes = _ai._world.get_resource_nodes()
-	var hostiles: Array[int] = _ai._world.get_hostile_player_ids(_ai._player_id)
-	hostiles.sort()
-	_ai._cached_hostile_ids = hostiles
-	for hostile_id: int in _ai._cached_hostile_ids:
-		_ai._cached_hostile_units[hostile_id] = _ai._world.get_units(hostile_id)
-		_ai._cached_hostile_buildings[hostile_id] = _ai._world.get_buildings(hostile_id)
+	_ai._cached_hostile_ids.clear()
+	_ai._cached_hostile_ids_loaded = false
+	_ai._cached_hostile_units.clear()
+	_ai._cached_hostile_buildings.clear()
 	_rebuild_derived_caches()
 
 
@@ -127,29 +113,41 @@ func _resource_nodes() -> Array[ResourceNodeEntity]:
 ## Per-tick cached alive units of a hostile player (do not mutate).
 func _hostile_units(hostile_id: int) -> Array[SkirmishUnitEntity]:
 	_ensure_world_cache()
+	if _ai._world == null:
+		return [] as Array[SkirmishUnitEntity]
 	var cached: Variant = _ai._cached_hostile_units.get(hostile_id)
 	if cached is Array:
 		return cached as Array[SkirmishUnitEntity]
-	var empty: Array[SkirmishUnitEntity] = []
-	return empty
+	var units: Array[SkirmishUnitEntity] = _ai._world.get_units(hostile_id)
+	_ai._cached_hostile_units[hostile_id] = units
+	return units
 
 
 ## Per-tick cached alive buildings of a hostile player (do not mutate).
 func _hostile_buildings(hostile_id: int) -> Array[BuildingEntity]:
 	_ensure_world_cache()
+	if _ai._world == null:
+		return [] as Array[BuildingEntity]
 	var cached: Variant = _ai._cached_hostile_buildings.get(hostile_id)
 	if cached is Array:
 		return cached as Array[BuildingEntity]
-	var empty: Array[BuildingEntity] = []
-	return empty
+	var buildings: Array[BuildingEntity] = _ai._world.get_buildings(hostile_id)
+	_ai._cached_hostile_buildings[hostile_id] = buildings
+	return buildings
 
 
 ## Sorted active hostile ids for this AI (empty when none remain), cached for
-## the current AI tick.
+## the current AI tick. Built lazily so worker/build/train stages that only
+## touch own entities never enumerate every hostile player.
 func _hostile_player_ids() -> Array[int]:
 	if _ai._world == null:
-		return []
+		return [] as Array[int]
 	_ensure_world_cache()
+	if not _ai._cached_hostile_ids_loaded:
+		_ai._cached_hostile_ids_loaded = true
+		var hostiles: Array[int] = _ai._world.get_hostile_player_ids(_ai._player_id)
+		_ai._cached_hostile_ids.assign(hostiles)
+		_ai._cached_hostile_ids.sort()
 	return _ai._cached_hostile_ids
 
 
@@ -249,13 +247,9 @@ func _count_own_buildings(building_id: StringName) -> int:
 
 
 func _is_enemy_observed(unit: SkirmishUnitEntity) -> bool:
-	if unit == null or not unit.is_alive():
-		return false
-	if _ai._world == null:
-		return false
-	if _ai._world.is_fog_enabled() and _ai._world.has_method("is_entity_visible_to"):
-		return bool(_ai._world.is_entity_visible_to(_ai._player_id, unit))
-	return true
+	# AI seats have no fog-of-war view (no grids/queries); every living enemy
+	# is observed without a visibility query.
+	return unit != null and unit.is_alive()
 
 
 ## Visible hostile land military units collected once per scan so callers with

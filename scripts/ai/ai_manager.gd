@@ -16,6 +16,8 @@ const DecisionSchedulerScript = preload("res://scripts/ai/ai2_decision_scheduler
 
 var _world: SkirmishWorld = null
 var _controllers: Dictionary = {}
+## Sorted controller ids cached at configure (controller set only changes there).
+var _sorted_ids: Array[int] = []
 var _runtime_config: AiRuntimeConfig = null
 ## Deterministic round-robin cursor over sorted AI controller ids.
 var _rotation: int = 0
@@ -30,6 +32,7 @@ func configure(
 ) -> void:
 	_world = world
 	_controllers = controllers
+	_refresh_sorted_ids()
 	set_runtime_config(config)
 	reset()
 
@@ -60,7 +63,9 @@ func advance(delta: float) -> void:
 		return
 	if not _world.is_match_started() or _world.is_match_over():
 		return
-	var ids: Array[int] = _sorted_controller_ids()
+	if _sorted_ids.size() != _controllers.size():
+		_refresh_sorted_ids()
+	var ids: Array[int] = _sorted_ids
 	if ids.is_empty():
 		return
 	var config: AiRuntimeConfig = get_runtime_config()
@@ -93,9 +98,8 @@ func advance(delta: float) -> void:
 		remaining_stages = maxi(remaining_stages - used, 0)
 
 
-func _sorted_controller_ids() -> Array[int]:
-	var ids: Array[int] = []
+func _refresh_sorted_ids() -> void:
+	_sorted_ids.clear()
 	for raw_id: Variant in _controllers.keys():
-		ids.append(int(raw_id))
-	ids.sort()
-	return ids
+		_sorted_ids.append(int(raw_id))
+	_sorted_ids.sort()

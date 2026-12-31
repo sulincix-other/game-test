@@ -116,6 +116,15 @@ func begin_tick(can_drain: bool = true) -> int:
 
 
 ## Pops the highest-priority queued move (stable FIFO within equal priority).
+## Advances the tick stride/state for a controller that received no shared AI
+## stage budget this tick (equivalent to begin_tick(false) + end_tick()).
+func note_idle_tick() -> void:
+	_budget_active = false
+	_tick += 1
+	_budget_remaining = 0
+	routes_this_tick = 0
+
+
 func _pop_next_pending() -> Dictionary:
 	var best_index: int = 0
 	var best_priority: int = int((_pending[0] as Dictionary).get("priority", 0))

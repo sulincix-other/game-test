@@ -225,7 +225,8 @@ func _assign_idle_workers() -> void:
 		elif task == SkirmishUnitEntity.TASK_IDLE or task == SkirmishUnitEntity.TASK_MOVE:
 			idle_workers.append(worker)
 	t = prof.lap(&"workers.scan", t) if prof != null else t
-	var field_slots: Dictionary = _ready_field_slots()
+	var field_slots: Dictionary = {}
+	var field_slots_loaded: bool = false
 	for worker: SkirmishUnitEntity in idle_workers:
 		var kind: StringName = _pick_needed_kind(worker, assigned, desired, nodes)
 		if kind != &"":
@@ -238,6 +239,9 @@ func _assign_idle_workers() -> void:
 				continue
 		# Field tending only takes workers with no unmet gathering slot so the
 		# farm/Field loop cannot starve wood or gold income.
+		if not field_slots_loaded:
+			field_slots = _ready_field_slots()
+			field_slots_loaded = true
 		_assign_worker_to_field(worker, field_slots)
 	t = prof.lap(&"workers.idleloop", t) if prof != null else t
 	for kind: StringName in _ai.RESOURCE_KIND_ORDER:
@@ -337,7 +341,10 @@ func _is_tended_field_target(target_id: int) -> bool:
 func _ready_field_slots() -> Dictionary:
 	var slots: Dictionary = {}
 	for building: BuildingEntity in _ai._own_buildings():
-		if not _is_tended_field_target(building.entity_id):
+		if (
+			building == null or not building.is_alive() or not building.is_constructed()
+			or not building.is_field() or building.owner_player_id != _ai._player_id
+		):
 			continue
 		var state: FieldState = building.get_field_state()
 		if state == null or not state.is_ready() or state.get_remaining() <= 0:

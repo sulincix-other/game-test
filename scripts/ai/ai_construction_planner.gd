@@ -17,10 +17,19 @@ const ROLE_NEED_BUILDINGS: Dictionary = {
 
 var _ai: SkirmishAiController = null
 var _queued_build: Dictionary = {}
+## Seed/profile/water-ordered BUILD_PLAN cache; rebuilt on controller reset.
+var _ordered_plan_cache: Array[Dictionary] = []
+var _ordered_plan_valid: bool = false
 
 
 func _init(ai: SkirmishAiController) -> void:
 	_ai = ai
+
+
+func reset() -> void:
+	_queued_build = {}
+	_ordered_plan_cache.clear()
+	_ordered_plan_valid = false
 
 
 ## Pure seeded build-order permutation: keeps core economy/military anchors
@@ -68,6 +77,8 @@ static func ordered_build_plan_ids(
 
 
 func _ordered_build_plan() -> Array[Dictionary]:
+	if _ordered_plan_valid:
+		return _ordered_plan_cache
 	var plan_ids: Array[StringName] = []
 	var entries_by_id: Dictionary = {}
 	for entry: Dictionary in _ai.BUILD_PLAN:
@@ -78,10 +89,11 @@ func _ordered_build_plan() -> Array[Dictionary]:
 		_ai._planning_seed(), _ai.get_profile_id(), _ai._desired_composition_roles(),
 		_ai._world.has_water(), plan_ids
 	)
-	var ordered: Array[Dictionary] = []
+	_ordered_plan_cache.clear()
 	for building_id: StringName in ordered_ids:
-		ordered.append(entries_by_id[building_id] as Dictionary)
-	return ordered
+		_ordered_plan_cache.append(entries_by_id[building_id] as Dictionary)
+	_ordered_plan_valid = true
+	return _ordered_plan_cache
 
 
 func _has_unfinished_own_building() -> bool:

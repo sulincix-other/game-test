@@ -1,4 +1,10 @@
-# AGENTS.md Devir Teslim — Sonraki Ajan İçin Görev Listesi (Rev 116, AI seats skip HUD/minimap/fog; base `cc633ab`)
+# AGENTS.md Devir Teslim — Sonraki Ajan İçin Görev Listesi (Rev 117, AI hot-path unnecessary-work cuts; base `1437eda`)
+
+## Rev 117 — AI hot-path unnecessary-work cuts (2026-12-31, no version bump; base `1437eda`)
+
+- **AI için gereksiz işler:** `is_ai_player` roster AI bitmask O(1); `get_hostile_player_ids`/`get_allied_player_ids` cached sorted listeler (roster değişiminde clear). AI query cache invalidation yalnız flag (12 array clear/tick yok); hostile id listesi + hostile unit/building snapshot'ları lazy (own-only workers/build/train/upkeep aşamaları düşman listelerini kopyalamıyor). `SkirmishAiManager` sıralı controller id cache; bütçesi 0 olan AI'lar `note_idle_tick` idle-timer fast path (aynı elapsed/timer/route stride; cache invalidation/route gate/stage yok). AI planner/query/hero/combat fog görünürlük sorguları kaldırıldı (AI'da fog grid yok, canlı düşmanlar gözlemlenir). Economy field slots lazy + direct field validation; colony island-map cache; non-island maplarda `stage_naval` erken çıkış; construction seeded ordered build plan cache (reset'te invalidate). AI-only spectator world signal fan-out HUD/stats/feedback/minimap için bağlanmıyor; yalnız match_ended + relic + capture-site 3D görselleri bağlı (insan maçı 30 sinyal korur).
+- **Kanıt:** aynı hostta ardışık headless 8p all-AI 90 s seed 4242 (`/tmp/opencode/rev116_audit_ai8.log` → `/tmp/opencode/rev117_probe2_ai8.log`, probe1 avg 3.955): world tick avg **8.209→4.068 ms** (p95 12.099→6.011, p99 20.549→10.686, max 33.523→19.613; wall 22,239→11,007 ms), AI decision avg **0.499→0.266 ms** (p95 1.140→0.584, p99 2.850→1.836), burst avg **0.909→0.386 ms** (p99 4.054→2.249, >8 ms ticks 2→0), fingerprint **`1340097304` identical**. Headless `world_8p` 6.679 ms önceki koşu korunur; X11 8p/1000v1000 yeniden çalıştırılmadı.
+- **Doğrulama:** full suite **91 suites / 729 tests / 729 passed / 0 failed / 23,978 assertions PASS** (`/tmp/opencode/rev117_full_suite.log`); yeni `tests/unit/test_ai_unneeded_work.gd` 2 test; hedefli AI/HUD/spectator 43 test PASS; validator **227 `.tres` 0/0**; hijyen **4/4**; `git diff --check` clean; `CODEBASE_MAP` `1437eda-rev117`.
 
 ## Rev 116 — AI seats skip HUD/minimap/fog (2026-12-31, no version bump; base `cc633ab`)
 

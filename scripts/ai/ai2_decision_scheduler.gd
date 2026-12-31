@@ -75,7 +75,7 @@ func reset_timers() -> void:
 	_ai._scan_gate().reset()
 	_ai._strategy_director.reset()
 	_stages.clear()
-	_ai._construction_planner._queued_build = {}
+	_ai._construction_planner.reset()
 	_ai._wave_staging = Vector3.INF
 	_ai._wave_spent = false
 	_ai._placement_rotation.clear()
@@ -133,9 +133,6 @@ func _advance_impl(delta: float, prof: ProfilerScript, stage_budget: int = -1) -
 	_ai._elapsed += delta
 	if _ai._elapsed <= _ai.INITIAL_DELAY_SECONDS:
 		return 0
-	# The world may have spawned/removed entities since the last AI tick; the
-	# per-tick snapshot cache must never leak across ticks.
-	_ai._invalidate_world_cache()
 	var active_delta: float = delta
 	if _ai._elapsed - delta < _ai.INITIAL_DELAY_SECONDS:
 		active_delta = _ai._elapsed - _ai.INITIAL_DELAY_SECONDS
@@ -146,6 +143,15 @@ func _advance_impl(delta: float, prof: ProfilerScript, stage_budget: int = -1) -
 	_ai._attack_wave_cooldown = maxf(_ai._attack_wave_cooldown - active_delta, 0.0)
 	_ai._repair_timer = maxf(_ai._repair_timer - active_delta, 0.0)
 	_ai._cancel_prod_timer = maxf(_ai._cancel_prod_timer - active_delta, 0.0)
+	# Shared tick budget already spent by other AIs: keep timers/route stride
+	# deterministic without invalidating caches or touching the route gate.
+	if not _has_stage_budget():
+		_ai._order_gate().note_idle_tick()
+		_ai._conversion_timer -= active_delta
+		return _stages_used
+	# The world may have spawned/removed entities since the last AI tick; the
+	# per-tick snapshot cache must never leak across ticks.
+	_ai._invalidate_world_cache()
 	# Live 30 Hz ticks run one decision stage per tick; coarse steps (tests) run
 	# a whole decision in the same call, in the same order.
 	var live_gate: Variant = null

@@ -375,6 +375,11 @@ var _active_player_ids: Array[int] = [PLAYER_ID, ENEMY_ID]
 const PLAYER_MASK_LIMIT: int = 62
 const HOSTILITY_CACHE_SENTINEL: int = 1 << 62
 var _active_player_mask: int = (1 << PLAYER_ID) | (1 << ENEMY_ID)
+## Bitmask of roster AI seats (ids 1..61); refreshed by set_roster().
+var _ai_player_mask: int = 0
+## Cached sorted hostile/allied id lists; cleared on roster changes.
+var _hostile_ids_cache: Dictionary = {}
+var _allied_ids_cache: Dictionary = {}
 ## player_id -> sentinel | bitmask of hostile active player ids (lazy, reset on roster change).
 var _hostility_mask_table: PackedInt64Array = PackedInt64Array()
 var _ai_controllers: Dictionary = {}
@@ -726,6 +731,7 @@ func set_roster(roster: MatchRoster) -> void:
 		_apply_active_player_ids(_roster.get_active_player_ids())
 	else:
 		_apply_active_player_ids([PLAYER_ID, ENEMY_ID])
+	_refresh_ai_player_mask()
 	if _is_match_live() and _visibility != null and _visibility.is_enabled():
 		_visibility.sync_viewer_ids()
 		if _auto_attack_runtime != null:
@@ -756,10 +762,21 @@ func _apply_active_player_ids(ids: Array[int]) -> void:
 	for player_id: int in normalized:
 		if player_id > 0 and player_id < PLAYER_MASK_LIMIT:
 			_active_player_mask |= 1 << player_id
+	_hostile_ids_cache.clear()
+	_allied_ids_cache.clear()
 	if _hostility_mask_table.size() != PLAYER_MASK_LIMIT:
 		_hostility_mask_table.resize(PLAYER_MASK_LIMIT)
 	_hostility_mask_table.fill(0)
 	_invalidate_passive_income()
+
+
+func _refresh_ai_player_mask() -> void:
+	_ai_player_mask = 0
+	if _roster == null:
+		return
+	for ai_id: int in _roster.get_ai_player_ids():
+		if ai_id > 0 and ai_id < PLAYER_MASK_LIMIT:
+			_ai_player_mask |= 1 << ai_id
 
 
 func _apply_nation_configuration(nations: Dictionary) -> void:
@@ -868,24 +885,32 @@ func _build_hostility_mask(player_id: int) -> int:
 
 
 func get_hostile_player_ids(player_id: int) -> Array[int]:
-	var result: Array[int] = []
 	if not is_active_player(player_id):
-		return result
+		return [] as Array[int]
+	var cached: Variant = _hostile_ids_cache.get(player_id)
+	if cached is Array:
+		return cached as Array[int]
+	var result: Array[int] = []
 	for other_id: int in _active_player_ids:
 		if other_id != player_id and is_hostile(player_id, other_id):
 			result.append(other_id)
 	result.sort()
+	_hostile_ids_cache[player_id] = result
 	return result
 
 
 func get_allied_player_ids(player_id: int) -> Array[int]:
-	var result: Array[int] = []
 	if not is_active_player(player_id):
-		return result
+		return [] as Array[int]
+	var cached: Variant = _allied_ids_cache.get(player_id)
+	if cached is Array:
+		return cached as Array[int]
+	var result: Array[int] = []
 	for other_id: int in _active_player_ids:
 		if other_id != player_id and not is_hostile(player_id, other_id):
 			result.append(other_id)
 	result.sort()
+	_allied_ids_cache[player_id] = result
 	return result
 
 
@@ -925,6 +950,8 @@ func _rebuild_ai_controllers() -> void:
 
 func is_ai_player(player_id: int) -> bool:
 	if _roster != null:
+		if player_id > 0 and player_id < PLAYER_MASK_LIMIT:
+			return ((_ai_player_mask >> player_id) & 1) != 0
 		return _roster.get_ai_player_ids().has(player_id)
 	return _ai_enabled and player_id == ENEMY_ID
 

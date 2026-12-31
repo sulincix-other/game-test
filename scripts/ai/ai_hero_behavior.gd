@@ -129,8 +129,7 @@ func _find_hero_defense_target(post: Vector3) -> SkirmishUnitEntity:
 				continue
 			if not hostiles.has(enemy.owner_player_id):
 				continue
-			if _ai._world.is_fog_enabled() and not _ai._world.is_entity_visible_to(_ai._player_id, enemy):
-				continue
+			# AI seats have no fog grids; living hostiles are always observable.
 			if _ai._planar_distance(enemy.position, post) > _ai.HERO_DEFENSE_LEASH_RADIUS:
 				continue
 			var near_home: bool = false
