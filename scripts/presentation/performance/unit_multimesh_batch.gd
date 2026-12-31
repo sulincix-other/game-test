@@ -118,7 +118,6 @@ class _Binding:
 	## idle LOD, 2-4 for far camera-distance LOD). 1 = full-rate writes.
 	var lod_divisor: int = 1
 	var lod_phase: int = 0
-	var root_only: bool = false
 	var bucket_div: int = 1
 	var bucket_phase: int = 0
 	var bucket_index: int = -1
@@ -232,6 +231,10 @@ static func _prepare_local_fast(binding: _Binding) -> void:
 	if not _identity_ancestors(entity.get_parent()):
 		return
 	var root_domain: Node3D = binding.model_root
+	var animated_roots: Dictionary = {}
+	for domain: _DomainRef in binding.domains:
+		if domain.domain_root != null:
+			animated_roots[domain.domain_root.get_instance_id()] = true
 	for domain: _DomainRef in binding.domains:
 		domain.is_root = domain.domain_root == root_domain
 		if domain.is_root:
@@ -240,6 +243,16 @@ static func _prepare_local_fast(binding: _Binding) -> void:
 			var parent_node: Node = domain.domain_root.get_parent() if domain.domain_root != null else null
 			if not (parent_node is Node3D):
 				return
+			# Nested animated pivots (e.g. HandAnchor under ArmLeft, Ear under
+			# NeckPivot) move relative to the cached rest chain; use the exact
+			# global-transform fallback for the whole binding.
+			var chain_node: Node = parent_node
+			var guard: int = 0
+			while chain_node != null and chain_node != root_domain and guard < 32:
+				if chain_node is Node3D and animated_roots.has(chain_node.get_instance_id()):
+					return
+				chain_node = chain_node.get_parent()
+				guard += 1
 			domain.parent_to_visual = _local_chain_to_ancestor(parent_node as Node3D, vroot)
 	binding.entity_node = entity
 	binding.local_fast = true
@@ -512,7 +525,7 @@ static func _tick() -> void:
 			_write_binding_hidden(binding)
 			continue
 		binding.hidden_written = false
-		var domain_count: int = 1 if binding.root_only else binding.domains.size()
+		var domain_count: int = binding.domains.size()
 		var local_fast: bool = binding.local_fast and binding.entity_node != null \
 			and is_instance_valid(binding.entity_node)
 		var base_xf: Transform3D = Transform3D.IDENTITY
@@ -532,7 +545,10 @@ static func _tick() -> void:
 					rel = domain.domain_root.transform
 				else:
 					rel = domain.parent_to_visual * domain.domain_root.transform
-				inst = rel if rel == Transform3D.IDENTITY else base_xf * rel
+				# Always compose the entity/VisualRoot base transform; even a
+				# local-identity root domain (carcasses, root static meshes)
+				# still has to follow its entity position.
+				inst = base_xf * rel
 			else:
 				# Fallback for transformed parent chains/tests.
 				inst = domain.domain_root.global_transform
@@ -660,19 +676,6 @@ static func set_binding_lod(visual_root: Node, divisor: int, phase_seed: int) ->
 ## Backwards-compatible wrapper: idle LOD uses [constant LOD_PHASES] phases.
 static func set_binding_idle_lod(visual_root: Node, idle_lod: bool, phase_seed: int) -> void:
 	set_binding_lod(visual_root, LOD_PHASES if idle_lod else 1, phase_seed)
-
-
-## Steady-idle limbs keep their last pose while only VisualRoot breathes, so
-## the batch only needs to upload the root domain transform for that unit.
-static func set_binding_root_only(visual_root: Node, enabled: bool) -> void:
-	if visual_root == null or not is_instance_valid(visual_root):
-		return
-	for child: Node in visual_root.get_children():
-		if not child.has_meta(META_BINDING):
-			continue
-		var binding: _Binding = child.get_meta(META_BINDING) as _Binding
-		if binding != null:
-			binding.root_only = enabled
 
 
 ## Current transform-write LOD divisor of a unit's first binding (1 = full).

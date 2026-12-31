@@ -714,7 +714,7 @@ func _apply_probes(match_scene: Node, world: Node) -> void:
 					var base2: String = script_res2.resource_path.get_file().get_basename()
 					if base2 in [
 						"skirmish_hud", "world_health_bar_layer", "skirmish_minimap",
-						"behind_building_marker_layer", "territory_site_visual_layer",
+						"territory_site_visual_layer",
 						"visibility_culling_controller", "skirmish_animation_controller",
 						"battlefield_vfx_controller", "contact_shadow_field",
 						"match_ambient_fx_controller", "building_damage_visual",

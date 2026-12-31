@@ -53,6 +53,7 @@ static func build_unit_visual(model_key: StringName, cache_key: String = "") -> 
 		if scene != null:
 			var instance: Node3D = scene.instantiate() as Node3D
 			if instance != null:
+				HandAttachmentRig.restore_from_template(instance)
 				_finalize_prepared_model(
 					instance, domain_key, use_multimesh,
 					int(cached.get("before", 0)), int(cached.get("pivots", 0))
@@ -67,8 +68,18 @@ static func build_unit_visual(model_key: StringName, cache_key: String = "") -> 
 	var prepared: Dictionary = _prepare_batched_model(model, domain_key, use_multimesh)
 	var pivots_count: int = int(prepared.get("pivots", 0))
 	var scene_new := PackedScene.new()
+	var has_rig_info: bool = model.has_meta(HandAttachmentRig.META_RIG_INFO)
+	var saved_rig_info: Variant = null
+	if has_rig_info:
+		saved_rig_info = model.get_meta(HandAttachmentRig.META_RIG_INFO)
+		HandAttachmentRig.store_template_paths(model)
+		model.remove_meta(HandAttachmentRig.META_RIG_INFO)
 	var owners_set: bool = _set_owners_recursive(model, model)
-	if owners_set and scene_new.pack(model) == OK:
+	var packed_ok: bool = owners_set and scene_new.pack(model) == OK
+	if has_rig_info:
+		model.set_meta(HandAttachmentRig.META_RIG_INFO, saved_rig_info)
+		model.remove_meta(HandAttachmentRig.META_RIG_TEMPLATE_PATHS)
+	if packed_ok:
 		_visual_template_cache[template_key] = {
 			"scene": scene_new, "before": before, "pivots": pivots_count,
 		}

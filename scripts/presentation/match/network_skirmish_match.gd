@@ -36,7 +36,6 @@ var _menu: NetworkMatchMenu = null
 var _hud_glue: NetworkMatchHudGlue = null
 var _flow: NetworkMatchFlow = null
 var _audio: NetworkMatchAudioController = null
-var _behind_marker_bridge: NetworkBehindBuildingMarkerBridge = null
 
 var _session_active: bool = false
 var _match_over: bool = false
@@ -74,10 +73,6 @@ func _ready() -> void:
 	_hud_world = NetworkHudWorld.new()
 	_hud_world.name = "HudWorld"
 	add_child(_hud_world)
-	_behind_marker_bridge = NetworkBehindBuildingMarkerBridge.new()
-	_behind_marker_bridge.name = "BehindMarkerBridge"
-	add_child(_behind_marker_bridge)
-	_behind_marker_bridge.configure(_hud_world, _camera_rig, _presenter)
 	_hud_presenter = NetworkHudPresenter.new()
 	_input = NetworkMatchInput.new()
 	_input.name = "NetInput"
@@ -184,12 +179,6 @@ func _process(delta: float) -> void:
 		if _position_sync_accumulator >= HUD_POSITION_SYNC_INTERVAL:
 			_position_sync_accumulator = fmod(_position_sync_accumulator, HUD_POSITION_SYNC_INTERVAL)
 			_hud_world.sync_positions(_mirror, _presenter)
-	if _behind_marker_bridge != null:
-		var markers_hidden: bool = (
-			_match_over or (_menu != null and _menu.is_open())
-			or (_hud != null and (_hud.is_help_open() or _hud.is_inspect_open()))
-		)
-		_behind_marker_bridge.tick(delta, markers_hidden)
 	if _flow != null:
 		_flow.update_reconnect_overlay(delta)
 		_flow.update_rematch_flow(delta)
@@ -307,8 +296,6 @@ func _enter_session(room_state: Dictionary, slot: int) -> void:
 	_rematch_ready = false
 	_partial_reset_session()
 	_local_slot = clampi(slot, 1, MatchRoster.MAX_SLOTS)
-	if _behind_marker_bridge != null:
-		_behind_marker_bridge.begin_session(_local_slot)
 	_room_state = room_state.duplicate(true)
 	_room_id = String(_room_state.get("room_id", DedicatedConnectionState.room_id))
 	_terminal_kind = &""
@@ -778,8 +765,6 @@ func _close_session_with_terminal(detail: String, reason: StringName) -> void:
 	_input.set_input_enabled(false)
 	_input.cancel_placement()
 	_hud_world.set_match_state(false, true)
-	if _behind_marker_bridge != null:
-		_behind_marker_bridge.hide_and_clear()
 	if _flow != null:
 		_flow.show_terminal_result(detail, reason)
 	_sync_input_state()
@@ -861,10 +846,6 @@ func get_hud() -> SkirmishHud:
 
 func get_hud_world() -> NetworkHudWorld:
 	return _hud_world
-
-
-func get_behind_building_marker_layer() -> BehindBuildingMarkerLayer:
-	return _behind_marker_bridge.get_layer() if _behind_marker_bridge != null else null
 
 
 func get_relic_visual_layer() -> RelicPickupVisualLayer:

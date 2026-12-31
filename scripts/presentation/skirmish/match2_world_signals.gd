@@ -310,10 +310,6 @@ func on_match_ended(winner_player_id: int) -> void:
 		_match._world_health_bars.set_auto_process(false)
 		_match._world_health_bars.set_display_enabled(false)
 		_match._world_health_bars.clear_all()
-	if _match._behind_building_markers != null and is_instance_valid(_match._behind_building_markers):
-		_match._behind_building_markers.set_auto_process(false)
-		_match._behind_building_markers.set_display_enabled(false)
-		_match._behind_building_markers.clear_all()
 	if _match._garrison_aura_layer != null and is_instance_valid(_match._garrison_aura_layer):
 		_match._garrison_aura_layer.clear()
 	if _match._income_aura_layer != null and is_instance_valid(_match._income_aura_layer):

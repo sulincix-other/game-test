@@ -20,6 +20,9 @@ extends RefCounted
 
 const META_EQUIPMENT_ATTACHED: StringName = &"equipment_attached"
 const META_RIG_INFO: StringName = &"equipment_rig_info"
+## Serialization-safe rig payload for PackedScene template caching: node
+## references are stored as relative node paths and rebound per instance.
+const META_RIG_TEMPLATE_PATHS: StringName = &"equipment_rig_info_paths"
 const META_ANCHOR_SIDE: StringName = &"hand_anchor_side"
 const ANCHOR_LEFT_NAME: String = "HandAnchorLeft"
 const ANCHOR_RIGHT_NAME: String = "HandAnchorRight"
@@ -110,7 +113,7 @@ static func get_hand_anchor(model: Node3D, side: StringName) -> Node3D:
 			var anchors: Variant = (info as Dictionary).get("anchors", {})
 			if anchors is Dictionary:
 				var anchor: Variant = (anchors as Dictionary).get(normalized)
-				if anchor is Node3D and is_instance_valid(anchor as Node3D):
+				if is_instance_valid(anchor) and anchor is Node3D:
 					return anchor as Node3D
 	var fallback_name: String = ANCHOR_LEFT_NAME if normalized == &"left" else ANCHOR_RIGHT_NAME
 	var found: Node = model.find_child(fallback_name, true, false)
@@ -134,6 +137,96 @@ static func get_rig_info(model: Node3D) -> Dictionary:
 	if info is Dictionary:
 		return info as Dictionary
 	return {"applied": false, "reason": "invalid_info"}
+
+
+## Snapshots [member META_RIG_INFO] with node references converted to relative
+## node paths so a PackedScene can serialize it without retaining nodes from a
+## previous model instance. Call [method restore_from_template] on each clone.
+static func store_template_paths(model: Node3D) -> void:
+	if model == null or not is_instance_valid(model) or not model.has_meta(META_RIG_INFO):
+		return
+	var raw_info: Variant = model.get_meta(META_RIG_INFO)
+	if not (raw_info is Dictionary):
+		return
+	var info: Dictionary = raw_info as Dictionary
+	var payload: Dictionary = info.duplicate(false)
+	var anchor_paths: Dictionary = {}
+	var raw_anchors: Variant = info.get("anchors", {})
+	if raw_anchors is Dictionary:
+		for key: Variant in (raw_anchors as Dictionary).keys():
+			var value: Variant = (raw_anchors as Dictionary)[key]
+			if is_instance_valid(value) and value is Node:
+				anchor_paths[key] = _relative_node_path(value as Node, model)
+	payload["anchors"] = anchor_paths
+	var attachment_payload: Array = []
+	var raw_attachments: Variant = info.get("attachments", [])
+	if raw_attachments is Array:
+		for entry: Variant in raw_attachments as Array:
+			if not (entry is Dictionary):
+				continue
+			var record: Dictionary = (entry as Dictionary).duplicate(false)
+			var node_value: Variant = record.get("node")
+			if is_instance_valid(node_value) and node_value is Node:
+				record["node"] = _relative_node_path(node_value as Node, model)
+			else:
+				record.erase("node")
+			attachment_payload.append(record)
+	payload["attachments"] = attachment_payload
+	model.set_meta(META_RIG_TEMPLATE_PATHS, payload)
+
+
+## Rebuilds [member META_RIG_INFO] on an instantiated template clone by
+## resolving the stored relative node paths against [param model].
+static func restore_from_template(model: Node3D) -> bool:
+	if model == null or not is_instance_valid(model):
+		return false
+	if not model.has_meta(META_RIG_TEMPLATE_PATHS):
+		return false
+	var raw_payload: Variant = model.get_meta(META_RIG_TEMPLATE_PATHS)
+	model.remove_meta(META_RIG_TEMPLATE_PATHS)
+	if not (raw_payload is Dictionary):
+		return false
+	var payload: Dictionary = raw_payload as Dictionary
+	var info: Dictionary = payload.duplicate(false)
+	var anchors: Dictionary = {}
+	var raw_anchors: Variant = payload.get("anchors", {})
+	if raw_anchors is Dictionary:
+		for key: Variant in (raw_anchors as Dictionary).keys():
+			var resolved: Node = model.get_node_or_null(
+				NodePath(String((raw_anchors as Dictionary)[key]))
+			)
+			if is_instance_valid(resolved) and resolved is Node3D:
+				anchors[key] = resolved as Node3D
+	info["anchors"] = anchors
+	var attachments: Array = []
+	var raw_attachments: Variant = payload.get("attachments", [])
+	if raw_attachments is Array:
+		for entry: Variant in raw_attachments as Array:
+			if not (entry is Dictionary):
+				continue
+			var record: Dictionary = (entry as Dictionary).duplicate(false)
+			var path_text: String = String(record.get("node", ""))
+			record.erase("node")
+			if not path_text.is_empty():
+				var resolved_node: Node = model.get_node_or_null(NodePath(path_text))
+				if is_instance_valid(resolved_node) and resolved_node is Node3D:
+					record["node"] = resolved_node as Node3D
+			attachments.append(record)
+	info["attachments"] = attachments
+	model.set_meta(META_RIG_INFO, info)
+	return true
+
+
+static func _relative_node_path(node: Node, root: Node) -> String:
+	var parts: Array[String] = []
+	var current: Node = node
+	var guard: int = 0
+	while current != null and current != root and guard < 64:
+		parts.append(String(current.name))
+		current = current.get_parent()
+		guard += 1
+	parts.reverse()
+	return "/".join(parts)
 
 
 static func normalize_side(side: StringName) -> StringName:
@@ -664,23 +757,24 @@ static func _set_slot_visible(info: Dictionary, slot: StringName, kind: StringNa
 		if record.get("slot", &"") != slot:
 			continue
 		var node: Variant = record.get("node")
-		if node is Node3D and is_instance_valid(node as Node3D):
+		if is_instance_valid(node) and node is Node3D:
 			var entry_kind: StringName = record.get("kind", &"") as StringName
 			(node as Node3D).visible = not kind.is_empty() and entry_kind == kind
 
 
 static func _ensure_generated_tool(model: Node3D, info: Dictionary, kind: StringName) -> Node3D:
 	var anchors: Dictionary = info.get("anchors", {}) as Dictionary
-	var anchor: Node3D = anchors.get(&"right") as Node3D
-	if anchor == null or not is_instance_valid(anchor):
-		anchor = anchors.get(&"left") as Node3D
-	if anchor == null or not is_instance_valid(anchor):
+	var raw_anchor: Variant = anchors.get(&"right")
+	if not (is_instance_valid(raw_anchor) and raw_anchor is Node3D):
+		raw_anchor = anchors.get(&"left")
+	if not (is_instance_valid(raw_anchor) and raw_anchor is Node3D):
 		return null
+	var anchor: Node3D = raw_anchor as Node3D
 	var attachments: Array = info.get("attachments", []) as Array
 	for entry: Variant in attachments:
 		if entry is Dictionary and bool((entry as Dictionary).get("generated", false)):
 			var existing: Variant = (entry as Dictionary).get("node")
-			if existing is Node3D and is_instance_valid(existing as Node3D) and (existing as Node3D).name == StringName(GENERATED_TOOL_PREFIX + String(kind)):
+			if is_instance_valid(existing) and existing is Node3D and (existing as Node3D).name == StringName(GENERATED_TOOL_PREFIX + String(kind)):
 				return existing as Node3D
 	var tool: Node3D = build_tool_node(kind)
 	if tool == null:

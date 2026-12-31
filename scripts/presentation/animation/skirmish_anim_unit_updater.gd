@@ -135,10 +135,6 @@ static func try_advance_steady_idle(
 			vroot, animator._root_base_pos, animator._root_base_rot,
 			animator._root_pos_offset, animator._root_rot_offset
 		)
-	var root_only_now: bool = not animator._blender._active
-	if record.batch_root_only != root_only_now:
-		record.batch_root_only = root_only_now
-		UnitMultiMeshBatch.set_binding_root_only(record.visual_root, root_only_now)
 	record.last_health = health_now
 	record.last_task = unit._task
 	record.last_cooldown = unit._attack_cooldown

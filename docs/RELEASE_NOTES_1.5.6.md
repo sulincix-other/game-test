@@ -53,7 +53,7 @@ The GitHub Release for `v1.5.6` publishes fresh builds from the version-bump pus
 - **Android APK:** `WarsOfZurna-debug.apk` (or owner-signed when keystore secrets are configured), arm64-v8a + x86_64, version 1.5.6 / code 14
 - **Integrity manifests:** `SHA256SUMS`, `RELEASE_ASSETS_SHA256SUMS`, `BUILD_INFO.txt` (records `version: 1.5.6`)
 
-Hosted release verification (run IDs, target commit, published timestamp, asset sizes, smoke/CI/Pages results) is recorded in `docs/integration/github_release_pages.md` and `docs/RELEASE_CHECKLIST.md` after the version-bump push.
+Hosted release verification (run IDs, target commit, published timestamp, asset sizes, smoke/CI/Pages results) is recorded in `docs/integration/github_release_pages.md` and `docs/RELEASE_CHECKLIST.md`. **Hosted result:** `release.yml` run **52991850661** completed **cancelled** — Resolve release decision, export/GitHub Release publish and Linux/server packaged smoke succeeded; the advisory Windows runtime smoke job was cancelled after ~20 min (unverified). `v1.5.6` is published latest (target `831d2ad`, 2026-12-31T15:37:57Z, 8 assets: x86_64 88,225,768 B, server 88,225,832 B, exe 116,942,568 B, web zip 20,522,573 B, debug APK 66,461,094 B, SHA256SUMS 440 B, RELEASE_ASSETS_SHA256SUMS 432 B, BUILD_INFO 788 B). CI run **52991850580** success; Pages run **52991850599** success; pages deploy **52992002823** success. Post-release visual/batching fixes and behind-building marker removal are in the unreleased Rev 119 commit and require the next patch (1.5.7) to ship.
 
 ## Known limitations
 

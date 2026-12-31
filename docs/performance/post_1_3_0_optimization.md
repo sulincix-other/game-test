@@ -1,4 +1,21 @@
-# Post-1.3.0 large-battle optimization (Rev 90, 2026-12-29; latest wave Rev 112)
+# Post-1.3.0 large-battle optimization (Rev 90, 2026-12-29; latest wave Rev 119)
+
+## Rev 119 — Visual batching/construction fixes + optional behind-building marker removal (2026-12-31, base `831d2ad`)
+
+Post-1.5.6 fix wave; no version bump; server authority, deterministic `RoutePlanner`, 5 AI profiles/`AiRuntimeConfig`, fixed manual graphics quality, 28/44/56 m animation LOD (2/3/4 cadence) and full 3D/limb animation preserved.
+
+### Changes
+
+- **Removed costly optional visual:** deleted `BehindBuildingMarkerLayer` (986 L), `BehindBuildingMarkerMath` (99 L), `NetworkBehindBuildingMarkerBridge` (77 L) and local/network match, pause/hide, bench-probe and test wiring. Large-battle node-profile cost was ~5.4–6.9 ms; no per-pass building-prism intersection / per-unit unproject / CanvasLayer ghost painting remains.
+- **Construction stage template fix:** `BuildingConstructionVisual._build_stage` assigns recursive `owner` before `PackedScene.pack()`; second+ sites of a building type show all scaffold/pad/shell stages (probe stage0 22 meshes each; regression covers stages 0–2).
+- **MultiMesh fixes:** local-fast path always composes entity/VisualRoot transform (`base_xf * rel`), fixing carcass instances stranded at world origin; nested animated pivot chains (HandAnchor under ArmLeft/ArmRight, Ear under NeckPivot) fall back to exact global transforms. Removed the `root_only` MultiMesh fast path that froze limb-domain instances while idle roots moved/breathed/rotated (character arms/legs could detach when idle units were pushed/rotated); all domains now update on existing LOD cadence.
+- **Cached template rig metadata fix:** `HandAttachmentRig.store_template_paths` stores relative node paths and `restore_from_template` rebinds anchors/attachments per cloned template; `UnitModelBatcher` strips node-reference metadata before packing and restores it. Prevents cross-instance/freed equipment/anchor references (also eliminates 108 stale-object SCRIPT ERRORs in multi-match suites).
+
+### Evidence & validation
+
+- New `tests/unit/test_visual_batch_regressions.gd` 5 tests; full suite **92 suites / 733 tests / 733 passed / 0 failed / 24,041 assertions PASS** (`/tmp/opencode/rev119_full_suite.log`, 0 SCRIPT ERROR); validator **227 `.tres` 0/0**; hygiene **4/4**; editor import exit 0; `git diff --check` clean; `CODEBASE_MAP` `831d2ad-rev119`.
+- Rendered probes inspected: `/tmp/opencode/visual_fix_probe.png` (two scaffolded construction sites, live sheep + carcass at correct positions, aligned militia limbs/gear), `/tmp/opencode/unit_closeup.png`, `/tmp/opencode/match_closeup.png`. X11 8p/1000v1000 frame benchmarks not rerun in this headless fix wave.
+
 
 ## Rev 112 — 8p AI resource-index/decision wave + placement/visual spawn cuts (2026-12-31, base `7525c23`)
 

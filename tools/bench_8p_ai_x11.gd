@@ -350,8 +350,6 @@ func _run_micro_probes(match_scene: Node, world: SkirmishWorld) -> void:
 				node.call("advance", TICK_DELTA)
 			"skirmish_minimap.gd":
 				node.call("refresh")
-			"behind_building_marker_layer.gd":
-				node.call("advance", 0.05)
 			"world_health_bar_layer.gd":
 				node.call("advance", TICK_DELTA)
 			_:

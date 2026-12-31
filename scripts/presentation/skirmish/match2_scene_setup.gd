@@ -107,12 +107,6 @@ func stage_init_core() -> bool:
 	_match._world_health_bars.configure(
 		_match._world, Callable(_match, "_get_active_world_camera"), local_player_id, _match._selection
 	)
-	_match._behind_building_markers = BehindBuildingMarkerLayer.new()
-	_match._behind_building_markers.name = "BehindBuildingMarkers"
-	_match.add_child(_match._behind_building_markers)
-	_match._behind_building_markers.configure(
-		_match._world, Callable(_match, "_get_active_world_camera"), local_player_id
-	)
 	_match._garrison_aura_layer = GarrisonAuraVisualLayer.new()
 	_match.add_child(_match._garrison_aura_layer)
 	_match._income_aura_layer = IncomeAuraVisualLayer.new()

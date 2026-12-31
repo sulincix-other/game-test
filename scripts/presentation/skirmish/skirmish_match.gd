@@ -63,7 +63,6 @@ var _fog_bound_player_id: int = -1
 var _rally_marker: SkirmishRallyMarker = null
 var _carry_indicators: SkirmishCarryIndicators = null
 var _world_health_bars: WorldHealthBarLayer = null
-var _behind_building_markers: BehindBuildingMarkerLayer = null
 var _garrison_aura_layer: GarrisonAuraVisualLayer = null
 var _income_aura_layer: IncomeAuraVisualLayer = null
 var _relic_visual_layer: RelicPickupVisualLayer = null
@@ -290,9 +289,6 @@ func get_carry_indicators() -> SkirmishCarryIndicators:
 ## Presentation-only contextual world health bar layer (buildings + soldiers).
 func get_world_health_bar_layer() -> WorldHealthBarLayer:
 	return _world_health_bars
-
-func get_behind_building_marker_layer() -> BehindBuildingMarkerLayer:
-	return _behind_building_markers
 
 ## Presentation-only capture-site landmark/ring/progress layer (territory).
 func get_territory_visuals() -> TerritorySiteVisualLayer:

@@ -560,27 +560,6 @@ func test_hud_resource_event_bridge_forces_refresh() -> void:
 	assert_false(insights.advance(0.0, 0.5), "disposed bridge no longer wakes insights")
 
 
-func test_behind_building_marker_display_gate_and_signals() -> void:
-	var world := FakeMinimapWorld.new()
-	add_root_node(world)
-	var layer := BehindBuildingMarkerLayer.new()
-	add_root_node(layer)
-	layer.configure(world, Callable(), 1)
-	assert_eq(layer.get_event_connection_count(), 3, "marker layer tracks spawn/remove/visibility")
-	assert_true(layer.is_processing(), "marker layer processes while displayed")
-	layer.set_display_enabled(false)
-	assert_false(layer.is_processing(), "hidden markers disable process")
-	layer.set_auto_process(false)
-	layer.set_display_enabled(true)
-	assert_false(layer.is_processing(), "paused markers stay disabled")
-	layer.set_auto_process(true)
-	assert_true(layer.is_processing(), "resumed markers re-enable process")
-	layer.queue_free()
-	await get_scene_tree().process_frame
-	await get_scene_tree().process_frame
-	assert_eq(_signal_connections(world, &"entity_spawned"), 0, "marker signals cleaned up")
-
-
 func test_relic_layer_clear_disables_process() -> void:
 	var layer := RelicPickupVisualLayer.new()
 	add_root_node(layer)

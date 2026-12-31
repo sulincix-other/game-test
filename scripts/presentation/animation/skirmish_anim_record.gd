@@ -40,7 +40,6 @@ var next_hidden_baseline: float = 0.0
 var was_hidden: bool = false
 var visual_root: Node3D = null
 var lod_idle: bool = false
-var batch_root_only: bool = false
 var lod_deferred_step: float = 0.0
 var lod_divisor: int = 1
 var lod_binding_divisor: int = 1

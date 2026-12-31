@@ -294,9 +294,6 @@ func set_menu_paused(paused: bool) -> void:
 	if _match._world_health_bars != null and is_instance_valid(_match._world_health_bars):
 		_match._world_health_bars.set_auto_process(not paused)
 		_match._world_health_bars.set_display_enabled(not paused)
-	if _match._behind_building_markers != null and is_instance_valid(_match._behind_building_markers):
-		_match._behind_building_markers.set_auto_process(not paused)
-		_match._behind_building_markers.set_display_enabled(not paused)
 	if _match._hud != null:
 		var minimap: SkirmishMinimap = _match._hud.get_minimap()
 		if minimap != null and is_instance_valid(minimap):

@@ -528,14 +528,12 @@ func _clear_record_lod(record: SkirmishAnimRecord) -> void:
 	_bucket_remove(record)
 	record.lod_deferred_step = 0.0
 	record.lod_idle = false
-	record.batch_root_only = false
 	record.lod_divisor = 1
 	record.lod_binding_divisor = 1
 	record.lod_phase = 0
 	record.lod_checked = false
 	record.lod_next_check = 0.0
 	UnitMultiMeshBatch.set_binding_lod(record.visual_root, 1, 0)
-	UnitMultiMeshBatch.set_binding_root_only(record.visual_root, false)
 	_bucket_add(record)
 
 func _ensure_tracked_list() -> void:
@@ -717,7 +715,7 @@ func advance(delta: float) -> void:
 			var lod_div: int = record.lod_divisor
 			if lod_div >= 4:
 				# Far steady-idle units update root breathing on the same 8-frame
-				# cadence as their root-only MultiMesh binding upload.
+				# cadence as their MultiMesh binding upload.
 				defer_pose = (_lod_phase_tick & 7) != (record.entity_id & 7)
 			elif lod_div == 3:
 				defer_pose = (_lod_phase_tick % 12) != (record.entity_id % 12)
@@ -753,16 +751,10 @@ func _read_record_task(record: SkirmishAnimRecord) -> StringName:
 
 func _update_record(record: SkirmishAnimRecord, step: float) -> void:
 	if record.kind == KIND_UNIT and record.unit_entity != null and not record.is_worker_unit:
-		if record.batch_root_only:
-			record.batch_root_only = false
-			UnitMultiMeshBatch.set_binding_root_only(record.visual_root, false)
 		SkirmishAnimUnitUpdater.update(self, record, step)
 		return
 	var entity: Node3D = record.entity
 	var animator: ProceduralAnimator = record.animator
-	if record.batch_root_only:
-		record.batch_root_only = false
-		UnitMultiMeshBatch.set_binding_root_only(record.visual_root, false)
 	if record.kind == KIND_BUILDING:
 		_ambient_sync_model(entity, record.entity_id)
 	var unit: SkirmishUnitEntity = record.unit_entity

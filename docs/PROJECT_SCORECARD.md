@@ -1,5 +1,13 @@
 # Wars of Zurna — Project Readiness Scorecard (40-category detailed rubric)
 
+## Revision 119 — Visual batching/construction fixes + expensive optional behind-building markers removed (2026-12-31)
+
+- **No score change: snapshot 96.9 / 100 (weighted 96.91, 40 categories); #37 stays 99 while 1000v1000 60 FPS is open.** Post-1.5.6 fix wave on `831d2ad`; no version bump in this commit (fixes target next patch). Server authority, deterministic `RoutePlanner`, 5 AI profiles/`AiRuntimeConfig`, fixed manual graphics quality, 28/44/56 m animation LOD (2/3/4 cadence) and full 3D/limb animation preserved; no `NavigationAgent3D/RVO`.
+- **Removed expensive optional visual:** deleted `BehindBuildingMarkerLayer` (986 L), `BehindBuildingMarkerMath` (99 L) and `NetworkBehindBuildingMarkerBridge` (77 L) plus local/network match wiring, pause/hide hooks, bench node probes and the marker test; no per-pass occlusion-prism intersection / unit unprojection / CanvasLayer ghost-silhouette painting remains in local or network matches. Historical node-profile cost was ~5–7 ms in large battles.
+- **Visual bug fixes:** `BuildingConstructionVisual` stage PackedScene templates now assign recursive owners before `pack()` so second+ sites of a type instantiate the full stage geometry instead of an empty root (two-site probe stage0 22→22 meshes; stages 0/1/2 tested). `UnitMultiMeshBatch` local-fast path always composes the entity/VisualRoot base transform (carcass root no longer stranded at world origin) and disables local-fast for nested animated pivots (HandAnchor under ArmLeft/ArmRight, Ear under NeckPivot). Idle units no longer skip limb-domain uploads while root-only (removed `root_only` MultiMesh fast path) so arms/legs stay attached while idle units breathe/rotate/are pushed. `UnitModelBatcher` cached unit templates now serialize rig node references as relative paths and rebind them per instance (`HandAttachmentRig.store_template_paths`/`restore_from_template`), preventing stale/freed equipment/anchor references across unit spawns/matches.
+- **Tests/evidence:** new `tests/unit/test_visual_batch_regressions.gd` 5 tests (repeat construction stage templates, carcass local-fast world transform, nested pivot domain tracking, cached template rig rebinding per instance, idle unit limb attachment after entity move). Full suite **92 suites / 733 tests / 733 passed / 0 failed / 24,041 assertions PASS** (`/tmp/opencode/rev119_full_suite.log`, 0 SCRIPT ERROR; removes 108 stale-rig freed-object errors inherited from 1.5.6 multi-match tests); validator **227 `.tres` 0 errors / 0 warnings**; hygiene **4/4**; `git diff --check` clean; `CODEBASE_MAP` refreshed (`831d2ad-rev119`, 816 `.gd`). Programmatic rendered close-up probes inspected: `/tmp/opencode/visual_fix_probe.png` (two scaffolded sites, live sheep + visible carcass at correct positions, aligned militia limbs/gear), `/tmp/opencode/unit_closeup.png`, `/tmp/opencode/match_closeup.png`.
+- **Hosted v1.5.6 recorded:** `release.yml` run 52991850661 completed **cancelled** (Resolve release decision, release export/GitHub publish and Linux/server packaged smoke all success; advisory Windows runtime smoke cancelled after ~20 min). GitHub Release `v1.5.6` is published latest (target `831d2ad`, 2026-12-31T15:37:57Z, 8 assets: x86_64 88,225,768 B, server 88,225,832 B, exe 116,942,568 B, web zip 20,522,573 B, debug APK 66,461,094 B, SHA256SUMS 440 B, RELEASE_ASSETS_SHA256SUMS 432 B, BUILD_INFO 788 B). CI run 52991850580 success; Pages (WebGL) run 52991850599 success; pages deploy 52992002823 success. Windows runtime smoke remains unverified for 1.5.6.
+
 ## Revision 118 — 1.5.6 release packaging (2026-12-31)
 
 - **No score change: snapshot 96.9 / 100 (weighted 96.91, 40 categories); #37 stays 99 while 1000v1000 60 FPS is open.** 1.5.6 is release-metadata/packaging for the Rev 112/114/115/116/117 performance waves (`e16bd7f`, `8cab927`, `cc633ab`, `1437eda`, `11142b7`) on top of 1.5.5; strict 3D/limb animation, server authority, deterministic `RoutePlanner`, 5 AI profiles/`AiRuntimeConfig` time-slicing and fixed manual graphics quality unchanged.
@@ -645,9 +653,9 @@
   server `free()->queue_free()` fix, AGENTS.md test-efficiency rule `0a13e1e`.
 - **Scale:** 0–100 per category; weighted total uses weights summing to 100. A category is
   100 only when every listed criterion is implemented, verified and documented with no
-  material known limitation. Current total: **96.9 / 100** (Rev 118; 40 categories; weighted 96.91).
+  material known limitation. Current total: **96.9 / 100** (Rev 119; 40 categories; weighted 96.91).
 
-## Score at Rev 118 — 40 categories (weighted total 96.91; snapshot 96.9; scores unchanged from Rev 94)
+## Score at Rev 119 — 40 categories (weighted total 96.91; snapshot 96.9; scores unchanged from Rev 94)
 
 | # | Category | Weight | Score | Wtd | Detailed analysis (evidence → gaps to 100) |
 |---:|---|---:|---:|---:|---|

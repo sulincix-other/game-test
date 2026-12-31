@@ -288,9 +288,19 @@ func _build_stage(stage: int) -> void:
 		if copy != null:
 			copy.visible = false
 			var packed: PackedScene = PackedScene.new()
-			if packed.pack(copy) == OK:
+			if _set_pack_owners_recursive(copy, copy) and packed.pack(copy) == OK:
 				_stage_template_cache[template_key] = packed
 			copy.free()
+
+
+## PackedScene only stores descendants owned by the packed root; without this
+## instantiated stage templates come back as empty root nodes.
+static func _set_pack_owners_recursive(node: Node, owner: Node) -> bool:
+	for child: Node in node.get_children():
+		child.owner = owner
+		if not _set_pack_owners_recursive(child, owner):
+			return false
+	return true
 
 
 func _create_stage_node(node_name: String) -> Node3D:
