@@ -1,5 +1,15 @@
 # Wars of Zurna — Project Readiness Scorecard (40-category detailed rubric)
 
+## Revision 121 — AI naval water gate, spread boarding, bridge crossings & army rally (2026-12-31)
+
+- **No score change: snapshot 96.9 / 100 (weighted 96.91, 40 categories); #37 stays 99 while 1000v1000 60 FPS is open.** Post-1.5.7 AI behavior wave on `099595b`; no version bump/release tag. Server authority, deterministic `RoutePlanner`, 5 AI profiles/`AiRuntimeConfig`, fixed manual graphics quality, 28/44/56 m animation LOD and full 3D/limb animation preserved.
+- **Meaningful naval water gate:** `MapBiomeProfile.navigable_water_area` + `MIN_NAVAL_WATER_AREA=450.0` m² + `has_meaningful_naval_water` (ocean always true; lake + pond area below threshold false). `SkirmishWorld.has_meaningful_naval_water` and `SkirmishAiController._has_meaningful_naval_water` gate Dock rush/plan/placement, ship/fishing/Cog training, CounterProduction naval candidates, planner `has_water`, island crossing and colony/transport goals; small-water maps (generated badlands/riverlands/highlands/woodland/black_forest/mainland/oasis etc.) skip naval entirely while ponds/marshlands/twin_lakes/sea/island remain eligible.
+- **Boarding anti-pile:** new `AiNavalBoarding` plans up to 3 distinct valid dry spots around a berth within boarding interaction range and caps concurrent boarders at 3; `AiNavalCrossing` assigns per-unit slots, queues next wave as units embark and moves each soldier to its own spot instead of one shared land point.
+- **Bridge crossing planner:** new `AiBridgePlanner` (pure `plan_crossing` corridor scan with parallel offsets/ford skip/span cap + runtime placement) builds deterministic `building.wooden_bridge` chains (max 8 segments, spacing 2.0 m, full-cost check, public `request_build`, builder assignment, completion via deck OBB coverage). Works on non-ocean water gaps even when naval is gated off.
+- **Army rally/gather:** new `AiArmyRally` picks a safe home rally point toward the enemy, sets it on constructed land military producers via `request_set_rally_point` (TC excluded), and gathers idle/uncommitted home fighters into spread loose-formation slots (skips boarders, attackers, heroes, active site squads); newly trained soldiers auto-walk to the producer rally point; island home groups share the gather logic.
+- **Evidence/validation:** new `tests/unit/test_ai_water_and_bridge_rules.gd` 7 tests + `tests/unit/test_ai_army_rally.gd` 2 tests + boarding-spread test in `test_ai_naval_crossing.gd` (8 tests); full suite **94 suites / 743 tests / 743 passed / 0 failed / 24,154 assertions PASS** (`/tmp/opencode/rev121_full_suite.log`, 0 SCRIPT ERROR); validator **227 `.tres` 0 errors / 0 warnings**; hygiene **4/4**; editor import exit 0; `CODEBASE_MAP` refreshed (`099595b-rev121`). Bridge probe placed 4 riverland segments and completed the deck in ~32 sim s; rally probe gathered 6 militia into 6 distinct slots; gated badlands world rejected Dock placement/ship saving.
+- **Hosted/latest:** release remains **v1.5.7** (run 52999741818 success, all 4 jobs incl. Windows advisory smoke; 8 assets, target `0b5f64e`); this wave is unreleased pending next patch bump.
+
 ## Revision 120 — 1.5.7 release packaging (2026-12-31)
 
 - **No score change: snapshot 96.9 / 100 (weighted 96.91, 40 categories); #37 stays 99 while 1000v1000 60 FPS is open.** 1.5.7 is release-metadata/packaging for the Rev 119 visual batching/construction fixes + expensive optional behind-building marker removal (`9ff896d`) on top of 1.5.6's Rev 112/114/115/116/117 performance waves; strict 3D/limb animation, server authority, deterministic `RoutePlanner`, 5 AI profiles/`AiRuntimeConfig`, fixed manual graphics quality and 28/44/56 m animation LOD unchanged.
@@ -659,9 +669,9 @@
   server `free()->queue_free()` fix, AGENTS.md test-efficiency rule `0a13e1e`.
 - **Scale:** 0–100 per category; weighted total uses weights summing to 100. A category is
   100 only when every listed criterion is implemented, verified and documented with no
-  material known limitation. Current total: **96.9 / 100** (Rev 120; 40 categories; weighted 96.91).
+  material known limitation. Current total: **96.9 / 100** (Rev 121; 40 categories; weighted 96.91).
 
-## Score at Rev 120 — 40 categories (weighted total 96.91; snapshot 96.9; scores unchanged from Rev 94)
+## Score at Rev 121 — 40 categories (weighted total 96.91; snapshot 96.9; scores unchanged from Rev 94)
 
 | # | Category | Weight | Score | Wtd | Detailed analysis (evidence → gaps to 100) |
 |---:|---|---:|---:|---:|---|

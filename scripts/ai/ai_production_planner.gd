@@ -203,7 +203,8 @@ func _try_train_units() -> void:
 					remaining.append(candidate_id)
 			if not _ai._observed_enemy_entries.is_empty() and _ai._profile != null and not remaining.is_empty():
 				var ranked: Array[Dictionary] = CounterProduction.rank_counters(
-					_ai._observed_enemy_entries, remaining, _ai._profile, {"has_water": _ai._world.has_water()}
+					_ai._observed_enemy_entries, remaining, _ai._profile,
+					{"has_water": _ai._has_meaningful_naval_water()}
 				)
 				var counter_order: Array[StringName] = []
 				for entry: Dictionary in ranked:
@@ -374,6 +375,8 @@ func _pick_conversion_target(
 
 
 func _try_train_ships() -> void:
+	if not _ai._has_meaningful_naval_water():
+		return
 	var dock: BuildingEntity = _constructed_dock_or_shipyard()
 	if dock == null or dock.definition == null:
 		return
@@ -465,6 +468,8 @@ func _constructed_dock_or_shipyard() -> BuildingEntity:
 
 
 func _pending_merchant_cog_definition() -> UnitDefinition:
+	if not _ai._has_meaningful_naval_water():
+		return null
 	if _count_fishing_boats() == 0 or _count_merchant_cogs() >= _ai.MAX_MERCHANT_COGS:
 		return null
 	var dock: BuildingEntity = _constructed_dock_or_shipyard()
@@ -484,6 +489,8 @@ func _pending_merchant_cog_definition() -> UnitDefinition:
 
 
 func _needs_first_ship() -> bool:
+	if not _ai._has_meaningful_naval_water():
+		return false
 	var dock: BuildingEntity = _constructed_dock_or_shipyard()
 	if dock == null or _count_fishing_boats() > 0:
 		return false

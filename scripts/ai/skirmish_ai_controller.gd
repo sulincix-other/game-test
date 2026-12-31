@@ -21,6 +21,8 @@ const StrategyDirectorScript = preload("res://scripts/ai/ai2_strategy_director.g
 const CostRulesScript = preload("res://scripts/ai/ai2_cost_rules.gd")
 const AssetMaintenanceScript = preload("res://scripts/ai/ai2_asset_maintenance.gd")
 const DecisionSchedulerScript = preload("res://scripts/ai/ai2_decision_scheduler.gd")
+const BridgePlannerScript = preload("res://scripts/ai/ai_bridge_planner.gd")
+const ArmyRallyScript = preload("res://scripts/ai/ai_army_rally.gd")
 
 ## Desired building counts in priority order (first affordable is started).
 ## Stored on the state base so the controller keeps the public constant alias.
@@ -41,6 +43,8 @@ var _strategy_director: StrategyDirectorScript = null
 var _cost_rules: CostRulesScript = null
 var _asset_maintenance: AssetMaintenanceScript = null
 var _decision_scheduler: DecisionSchedulerScript = null
+var _bridge_planner: BridgePlannerScript = null
+var _army_rally: ArmyRallyScript = null
 
 func _init() -> void:
 	_placement_planner = PlacementPlannerScript.new(self)
@@ -57,6 +61,8 @@ func _init() -> void:
 	_cost_rules = CostRulesScript.new(self)
 	_asset_maintenance = AssetMaintenanceScript.new(self)
 	_decision_scheduler = DecisionSchedulerScript.new(self)
+	_bridge_planner = BridgePlannerScript.new(self)
+	_army_rally = ArmyRallyScript.new(self)
 
 
 func configure(world: SkirmishWorld, player_id: int = 2, profile_id: StringName = &"") -> void:
@@ -931,6 +937,16 @@ func _try_repair_damaged_building() -> void: return _asset_maintenance._try_repa
 func _pick_repair_worker() -> SkirmishUnitEntity: return _asset_maintenance._pick_repair_worker()
 
 func _try_cancel_unsafe_assets() -> void: return _asset_maintenance._try_cancel_unsafe_assets()
+
+## True when the map's navigable still water is large enough for meaningful
+## naval play (small incidental ponds/rivers skip AI Docks and fleets).
+func _has_meaningful_naval_water() -> bool:
+	if _world == null:
+		return false
+	if _world.has_method(&"has_meaningful_naval_water"):
+		return _world.has_meaningful_naval_water()
+	return _world.has_water()
+
 
 ## True when every enemy settlement sits on another island than the AI Town
 ## Center (land armies need naval transports).

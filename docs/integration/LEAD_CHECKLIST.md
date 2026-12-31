@@ -894,6 +894,15 @@ Pending wiring tasks collected from agent reports; do them when the owning files
 - [x] Evidence/tests: sequential same-host headless 8p all-AI 90 s seed 4242 world tick avg **8.209→4.068 ms**, decision **0.499→0.266**, burst p99 **4.054→2.249**, fingerprint `1340097304` identical; new `test_ai_unneeded_work.gd` 2 tests; full suite **91/729/729/0 (23,978 assertions)**; validator **227 `.tres` 0/0**; hygiene **4/4**; `CODEBASE_MAP` `1437eda-rev117`; `git diff --check` clean.
 - [ ] Remaining: X11 8p/1000v1000 not rerun; 1000v1000 60 FPS open; AI threat/plan scans still every 2 s per AI (shared snapshot could be future wave).
 
+## Rev 121 — AI naval water gate, spread boarding, bridge crossings & army rally (2026-12-31)
+
+- [x] **Naval water-size gate:** `MapBiomeProfile.navigable_water_area`/`MIN_NAVAL_WATER_AREA=450.0` m²/`has_meaningful_naval_water` (ocean always); `SkirmishWorld.has_meaningful_naval_water` + `_has_meaningful_naval_water` wired into Dock rush/plan/placement, ship/fishing/Cog training, CounterProduction, planner `has_water`, island crossing and colony/transport goals.
+- [x] **Spread boarding:** `AiNavalBoarding` plans up to 3 distinct valid dry spots around a berth and caps concurrent boarders; `AiNavalCrossing` per-unit slot targets + wave refill; integration test asserts distinct targets/cap and 4+ landings.
+- [x] **Bridge crossings:** `AiBridgePlanner.plan_crossing` corridor scan (parallel offsets, ford/ocean/oversize rejection) + runtime chain placement via public `request_build` (max 8 segments, full cost, deck completion detection); integration test builds 4 riverland segments and opens the deck.
+- [x] **Army rally:** `AiArmyRally` picks safe home rally point toward enemy, sets land-producer rally points (TC excluded), gathers idle home fighters into spread loose slots; island home group uses same gather.
+- [x] Validation: new `test_ai_water_and_bridge_rules.gd` 7 + `test_ai_army_rally.gd` 2 + `test_ai_naval_crossing.gd` 8 PASS; full suite **94 suites / 743 tests / 743 passed / 0 failed / 24,154 assertions PASS**; validator **227 `.tres` 0/0**; hygiene **4/4**; editor import exit 0; `CODEBASE_MAP` `099595b-rev121`.
+- [ ] Remaining: Rev 121 unreleased (latest `v1.5.7`); next patch bump requires separate release request; 1000v1000 60 FPS open; X11 8p/1000v1000 not rerun.
+
 ## Rev 120 — 1.5.7 release packaging (2026-12-31)
 
 - [x] SemVer patch 1.5.7 version bump: `project.godot`, Windows preset 1.5.7.0, Android code 15 / name 1.5.7, menu stamp `RELEASE  ·  v1.5.7`, `BuildInfo` examples; new `docs/RELEASE_NOTES_1.5.7.md`; CHANGELOG `[1.5.7]` consolidates Rev 119 visual batching/construction fixes + behind-building marker removal; README/RELEASE/RELEASE_ARTIFACTS/RELEASE_CHECKLIST/KNOWN_LIMITATIONS/GAME_DESIGN/PROJECT_SCORECARD Rev 120/HANDOFF/NEXT_TODO/github_release_pages synced; `CODEBASE_MAP` `9ff896d-rev120`.

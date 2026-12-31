@@ -1,4 +1,6 @@
-# NEXT TODO — Wars of Zurna (Rev 120, 1.5.7 release packaging)
+# NEXT TODO — Wars of Zurna (Rev 121, AI naval/boarding/bridge/rally wave)
+
+> **Rev 121 (2026-12-31): AI naval water gate, spread boarding, bridge crossings & army rally on `099595b` — no score change (snapshot 96.9/100 weighted 96.91; #37 stays 99, 1000v1000 60 FPS open).** `MapBiomeProfile.MIN_NAVAL_WATER_AREA=450` m² navigable still-water gate (ocean always) skips AI Docks/ships/crossing/colony on small-water maps; `AiNavalBoarding` spreads boarding over up to 3 distinct dry spots and caps concurrent boarders at 3 (no piling); `AiBridgePlanner` plans/places deterministic wooden bridge chains across short water gaps (max 8 segments, public `request_build`, deck completion); `AiArmyRally` sets land-producer rally points near home TC and gathers idle fighters into spread loose-formation slots (newly trained soldiers auto-walk to rally). New tests: `test_ai_water_and_bridge_rules.gd` 7, `test_ai_army_rally.gd` 2, `test_ai_naval_crossing.gd` +1 (8). Full suite **94/743/743/0 (24,154 assertions)**; validator **227 `.tres` 0/0**; hygiene **4/4**; `CODEBASE_MAP` `099595b-rev121`. Latest release remains `v1.5.7`; next patch bump needed to ship these AI improvements.
 
 > **Rev 120 (2026-12-31): 1.5.7 release packaging on `9ff896d` — no score change (snapshot 96.9/100 weighted 96.91; #37 stays 99, 1000v1000 60 FPS open).** SemVer patch 1.5.7 (`RELEASE · v1.5.7`, Windows 1.5.7.0, Android code 15 / name 1.5.7) packages Rev 119 visual batching/construction fixes + removal of the expensive optional behind-building marker layer; `docs/RELEASE_NOTES_1.5.7.md` + CHANGELOG `[1.5.7]` + release docs synced; full suite **92/733/733/0 (24,041 assertions)**; validator **227 `.tres` 0/0**; hygiene **4/4**; `CODEBASE_MAP` `9ff896d-rev120`. Hosted verified: release run **52999741818 success** (all 4 jobs incl. advisory Windows smoke), `v1.5.7` latest target `0b5f64e` 8 assets; CI **52999741714** success; Pages **52999741866** success; deploy **52999887172** success.
 >
@@ -47,6 +49,15 @@
 > **Rev 94 (2026-12-30, wave commit `2bb2869` pushed; packaged as 1.5.0; 1.4.0 released `f905fdf`).** Snapshot **96.9 / 100**, weighted **96.91** (#1 97→98, #4 98→99, #13 96→97, #16 96→97, #19 97→98; #34 and #37 stay 99 — 60 FPS open). Full suite **79 suites / 703 tests / 703 passed / 0 failed / 18,724 assertions PASS**; validator 0 errors/0 warnings; hygiene 4/4. Wave: wall→gate conversion fix, upgrade-only building lineage (Command Post/Siege Foundry/Forgehold/Grand Armory, Reinforced/Great Wall), building-edge stuck fix, cannon/artillery projectile VFX, AI decision spike gate + AI conversions, merged Worker tab, sheep carry controls (`carry_sheep` C; network allowlist **38 actions**). Details `docs/PROJECT_SCORECARD.md` Rev 94 + `docs/performance/post_1_3_0_optimization.md` "AI decision spike wave".
 >
 > Previous: **1.4.0 release (`f905fdf`, hosted verified: release run 52607971457, CI 52607971505, Pages 52607971465/52608168537, 8 assets) — Rev 92 wave + Rev 93 release metadata (2026-12-29).** Rev 92 snapshot 96.8 / weighted 96.78; full suite 70 suites / 655 tests / 17,296 assertions PASS.
+
+### Rev 121 checklist
+
+- [x] Meaningful naval water gate (`MapBiomeProfile.navigable_water_area`, `MIN_NAVAL_WATER_AREA=450.0`, `has_meaningful_naval_water`, world/controller helper) wired into Dock planning/placement, ship training, CounterProduction, planner state, naval crossing/colony/transport goals.
+- [x] `AiNavalBoarding` spread boarding spots + max 3 concurrent boarders; `AiNavalCrossing` per-unit slots and wave loading.
+- [x] `AiBridgePlanner` pure crossing scan + runtime chain placement/completion via public build intents (non-ocean short water gaps, fords/ocean/oversize rejected).
+- [x] `AiArmyRally` home rally point, land-producer `request_set_rally_point`, loose-formation gather for idle/uncommitted fighters, island home group integration.
+- [x] Tests: new `test_ai_water_and_bridge_rules.gd` 7, `test_ai_army_rally.gd` 2, boarding-spread integration test; full suite **94/743/743/0 (24,154 assertions)**; validator **227 `.tres` 0/0**; hygiene **4/4**; editor import exit 0; `CODEBASE_MAP` `099595b-rev121`.
+- [ ] Remaining: not released (latest v1.5.7 artifacts do not include Rev 121); X11 8p/1000v1000 benchmarks not rerun in this headless wave; 1000v1000 60 FPS open.
 
 ### Rev 120 checklist
 

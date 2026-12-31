@@ -77,6 +77,7 @@ func _command_home(ids: Array[int], home: int) -> void:
 		_command_beachhead(ids, home)
 	else:
 		strategy._try_contest_capture_site(ids, home_position, threat, home)
+		_ai._army_rally.gather_fighters(ids)
 
 
 ## Assaults the enemies on [param island]. A small first landing holds the

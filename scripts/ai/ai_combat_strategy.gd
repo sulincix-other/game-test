@@ -286,6 +286,7 @@ func _run_attack_step() -> void:
 		t = prof.lap(&"attack.ships", t)
 	if not attacked_this_step:
 		_try_contest_capture_site(fighters, home_position, threat_level)
+		_ai._army_rally.gather_fighters(fighters)
 		if prof != null:
 			prof.lap(&"attack.contest_site", t)
 

@@ -87,7 +87,7 @@ func _ordered_build_plan() -> Array[Dictionary]:
 		entries_by_id[building_id] = entry
 	var ordered_ids: Array[StringName] = ordered_build_plan_ids(
 		_ai._planning_seed(), _ai.get_profile_id(), _ai._desired_composition_roles(),
-		_ai._world.has_water(), plan_ids
+		_ai._has_meaningful_naval_water(), plan_ids
 	)
 	_ordered_plan_cache.clear()
 	for building_id: StringName in ordered_ids:
@@ -144,7 +144,7 @@ func _assign_builders_to_unfinished() -> void:
 
 
 func _try_start_dock_if_feudal() -> bool:
-	if not _ai._world.has_water():
+	if not _ai._has_meaningful_naval_water():
 		_ai._dock_rush_active = false
 		return false
 	if not _ai._world.is_building_unlocked(_ai._player_id, &"building.dock"):
@@ -318,6 +318,8 @@ func _try_start_construction() -> void:
 	var new_types_started: int = 0
 	for entry: Dictionary in _ordered_build_plan():
 		var building_id: StringName = entry["id"] as StringName
+		if building_id == &"building.dock" and not _ai._has_meaningful_naval_water():
+			continue
 		if building_id == _ai.NATION_UNIQUE_PLAN_ANCHOR and _wants_nation_unique_building():
 			if _try_start_building(builder, _nation_unique_building_id()):
 				return
@@ -844,6 +846,8 @@ func _wants_nation_unique_building() -> bool:
 func _next_planned_building_id() -> StringName:
 	for entry: Dictionary in _ordered_build_plan():
 		var building_id: StringName = entry["id"] as StringName
+		if building_id == &"building.dock" and not _ai._has_meaningful_naval_water():
+			continue
 		if building_id == _ai.NATION_UNIQUE_PLAN_ANCHOR and _wants_nation_unique_building():
 			return _resolve_prerequisite_building(_nation_unique_building_id())
 		if _ai._count_own_buildings(building_id) >= _plan_target_count(entry):

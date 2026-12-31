@@ -2631,6 +2631,14 @@ func has_water() -> bool:
 	return definition != null and definition.has_water()
 
 
+## True when the current map has enough navigable still water for meaningful
+## naval play (lake/pond area threshold or any ocean). AI naval construction,
+## ship training and island crossing use this gate; small ponds/rivers skip
+## Docks and fleets.
+func has_meaningful_naval_water() -> bool:
+	return MapBiomeProfile.has_meaningful_naval_water(get_map_definition())
+
+
 ## True when (x, z) is any gameplay water (lake, ponds, ocean or river, fords
 ## excluded) or a completed water-filled ditch channel. Positive [param margin]
 ## shrinks usable static water; ditch channel margin shrinks the channel too.

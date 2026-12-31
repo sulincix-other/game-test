@@ -272,7 +272,7 @@ func _build_planner_state() -> Dictionary:
 		"available_units": available_units,
 		"available_buildings": _ai._world.get_buildable_building_ids_for_player(_ai._player_id),
 		"age_required_buildings": required_buildings,
-		"has_water": _ai._world.has_water(),
+		"has_water": _ai._has_meaningful_naval_water(),
 		"threat": {
 			"threat_level": float(_ai._last_threat_evaluation.get("threat_level", 0.0)),
 			"threats": _ai._last_threat_evaluation.get("hotspots", []) as Array,
@@ -445,6 +445,7 @@ func stage_workers() -> void:
 	t = _lap(prof, &"workers.builders", t)
 	_ai._colony_planner.run_colonies()
 	_lap(prof, &"workers.colonies", t)
+	_ai._army_rally.update()
 
 
 ## Rebuild/repair, age, specialization and early Worker training. Returns true
@@ -500,6 +501,8 @@ func stage_build() -> bool:
 	t = _lap(prof, &"try_build_early_farms", t)
 	_ai._try_build_aura_field()
 	t = _lap(prof, &"try_build_aura_field", t)
+	_ai._bridge_planner.step()
+	t = _lap(prof, &"bridge.step", t)
 	if (
 		(_ai._needs_first_ship() or _ai._is_saving_for_merchant_cog())
 		and not _ai._is_saving_for_required_building()

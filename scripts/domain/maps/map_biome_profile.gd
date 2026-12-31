@@ -450,6 +450,51 @@ static func fish_ring_capacity(usable_radius: float) -> int:
 	return total
 
 
+## Minimum navigable still-water area (lake + ponds, m²) for AI naval play.
+## Small incidental ponds/lakes are skipped so the AI does not spend wood on
+## Docks or ships where naval combat has no meaningful space. Ocean maps
+## always qualify.
+const MIN_NAVAL_WATER_AREA: float = 450.0
+
+
+## Approximate navigable still-water area (lake + ponds; rivers are too narrow
+## for ships and ocean maps are treated as unlimited by the predicate).
+static func navigable_water_area(definition: MapDefinition) -> float:
+	if definition == null:
+		return 0.0
+	if definition.has_ocean():
+		var bounds: Rect2 = definition.playable_bounds
+		return maxf(bounds.size.x * bounds.size.y - _ocean_land_area(definition), 0.0)
+	var total: float = 0.0
+	if definition.water_radius > 0.0:
+		total += PI * definition.water_radius * definition.water_radius
+	if definition.has_ponds():
+		for radius: float in definition.extra_water_radii:
+			if radius > 0.0:
+				total += PI * radius * radius
+	return total
+
+
+static func _ocean_land_area(definition: MapDefinition) -> float:
+	var land_area: float = 0.0
+	for index: int in range(mini(definition.land_centers.size(), definition.land_radii.size())):
+		var radius: float = definition.land_radii[index]
+		if radius > 0.0:
+			land_area += PI * radius * radius
+	return land_area
+
+
+## True when the map offers enough navigable still water for meaningful AI
+## naval play (Dock, fishing boats, warships, transports). Ocean maps always
+## qualify; lake/pond maps need at least [constant MIN_NAVAL_WATER_AREA] m².
+static func has_meaningful_naval_water(definition: MapDefinition) -> bool:
+	if definition == null:
+		return false
+	if definition.has_ocean():
+		return true
+	return navigable_water_area(definition) >= MIN_NAVAL_WATER_AREA
+
+
 ## Maximum fish shoals the authored water bodies of [param definition] can
 ## host at the 0.75 m navigable margin and 2.3 m spacing (ocean is uncapped).
 static func fish_capacity(definition: MapDefinition) -> int:

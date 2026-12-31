@@ -169,6 +169,44 @@ func test_landing_place_varies_between_matches_but_replays_identically() -> void
 	assert_true(places.size() >= 2, "different seeds use different beaches (%d)" % places.size())
 
 
+func test_boarding_units_approach_distinct_spots_without_piling() -> void:
+	var world: SkirmishWorld = await _make_sea_world()
+	var ai: SkirmishAiController = world.get_ai_controller(AI_ID)
+	var center: Vector3 = ai._get_own_town_center_position() + Vector3(5.0, 0.0, 5.0)
+	var squad: Array[int] = _spawn_squad(world, center, 5)
+	_spawn_transport(world, ai, 0.0)
+	var targets: Array[Vector3] = []
+	var max_concurrent: int = 0
+	var boarding_ids: Array[int] = []
+	for _tick: int in range(int(90.0 / TICK)):
+		world.advance(TICK)
+		var snapshot: Array[Dictionary] = ai._naval_crossing.get_voyage_snapshot()
+		for voyage: Dictionary in snapshot:
+			var boarding: Array = voyage.get("boarding", []) as Array
+			if boarding.size() > max_concurrent:
+				max_concurrent = boarding.size()
+			if boarding.size() >= 2:
+				boarding_ids.clear()
+				for raw_id: Variant in boarding:
+					boarding_ids.append(int(raw_id))
+		if boarding_ids.size() >= 2:
+			for entity_id: int in boarding_ids:
+				var unit: SkirmishUnitEntity = world.get_unit_by_id(entity_id)
+				if unit != null and unit.get_task() == SkirmishUnitEntity.TASK_MOVE:
+					targets.append(unit.get_move_target())
+			if targets.size() >= 2:
+				break
+	assert_true(max_concurrent <= AiNavalBoarding.MAX_CONCURRENT_BOARDERS, "boarding is capped in waves")
+	assert_greater(float(targets.size()), 1.0, "at least two boarders received distinct approach orders")
+	var unique_targets: Dictionary = {}
+	for raw_target: Vector3 in targets:
+		unique_targets[raw_target.snapped(Vector3.ONE * 0.1)] = true
+	assert_greater(float(unique_targets.size()), 1.0, "boarders do not all pile on the same land point")
+	var landings: Array[Dictionary] = _run_until_landed(world, 4, 150.0)
+	assert_true(landings.size() >= 4, "spread boarding still loads and lands the squad (%d)" % landings.size())
+	assert_eq(squad.size(), 5, "squad present")
+
+
 func test_transport_picks_up_soldiers_stranded_on_an_empty_island() -> void:
 	var world: SkirmishWorld = await _make_sea_world(0, &"four", 4)
 	var ai: SkirmishAiController = world.get_ai_controller(AI_ID)

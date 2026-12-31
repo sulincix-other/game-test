@@ -1,4 +1,15 @@
-# AGENTS.md Devir Teslim — Sonraki Ajan İçin Görev Listesi (Rev 120, 1.5.7 release packaging; base `9ff896d`)
+# AGENTS.md Devir Teslim — Sonraki Ajan İçin Görev Listesi (Rev 121, AI naval/boarding/bridge/rally wave; base `099595b`)
+
+## Rev 121 — AI naval water gate, spread boarding, bridge crossings & army rally (2026-12-31, no score change; base `099595b`)
+
+- **Su miktarı kapısı:** `MapBiomeProfile.navigable_water_area`/`MIN_NAVAL_WATER_AREA=450.0` m²/`has_meaningful_naval_water` (okyanus her zaman uygun; göl+gölet alanı eşik altında değil). `SkirmishWorld.has_meaningful_naval_water` + `SkirmishAiController._has_meaningful_naval_water`; Dock rush/plan/placement, gemi/fishing boat/Cog eğitimi, CounterProduction deniz adayları, planner `has_water`, island crossing ve colony/transport hedefleri kapıya bağlandı. Küçük su içeren haritalarda (badlands/riverlands/highlands/woodland/black_forest/mainland/oasis) AI denizcilik yapmıyor; ponds/marshlands/twin_lakes/sea/island uygun.
+- **Board yığalma fixi:** yeni `AiNavalBoarding` berth çevresinde etkileşim menzilinde, kara/engelsiz/ada içi en fazla 3 ayrı dry spot planlar; eşzamanlı boarder sayısı 3 ile sınırlanır. `AiNavalCrossing` her birime ayrı slot/hedef atar, binenler ayrıldıkça sonraki dalgayı atar; tüm askerler aynı kara noktasına yürümüyor.
+- **Köprü geçişi:** yeni `AiBridgePlanner` (saf `plan_crossing` + runtime) düşman TC/binasına giden koridorda paralel offsetli tarama yapar, ford/okyanus/aşırı geniş açıklığı eler, en fazla 8 segmentli `building.wooden_bridge` zinciri planlar (2.0 m aralık, tam maliyet kontrolü, public `request_build`, builder ataması, deck OBB tamamlanma tespiti). Denizcilik kapalı haritalarda da köprü çalışır (riverlands probe 4 segment, ~32 sim s'de tamam).
+- **Ordu toplanma noktası:** yeni `AiArmyRally` TC yakınında düşmana dönük güvenli land rally point seçer; tamamlanmış kara askeri üreticilerine `request_set_rally_point` ile atar (TC hariç, worker eğitimi çekilmesin); idle/commit olmamış home fighter'ları loose formasyon slotlarına yayarak toplar (boarder/attacker/hero/aktif site squad atlanır). Yeni üretilen askerler otomatik rally'ye yürür; ada home grubu da aynı gather'ı kullanır.
+- **Doğrulama:** yeni `tests/unit/test_ai_water_and_bridge_rules.gd` 7 test, `tests/unit/test_ai_army_rally.gd` 2 test, `test_ai_naval_crossing.gd` board-spread testi (8 test); full suite **94 suites / 743 tests / 743 passed / 0 failed / 24,154 assertions PASS** (`/tmp/opencode/rev121_full_suite.log`, 0 SCRIPT ERROR); validator **227 `.tres` 0/0**; hygiene **4/4**; editor import exit 0; `CODEBASE_MAP` `099595b-rev121`.
+- **Kalan:** bu dalga release edilmedi (son yayın `v1.5.7`); 1000v1000 60 FPS açık; X11 8p/1000v1000 bu headless AI değişikliğinde yeniden çalıştırılmadı.
+
+## Rev 120 — 1.5.7 release packaging (2026-12-31, no score change; base `9ff896d`)
 
 ## Rev 120 — 1.5.7 release packaging (2026-12-31, no score change; base `9ff896d`)
 

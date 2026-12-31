@@ -70,6 +70,8 @@ func reset_timers() -> void:
 	_ai._last_defend_point = Vector3.INF
 	_ai._naval_crossing.reset()
 	_ai._colony_planner.reset()
+	_ai._bridge_planner.reset()
+	_ai._army_rally.reset()
 	_ai._action_memory.reset()
 	_ai._order_gate().reset()
 	_ai._scan_gate().reset()

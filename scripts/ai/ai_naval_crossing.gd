@@ -44,6 +44,9 @@ class Voyage extends RefCounted:
 	var beaches_tried: Array[int] = []
 	## unit entity_id -> seconds since it was ordered to board.
 	var boarding: Dictionary = {}
+	## unit entity_id -> boarding-spot index; spots spread around the berth.
+	var boarding_slots: Dictionary = {}
+	var boarding_spots: Array[Vector3] = []
 
 	func enter(next_phase: StringName) -> void:
 		phase = next_phase
@@ -191,7 +194,7 @@ func hostile_building_islands() -> Dictionary:
 
 
 func _requires_naval_crossing() -> bool:
-	if _ai._world == null or not _ai._world.has_water():
+	if _ai._world == null or not _ai._has_meaningful_naval_water():
 		return false
 	var definition: MapDefinition = _map()
 	if definition == null or not definition.has_ocean() or definition.land_centers.size() < 2:
@@ -206,7 +209,7 @@ func _update_naval_crossing_target() -> void:
 	var definition: MapDefinition = _map()
 	if (
 		definition == null or not definition.has_ocean() or definition.land_centers.size() < 2
-		or not _ai._world.has_water()
+		or not _ai._has_meaningful_naval_water()
 	):
 		_ai._naval_crossing_needed = false
 		return
@@ -268,6 +271,8 @@ func _any_passengers() -> bool:
 
 
 func _transport_goal() -> int:
+	if not _ai._has_meaningful_naval_water():
+		return 0
 	var settlers: int = 1 if _ai._colony_planner.expedition_island() >= 0 else 0
 	if not _ai._naval_crossing_needed:
 		return settlers
@@ -486,6 +491,7 @@ func _forget_berth(voyage: Voyage) -> void:
 		if _berths[raw_key] == voyage.berth:
 			_berths.erase(raw_key)
 	voyage.berth = {}
+	voyage.boarding_spots.clear()
 
 
 ## Scans a few coast angles per decision so finding beaches never costs a frame.
@@ -581,7 +587,8 @@ func _pick_beach(voyage: Voyage, ship: SkirmishUnitEntity) -> void:
 func _run_naval_crossing_step() -> void:
 	var delta: float = clampf(_ai._elapsed - _last_step_time, 0.0, 5.0)
 	_last_step_time = _ai._elapsed
-	if _ai._world == null or not _ai._colony_planner.is_island_map():
+	if _ai._world == null or not _ai._colony_planner.is_island_map() \
+			or not _ai._has_meaningful_naval_water():
 		_voyages.clear()
 		return
 	var ships: Array[SkirmishUnitEntity] = _transports()
@@ -658,6 +665,8 @@ func _assign_mission(voyage: Voyage, mission: StringName, target: int) -> void:
 	voyage.landed = 0
 	voyage.ready_time = 0.0
 	voyage.boarding.clear()
+	voyage.boarding_slots.clear()
+	voyage.boarding_spots.clear()
 	voyage.beach = {}
 	voyage.beaches_tried.clear()
 	voyage.enter(PHASE_LOAD)
@@ -714,13 +723,20 @@ func _step_load(
 		voyage.origin_island = origin
 		voyage.berth = {}
 		voyage.boarding.clear()
+		voyage.boarding_slots.clear()
+		voyage.boarding_spots.clear()
 	if voyage.origin_island == voyage.target_island:
 		voyage.boarding.clear()
+		voyage.boarding_slots.clear()
 		return
 	if voyage.berth.is_empty():
 		voyage.berth = _berth_for(voyage.origin_island, slot, ship)
 		if voyage.berth.is_empty():
 			return
+		voyage.boarding_spots = AiNavalBoarding.plan_spots(
+			_ai._world, voyage.berth, voyage.origin_island,
+			AiNavalBoarding.MAX_CONCURRENT_BOARDERS
+		)
 	var water: Vector3 = voyage.berth["water"] as Vector3
 	var docked: bool = _ai._planar_distance(ship.position, water) <= BERTH_ARRIVE_DISTANCE
 	if not docked:
@@ -754,6 +770,7 @@ func _step_load(
 	var convoy_wait: bool = not settlers and _convoy_still_loading(voyage)
 	if voyage.ready_time >= BOARDING_TIMEOUT_SECONDS or (complete and not convoy_wait):
 		voyage.boarding.clear()
+		voyage.boarding_slots.clear()
 		voyage.ready_time = 0.0
 		voyage.beach = {}
 		voyage.beaches_tried.clear()
@@ -781,10 +798,12 @@ func _prune_boarding(voyage: Voyage, delta: float) -> void:
 		var unit: SkirmishUnitEntity = _ai._world.get_unit_by_id(int(raw_id))
 		if unit == null or not unit.is_alive():
 			voyage.boarding.erase(raw_id)
+			voyage.boarding_slots.erase(raw_id)
 			continue
 		voyage.boarding[raw_id] = float(voyage.boarding[raw_id]) + delta
 		if float(voyage.boarding[raw_id]) > BOARDING_TIMEOUT_SECONDS:
 			voyage.boarding.erase(raw_id)
+			voyage.boarding_slots.erase(raw_id)
 			_boarding_blocked[int(raw_id)] = _ai._elapsed + BOARDING_TIMEOUT_SECONDS
 
 
@@ -796,8 +815,24 @@ func _assign_boarding(voyage: Voyage, waiting: Array[SkirmishUnitEntity], free_s
 		var da: float = _ai._planar_distance(a.position, land)
 		var db: float = _ai._planar_distance(b.position, land)
 		return da < db if absf(da - db) > 0.0001 else a.entity_id < b.entity_id)
-	for index: int in range(mini(free_slots, waiting.size())):
-		voyage.boarding[waiting[index].entity_id] = 0.0
+	var limit: int = mini(free_slots, waiting.size())
+	limit = mini(limit, AiNavalBoarding.MAX_CONCURRENT_BOARDERS - voyage.boarding.size())
+	limit = mini(limit, maxi(voyage.boarding_spots.size(), 1))
+	if limit <= 0:
+		return
+	var used_slots: Dictionary = {}
+	for raw_slot: Variant in voyage.boarding_slots.values():
+		used_slots[int(raw_slot)] = true
+	var slot_index: int = 0
+	for index: int in range(limit):
+		while used_slots.has(slot_index):
+			slot_index += 1
+		if slot_index >= voyage.boarding_spots.size() and not voyage.boarding_spots.is_empty():
+			break
+		var unit_id: int = waiting[index].entity_id
+		voyage.boarding[unit_id] = 0.0
+		voyage.boarding_slots[unit_id] = slot_index
+		slot_index += 1
 
 
 func _board_units(voyage: Voyage, ship: SkirmishUnitEntity) -> int:
@@ -812,6 +847,7 @@ func _board_units(voyage: Voyage, ship: SkirmishUnitEntity) -> int:
 			continue
 		if _ai._world.request_embark_unit(_ai._player_id, ship.entity_id, int(raw_id)):
 			voyage.boarding.erase(raw_id)
+			voyage.boarding_slots.erase(raw_id)
 			boarded += 1
 	if boarded > 0:
 		_ai._invalidate_world_cache()
@@ -821,10 +857,21 @@ func _board_units(voyage: Voyage, ship: SkirmishUnitEntity) -> int:
 func _call_boarding_units(voyage: Voyage) -> void:
 	var land: Vector3 = voyage.berth["land"] as Vector3
 	for raw_id: Variant in voyage.boarding.keys():
-		var unit: SkirmishUnitEntity = _ai._world.get_unit_by_id(int(raw_id))
-		if unit == null or _ai._planar_distance(unit.position, land) <= 0.8:
+		var unit_id: int = int(raw_id)
+		var unit: SkirmishUnitEntity = _ai._world.get_unit_by_id(unit_id)
+		if unit == null:
 			continue
-		_ai._order_gate().request_move([unit.entity_id] as Array[int], land, "board")
+		var target: Vector3 = AiNavalBoarding.spot_for(
+			voyage.boarding_spots, voyage.boarding_slots, land, unit_id
+		)
+		if _ai._planar_distance(unit.position, target) <= 0.65:
+			continue
+		if (
+			unit.get_task() == SkirmishUnitEntity.TASK_MOVE
+			and _ai._planar_distance(unit.get_move_target(), target) <= 0.7
+		):
+			continue
+		_ai._order_gate().request_move([unit_id] as Array[int], target, "board")
 
 
 func _convoy_still_loading(voyage: Voyage) -> bool:

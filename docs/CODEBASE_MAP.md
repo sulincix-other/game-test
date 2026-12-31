@@ -1,7 +1,7 @@
 # Wars of Zurna — Codebase Map (variables, scripts, scenes, data)
 
 > Auto-generated from the live filesystem by `tools/generate_codebase_map.py`; do not edit by hand. Regenerate after structural changes.
-> Generated: 2026-12-31 | Revision: `9ff896d-rev120` | Scope: live tree scan (816 `.gd`, 19 `.tscn`, 227 `.tres`).
+> Generated: 2026-12-31 | Revision: `099595b-rev121` | Scope: live tree scan (821 `.gd`, 19 `.tscn`, 227 `.tres`).
 > Structural inventory only; runtime wiring, rules and limitations live in `docs/TECHNICAL_DESIGN.md`, `docs/GAME_DESIGN.md`, `docs/integration/*.md` and `docs/KNOWN_LIMITATIONS.md`.
 > Reproducible refresh: `python3 tools/generate_codebase_map.py --date YYYY-MM-DD --revision REV`; verify with `--check`.
 
@@ -17,10 +17,10 @@
 | `data/` | 229 | 0 | 0 | 227 | 0 | 0 |
 | `docs/` | 75 | 0 | 0 | 0 | 0 | 0 |
 | `scenes/` | 19 | 0 | 19 | 0 | 0 | 0 |
-| `scripts/` | 706 | 699 | 0 | 0 | 0 | 255,704 |
-| `tests/` | 96 | 96 | 0 | 0 | 92 | 21,698 |
+| `scripts/` | 709 | 702 | 0 | 0 | 0 | 256,559 |
+| `tests/` | 98 | 98 | 0 | 0 | 94 | 22,043 |
 | `tools/` | 34 | 21 | 0 | 0 | 0 | 9,243 |
-| **Total** | 1,254 | 816 | 19 | 227 | 92 | 286,645 |
+| **Total** | 1,259 | 821 | 19 | 227 | 94 | 287,845 |
 
 ## 2. Scenes (`.tscn`) inventory
 
@@ -48,27 +48,27 @@
 
 ## 3. Scripts by layer (line counts, `class_name`)
 
-> 699 scripts in `scripts/`, 255,704 lines, 637 with `class_name` (`—` = none). Paths are relative to each layer directory and sorted by feature folder.
+> 702 scripts in `scripts/`, 256,559 lines, 640 with `class_name` (`—` = none). Paths are relative to each layer directory and sorted by feature folder.
 
-### `scripts/ai/` — 33 scripts, 14,189 lines
+### `scripts/ai/` — 36 scripts, 14,991 lines
 - `ai2_action_memory.gd` 172L `AiActionMemory` · `ai2_asset_maintenance.gd` 159L — · `ai2_controller_state.gd` 530L — · `ai2_cost_rules.gd` 72L —
-  `ai2_decision_scheduler.gd` 367L — · `ai2_progression_rules.gd` 214L `AiProgressionRules` · `ai2_query_cache.gd` 280L — · `ai2_strategy_director.gd` 764L —
-  `ai_army_composition.gd` 357L — · `ai_colony_planner.gd` 493L `AiColonyPlanner` · `ai_combat_strategy.gd` 923L `AiCombatStrategy`
-  `ai_construction_planner.gd` 910L `AiConstructionPlanner` · `ai_crossing_combat.gd` 173L `AiCrossingCombat` · `ai_decision_profiler.gd` 57L —
-  `ai_economy_planner.gd` 863L `AiEconomyPlanner` · `ai_hero_behavior.gd` 314L `AiHeroBehavior` · `ai_manager.gd` 105L `SkirmishAiManager`
-  `ai_naval_crossing.gd` 950L `AiNavalCrossing` · `ai_nearest_point_index.gd` 200L — · `ai_order_gate.gd` 383L — · `ai_placement_planner.gd` 428L `AiPlacementPlanner`
-  `ai_production_planner.gd` 619L `AiProductionPlanner` · `ai_profile_catalog.gd` 114L `AiProfileCatalog` · `ai_resource_selection.gd` 280L `AiResourceSelection`
-  `ai_scan_gate.gd` 69L — · `ai_spatial_grid.gd` 147L `AiSpatialGrid` · `ai_tactics_rules.gd` 500L `AiTacticsRules` · `ai_threat_scan.gd` 156L — · `ai_variety.gd` 98L `AiVariety`
-  `counter_production.gd` 817L `CounterProduction` · `skirmish_ai_controller.gd` 960L `SkirmishAiController` · `strategic_planner.gd` 819L `StrategicPlanner`
-  `threat_assessor.gd` 896L `ThreatAssessor`
+  `ai2_decision_scheduler.gd` 369L — · `ai2_progression_rules.gd` 214L `AiProgressionRules` · `ai2_query_cache.gd` 280L — · `ai2_strategy_director.gd` 767L —
+  `ai_army_composition.gd` 357L — · `ai_army_rally.gd` 291L `AiArmyRally` · `ai_bridge_planner.gd` 331L `AiBridgePlanner` · `ai_colony_planner.gd` 493L `AiColonyPlanner`
+  `ai_combat_strategy.gd` 924L `AiCombatStrategy` · `ai_construction_planner.gd` 914L `AiConstructionPlanner` · `ai_crossing_combat.gd` 174L `AiCrossingCombat`
+  `ai_decision_profiler.gd` 57L — · `ai_economy_planner.gd` 863L `AiEconomyPlanner` · `ai_hero_behavior.gd` 314L `AiHeroBehavior` · `ai_manager.gd` 105L `SkirmishAiManager`
+  `ai_naval_boarding.gd` 99L `AiNavalBoarding` · `ai_naval_crossing.gd` 997L `AiNavalCrossing` · `ai_nearest_point_index.gd` 200L — · `ai_order_gate.gd` 383L —
+  `ai_placement_planner.gd` 428L `AiPlacementPlanner` · `ai_production_planner.gd` 626L `AiProductionPlanner` · `ai_profile_catalog.gd` 114L `AiProfileCatalog`
+  `ai_resource_selection.gd` 280L `AiResourceSelection` · `ai_scan_gate.gd` 69L — · `ai_spatial_grid.gd` 147L `AiSpatialGrid` · `ai_tactics_rules.gd` 500L `AiTacticsRules`
+  `ai_threat_scan.gd` 156L — · `ai_variety.gd` 98L `AiVariety` · `counter_production.gd` 817L `CounterProduction` · `skirmish_ai_controller.gd` 976L `SkirmishAiController`
+  `strategic_planner.gd` 819L `StrategicPlanner` · `threat_assessor.gd` 896L `ThreatAssessor`
 
-### `scripts/application/` — 58 scripts, 33,647 lines
+### `scripts/application/` — 58 scripts, 33,655 lines
 - `services/ability_service.gd` 900L `AbilityService` · `services/age_service.gd` 381L `AgeService` · `services/conversion_service.gd` 360L `ConversionService`
   `services/hero_ranged_attack_service.gd` 555L `HeroRangedAttackService` · `services/hero_rpg_service.gd` 785L `HeroRpgService`
   `services/hero_skill_service.gd` 999L `HeroSkillService` · `services/skirmish_combat_resolver.gd` 239L `SkirmishCombatResolver`
   `services/skirmish_content_registry.gd` 943L `SkirmishContentRegistry` · `services/skirmish_hero_rpg_service.gd` 703L `SkirmishHeroRpgService`
   `services/skirmish_production_service.gd` 230L `SkirmishProductionService` · `services/skirmish_tech_bonuses.gd` 225L `SkirmishTechBonuses`
-  `services/skirmish_worker_service.gd` 993L `SkirmishWorkerService` · `services/skirmish_world.gd` 6940L `SkirmishWorld` · `services/stance_controller.gd` 273L `StanceController`
+  `services/skirmish_worker_service.gd` 993L `SkirmishWorkerService` · `services/skirmish_world.gd` 6948L `SkirmishWorld` · `services/stance_controller.gd` 273L `StanceController`
   `services/tactics_service.gd` 520L `TacticsService` · `services/technology_service.gd` 302L `TechnologyService` · `services/territory_service.gd` 551L `TerritoryService`
   `services/visibility_service.gd` 336L `VisibilityService` · `services/worker_gather_telemetry.gd` 52L `WorkerGatherTelemetry`
   `services/worker_retarget_rules.gd` 116L `WorkerRetargetRules` · `services/world/skirmish_auto_attack_runtime.gd` 861L `SkirmishAutoAttackRuntime`
@@ -95,7 +95,7 @@
 ### `scripts/core/` — 2 scripts, 148 lines
 - `collision_layers.gd` 15L `CollisionLayers` · `event_bus.gd` 133L `EventBus`
 
-### `scripts/domain/` — 140 scripts, 39,588 lines
+### `scripts/domain/` — 140 scripts, 39,633 lines
 - `chat/chat_history.gd` 159L `ChatHistory` · `chat/chat_policy.gd` 287L `ChatPolicy` · `chat/chat_rate_limiter.gd` 132L `ChatRateLimiter`
   `combat/ability_status_effect_rules.gd` 162L `AbilityStatusEffectRules` · `combat/amphibious_rules.gd` 277L `AmphibiousRules`
   `combat/auto_attack_rules.gd` 119L `AutoAttackRules` · `combat/castle_auto_fire_rules.gd` 196L `CastleAutoFireRules` · `combat/combat_rules.gd` 12L `CombatRules`
@@ -126,7 +126,7 @@
   `heroes/relic_inventory.gd` 249L `RelicInventory` · `heroes/skirmish_hero_ranged_rules.gd` 563L `SkirmishHeroRangedRules`
   `heroes/skirmish_hero_rules.gd` 174L `SkirmishHeroRules` · `maps/configurable_map_archetype.gd` 41L `ConfigurableMapArchetype` · `maps/map_archetype.gd` 70L `MapArchetype`
   `maps/map_archetype_builder.gd` 904L `MapArchetypeBuilder` · `maps/map_archetype_config.gd` 329L `MapArchetypeConfig` · `maps/map_archetype_layouts.gd` 283L `MapArchetypeLayouts`
-  `maps/map_archetype_registry.gd` 202L `MapArchetypeRegistry` · `maps/map_biome_profile.gd` 827L `MapBiomeProfile` · `maps/map_coverage_metrics.gd` 237L `MapCoverageMetrics`
+  `maps/map_archetype_registry.gd` 202L `MapArchetypeRegistry` · `maps/map_biome_profile.gd` 872L `MapBiomeProfile` · `maps/map_coverage_metrics.gd` 237L `MapCoverageMetrics`
   `maps/map_definition_from_json.gd` 643L `MapDefinitionFromJson` · `maps/map_definition_loader.gd` 83L `MapDefinitionLoader`
   `maps/map_definition_to_json.gd` 239L `MapDefinitionToJson` · `maps/map_density_resources.gd` 526L `MapDensityResources` · `maps/map_edge_forests.gd` 330L `MapEdgeForests`
   `maps/map_fish_layout.gd` 491L `MapFishLayout` · `maps/map_forest_blob_core.gd` 237L `MapForestBlobCore` · `maps/map_forest_density.gd` 248L `MapForestDensity`
@@ -453,15 +453,16 @@
 
 ## 5. Tests inventory (`tests/**`)
 
-> 92 test suites (89 unit, 3 integration, 0 other), 21,293 lines, 733 `func test_*` cases; plus 4 framework/runner scripts.
+> 94 test suites (91 unit, 3 integration, 0 other), 21,638 lines, 743 `func test_*` cases; plus 4 framework/runner scripts.
 
 ### Test suites
 
-- `tests/integration/test_ai_naval_crossing.gd` — 309 L, 7 tests
+- `tests/integration/test_ai_naval_crossing.gd` — 347 L, 8 tests
 - `tests/integration/test_map_generator_integration.gd` — 121 L, 8 tests
 - `tests/integration/test_map_json_loader.gd` — 351 L, 23 tests
 - `tests/unit/test_ability_status_effects.gd` — 177 L, 39 tests
 - `tests/unit/test_ai_archetype_counter_composition.gd` — 342 L, 17 tests
+- `tests/unit/test_ai_army_rally.gd` — 103 L, 2 tests
 - `tests/unit/test_ai_attack_retarget.gd` — 162 L, 2 tests
 - `tests/unit/test_ai_conversion_upgrades.gd` — 189 L, 4 tests
 - `tests/unit/test_ai_decision_budget.gd` — 229 L, 5 tests
@@ -475,6 +476,7 @@
 - `tests/unit/test_ai_strength_rules.gd` — 188 L, 9 tests
 - `tests/unit/test_ai_unneeded_work.gd` — 86 L, 2 tests
 - `tests/unit/test_ai_variety.gd` — 56 L, 4 tests
+- `tests/unit/test_ai_water_and_bridge_rules.gd` — 204 L, 7 tests
 - `tests/unit/test_async_job.gd` — 117 L, 4 tests
 - `tests/unit/test_async_loading_paths.gd` — 74 L, 1 tests
 - `tests/unit/test_audio_parity.gd` — 153 L, 13 tests
@@ -622,4 +624,4 @@ bench_fast_rev77.json · bench_fast_rev80.json · bench_latest.json · environme
 post_1_3_0_optimization.md · wall_upgrade_economics_report.md · webgl_report.md
 ```
 
-<!-- summary: 699 scripts/255704 lines/637 class_names; 19 scenes; 227 resources; 92 suites/96 test .gd; 34 tool files; 75 docs -->
+<!-- summary: 702 scripts/256559 lines/640 class_names; 19 scenes; 227 resources; 94 suites/98 test .gd; 34 tool files; 75 docs -->

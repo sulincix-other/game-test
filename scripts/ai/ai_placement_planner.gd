@@ -120,7 +120,7 @@ func _snapped_within_aura(snapped: Vector3, anchor: Vector3, aura_radius: float)
 func _cached_water_placement_is_valid(
 	cached: Vector3, definition: BuildingDefinition
 ) -> bool:
-	if not _ai._world.has_water() or _ai._world.get_map_definition() == null:
+	if not _ai._has_meaningful_naval_water() or _ai._world.get_map_definition() == null:
 		return false
 	var bounds: Rect2 = _ai._world.get_bounds()
 	if not bounds.has_point(Vector2(cached.x, cached.z)):
@@ -357,7 +357,7 @@ func _find_placement_in_aura(anchor: Vector3, definition: BuildingDefinition, au
 
 
 func _find_dock_placement(definition: BuildingDefinition) -> Vector3:
-	if not _ai._world.has_water() or definition == null:
+	if not _ai._has_meaningful_naval_water() or definition == null:
 		return Vector3(INF, 0.0, 0.0)
 	var map_definition: MapDefinition = _ai._world.get_map_definition()
 	if map_definition == null:
