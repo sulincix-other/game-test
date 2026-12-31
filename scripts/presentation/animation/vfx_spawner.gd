@@ -183,7 +183,7 @@ func spawn_hit_spark_at(pos: Vector3, color: Color, scale_mul: float) -> VfxReco
 	var serial: int = _next_serial()
 	var duration: float = VfxConstants.HIT_SPARK_DURATION * (0.9 + 0.2 * VfxMath.hash01(serial, 3))
 	var effect: VfxRecords.EffectRecord = _begin_effect(VfxConstants.KIND_HIT_SPARK, &"burst", duration)
-	var count: int = 3 if _host != null and _host.get("_tracked") != null \
+	var count: int = 2 if _host != null and _host.get("_tracked") != null \
 		and (_host.get("_tracked") as Dictionary).size() > 512 else 5
 	var base_angle: float = VfxMath.hash01(serial, 7) * TAU
 	for index: int in range(count):

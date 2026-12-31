@@ -23,6 +23,10 @@ var _alert_min_x: float = 0.0
 var _alert_max_x: float = 0.0
 var _alert_min_z: float = 0.0
 var _alert_max_z: float = 0.0
+## Reused spacing-query buffer for deer alert scans (no per-deer array alloc).
+var _alert_candidates: Array[SkirmishUnitEntity] = []
+## Reused alive constructed building list for the livestock ownership pass.
+var _livestock_buildings: Array[BuildingEntity] = []
 
 
 func configure(world: SkirmishWorld) -> void:
@@ -94,7 +98,7 @@ func request_carry_sheep(player_id: int, worker_ids: Array[int], sheep_entity_id
 		if not friendly:
 			_world._emit_feedback(player_id, "That sheep belongs to another nation.", true)
 		return false
-	var chosen: SkirmishUnitEntity = _nearest_unit_to_position(eligible, sheep.global_position)
+	var chosen: SkirmishUnitEntity = _nearest_unit_to_position(eligible, sheep.position)
 	if chosen == null:
 		return false
 	if chosen.is_carrying_sheep():
@@ -104,8 +108,8 @@ func request_carry_sheep(player_id: int, worker_ids: Array[int], sheep_entity_id
 	_world._clear_command_layer(chosen.entity_id)
 	chosen.order_carry_sheep(sheep.entity_id)
 	var via: Array[Vector3] = _world.plan_land_route(
-		Vector2(chosen.global_position.x, chosen.global_position.z),
-		Vector2(sheep.global_position.x, sheep.global_position.z)
+		Vector2(chosen.position.x, chosen.position.z),
+		Vector2(sheep.position.x, sheep.position.z)
 	)
 	if not via.is_empty():
 		chosen.set_move_via(via)
@@ -150,7 +154,7 @@ func _startle_deer_herds(
 		var max_z: float = check_rect.end.y
 		var any_near: bool = false
 		for deer: ResourceNodeEntity in deer_nodes:
-			var deer_pos: Vector3 = deer.global_position
+			var deer_pos: Vector3 = deer.position
 			if deer_pos.x >= min_x and deer_pos.x <= max_x and deer_pos.z >= min_z and deer_pos.z <= max_z:
 				any_near = true
 				break
@@ -162,7 +166,7 @@ func _startle_deer_herds(
 	# alerting deer keep the real attacker/unit id (matches DeerBehavior parity).
 	var threats: Dictionary = {}
 	for deer: ResourceNodeEntity in deer_nodes:
-		var deer_pos: Vector3 = deer.global_position
+		var deer_pos: Vector3 = deer.position
 		var was_distressed: bool = bool(_deer_distressed_last.get(deer.entity_id, false))
 		var now_distressed: bool = deer.is_wild_distressed()
 		var mode: StringName = deer.get_behavior_mode()
@@ -205,8 +209,8 @@ func _startle_deer_herds(
 			for other: ResourceNodeEntity in deer_nodes:
 				if not threats.has(other.entity_id):
 					continue
-				var other_pos: Vector3 = other.global_position
-				var deer_pos: Vector3 = deer.global_position
+				var other_pos: Vector3 = other.position
+				var deer_pos: Vector3 = deer.position
 				var herd_dx: float = other_pos.x - deer_pos.x
 				var herd_dz: float = other_pos.z - deer_pos.z
 				var herd_limit: float = DeerBehavior.HERD_RADIUS
@@ -238,21 +242,25 @@ func _find_nearest_alert_unit(from_pos: Vector3) -> bool:
 		_alert_position = Vector3.ZERO
 		_alert_source_id = 0
 		return false
-	var candidates: Array[SkirmishUnitEntity] = _world._unit_spacing.collect_land_units_in_rect(
-		Rect2(
-			from_pos.x - alert_limit, from_pos.z - alert_limit,
-			alert_limit * 2.0, alert_limit * 2.0
-		)
-	)
+	var candidates: Array[SkirmishUnitEntity] = _alert_candidates
 	if _world._has_channeling_channels:
 		# Spacing excludes channeling priests; fall back to the maintained list
 		# so a nearby channeling unit still startles deer exactly as before.
 		candidates = _world._unit_entities
+	else:
+		SkirmishSpacingRectQuery.collect(
+			_world._unit_spacing,
+			Rect2(
+				from_pos.x - alert_limit, from_pos.z - alert_limit,
+				alert_limit * 2.0, alert_limit * 2.0
+			),
+			candidates
+		)
 	var best_index_in_order: int = -1
 	for unit: SkirmishUnitEntity in candidates:
 		if not is_instance_valid(unit) or not unit.is_alive() or unit.is_naval():
 			continue
-		var unit_pos: Vector3 = unit.global_position
+		var unit_pos: Vector3 = unit.position
 		var dx: float = unit_pos.x - from_pos.x
 		var dz: float = unit_pos.z - from_pos.z
 		var distance_sq: float = dx * dx + dz * dz
@@ -283,7 +291,7 @@ func _nearest_alert_unit(
 	for unit: SkirmishUnitEntity in units:
 		if not is_instance_valid(unit) or not unit.is_alive() or unit.is_naval():
 			continue
-		var unit_pos: Vector3 = unit.global_position
+		var unit_pos: Vector3 = unit.position
 		var dx: float = unit_pos.x - from_pos.x
 		var dz: float = unit_pos.z - from_pos.z
 		var distance_sq: float = dx * dx + dz * dz
@@ -326,7 +334,7 @@ func _tick_livestock(delta: float, nodes: Array, units: Array) -> void:
 			if owned_building.is_alive() and owned_grids.has(owned_building.owner_player_id):
 				_grid_owned_position(
 					owned_grids[owned_building.owner_player_id] as Dictionary,
-					owned_building.global_position
+					owned_building.position
 				)
 		for owned_unit: SkirmishUnitEntity in _world._unit_entities:
 			if owned_unit == null or not is_instance_valid(owned_unit):
@@ -334,8 +342,15 @@ func _tick_livestock(delta: float, nodes: Array, units: Array) -> void:
 			if owned_unit.is_alive() and owned_grids.has(owned_unit.owner_player_id):
 				_grid_owned_position(
 					owned_grids[owned_unit.owner_player_id] as Dictionary,
-					owned_unit.global_position
+					owned_unit.position
 				)
+	_livestock_buildings.clear()
+	for owned_building: BuildingEntity in _world._building_entities:
+		if (
+			owned_building != null and is_instance_valid(owned_building)
+			and owned_building.is_alive() and owned_building.is_constructed()
+		):
+			_livestock_buildings.append(owned_building)
 	for raw_node: Variant in nodes:
 		if not (raw_node is ResourceNodeEntity):
 			continue
@@ -359,7 +374,7 @@ func _tick_livestock(delta: float, nodes: Array, units: Array) -> void:
 			# Player-driven sheep keep their owner until the drive order ends.
 			continue
 		var distances: Dictionary = {}
-		var sheep_pos: Vector3 = sheep.global_position
+		var sheep_pos: Vector3 = sheep.position
 		if use_spacing_query:
 			var claim_reach: float = LivestockRules.CLAIM_RADIUS
 			var query_reach: float = claim_reach + 0.6
@@ -384,7 +399,7 @@ func _tick_livestock(delta: float, nodes: Array, units: Array) -> void:
 				var candidate_owner: int = candidate_unit.owner_player_id
 				if not player_ids.has(candidate_owner):
 					continue
-				var candidate_pos: Vector3 = candidate_unit.global_position
+				var candidate_pos: Vector3 = candidate_unit.position
 				var cdx: float = candidate_pos.x - sheep_pos.x
 				var cdz: float = candidate_pos.z - sheep_pos.z
 				var candidate_distance: float = sqrt(cdx * cdx + cdz * cdz)
@@ -393,15 +408,11 @@ func _tick_livestock(delta: float, nodes: Array, units: Array) -> void:
 				var previous: Variant = nearest_by_player.get(candidate_owner)
 				if previous == null or candidate_distance < float(previous):
 					nearest_by_player[candidate_owner] = candidate_distance
-			for owned_building: BuildingEntity in _world._building_entities:
-				if owned_building == null or not is_instance_valid(owned_building):
-					continue
-				if not owned_building.is_alive() or not owned_building.is_constructed():
-					continue
+			for owned_building: BuildingEntity in _livestock_buildings:
 				var building_owner: int = owned_building.owner_player_id
 				if not player_ids.has(building_owner):
 					continue
-				var building_pos: Vector3 = owned_building.global_position
+				var building_pos: Vector3 = owned_building.position
 				var bdx: float = building_pos.x - sheep_pos.x
 				var bdz: float = building_pos.z - sheep_pos.z
 				var building_distance: float = sqrt(bdx * bdx + bdz * bdz)
@@ -507,25 +518,25 @@ func _tick_livestock_movement(delta: float, nodes: Array) -> void:
 		var sheep: ResourceNodeEntity = raw_node as ResourceNodeEntity
 		if not is_instance_valid(sheep) or not sheep.has_livestock_move_target():
 			continue
-		var before: Vector3 = sheep.global_position
+		var before: Vector3 = sheep.position
 		var arrived: bool = sheep.advance_livestock_move(
 			delta, LivestockRules.MOVE_SPEED, walkable, ground
 		)
 		if arrived:
 			_livestock_stall_time.erase(sheep.entity_id)
 			sheep.clear_livestock_move_target()
-			var landed: Vector3 = _world._clamp_to_bounds(sheep.global_position, SkirmishWorld.RESOURCE_BOUNDS_INSET)
+			var landed: Vector3 = _world._clamp_to_bounds(sheep.position, SkirmishWorld.RESOURCE_BOUNDS_INSET)
 			landed.y = _world._ground_height_at(landed.x, landed.z)
-			sheep.global_position = landed
+			sheep.position = landed
 			sheep.set_home_position(landed)
 			continue
-		if before.distance_squared_to(sheep.global_position) <= 0.000001:
+		if before.distance_squared_to(sheep.position) <= 0.000001:
 			var stall: float = float(_livestock_stall_time.get(sheep.entity_id, 0.0)) + maxf(delta, 0.0)
 			_livestock_stall_time[sheep.entity_id] = stall
 			if stall >= 0.75:
 				_livestock_stall_time.erase(sheep.entity_id)
 				sheep.clear_livestock_move_target()
-				sheep.set_home_position(sheep.global_position)
+				sheep.set_home_position(sheep.position)
 				continue
 		else:
 			_livestock_stall_time.erase(sheep.entity_id)
@@ -535,8 +546,8 @@ func _tick_livestock_movement(delta: float, nodes: Array) -> void:
 		var first: ResourceNodeEntity = moving[first_index]
 		for second_index: int in range(first_index + 1, moving.size()):
 			var second: ResourceNodeEntity = moving[second_index]
-			var delta_x: float = second.global_position.x - first.global_position.x
-			var delta_z: float = second.global_position.z - first.global_position.z
+			var delta_x: float = second.position.x - first.position.x
+			var delta_z: float = second.position.z - first.position.z
 			var distance: float = sqrt(delta_x * delta_x + delta_z * delta_z)
 			if distance >= LivestockRules.MOVE_SEPARATION:
 				continue
@@ -546,11 +557,11 @@ func _tick_livestock_movement(delta: float, nodes: Array) -> void:
 			var overlap: float = (LivestockRules.MOVE_SEPARATION - distance) * 0.5
 			for direction_sign: float in [-1.0, 1.0]:
 				var target_sheep: ResourceNodeEntity = first if direction_sign < 0.0 else second
-				var candidate_x: float = target_sheep.global_position.x + push_dir.x * overlap * direction_sign
-				var candidate_z: float = target_sheep.global_position.z + push_dir.y * overlap * direction_sign
+				var candidate_x: float = target_sheep.position.x + push_dir.x * overlap * direction_sign
+				var candidate_z: float = target_sheep.position.z + push_dir.y * overlap * direction_sign
 				if not bool(walkable.call(candidate_x, candidate_z)):
 					continue
-				target_sheep.global_position = Vector3(
+				target_sheep.position = Vector3(
 					candidate_x, _world._ground_height_at(candidate_x, candidate_z), candidate_z
 				)
 
@@ -594,12 +605,12 @@ func _nearest_owned_livestock_distance(
 		if building == null or not is_instance_valid(building):
 			continue
 		if building.owner_player_id == player_id and building.is_alive():
-			best = minf(best, _world._planar_distance_xz(from, building.global_position))
+			best = minf(best, _world._planar_distance_xz(from, building.position))
 	for unit: SkirmishUnitEntity in _world._unit_entities:
 		if unit == null or not is_instance_valid(unit):
 			continue
 		if unit.owner_player_id == player_id and unit.is_alive():
-			best = minf(best, _world._planar_distance_xz(from, unit.global_position))
+			best = minf(best, _world._planar_distance_xz(from, unit.position))
 	return best if is_finite(best) else -1.0
 
 
@@ -675,7 +686,7 @@ func _nearest_unit_to_position(
 	for unit: SkirmishUnitEntity in units:
 		if unit == null or not is_instance_valid(unit):
 			continue
-		var distance: float = _world._planar_distance_xz(unit.global_position, from)
+		var distance: float = _world._planar_distance_xz(unit.position, from)
 		if distance < best_distance:
 			best_distance = distance
 			best = unit
@@ -704,17 +715,17 @@ func _tick_carry_task(unit: SkirmishUnitEntity, delta: float) -> void:
 		if unit.has_move_via():
 			return
 		arrived = (
-			_world._planar_distance_xz(unit.global_position, sheep.global_position)
+			_world._planar_distance_xz(unit.position, sheep.position)
 			<= LivestockRules.CARRY_PICKUP_DISTANCE
 		)
 	else:
 		arrived = unit.advance_towards(
-			sheep.global_position, LivestockRules.CARRY_PICKUP_DISTANCE, delta
+			sheep.position, LivestockRules.CARRY_PICKUP_DISTANCE, delta
 		)
 		_world.snap_unit_to_ground(unit)
 	if (
 		not arrived
-		and _world._planar_distance_xz(unit.global_position, sheep.global_position)
+		and _world._planar_distance_xz(unit.position, sheep.position)
 		> LivestockRules.CARRY_PICKUP_DISTANCE
 	):
 		return
@@ -774,7 +785,7 @@ func _sync_carried_sheep_node(sheep: ResourceNodeEntity, carrier: SkirmishUnitEn
 		return
 	if not is_instance_valid(sheep) or not is_instance_valid(carrier):
 		return
-	sheep.global_position = carrier.global_position
+	sheep.position = carrier.position
 	sheep.rotation.y = carrier.global_rotation.y
 	sheep.set_moving_this_tick(carrier.is_moving())
 
@@ -793,11 +804,11 @@ func _drop_carried_sheep(unit: SkirmishUnitEntity) -> ResourceNodeEntity:
 	var sheep: ResourceNodeEntity = _world.get_resource_node_by_id(carried_id)
 	if sheep == null or not is_instance_valid(sheep):
 		return null
-	var carrier_pos: Vector3 = unit.global_position
+	var carrier_pos: Vector3 = unit.position
 	if not sheep.is_carried():
 		# Already released (e.g. carcass): never reposition a dead animal.
 		if sheep.resource_kind == &"sheep" and sheep.get_stage() == ResourceNodeEntity.STAGE_ALIVE:
-			sheep.set_home_position(sheep.global_position)
+			sheep.set_home_position(sheep.position)
 		return sheep
 	var drop_pos: Vector3 = LivestockRules.get_drop_position(
 		carrier_pos, unit.global_rotation.y, LivestockRules.CARRY_DROP_DISTANCE
@@ -810,7 +821,7 @@ func _drop_carried_sheep(unit: SkirmishUnitEntity) -> ResourceNodeEntity:
 		drop_pos = Vector3(
 			carrier_pos.x, _world._ground_height_at(carrier_pos.x, carrier_pos.z), carrier_pos.z
 		)
-	sheep.global_position = drop_pos
+	sheep.position = drop_pos
 	sheep.clear_carried_by()
 	_world.notify_resource_node_state_changed(sheep)
 	sheep.set_home_position(drop_pos)

@@ -82,7 +82,7 @@ func on_expedition_finished(island: int, landed: int) -> void:
 func colonists_by_island() -> Dictionary:
 	var groups: Dictionary = {}
 	for worker: SkirmishUnitEntity in _ai._query_cache._own_colonists():
-		var island: int = _ai._naval_crossing.island_of(worker.global_position)
+		var island: int = _ai._naval_crossing.island_of(worker.position)
 		if not groups.has(island):
 			groups[island] = [] as Array[SkirmishUnitEntity]
 		(groups[island] as Array[SkirmishUnitEntity]).append(worker)
@@ -336,12 +336,12 @@ func _placement_anchor(
 ) -> Vector3:
 	var depot: BuildingEntity = own_dropoff_on(island)
 	if building_id != CAMP_ID and depot != null:
-		return depot.global_position
-	var from: Vector3 = workers[0].global_position
+		return depot.position
+	var from: Vector3 = workers[0].position
 	for kind: StringName in _kinds_by_need(island):
 		var node: ResourceNodeEntity = _nearest(nodes_on(island, kind), from, {})
 		if node != null:
-			return node.global_position
+			return node.position
 	return from
 
 
@@ -403,7 +403,7 @@ func _assign_gatherers(island: int, workers: Array[SkirmishUnitEntity]) -> void:
 			for node: ResourceNodeEntity in nodes_on(island, kind):
 				if not _ai._economy_planner._is_worker_node_blocked(worker.entity_id, node.entity_id):
 					candidates.append(node)
-			var target: ResourceNodeEntity = _nearest(candidates, worker.global_position, occupied)
+			var target: ResourceNodeEntity = _nearest(candidates, worker.position, occupied)
 			if target != null and _ai._economy_planner._request_gather_with_memory(worker, target):
 				occupied[target.entity_id] = 1
 				busy_per_kind[kind] = int(busy_per_kind.get(kind, 0)) + 1
@@ -418,7 +418,7 @@ func _nearest(
 	var best: ResourceNodeEntity = null
 	var best_distance: float = INF
 	for node: ResourceNodeEntity in nodes:
-		var distance: float = _ai._planar_distance(node.global_position, from)
+		var distance: float = _ai._planar_distance(node.position, from)
 		if occupied.has(node.entity_id):
 			distance += 1000.0
 		if distance < best_distance:
@@ -438,7 +438,7 @@ func nodes_on(island: int, kind: StringName) -> Array[ResourceNodeEntity]:
 			var category: StringName = _ai._gather_category(node)
 			if node.resource_kind == &"boar":
 				continue
-			var key: String = "%d:%s" % [_ai._naval_crossing.island_of(node.global_position), category]
+			var key: String = "%d:%s" % [_ai._naval_crossing.island_of(node.position), category]
 			if not _cached_nodes.has(key):
 				_cached_nodes[key] = [] as Array[ResourceNodeEntity]
 			(_cached_nodes[key] as Array[ResourceNodeEntity]).append(node)
@@ -453,7 +453,7 @@ func own_dropoff_on(island: int) -> BuildingEntity:
 		if (
 			building.is_constructed() and building.definition != null
 			and building.definition.accepts_dropoff(&"wood")
-			and _ai._naval_crossing.island_of(building.global_position) == island
+			and _ai._naval_crossing.island_of(building.position) == island
 		):
 			return building
 	return null
@@ -463,7 +463,7 @@ func _unfinished_site_on(island: int) -> BuildingEntity:
 	for building: BuildingEntity in _ai._own_buildings():
 		if (
 			not building.is_constructed()
-			and _ai._naval_crossing.island_of(building.global_position) == island
+			and _ai._naval_crossing.island_of(building.position) == island
 		):
 			return building
 	return null
@@ -472,7 +472,7 @@ func _unfinished_site_on(island: int) -> BuildingEntity:
 func _has_building_on(island: int, building_id: StringName) -> bool:
 	var family: Array[StringName] = SkirmishContentRegistry.get_building_family_ids(building_id)
 	for building: BuildingEntity in _ai._own_buildings():
-		if building.definition == null or _ai._naval_crossing.island_of(building.global_position) != island:
+		if building.definition == null or _ai._naval_crossing.island_of(building.position) != island:
 			continue
 		if building.definition.building_id == building_id or family.has(building.definition.building_id):
 			return true

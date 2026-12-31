@@ -569,6 +569,9 @@ func _pick_wander_target(pos: Vector3, is_walkable: Callable) -> bool:
 	return false
 
 
+var _move_result: Dictionary = {}
+
+
 func _try_move(
 	pos: Vector3,
 	forward: Vector2,
@@ -577,17 +580,22 @@ func _try_move(
 	is_walkable: Callable,
 	ground_height: Callable
 ) -> Dictionary:
-	var candidates: Array[Vector2] = [
-		forward,
-		forward.rotated(0.6),
-		forward.rotated(-0.6),
-		Vector2(forward.x, 0.0),
-		Vector2(0.0, forward.y),
-	]
-	for move: Vector2 in candidates:
-		if move.length_squared() <= 0.0000001:
+	for pass_index: int in range(5):
+		var move_x: float = forward.x
+		var move_z: float = forward.y
+		if pass_index == 1:
+			move_x = forward.x * 0.8253356149 - forward.y * 0.5646424734
+			move_z = forward.x * 0.5646424734 + forward.y * 0.8253356149
+		elif pass_index == 2:
+			move_x = forward.x * 0.8253356149 + forward.y * 0.5646424734
+			move_z = -forward.x * 0.5646424734 + forward.y * 0.8253356149
+		elif pass_index == 3:
+			move_z = 0.0
+		elif pass_index == 4:
+			move_x = 0.0
+		if move_x * move_x + move_z * move_z <= 0.0000001:
 			continue
-		var candidate := Vector3(pos.x + move.x, pos.y, pos.z + move.y)
+		var candidate := Vector3(pos.x + move_x, pos.y, pos.z + move_z)
 		if validate_home and is_finite(max_home_radius):
 			var home_distance: float = _planar_distance(candidate, _home)
 			if (
@@ -601,9 +609,14 @@ func _try_move(
 			var height_value: Variant = ground_height.call(candidate.x, candidate.z)
 			if (height_value is float or height_value is int) and is_finite(float(height_value)):
 				candidate.y = float(height_value)
-		return {"position": candidate, "moved": true, "blocked": false}
-	return {"position": pos, "moved": false, "blocked": true}
-
+		_move_result["position"] = candidate
+		_move_result["moved"] = true
+		_move_result["blocked"] = false
+		return _move_result
+	_move_result["position"] = pos
+	_move_result["moved"] = false
+	_move_result["blocked"] = true
+	return _move_result
 
 func _is_harvesting_this(unit: Variant) -> bool:
 	if not (unit is Object):
@@ -618,17 +631,22 @@ func _is_harvesting_this(unit: Variant) -> bool:
 	return task == &"gather" or task == &"deliver"
 
 
+var _result_cache: Dictionary = {}
+var _no_attacks: Array = []
+
+
 func _result(pos: Vector3, yaw: float, home_changed: bool) -> Dictionary:
-	return {
-		"position": pos,
-		"yaw": wrapf(yaw, -PI, PI),
-		"moved": _moved,
-		"mode": get_mode(),
-		"speed": get_speed(),
-		"speed_ratio": get_speed_ratio(),
-		"home_changed": home_changed,
-		"attacks": _pending_attacks.duplicate(),
-	}
+	_result_cache["position"] = pos
+	_result_cache["yaw"] = wrapf(yaw, -PI, PI)
+	_result_cache["moved"] = _moved
+	_result_cache["mode"] = get_mode()
+	_result_cache["speed"] = get_speed()
+	_result_cache["speed_ratio"] = get_speed_ratio()
+	_result_cache["home_changed"] = home_changed
+	_result_cache["attacks"] = (
+		_pending_attacks.duplicate() if not _pending_attacks.is_empty() else _no_attacks
+	)
+	return _result_cache
 
 
 static func _is_land_unit(unit: Variant) -> bool:

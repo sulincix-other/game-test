@@ -86,7 +86,7 @@ func _ordered_build_plan() -> Array[Dictionary]:
 
 func _has_unfinished_own_building() -> bool:
 	for building: BuildingEntity in _ai._own_buildings():
-		if not building.is_constructed() and _ai._query_cache._on_home_island(building.global_position):
+		if not building.is_constructed() and _ai._query_cache._on_home_island(building.position):
 			return true
 	return false
 
@@ -94,7 +94,7 @@ func _has_unfinished_own_building() -> bool:
 func _assign_builders_to_unfinished() -> void:
 	var building: BuildingEntity = null
 	for candidate: BuildingEntity in _ai._own_buildings():
-		if not candidate.is_constructed() and _ai._query_cache._on_home_island(candidate.global_position):
+		if not candidate.is_constructed() and _ai._query_cache._on_home_island(candidate.position):
 			building = candidate
 			break
 	if building == null:
@@ -251,7 +251,7 @@ func _try_build_aura_field() -> bool:
 	var placement: Vector3 = Vector3(INF, 0.0, 0.0)
 	if uncovered != null and uncovered.definition != null:
 		placement = _ai._find_placement_in_aura(
-			uncovered.global_position, definition, uncovered.definition.income_field_aura_radius
+			uncovered.position, definition, uncovered.definition.income_field_aura_radius
 		)
 	if not is_finite(placement.x):
 		placement = _ai._find_placement(_ai.FIELD_BUILDING_ID)
@@ -264,7 +264,7 @@ func _try_rebuild_town_center() -> void:
 	var camp: BuildingEntity = _ai._get_own_town_center()
 	if camp != null:
 		if not is_finite(_ai._home_position.x):
-			_ai._home_position = camp.global_position
+			_ai._home_position = camp.position
 		return
 	if not is_finite(_ai._home_position.x):
 		return

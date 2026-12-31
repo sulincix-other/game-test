@@ -197,7 +197,7 @@ func get_home_position() -> Vector3:
 func _ensure_home_ready() -> void:
 	if _home_ready:
 		return
-	_home_position = global_position
+	_home_position = position
 	_home_ready = true
 	if _sheep_behavior != null:
 		_sheep_behavior.reset_home(_home_position, true)
@@ -531,9 +531,9 @@ func clear_carried_by() -> void:
 func _prune_stale_carrier() -> void:
 	if _carried_by != null and not is_instance_valid(_carried_by):
 		clear_carried_by()
-		set_home_position(global_position)
+		set_home_position(position)
 	elif _carried_by == null and _visual_carried:
-		set_home_position(global_position)
+		set_home_position(position)
 		ResourceNodeVisualSync.sync_carried(self)
 
 
@@ -710,10 +710,10 @@ func advance_livestock_move(
 	if not has_livestock_move_target():
 		return false
 	var step: Dictionary = LivestockRules.advance_drive(
-		global_position, rotation.y, _livestock_move_target, speed, delta, walkable, ground
+		position, rotation.y, _livestock_move_target, speed, delta, walkable, ground
 	)
 	if bool(step.get("moved", false)):
-		global_position = step["position"] as Vector3
+		position = step["position"] as Vector3
 		rotation.y = float(step["yaw"])
 		_moving_this_tick = true
 	return bool(step.get("arrived", false))
@@ -855,12 +855,13 @@ func get_visual_root() -> Node3D:
 ## `ground_height: Callable(x, z) -> float`. Returns the damage dealt this tick
 ## (boar attacks), 0 otherwise. [param prefilter_boar_units] opts into the
 ## world-only calm-boar prefilter; default false preserves direct callers.
+var _behavior_context: WildAnimalBehaviorContext = WildAnimalBehaviorContext.new()
 func advance_behavior(
 	delta: float, units: Array, map_context: Variant = null,
 	skip_deer_proximity_check: bool = false, prefilter_boar_units: bool = false
 ) -> int:
 	_moving_this_tick = false
-	_prune_stale_carrier()
+	if _carried_by != null or _visual_carried: _prune_stale_carrier()
 	if delta <= 0.0 or not is_finite(delta):
 		return 0
 	if _stage == STAGE_REGROWING:
@@ -868,7 +869,7 @@ func advance_behavior(
 		return 0
 	if not is_alive():
 		return 0
-	_ensure_home_ready()
+	if not _home_ready: _ensure_home_ready()
 	# Carcasses are inert: only living animals wander, flee or fight back.
 	# Sheep under a player drive order are moved by the world's livestock tick.
 	match resource_kind:
@@ -882,7 +883,6 @@ func advance_behavior(
 			if _stage == STAGE_ALIVE:
 				return _advance_boar(delta, units, map_context, prefilter_boar_units)
 	return 0
-
 
 ## Deterministic berry regrow: a picked-clean bush returns to full ripeness
 ## after [constant HarvestState.REGROW_SECONDS]. Entities never disappear.
@@ -904,16 +904,16 @@ func _advance_sheep(delta: float, units: Array, map_context: Variant) -> void:
 	if _sheep_behavior.is_distressed() and not _sheep_behavior.has_threat():
 		# Fallback when the attacker did not report via note_threat(): use the
 		# nearest living unit so a struck sheep still bolts away from danger.
-		var nearest: Variant = SheepBehavior.nearest_living_unit(units, global_position)
+		var nearest: Variant = SheepBehavior.nearest_living_unit(units, position)
 		if nearest is Node3D:
-			var nearest_pos: Vector3 = (nearest as Node3D).global_position
-			if Vector2(nearest_pos.x - global_position.x, nearest_pos.z - global_position.z).length() <= SheepBehavior.THREAT_DETECT_RADIUS:
+			var nearest_pos: Vector3 = (nearest as Node3D).position
+			if Vector2(nearest_pos.x - position.x, nearest_pos.z - position.z).length() <= SheepBehavior.THREAT_DETECT_RADIUS:
 				_sheep_behavior.set_threat(nearest_pos)
-	var result: Dictionary = AnimalBehaviorBridge.advance_sheep(
-		_sheep_behavior, delta, global_position, rotation.y, map_context
-	)
+	_behavior_context.ensure(map_context)
+	var result: Dictionary = _sheep_behavior.advance(
+		delta, position, rotation.y, _behavior_context.sheep_walkable, _behavior_context.ground)
 	if result.get("position") is Vector3:
-		global_position = result["position"] as Vector3
+		position = result["position"] as Vector3
 	rotation.y = float(result.get("yaw", rotation.y))
 	_moving_this_tick = bool(result.get("moved", false))
 
@@ -923,12 +923,11 @@ func _advance_deer(
 ) -> void:
 	if _deer_behavior == null:
 		return
-	var result: Dictionary = AnimalBehaviorBridge.advance_deer(
-		_deer_behavior, delta, global_position, rotation.y, units, map_context,
-		skip_proximity_check
-	)
+	_behavior_context.ensure(map_context)
+	var result: Dictionary = _deer_behavior.advance(
+		delta, position, rotation.y, units, _behavior_context.walkable, _behavior_context.ground, _behavior_context.plan_route, not skip_proximity_check)
 	if result.get("position") is Vector3:
-		global_position = result["position"] as Vector3
+		position = result["position"] as Vector3
 	rotation.y = float(result.get("yaw", rotation.y))
 	_moving_this_tick = bool(result.get("moved", false))
 	if bool(result.get("home_changed", false)):
@@ -941,12 +940,14 @@ func _advance_boar(
 	if _boar_behavior == null:
 		return 0
 	var use_prefilter: bool = prefilter_boar_units or _is_world_resource_context(map_context)
-	var result: Dictionary = AnimalBehaviorBridge.advance_boar(
-		_boar_behavior, delta, global_position, rotation.y, units, map_context,
-		use_prefilter
-	)
+	_behavior_context.ensure(map_context)
+	var boar_units: Array = units
+	if use_prefilter and not _boar_behavior.is_enraged():
+		AnimalBehaviorBridge.filter_melee_units_in_place(boar_units, position, AnimalBehaviorBridge.boar_prefilter_reach(delta))
+	var result: Dictionary = _boar_behavior.advance(
+		delta, position, rotation.y, boar_units, _behavior_context.walkable, _behavior_context.ground, _behavior_context.plan_route)
 	if result.get("position") is Vector3:
-		global_position = result["position"] as Vector3
+		position = result["position"] as Vector3
 	rotation.y = float(result.get("yaw", rotation.y))
 	_moving_this_tick = bool(result.get("moved", false))
 	if bool(result.get("home_changed", false)):

@@ -30,8 +30,10 @@ const FATIGUE_TASK_RESET: Array[StringName] = [
 ]
 
 
-## Per-worker state: { entity_id -> { "last_task": StringName, "fatigue_time": float } }
-var _worker_fatigue: Dictionary = {}
+## Per-worker state split into flat dictionaries: hot ticks read/write two
+## entries without allocating a nested state dictionary per worker per tick.
+var _worker_last_task: Dictionary = {}
+var _worker_fatigue_time: Dictionary = {}
 
 
 ## Advances fatigue for a worker during a tick, returning the efficiency multiplier.
@@ -40,12 +42,15 @@ func tick_worker_efficiency(worker_id: int, delta: float, current_task: StringNa
 	if worker_id <= 0 or not current_task:
 		return MAX_EFFICIENCY
 
-	var state: Dictionary = _worker_fatigue.get(worker_id, {}) as Dictionary
-	var last_task: StringName = state.get("last_task", &"") as StringName
-	var fatigue_time: float = float(state.get("fatigue_time", 0.0))
+	var last_task: StringName = _worker_last_task.get(worker_id, &"") as StringName
+	var fatigue_time: float = float(_worker_fatigue_time.get(worker_id, 0.0))
 
 	# Task changed or idle: reset fatigue clock.
-	if last_task != current_task and current_task in FATIGUE_TASK_RESET:
+	if last_task != current_task and (
+		current_task == SkirmishUnitEntity.TASK_IDLE
+		or current_task == SkirmishUnitEntity.TASK_MOVE
+		or current_task == SkirmishUnitEntity.TASK_ATTACK
+	):
 		fatigue_time = 0.0
 	# Same task: advance fatigue clock.
 	elif last_task == current_task:
@@ -58,10 +63,8 @@ func tick_worker_efficiency(worker_id: int, delta: float, current_task: StringNa
 		else:
 			fatigue_time = maxf(0.0, fatigue_time - RECOVERY_PER_SECOND * delta)
 
-	_worker_fatigue[worker_id] = {
-		"last_task": current_task,
-		"fatigue_time": fatigue_time,
-	}
+	_worker_last_task[worker_id] = current_task
+	_worker_fatigue_time[worker_id] = fatigue_time
 
 	# Calculate efficiency from fatigue_time.
 	return _calculate_efficiency_from_fatigue(fatigue_time)
@@ -69,15 +72,16 @@ func tick_worker_efficiency(worker_id: int, delta: float, current_task: StringNa
 
 ## Resets fatigue state for a worker (e.g., on death, capture, conversion).
 func reset_worker_fatigue(worker_id: int) -> void:
-	_worker_fatigue.erase(worker_id)
+	_worker_last_task.erase(worker_id)
+	_worker_fatigue_time.erase(worker_id)
 
 
 ## Returns current fatigue state for a worker (for debug/telemetry).
 func get_worker_fatigue_state(worker_id: int) -> Dictionary:
-	var state: Dictionary = _worker_fatigue.get(worker_id, {}) as Dictionary
+	var fatigue_time: float = float(_worker_fatigue_time.get(worker_id, 0.0))
 	return {
-		"fatigue_time": float(state.get("fatigue_time", 0.0)),
-		"efficiency": _calculate_efficiency_from_fatigue(float(state.get("fatigue_time", 0.0))),
+		"fatigue_time": fatigue_time,
+		"efficiency": _calculate_efficiency_from_fatigue(fatigue_time),
 	}
 
 
@@ -94,4 +98,5 @@ static func _calculate_efficiency_from_fatigue(fatigue_time: float) -> float:
 
 ## Clears all cached state (e.g., on match restart).
 func reset_all_state() -> void:
-	_worker_fatigue.clear()
+	_worker_last_task.clear()
+	_worker_fatigue_time.clear()

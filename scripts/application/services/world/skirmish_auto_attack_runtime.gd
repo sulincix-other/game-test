@@ -33,9 +33,9 @@ const SPATIAL_CELL_SIZE: float = 2.0
 ## target validation still runs every tick); bounds the acquisition delay to
 ## one tick while halving idle scan/spatial-query cost in large battles.
 const IDLE_ACQUIRE_INTERVAL_TICKS: int = 2
-## Massive battles spread idle target acquisition to every 3rd tick (10 Hz at
-## 30 Hz simulation); small/medium games keep the 2-tick cadence (tests intact).
-const MASS_IDLE_ACQUIRE_INTERVAL_TICKS: int = 6
+## Massive battles spread idle target acquisition to every 8th tick (~3.75 Hz
+## at 30 Hz simulation); small/medium games keep the 2-tick cadence (tests intact).
+const MASS_IDLE_ACQUIRE_INTERVAL_TICKS: int = 8
 const MASS_UNIT_ACQUIRE_THRESHOLD: int = 256
 const SPATIAL_CELL_MASK: int = 0xffff
 const SPATIAL_OWNER_SHIFT: int = 32
@@ -227,7 +227,7 @@ func tick(units: Array[SkirmishUnitEntity]) -> void:
 			continue
 		var snap_owner: int = unit.owner_player_id
 		var snap_id: int = unit.entity_id
-		var snap_pos: Vector3 = unit.global_position
+		var snap_pos: Vector3 = unit.position
 		if (
 			acquire_idle and snap_owner > 0 and snap_owner < flat_owner_slots
 			and snap_id > 0 and is_finite(snap_pos.x) and is_finite(snap_pos.z)
@@ -354,7 +354,7 @@ func tick(units: Array[SkirmishUnitEntity]) -> void:
 		var hostile_ids: Array[int] = prev_hostiles
 		if hostile_ids.is_empty():
 			continue
-		var unit_pos: Vector3 = unit.global_position
+		var unit_pos: Vector3 = unit.position
 		var max_distance: float = vision + AutoAttackRules.DISTANCE_EPSILON
 		var max_distance_sq: float = max_distance * max_distance + 0.000001
 		var owner_cache: Dictionary = prev_cache
@@ -595,7 +595,7 @@ func _validate_running_only(
 		var target: SkirmishUnitEntity = record.target
 		if target == null or not is_instance_valid(target):
 			_state.erase(unit_id)
-			if AutoAttackRules.should_return_to_anchor(record.anchor, unit.global_position):
+			if AutoAttackRules.should_return_to_anchor(record.anchor, unit.position):
 				_world.request_move(unit.owner_player_id, [unit_id] as Array[int], record.anchor)
 			else:
 				unit.order_stop()
@@ -610,7 +610,7 @@ func _validate_running_only(
 			and _world.is_hostile(owner_id, target_owner)
 			and unit._task == SkirmishUnitEntity.TASK_ATTACK
 			and unit._task_target_id == target_id
-			and _within_leash(record.anchor, target.global_position, record.vision_range)
+			and _within_leash(record.anchor, target.position, record.vision_range)
 		)
 		if still_valid and fog_enabled:
 			if owner_id != last_owner_id:
@@ -621,14 +621,14 @@ func _validate_running_only(
 			if cached_visible != null and (int(cached_visible) >> 1) == last_owner_revision:
 				still_valid = (int(cached_visible) & 1) != 0
 			else:
-				var target_pos: Vector3 = target.global_position
+				var target_pos: Vector3 = target.position
 				var visible: bool = _is_position_visible_fast(owner_id, target_pos.x, target_pos.z)
 				last_owner_cache[target_id] = (last_owner_revision << 1) | (1 if visible else 0)
 				still_valid = visible
 		if still_valid:
 			continue
 		_state.erase(unit_id)
-		if AutoAttackRules.should_return_to_anchor(record.anchor, unit.global_position):
+		if AutoAttackRules.should_return_to_anchor(record.anchor, unit.position):
 			_world.request_move(owner_id, [unit_id] as Array[int], record.anchor)
 		else:
 			unit.order_stop()
@@ -748,7 +748,7 @@ func _select_target(
 		var entity_id: int = other.entity_id
 		if entity_id <= 0:
 			continue
-		var other_position: Vector3 = other.global_position
+		var other_position: Vector3 = other.position
 		if not other_position.is_finite():
 			continue
 		var dx: float = from.x - other_position.x

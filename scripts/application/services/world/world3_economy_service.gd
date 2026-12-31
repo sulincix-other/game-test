@@ -108,7 +108,7 @@ func _get_passive_income_breakdown_cached(player_id: int) -> Dictionary:
 		buildings_snapshot.append({
 			"entity_id": building.entity_id,
 			"owner_id": building.owner_player_id,
-			"position": Vector2(building.global_position.x, building.global_position.z),
+			"position": Vector2(building.position.x, building.position.z),
 			"constructed": building.is_constructed(),
 			"alive": building.is_alive(),
 			"definition": building.definition,
@@ -417,7 +417,7 @@ func handle_field_depleted(building: BuildingEntity, _player_id: int) -> void:
 		"building_id": building.definition.building_id,
 		"entity_id": building.entity_id,
 		"player_id": owner_id,
-		"position": _world._ground_position(building.global_position),
+		"position": _world._ground_position(building.position),
 		"capacity": field_state.get_capacity(),
 		"renew_wood_cost": cost,
 	})

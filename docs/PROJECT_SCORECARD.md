@@ -1,5 +1,11 @@
 # Wars of Zurna — Project Readiness Scorecard (40-category detailed rubric)
 
+## Revision 114 — 8-player AI late-game world/route/visual-performance wave (2026-12-31)
+
+- **No score change: snapshot 96.9 / 100 (weighted 96.91, 40 categories); #37 stays 99 while 1000v1000 60 FPS is open.** Post-1.5.5 wave on `e16bd7f`; no version bump; server authority, deterministic `RoutePlanner`, 5 AI profiles, `AiRuntimeConfig` time-slicing/route budget, fixed manual graphics quality and strict full-3D/limb animation unchanged.
+- **8p AI world-tick cuts:** natural-obstacle spatial data now updates incrementally (per-cell flat buckets + clear-cache coverage counts instead of rebuilding the 1,440-tree mask on every felled tree/building version; obstacle cell flat keyed to natural-obstacle version; static clear-cache prewarmed at match start). `RouteBlockMask` OBB/bridge/ditch overlays use cached integer cell lists (`RouteBlockOverlay`), `RoutePlanner` heuristic/assume-connected/DDA free-cell line-clear/edge cache/inline all-free fast path extracted helper `route_planner_line.gd`; wall cache adds cell-bucketed OBB index `SkirmishObbSpatialIndex`; push-out event path uses the solid cell map (`ensure_solid_blocker_cache` + per-unit candidate check) instead of scanning every blocker per unit; towers cache hostile lists/reuse spacing scratch; bird/animal behavior tick uses cached world callables (`WildAnimalBehaviorContext`), allocation-free result buffers and in-place boar prefilter; worker fatigue state is flat dictionary state; placement building grid cache uses cached per-building OBBs; territory owner/contested view refresh deferred; territory HUD ignores entity-spawn floods and skips minimap/terrain rebuild for score-only ticks; unit/building visual templates prebatched in `UnitModelBatcher`/`BuildingEntity` so late-game training/completions instantiate shared-resource templates instead of rebuilding 50–150 primitive meshes inside simulation ticks; lazy building site model extended to Fields.
+- **Evidence (headless 8p 480 s seed 4242 all-AI, same-session paired logs `/tmp/opencode/rev114_ai8_p7.log` baseline → `/tmp/opencode/rev114_ai8_p12.log`):** window world tick avg **4.639→3.964** (0–120 s), **5.259→4.102** (120–240), **7.709→5.189** (240–360), **8.084→6.083** (360–480; late-game -25%); `world_advance` probe **8.337→6.439** (p95 12.302→7.905); probes `world_tick_units` 2.55→2.18, `world_tick_workers` 1.58→1.29, `world_tick_resource_nodes` 1.76→1.52, `world_tick_towers` 0.91→0.89, `world_ai_manager` 0.69→0.80, `world_territory_tick` 2.16→0.27 (score HUD/minimap spikes removed); route probe avg **5.625→4.278 ms** / max **18.624→14.158** (pull avg 2.30→1.37 via DDA + step 0.14, astar avg 3.55→2.93, resolve max 11.39→0.194); route mask sync ~0.67→0.91 ms synthetic; Remaining per-window max tick 51–74 ms from a single contested/owner site event + AI placement + long route stacking (deferred territory view refresh reduces it, further work remains); fingerprint `912750744` stable across p11/p12. Scorecard reconciliation: full suite **89 suites / 721 tests / 721 passed / 0 failed / 23,890 assertions**; validator **227 `.tres` 0 errors / 0 warnings**; hygiene **4/4**; `git diff --check` clean; CODEBASE_MAP regenerated (`e16bd7f-rev114`).
+
 ## Revision 112 — 8-player AI resource-index/decision wave + placement/visual spawn cuts (2026-12-31)
 
 - **No score change: snapshot 96.9 / 100 (weighted 96.91, 40 categories); #37 stays 99 while 1000v1000 60 FPS is open.** Post-1.5.5 wave on `7525c23`; no version bump; server authority, deterministic `RoutePlanner`, 5 AI profiles, `AiRuntimeConfig` time-slicing/route budget, fixed manual graphics quality and strict full-3D/limb animation unchanged.
@@ -611,9 +617,9 @@
   server `free()->queue_free()` fix, AGENTS.md test-efficiency rule `0a13e1e`.
 - **Scale:** 0–100 per category; weighted total uses weights summing to 100. A category is
   100 only when every listed criterion is implemented, verified and documented with no
-  material known limitation. Current total: **96.9 / 100** (Rev 112; 40 categories; weighted 96.91).
+  material known limitation. Current total: **96.9 / 100** (Rev 114; 40 categories; weighted 96.91).
 
-## Score at Rev 112 — 40 categories (weighted total 96.91; snapshot 96.9; scores unchanged from Rev 94)
+## Score at Rev 114 — 40 categories (weighted total 96.91; snapshot 96.9; scores unchanged from Rev 94)
 
 | # | Category | Weight | Score | Wtd | Detailed analysis (evidence → gaps to 100) |
 |---:|---|---:|---:|---:|---|

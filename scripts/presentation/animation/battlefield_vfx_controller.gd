@@ -68,6 +68,7 @@ var _effects: Array[VfxRecords.EffectRecord] = []
 var _spawned_counts: Dictionary = {}   # StringName -> int
 var _auto_process: bool = true
 var _visibility_provider: Callable = Callable()
+var _has_visibility_provider: bool = false
 var _spawner: VfxSpawner = VfxSpawner.new()
 var _reconcile_seen: Dictionary = {}
 var _reconcile_removed: Array[int] = []
@@ -115,18 +116,20 @@ func is_auto_processing() -> bool:
 ## Default unset keeps the original behavior. Pass an empty Callable to clear.
 func set_visibility_provider(provider: Callable) -> void:
 	_visibility_provider = provider
+	_has_visibility_provider = provider.is_valid()
 
 
 func clear_visibility_provider() -> void:
 	_visibility_provider = Callable()
+	_has_visibility_provider = false
 
 
 func has_visibility_provider() -> bool:
-	return _visibility_provider.is_valid()
+	return _has_visibility_provider
 
 
 func _is_anchor_visible(position: Vector3, radius: float = 2.0) -> bool:
-	if not _visibility_provider.is_valid():
+	if not _has_visibility_provider:
 		return true
 	var value: Variant = _visibility_provider.call(position, maxf(radius, 0.0))
 	if value is bool:
@@ -453,7 +456,79 @@ func _tick_tracked(step: float) -> void:
 				if _is_anchor_visible(record.last_pos, 2.0):
 					_spawn_death_puff(record.last_pos, record.entity_id)
 			continue
-		_tick_entity(record, step, _tower_scratch)
+		var unit: SkirmishUnitEntity = record.unit_entity
+		if unit == null:
+			_tick_entity(record, step, _tower_scratch)
+			continue
+		var pos: Vector3 = unit.position
+		if _has_visibility_provider:
+			var vis_ok: bool = record.visible_cached
+			if not record.visibility_checked or _clock >= record.next_visibility_check:
+				var first_check: bool = not record.visibility_checked
+				record.visibility_checked = true
+				var stagger: float = VISIBILITY_REFRESH_INTERVAL * float(
+					posmod(record.entity_id * 37 + 11, 64)
+				) / 64.0
+				record.next_visibility_check = _clock + VISIBILITY_REFRESH_INTERVAL + (
+					stagger if first_check else 0.0
+				)
+				vis_ok = _is_anchor_visible(pos, 2.0)
+				record.visible_cached = vis_ok
+			if not vis_ok:
+				record.was_hidden = true
+				_sync_hidden_baseline(record, entity, pos)
+				continue
+		else:
+			record.was_hidden = false
+		if record.was_hidden:
+			record.was_hidden = false
+			_sync_hidden_baseline(record, entity, pos)
+		var ustate: UnitState = unit._state
+		if ustate == null or not ustate._is_alive:
+			if not record.death_puffed:
+				record.death_puffed = true
+				record.dead = true
+				_spawn_death_puff(pos, record.entity_id)
+			record.last_pos = pos
+			continue
+		if record.has_health:
+			var health_now: float = ustate._current_health
+			if health_now < record.last_health - HEALTH_DROP_EPSILON:
+				if health_now <= 0.0:
+					record.dead = true
+				else:
+					_spawn_hit_spark_at(pos + Vector3(0.0, 1.0, 0.0), COLOR_SPARK, 1.0)
+					_maybe_spawn_tower_shot(entity, pos, _tower_scratch)
+			record.last_health = health_now
+		var task: StringName = unit._task
+		if record.has_cooldown and (task == &"attack" or record.last_cooldown > 0.0):
+			var cooldown_now: float = unit._attack_cooldown
+			if task == &"attack" and cooldown_now > record.last_cooldown + COOLDOWN_JUMP_EPSILON:
+				if record.is_ranged:
+					var target: Node3D = _resolve_target_entity(unit._task_target_id)
+					if target != null and is_instance_valid(target) and VfxEntityReaders.is_alive(target):
+						var muzzle_height: float = VfxConstants.projectile_muzzle_height(record.projectile_profile)
+						var from_pos: Vector3 = pos + Vector3(0.0, muzzle_height, 0.0)
+						var to_pos: Vector3 = target.position + Vector3(0.0, 0.8, 0.0)
+						_spawn_projectile(from_pos, to_pos, record.entity_id, record.projectile_profile)
+			record.last_cooldown = cooldown_now
+		if record.is_worker and task == &"gather":
+			record.gather_timer += step
+			if record.gather_timer >= GATHER_PERIOD:
+				record.gather_timer = fmod(record.gather_timer, GATHER_PERIOD)
+				var gather_target: Node3D = _resolve_target_entity(unit._task_target_id)
+				if gather_target != null and is_instance_valid(gather_target) and VfxEntityReaders.is_resource_node(gather_target):
+					_spawn_gather_chips(pos, gather_target, record.entity_id)
+		else:
+			record.gather_timer = 0.0
+		if record.is_healer:
+			record.ambient_timer += step
+			if record.ambient_timer >= AMBIENT_PERIOD:
+				record.ambient_timer = fmod(record.ambient_timer, AMBIENT_PERIOD)
+				_spawn_heal_glow(pos + Vector3(0.0, 1.15, 0.0), record.entity_id)
+		else:
+			record.ambient_timer = 0.0
+		record.last_pos = pos
 
 
 func _record_alive(record: VfxRecords.TrackedEntity, entity: Node3D) -> bool:
@@ -506,7 +581,7 @@ func _record_task(record: VfxRecords.TrackedEntity, entity: Node3D) -> StringNam
 
 
 func _record_anchor_visible(record: VfxRecords.TrackedEntity, pos: Vector3, radius: float) -> bool:
-	if not _visibility_provider.is_valid():
+	if not _has_visibility_provider:
 		record.was_hidden = false
 		return true
 	if not record.visibility_checked or _clock >= record.next_visibility_check:
@@ -524,7 +599,7 @@ func _record_anchor_visible(record: VfxRecords.TrackedEntity, pos: Vector3, radi
 
 func _tick_entity(record: VfxRecords.TrackedEntity, step: float, towers: Array[VfxRecords.TowerInfo]) -> void:
 	var entity: Node3D = record.entity
-	var pos: Vector3 = entity.global_position
+	var pos: Vector3 = record.unit_entity.position if record.unit_entity != null else entity.global_position
 	if not _record_anchor_visible(record, pos, 2.0 if record.kind == &"unit" else 3.5):
 		record.was_hidden = true
 		_sync_hidden_baseline(record, entity, pos)
@@ -603,7 +678,7 @@ func _tick_unit(record: VfxRecords.TrackedEntity, entity: Node3D, pos: Vector3, 
 				if target != null and is_instance_valid(target) and VfxEntityReaders.is_alive(target):
 					var muzzle_height: float = VfxConstants.projectile_muzzle_height(record.projectile_profile)
 					var from_pos: Vector3 = pos + Vector3(0.0, muzzle_height, 0.0)
-					var to_pos: Vector3 = target.global_position + Vector3(0.0, 0.8, 0.0)
+					var to_pos: Vector3 = target.position + Vector3(0.0, 0.8, 0.0)
 					_spawn_projectile(from_pos, to_pos, record.entity_id, record.projectile_profile)
 		record.last_cooldown = cooldown_now
 
@@ -720,7 +795,6 @@ func _update_flight(effect: VfxRecords.EffectRecord, t: float) -> void:
 		if effect.arc_height > 0.0:
 			flight_pos.y += 4.0 * effect.arc_height * t * (1.0 - t)
 		node.position = flight_pos
-		node.transparency = 0.0
 	if t >= 1.0:
 		if effect.spawn_impact:
 			_spawn_hit_spark_at(effect.to, effect.impact_color, 0.7)
@@ -807,7 +881,7 @@ func _register_effect(effect: VfxRecords.EffectRecord) -> void:
 func _spawn_projectile(
 	from_pos: Vector3, to_pos: Vector3, seed_id: int, profile: StringName = &"arrow"
 ) -> void:
-	if _tracked.size() > 512 and _effects.size() >= 72:
+	if _tracked.size() > 512 and _effects.size() >= 40:
 		return
 	_register_effect(_spawner.spawn_projectile(from_pos, to_pos, seed_id, profile))
 
@@ -819,12 +893,14 @@ func _spawn_tower_shot(from_pos: Vector3, to_pos: Vector3, seed_id: int) -> void
 func _spawn_hit_spark_at(pos: Vector3, color: Color, scale_mul: float) -> void:
 	# Under mass-battle effect pressure, skip transient spark bursts once the
 	# pool is busy so projectile visuals and eviction churn stay bounded.
-	if _tracked.size() > 512 and _effects.size() >= 32:
+	if _tracked.size() > 512 and _effects.size() >= 18:
 		return
 	_register_effect(_spawner.spawn_hit_spark_at(pos, color, scale_mul))
 
 
 func _spawn_death_puff(pos: Vector3, seed_id: int) -> void:
+	if _tracked.size() > 512 and _effects.size() >= 48:
+		return
 	_register_effect(_spawner.spawn_death_puff(pos, seed_id))
 
 

@@ -57,7 +57,7 @@ func get_hero_defense_post_position() -> Vector3:
 		return Vector3.ZERO
 	var town_center: BuildingEntity = _ai._get_own_town_center()
 	if town_center != null:
-		return town_center.global_position + _ai.HERO_DEFENSE_POST_OFFSET
+		return town_center.position + _ai.HERO_DEFENSE_POST_OFFSET
 	var fallback: BuildingEntity = null
 	var own_buildings: Array[BuildingEntity] = _ai._own_buildings()
 	for building: BuildingEntity in own_buildings:
@@ -75,7 +75,7 @@ func get_hero_defense_post_position() -> Vector3:
 				fallback = building
 				break
 	if fallback != null:
-		return fallback.global_position + _ai.HERO_DEFENSE_POST_OFFSET
+		return fallback.position + _ai.HERO_DEFENSE_POST_OFFSET
 	return _ai._get_own_town_center_position() + _ai.HERO_DEFENSE_POST_OFFSET
 
 
@@ -85,7 +85,7 @@ func _hero_defended_points(post: Vector3) -> Array[Vector3]:
 		return points
 	for building: BuildingEntity in _ai._own_buildings():
 		if building.is_constructed() and building.definition != null:
-			points.append(building.global_position)
+			points.append(building.position)
 	return points
 
 
@@ -107,7 +107,7 @@ func _find_hero_defense_target(post: Vector3) -> SkirmishUnitEntity:
 		return null
 	var defended_points: Array[Vector3] = _hero_defended_points(post)
 	var hero: SkirmishUnitEntity = _ai._world.get_unit_by_id(hero_ids[0])
-	var origin: Vector3 = hero.global_position if hero != null else post
+	var origin: Vector3 = hero.position if hero != null else post
 	var best: SkirmishUnitEntity = null
 	var best_distance: float = INF
 	var hotspot_skip_radius: float = (
@@ -131,16 +131,16 @@ func _find_hero_defense_target(post: Vector3) -> SkirmishUnitEntity:
 				continue
 			if _ai._world.is_fog_enabled() and not _ai._world.is_entity_visible_to(_ai._player_id, enemy):
 				continue
-			if _ai._planar_distance(enemy.global_position, post) > _ai.HERO_DEFENSE_LEASH_RADIUS:
+			if _ai._planar_distance(enemy.position, post) > _ai.HERO_DEFENSE_LEASH_RADIUS:
 				continue
 			var near_home: bool = false
 			for point: Vector3 in defended_points:
-				if _ai._planar_distance(enemy.global_position, point) <= _ai.HERO_DEFENSE_THREAT_RADIUS:
+				if _ai._planar_distance(enemy.position, point) <= _ai.HERO_DEFENSE_THREAT_RADIUS:
 					near_home = true
 					break
 			if not near_home:
 				continue
-			var distance: float = _ai._planar_distance(enemy.global_position, origin)
+			var distance: float = _ai._planar_distance(enemy.position, origin)
 			if (
 				best == null or distance < best_distance - 0.0001
 				or (absf(distance - best_distance) <= 0.0001 and enemy.entity_id < best.entity_id)
@@ -166,8 +166,8 @@ func _assign_hero_defense(hero_ids: Array[int] = []) -> void:
 			continue
 		var can_engage: bool = (
 			target != null
-			and _ai._planar_distance(hero.global_position, post) <= _ai.HERO_DEFENSE_LEASH_RADIUS
-			and _ai._planar_distance(target.global_position, post) <= _ai.HERO_DEFENSE_LEASH_RADIUS
+			and _ai._planar_distance(hero.position, post) <= _ai.HERO_DEFENSE_LEASH_RADIUS
+			and _ai._planar_distance(target.position, post) <= _ai.HERO_DEFENSE_LEASH_RADIUS
 		)
 		if can_engage:
 			if hero.get_task() == SkirmishUnitEntity.TASK_ATTACK and hero.get_task_target_id() == target_id:
@@ -175,7 +175,7 @@ func _assign_hero_defense(hero_ids: Array[int] = []) -> void:
 			var attack_ids: Array[int] = [hero_id]
 			if _ai._order_gate().request_attack(attack_ids, target_id):
 				continue
-		var distance_to_post: float = _ai._planar_distance(hero.global_position, post)
+		var distance_to_post: float = _ai._planar_distance(hero.position, post)
 		if distance_to_post > _ai.HERO_DEFENSE_HOLD_RADIUS:
 			if (
 				hero.get_task() == SkirmishUnitEntity.TASK_MOVE
@@ -242,7 +242,7 @@ func _try_ai_hero_relic_pickup(hero_ids: Array[int]) -> bool:
 			var pickup_pos: Vector3 = position as Vector3
 			if not _ai._query_cache._on_home_island(pickup_pos):
 				continue
-			var distance: float = _ai._planar_distance(hero.global_position, pickup_pos)
+			var distance: float = _ai._planar_distance(hero.position, pickup_pos)
 			if distance > HeroRpgRules.AI_RELIC_SEEK_RADIUS:
 				continue
 			var pickup_id: int = int(pickup.get("entity_id", 0))
@@ -272,9 +272,9 @@ func _hero_has_escort(hero_id: int, army_ids: Array[int]) -> bool:
 	var centroid: Vector3 = _ai._fighters_centroid(army_ids)
 	if not centroid.is_finite():
 		return false
-	if _ai._planar_distance(hero.global_position, centroid) > _ai.HERO_ESCORT_JOIN_RADIUS:
+	if _ai._planar_distance(hero.position, centroid) > _ai.HERO_ESCORT_JOIN_RADIUS:
 		return false
-	return not _hero_is_ahead_of_army(hero.global_position, centroid)
+	return not _hero_is_ahead_of_army(hero.position, centroid)
 
 
 func _hero_should_stay_with_army(hero_id: int, army_ids: Array[int]) -> bool:
@@ -284,9 +284,9 @@ func _hero_should_stay_with_army(hero_id: int, army_ids: Array[int]) -> bool:
 	if hero == null or not hero.is_alive():
 		return false
 	var centroid: Vector3 = _ai._fighters_centroid(army_ids)
-	if _ai._planar_distance(hero.global_position, centroid) > _ai.HERO_ESCORT_LEASH_RADIUS:
+	if _ai._planar_distance(hero.position, centroid) > _ai.HERO_ESCORT_LEASH_RADIUS:
 		return false
-	return not _hero_is_ahead_of_army(hero.global_position, centroid)
+	return not _hero_is_ahead_of_army(hero.position, centroid)
 
 
 func _hero_is_ahead_of_army(hero_position: Vector3, army_centroid: Vector3) -> bool:
@@ -295,8 +295,8 @@ func _hero_is_ahead_of_army(hero_position: Vector3, army_centroid: Vector3) -> b
 	var target: Node3D = _ai._world.get_entity_by_id(_ai._attack_last_target_id)
 	if target == null or not is_instance_valid(target):
 		return false
-	var hero_distance: float = _ai._planar_distance(hero_position, target.global_position)
-	var army_distance: float = _ai._planar_distance(army_centroid, target.global_position)
+	var hero_distance: float = _ai._planar_distance(hero_position, target.position)
+	var army_distance: float = _ai._planar_distance(army_centroid, target.position)
 	return army_distance - hero_distance > _ai.HERO_AHEAD_MARGIN
 
 

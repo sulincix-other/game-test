@@ -87,7 +87,7 @@ func _cached_field_placement_in_live_aura(
 		):
 			continue
 		if _snapped_within_aura(
-			snapped, building.global_position, building.definition.income_field_aura_radius
+			snapped, building.position, building.definition.income_field_aura_radius
 		):
 			return true
 	return false
@@ -104,7 +104,7 @@ func _cached_income_placement_in_live_aura(
 			or building.definition == null or not building.definition.is_field()
 		):
 			continue
-		if _snapped_within_aura(snapped, building.global_position, aura_radius):
+		if _snapped_within_aura(snapped, building.position, aura_radius):
 			return true
 	return false
 
@@ -202,7 +202,7 @@ func _find_placement_uncached(building_id: StringName) -> Vector3:
 				continue
 			has_field_aura_building = true
 			var field_spot: Vector3 = _find_placement_in_aura(
-				aura_building.global_position, definition,
+				aura_building.position, definition,
 				aura_building.definition.income_field_aura_radius
 			)
 			if is_finite(field_spot.x):
@@ -216,12 +216,12 @@ func _find_placement_uncached(building_id: StringName) -> Vector3:
 				and field_building.definition != null and field_building.definition.is_field()
 			):
 				var farm_spot: Vector3 = _find_placement_in_aura(
-					field_building.global_position, definition, definition.income_field_aura_radius
+					field_building.position, definition, definition.income_field_aura_radius
 				)
 				if is_finite(farm_spot.x):
 					return farm_spot
 	var bounds: Rect2 = _ai._world.get_bounds()
-	var center: Vector3 = camp.global_position if camp != null else _ai._home_position
+	var center: Vector3 = camp.position if camp != null else _ai._home_position
 	var center_radius: float = camp.get_footprint_radius() if camp != null else _ai._town_center_footprint_radius()
 	var spacing_obbs: Array[Dictionary] = _own_building_spacing_obbs()
 	var start_step: int = (
@@ -269,7 +269,7 @@ func _own_building_spacing_obbs() -> Array[Dictionary]:
 		if other.definition == null:
 			continue
 		result.append(FootprintCollision.make_building_obb(
-			other.global_position, other.definition.footprint, other.get_yaw()
+			other.position, other.definition.footprint, other.get_yaw()
 		))
 	return result
 
@@ -365,7 +365,7 @@ func _find_dock_placement(definition: BuildingDefinition) -> Vector3:
 	var anchor := Vector2(_ai._home_position.x, _ai._home_position.z)
 	var camp: BuildingEntity = _ai._get_own_town_center()
 	if camp != null:
-		anchor = Vector2(camp.global_position.x, camp.global_position.z)
+		anchor = Vector2(camp.position.x, camp.position.z)
 	var candidates: Array[Vector2] = _dock_shore_candidates(map_definition)
 	if candidates.is_empty():
 		return Vector3(INF, 0.0, 0.0)

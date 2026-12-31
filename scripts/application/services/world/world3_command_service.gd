@@ -276,7 +276,7 @@ func _plan_group_slots(
 	var centroid := Vector3.ZERO
 	for unit: SkirmishUnitEntity in units:
 		ids.append(unit.entity_id)
-		centroid += unit.global_position
+		centroid += unit.position
 	if units.is_empty():
 		return {}
 	centroid /= float(units.size())
@@ -419,7 +419,7 @@ func _start_attack_move(
 	unit: SkirmishUnitEntity, destination: Vector3, raw_destination: Vector3,
 	formation: StringName
 ) -> void:
-	var start: Vector3 = unit.global_position
+	var start: Vector3 = unit.position
 	_world._command_orders[unit.entity_id] = {
 		"type": &"attack_move",
 		"destination": destination,
@@ -437,7 +437,7 @@ func _start_patrol(
 	unit: SkirmishUnitEntity, destination: Vector3, raw_destination: Vector3,
 	formation: StringName, return_facing: Vector3 = Vector3.ZERO
 ) -> void:
-	var start: Vector3 = unit.global_position
+	var start: Vector3 = unit.position
 	var facing_to_target := Vector3(destination.x - start.x, 0.0, destination.z - start.z)
 	if facing_to_target.length_squared() < 0.0001:
 		facing_to_target = return_facing if return_facing.length_squared() > 0.0001 else _unit_facing(unit)
@@ -523,7 +523,7 @@ func _command_candidates_for(unit: SkirmishUnitEntity, cache: Dictionary) -> Arr
 			var candidate_owner: int = candidate_unit.owner_player_id
 			if candidate_owner <= 0 or not hostile_set.has(candidate_owner) or candidate_unit.entity_id <= 0:
 				continue
-			var candidate_position: Vector3 = candidate_unit.global_position
+			var candidate_position: Vector3 = candidate_unit.position
 			if fog_enabled and not _world.is_position_visible_to(owner_id, candidate_position):
 				continue
 			list.append({
@@ -544,7 +544,7 @@ func _command_candidates_for(unit: SkirmishUnitEntity, cache: Dictionary) -> Arr
 				var building_def: BuildingDefinition = building.definition
 				if building_def != null and SiegeRules.requires_siege_attacker(building_def):
 					continue
-			var building_position: Vector3 = building.global_position
+			var building_position: Vector3 = building.position
 			if fog_enabled and not _world.is_position_visible_to(owner_id, building_position):
 				continue
 			list.append({
@@ -584,18 +584,18 @@ func _tick_command_order_unit(unit: SkirmishUnitEntity, candidates_by_owner: Dic
 	if state.is_empty():
 		return
 	var order_type: StringName = state.get("type", &"") as StringName
-	var destination: Vector3 = state.get("destination", unit.global_position) as Vector3
+	var destination: Vector3 = state.get("destination", unit.position) as Vector3
 	var raw_destination: Vector3 = state.get("raw_destination", destination) as Vector3
 	var radius: float = float(state.get("acquisition_radius", OrderRules.DEFAULT_ACQUISITION_RADIUS))
 	var task: StringName = unit.get_task()
 	if task == SkirmishUnitEntity.TASK_ATTACK:
 		var current_target_id: int = unit.get_task_target_id()
 		var current_target: Node3D = _world.get_entity_by_id(current_target_id)
-		var anchor: Vector3 = state.get("anchor", unit.global_position) as Vector3
+		var anchor: Vector3 = state.get("anchor", unit.position) as Vector3
 		var still_valid: bool = (
 			current_target != null and is_instance_valid(current_target)
 			and _world._is_enemy_attack_target(current_target, unit.owner_player_id)
-			and OrderRules.is_within_leash(anchor, current_target.global_position, radius)
+			and OrderRules.is_within_leash(anchor, current_target.position, radius)
 		)
 		if still_valid:
 			state["target_id"] = current_target_id
@@ -612,14 +612,14 @@ func _tick_command_order_unit(unit: SkirmishUnitEntity, candidates_by_owner: Dic
 	var target_id: int = int(state.get("target_id", 0))
 	var issued_move: bool = bool(state.get("issued_move", false))
 	if task == SkirmishUnitEntity.TASK_IDLE and target_id == 0 and issued_move:
-		var distance_to_destination: float = AutoAttackRules.planar_distance(unit.global_position, destination)
+		var distance_to_destination: float = AutoAttackRules.planar_distance(unit.position, destination)
 		if distance_to_destination > OrderRules.DEFAULT_ARRIVAL_DISTANCE:
 			# Move ended early (blocked/stalled): finish this order cleanly.
 			_finish_command_order(unit, order_type)
 			return
 	var candidates: Array[Dictionary] = _command_candidates_for(unit, candidates_by_owner)
 	var decision: Dictionary = OrderRules.decide_attack_move(
-		unit.global_position, destination, candidates, 0, Vector3.ZERO, false,
+		unit.position, destination, candidates, 0, Vector3.ZERO, false,
 		Vector3.INF, radius, OrderRules.DEFAULT_ARRIVAL_DISTANCE
 	)
 	var action: StringName = decision.get("action", &"idle") as StringName
@@ -642,7 +642,7 @@ func _tick_command_order_unit(unit: SkirmishUnitEntity, candidates_by_owner: Dic
 		var acquired_id: int = int(decision.get("target_id", 0))
 		if acquired_id > 0:
 			if task != SkirmishUnitEntity.TASK_ATTACK:
-				state["anchor"] = unit.global_position
+				state["anchor"] = unit.position
 				state["issued_move"] = false
 				_world._blocked_attack_time.erase(unit.entity_id)
 				_world._attack_route_targets.erase(unit.entity_id)

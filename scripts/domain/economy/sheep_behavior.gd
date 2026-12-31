@@ -330,6 +330,9 @@ func _pick_wander_target(pos: Vector3, is_walkable: Callable) -> bool:
 	return false
 
 
+var _move_result: Dictionary = {}
+
+
 func _try_move(
 	pos: Vector3,
 	forward: Vector2,
@@ -337,33 +340,18 @@ func _try_move(
 	is_walkable: Callable,
 	ground_height: Callable
 ) -> Dictionary:
-	var candidates: Array[Vector2] = [forward, Vector2(forward.x, 0.0), Vector2(0.0, forward.y)]
-	for move: Vector2 in candidates:
-		if move.length_squared() <= 0.0000001:
-			continue
-		var candidate := Vector3(pos.x + move.x, pos.y, pos.z + move.y)
-		var home_distance: float = _planar_distance(candidate, _home)
-		# Outside the leash a sheep may only move back toward home, never further.
-		if home_distance > leash_radius and home_distance >= _planar_distance(pos, _home):
-			continue
-		if not _is_walkable(is_walkable, candidate.x, candidate.z):
-			continue
-		if ground_height.is_valid():
-			var height_value: Variant = ground_height.call(candidate.x, candidate.z)
-			if (height_value is float or height_value is int) and is_finite(float(height_value)):
-				candidate.y = float(height_value)
-		return {"position": candidate, "moved": true, "blocked": false}
-	return {"position": pos, "moved": false, "blocked": true}
+	return WildAnimalContext.try_cardinal_move(
+		pos, forward, leash_radius, _home, is_walkable, ground_height, _move_result
+	)
 
-
+var _result_cache: Dictionary = {}
 func _result(pos: Vector3, yaw: float) -> Dictionary:
-	return {
-		"position": pos,
-		"yaw": wrapf(yaw, -PI, PI),
-		"moved": _moved,
-		"mode": get_mode(),
-		"speed_ratio": _speed_ratio if _moved else 0.0,
-	}
+	_result_cache["position"] = pos
+	_result_cache["yaw"] = wrapf(yaw, -PI, PI)
+	_result_cache["moved"] = _moved
+	_result_cache["mode"] = get_mode()
+	_result_cache["speed_ratio"] = _speed_ratio if _moved else 0.0
+	return _result_cache
 
 
 ## Nearest living unit (any owner) to [param position] among [param units],

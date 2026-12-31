@@ -48,6 +48,10 @@ var _all_blocker_obbs: PackedFloat32Array = PackedFloat32Array()
 var _bridge_obbs: PackedFloat32Array = PackedFloat32Array()
 var _bridge_deck_obbs: PackedFloat32Array = PackedFloat32Array()
 var _naval_blocker_obbs: PackedFloat32Array = PackedFloat32Array()
+var _hard_obb_index: SkirmishObbSpatialIndex = SkirmishObbSpatialIndex.new()
+var _bridge_deck_index: SkirmishObbSpatialIndex = SkirmishObbSpatialIndex.new()
+var _naval_obb_index: SkirmishObbSpatialIndex = SkirmishObbSpatialIndex.new()
+var _all_obb_index: SkirmishObbSpatialIndex = SkirmishObbSpatialIndex.new()
 var _wall_portals: Array[Dictionary] = []
 ## Exact precomputed route masks per planner key + cached natural obstacle data.
 var _route_block_masks: Dictionary = {}
@@ -66,6 +70,7 @@ var last_route_expansions: int = 0
 ## per-step blocker queries skip entity lookups and node method calls.
 var _obstacle_cell_flat: Dictionary = {}
 var _obstacle_cell_flat_version: int = -1
+var _obstacle_cell_flat_ready: bool = false
 ## Coarse presence bitmap over obstacle-grid cells (4 m) for fast empty-region
 ## rejection before cell bucket lookups.
 var _obstacle_present_origin_cx: int = 0
@@ -117,10 +122,13 @@ func reset_for_configure() -> void:
 	_default_naval_route_version = -1
 	_route_obstacle_flat_version = -1
 	_wall_blocker_cache_version = -1
+	_hard_obb_index.clear(); _bridge_deck_index.clear()
+	_naval_obb_index.clear(); _all_obb_index.clear()
 	_wall_portals.clear()
 	_ditch.clear()
 	_obstacle_cell_flat.clear()
 	_obstacle_cell_flat_version = -1
+	_obstacle_cell_flat_ready = false
 	_obstacle_present = PackedByteArray()
 	_obstacle_present_cols = 0
 	_obstacle_present_rows = 0
@@ -333,6 +341,10 @@ func _create_route_planner(mask: RouteBlockMask, radius: float, domain: StringNa
 	var planner := RoutePlanner.new()
 	planner.configure(radius, domain, Callable(mask, "is_point_blocked"))
 	planner.set_coarse_search(domain == &"naval")
+	if domain == &"land":
+		var map: MapDefinition = _world.get_map_definition()
+		planner.set_assume_connected(map == null or map.land_centers.size() < 2)
+		planner.set_heuristic_weight(2.0)
 	return planner
 
 func _sync_route_planner(
@@ -381,6 +393,7 @@ func prewarm_route_blockers() -> void:
 		return
 	_get_route_planner(SkirmishWorld.UNIT_BODY_RADIUS, &"land")
 	_get_route_planner(SkirmishWorld.UNIT_BODY_RADIUS, &"naval")
+	_land_clear_cache.prewarm_static(self)
 
 func _plan_cached_route(
 	_prefix: String, domain: StringName, from: Vector2, to: Vector2
@@ -499,6 +512,10 @@ func _rebuild_wall_blocker_cache() -> void:
 	# completed bridge footprints, never with ditch earthworks themselves.
 	_naval_blocker_obbs = _hard_land_blocker_obbs.duplicate()
 	_naval_blocker_obbs.append_array(_bridge_obbs)
+	_hard_obb_index.build(_hard_land_blocker_obbs)
+	_bridge_deck_index.build(_bridge_deck_obbs)
+	_naval_obb_index.build(_naval_blocker_obbs)
+	_all_obb_index.build(_all_blocker_obbs)
 	_wall_portals = WallPassageRules.find_portals(_wall_blocker_obbs)
 
 func wall_blockers() -> Array[BuildingEntity]: return _wall_blocker_cache
@@ -549,7 +566,7 @@ func _is_position_blocked_for_unit_exact(
 	domain: StringName
 ) -> bool:
 	if domain == &"naval":
-		if _blocked_by_obb_flat(_naval_blocker_obbs, x, z, radius):
+		if _naval_obb_index.overlaps(_naval_blocker_obbs, x, z, radius):
 			return true
 		if _ditch.is_in_filled_channel(x, z):
 			# Filled ditch channels connected to navigable water are ship water.
@@ -559,16 +576,16 @@ func _is_position_blocked_for_unit_exact(
 		return not TerrainShape.is_naval_water(
 			definition, x, z, SkirmishWorld.SHIP_WATER_MARGIN
 		)
-	if _blocked_by_obb_flat(_hard_land_blocker_obbs, x, z, radius):
+	if _hard_obb_index.overlaps(_hard_land_blocker_obbs, x, z, radius):
 		return true
-	if SkirmishDitchNavigation.flat_overlaps(_bridge_deck_obbs, x, z, 0.0):
+	if _bridge_deck_index.overlaps(_bridge_deck_obbs, x, z, 0.0):
 		# Constructed bridge decks are walkable land over water, land and
 		# ditches (deck walkability takes priority over the ditch blocker).
 		return false
 	if _ditch.is_blocked(x, z, radius):
 		# A unit body overlapping the bridge deck shoulder is supported by the
 		# deck instead of colliding with the ditch OBB expanded by unit radius.
-		if not _bridge_deck_obbs.is_empty() and _blocked_by_obb_flat(
+		if not _bridge_deck_obbs.is_empty() and _bridge_deck_index.overlaps(
 			_bridge_deck_obbs, x, z, radius
 		):
 			return false
@@ -693,7 +710,7 @@ func is_position_dry_for_resource(x: float, z: float) -> bool:
 		return false
 	if _wall_blocker_cache_version != _route_blocker_version:
 		_rebuild_wall_blocker_cache()
-	if _blocked_by_obb_flat(_all_blocker_obbs, x, z, 0.3):
+	if _all_obb_index.overlaps(_all_blocker_obbs, x, z, 0.3):
 		return false
 	var definition: MapDefinition = _world._cached_map_definition
 	if definition == null:
@@ -708,56 +725,9 @@ func is_position_dry_for_resource(x: float, z: float) -> bool:
 	return true
 
 func _ensure_obstacle_cell_flat() -> void:
-	if _obstacle_cell_flat_version == _route_blocker_version:
+	if _obstacle_cell_flat_ready:
 		return
-	_obstacle_cell_flat_version = _route_blocker_version
-	_obstacle_cell_flat.clear()
-	for raw_cell: Variant in _natural_obstacle_grid.keys():
-		var cell: Vector2i = raw_cell as Vector2i
-		var bucket: Array = _natural_obstacle_grid[raw_cell] as Array
-		var flat: PackedFloat32Array = PackedFloat32Array()
-		for raw_id: Variant in bucket:
-			var entity: Node3D = _world._entities.get(int(raw_id)) as Node3D
-			if entity == null or not is_instance_valid(entity) or not (entity is ResourceNodeEntity):
-				continue
-			var node: ResourceNodeEntity = entity as ResourceNodeEntity
-			if not node.blocks_land_movement():
-				continue
-			var obstacle_radius: float = node.get_blocking_radius()
-			if obstacle_radius <= 0.0:
-				continue
-			var node_pos: Vector3 = node.global_position
-			flat.append(node_pos.x)
-			flat.append(node_pos.z)
-			flat.append(obstacle_radius)
-		if not flat.is_empty():
-			_obstacle_cell_flat[(cell.x & 0xffff) | ((cell.y & 0xffff) << 16)] = flat
-	var bounds: Rect2 = _world.get_bounds()
-	if bounds.size.x > 0.0 and bounds.size.y > 0.0:
-		var cell_size: float = NaturalObstacleRules.GRID_CELL_SIZE
-		_obstacle_present_origin_cx = floori((bounds.position.x - 8.0) / cell_size)
-		_obstacle_present_origin_cz = floori((bounds.position.y - 8.0) / cell_size)
-		_obstacle_present_cols = int(ceil((bounds.size.x + 16.0) / cell_size)) + 1
-		_obstacle_present_rows = int(ceil((bounds.size.y + 16.0) / cell_size)) + 1
-		var total_cells: int = _obstacle_present_cols * _obstacle_present_rows
-		_obstacle_present.resize(total_cells)
-		_obstacle_present.fill(0)
-		for raw_key: Variant in _obstacle_cell_flat.keys():
-			var packed: int = int(raw_key)
-			var cell_x: int = (packed & 0xffff)
-			if cell_x >= 32768:
-				cell_x -= 65536
-			var cell_z: int = (packed >> 16) & 0xffff
-			if cell_z >= 32768:
-				cell_z -= 65536
-			var px: int = cell_x - _obstacle_present_origin_cx
-			var pz: int = cell_z - _obstacle_present_origin_cz
-			if px >= 0 and pz >= 0 and px < _obstacle_present_cols and pz < _obstacle_present_rows:
-				_obstacle_present[px + pz * _obstacle_present_cols] = 1
-	else:
-		_obstacle_present_cols = 0
-		_obstacle_present_rows = 0
-
+	SkirmishNaturalObstacleFlat.rebuild(self)
 ## True when (x, z) falls inside a mountain core expanded by [param radius].
 func is_mountain_blocked(x: float, z: float, radius: float = 0.0) -> bool:
 	var definition: MapDefinition = _world.get_map_definition()
@@ -767,6 +737,11 @@ func clear_natural_obstacle_grid() -> void:
 	_natural_obstacle_grid.clear()
 	_natural_obstacle_cells.clear()
 	_natural_obstacle_entries.clear()
+	_obstacle_cell_flat.clear()
+	_obstacle_present_cols = 0
+	_obstacle_present_rows = 0
+	_obstacle_cell_flat_ready = false
+	_land_clear_cache.clear_natural_obstacles()
 	_natural_obstacle_version += 1
 
 ## Inserts, updates or removes [param node] in the spatial obstacle grid based
@@ -777,6 +752,7 @@ func sync_natural_obstacle_node(node: ResourceNodeEntity) -> void:
 		return
 	invalidate_routes()
 	var node_id: int = node.entity_id
+	var old_entry: Vector3 = _natural_obstacle_entries.get(node_id, Vector3.ZERO) as Vector3
 	if _natural_obstacle_cells.has(node_id):
 		var old_cell: Vector2i = _natural_obstacle_cells[node_id] as Vector2i
 		var old_bucket: Array = _natural_obstacle_grid.get(old_cell, []) as Array
@@ -785,20 +761,23 @@ func sync_natural_obstacle_node(node: ResourceNodeEntity) -> void:
 			_natural_obstacle_grid.erase(old_cell)
 		_natural_obstacle_cells.erase(node_id)
 		_natural_obstacle_entries.erase(node_id)
+		SkirmishNaturalObstacleFlat.refresh_cell(self, old_cell)
 		_natural_obstacle_version += 1
-	if not node.blocks_land_movement():
-		return
-	var cell: Vector2i = NaturalObstacleRules.cell_for(
-		node.global_position.x, node.global_position.z
-	)
-	var bucket: Array = _natural_obstacle_grid.get(cell, []) as Array
-	if not _natural_obstacle_grid.has(cell):
-		_natural_obstacle_grid[cell] = bucket
-	bucket.append(node_id)
-	_natural_obstacle_cells[node_id] = cell
-	_natural_obstacle_entries[node_id] = Vector3(node.global_position.x, node.global_position.z, node.get_blocking_radius())
-	_natural_obstacle_version += 1
-
+	var new_entry: Vector3 = Vector3.ZERO
+	if node.blocks_land_movement():
+		var cell: Vector2i = NaturalObstacleRules.cell_for(
+			node.global_position.x, node.global_position.z
+		)
+		var bucket: Array = _natural_obstacle_grid.get(cell, []) as Array
+		if not _natural_obstacle_grid.has(cell):
+			_natural_obstacle_grid[cell] = bucket
+		bucket.append(node_id)
+		_natural_obstacle_cells[node_id] = cell
+		new_entry = Vector3(node.global_position.x, node.global_position.z, node.get_blocking_radius())
+		_natural_obstacle_entries[node_id] = new_entry
+		SkirmishNaturalObstacleFlat.refresh_cell(self, cell)
+		_natural_obstacle_version += 1
+	_land_clear_cache.apply_natural_delta(old_entry, new_entry)
 func remove_natural_obstacle_node(node: ResourceNodeEntity) -> void:
 	if node == null:
 		return
@@ -806,6 +785,7 @@ func remove_natural_obstacle_node(node: ResourceNodeEntity) -> void:
 	if not _natural_obstacle_cells.has(node_id):
 		return
 	invalidate_routes()
+	var old_entry: Vector3 = _natural_obstacle_entries.get(node_id, Vector3.ZERO) as Vector3
 	var old_cell: Vector2i = _natural_obstacle_cells[node_id] as Vector2i
 	var bucket: Array = _natural_obstacle_grid.get(old_cell, []) as Array
 	bucket.erase(node_id)
@@ -813,8 +793,9 @@ func remove_natural_obstacle_node(node: ResourceNodeEntity) -> void:
 		_natural_obstacle_grid.erase(old_cell)
 	_natural_obstacle_cells.erase(node_id)
 	_natural_obstacle_entries.erase(node_id)
+	SkirmishNaturalObstacleFlat.refresh_cell(self, old_cell)
+	_land_clear_cache.apply_natural_delta(old_entry, Vector3.ZERO)
 	_natural_obstacle_version += 1
-
 ## True when a land-unit circle of [param radius] centred at (x, z) overlaps a
 ## static natural obstacle. Uses the spatial grid and only touches the cells
 ## within radius + max obstacle radius (typically 1-4 buckets), never a full scan.
@@ -823,7 +804,7 @@ func is_position_blocked_by_natural_obstacle(
 ) -> bool:
 	if _natural_obstacle_grid.is_empty():
 		return false
-	if _obstacle_cell_flat_version != _route_blocker_version:
+	if not _obstacle_cell_flat_ready:
 		_ensure_obstacle_cell_flat()
 	var safe_radius: float = maxf(radius, 0.0)
 	var reach: float = safe_radius + NaturalObstacleRules.MAX_BLOCKING_RADIUS
@@ -962,7 +943,7 @@ func is_land_destination_blocked(x: float, z: float, radius: float) -> bool:
 func is_position_on_bridge_deck(x: float, z: float, margin: float = 0.0) -> bool:
 	if _wall_blocker_cache_version != _route_blocker_version:
 		_rebuild_wall_blocker_cache()
-	return SkirmishDitchNavigation.flat_overlaps(_bridge_deck_obbs, x, z, maxf(margin, 0.0))
+	return _bridge_deck_index.overlaps(_bridge_deck_obbs, x, z, maxf(margin, 0.0))
 
 ## Deck surface Y for the constructed bridge at (x, z), or NAN when off deck.
 func get_bridge_deck_y_at(x: float, z: float) -> float:

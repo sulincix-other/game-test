@@ -48,7 +48,7 @@ func _try_repair_damaged_building() -> void:
 			continue
 		if not building.is_constructed() or building.is_upgrading():
 			continue
-		if not _ai._query_cache._on_home_island(building.global_position):
+		if not _ai._query_cache._on_home_island(building.position):
 			continue
 		var max_health: float = building.get_max_health()
 		if max_health <= 0.0:
@@ -134,7 +134,7 @@ func _try_cancel_unsafe_assets() -> void:
 		var max_health: float = building.get_max_health()
 		var health_ratio: float = building.get_health() / max_health if max_health > 0.0 else 0.0
 		var near: int = _ai._count_enemy_military_near_in(
-			hostile_units, building.global_position, _ai.ENEMY_MILITARY_NEAR_RADIUS
+			hostile_units, building.position, _ai.ENEMY_MILITARY_NEAR_RADIUS
 		)
 		if near <= 0:
 			continue

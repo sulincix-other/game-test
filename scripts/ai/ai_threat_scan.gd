@@ -80,14 +80,14 @@ func _collect_own() -> void:
 		var value: float = ThreatAssessor.DEFAULT_OWN_UNIT_VALUE
 		if unit._is_worker_cached:
 			value = _assessor._cached_definition_value(unit.definition) * ThreatAssessor.WORKER_VALUE_FACTOR
-		_add_own_point(unit.entity_id, unit.global_position, &"unit", value)
+		_add_own_point(unit.entity_id, unit.position, &"unit", value)
 	if _cursor < _own_units.size():
 		return
 	for raw: Variant in _own_buildings:
 		if is_instance_valid(raw):
 			var building: BuildingEntity = raw as BuildingEntity
 			_add_own_point(
-				building.entity_id, building.global_position, &"building",
+				building.entity_id, building.position, &"building",
 				ThreatAssessor.DEFAULT_OWN_BUILDING_VALUE
 			)
 	_cursor = 0
@@ -125,7 +125,7 @@ func _collect_enemies() -> void:
 		_raw_total += value
 		if _own_points.is_empty():
 			continue
-		var position: Vector3 = enemy.global_position
+		var position: Vector3 = enemy.position
 		if (
 			position.x < _min.x - radius or position.x > _max.x + radius
 			or position.z < _min.y - radius or position.z > _max.y + radius

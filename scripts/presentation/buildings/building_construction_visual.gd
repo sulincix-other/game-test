@@ -35,6 +35,13 @@ const PAD_TOP_Y: float = 0.14
 const POST_RADIUS: float = 0.065
 const RAIL_THICKNESS: float = 0.075
 
+## Cached finished-model bounds per building definition/model key so unfinished
+## construction sites can size their scaffold before the finished model exists.
+static var _bounds_cache: Dictionary = {}
+## Cached stage node templates packed as PackedScene (shared meshes/materials):
+## repeated AI sites of the same building type instantiate a template instead of
+## rebuilding dozens of scaffold primitives on the simulation frame.
+static var _stage_template_cache: Dictionary = {}
 var _finished_model: Node3D = null
 var _definition: BuildingDefinition = null
 var _model_bounds: AABB = AABB()
@@ -170,6 +177,15 @@ func _clear_stage_geometry() -> void:
 	_built = false
 
 
+func _model_key_for_cache() -> String:
+	if _definition == null:
+		return ""
+	return "%s|%s|%.2f|%.2f" % [
+		String(_definition.building_id), String(_definition.model_key),
+		_definition.footprint.x, _definition.footprint.y,
+	]
+
+
 func _resolve_model_bounds() -> AABB:
 	if _bounds_ready:
 		return _model_bounds
@@ -181,6 +197,17 @@ func _resolve_model_bounds() -> AABB:
 			_finished_model.visible = true
 			_model_bounds = BuildingGrounding.model_bounds(_finished_model)
 			_finished_model.visible = was_visible
+			_bounds_cache[_model_key_for_cache()] = _model_bounds
+	elif _definition != null:
+		var key: String = _model_key_for_cache()
+		if _bounds_cache.has(key):
+			_model_bounds = _bounds_cache[key] as AABB
+		else:
+			var prototype: Node3D = PlaceholderModelFactory.build_model(_definition.model_key)
+			if prototype != null:
+				_model_bounds = BuildingGrounding.model_bounds(prototype)
+				prototype.free()
+			_bounds_cache[key] = _model_bounds
 	_bounds_ready = true
 	return _model_bounds
 
@@ -219,9 +246,25 @@ func _init_stages_root() -> void:
 ## Builds only the stage geometry currently needed; later construction stages
 ## are created lazily when progress crosses their threshold instead of paying
 ## all three models (and the partial-shell duplicate) at placement time.
+func _stage_template_key(stage: int) -> String:
+	return "%s|%d|%.2f|%.2f|%.2f" % [
+		_model_key_for_cache(), stage, _extent_x, _extent_z, _model_height,
+	]
+
+
 func _build_stage(stage: int) -> void:
 	if _stages_root == null or stage < 0 or stage >= STAGE_COUNT:
 		return
+	var template_key: String = _stage_template_key(stage)
+	var template_scene: PackedScene = _stage_template_cache.get(template_key) as PackedScene
+	if template_scene != null:
+		var instance: Node3D = template_scene.instantiate() as Node3D
+		if instance != null:
+			instance.name = STAGE_NODE_NAMES[stage]
+			instance.visible = false
+			_stages_root.add_child(instance)
+			_stage_nodes[stage] = instance
+			return
 	var node: Node3D = _create_stage_node(STAGE_NODE_NAMES[stage])
 	match stage:
 		STAGE_PAD_SCAFFOLD:
@@ -240,6 +283,14 @@ func _build_stage(stage: int) -> void:
 			_add_scaffold_frame(node, _frame_x, _frame_z, top_y, false)
 			_add_roof_frame(node, top_y)
 	_stage_nodes[stage] = node
+	if not _stage_template_cache.has(template_key):
+		var copy: Node3D = node.duplicate() as Node3D
+		if copy != null:
+			copy.visible = false
+			var packed: PackedScene = PackedScene.new()
+			if packed.pack(copy) == OK:
+				_stage_template_cache[template_key] = packed
+			copy.free()
 
 
 func _create_stage_node(node_name: String) -> Node3D:

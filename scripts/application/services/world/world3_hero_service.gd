@@ -235,7 +235,7 @@ func _find_completed_town_center(player_id: int) -> BuildingEntity:
 func _find_hero_recall_position(town_center: BuildingEntity) -> Vector3:
 	if town_center == null or not is_instance_valid(town_center):
 		return Vector3.INF
-	var center: Vector3 = town_center.global_position
+	var center: Vector3 = town_center.position
 	var half: Vector2 = town_center.get_footprint_half_extents()
 	var base_distance: float = maxf(half.x, half.y) + 1.1
 	for ring: float in [1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0]:
@@ -290,7 +290,7 @@ func request_hero_move_input(
 	var speed_multiplier: float = SkirmishHeroRules.get_sprint_multiplier(sprint)
 	var step: float = hero.get_move_speed() * speed_multiplier * step_delta
 	var destination: Vector3 = _world._clamp_to_bounds(
-		hero.global_position + input_direction * maxf(step, 0.0001), SkirmishWorld.MOVE_BOUNDS_INSET
+		hero.position + input_direction * maxf(step, 0.0001), SkirmishWorld.MOVE_BOUNDS_INSET
 	)
 	hero.advance_towards(destination, 0.0, step_delta * speed_multiplier)
 	_world.clamp_entity_to_bounds(hero, SkirmishWorld.MOVE_BOUNDS_INSET)
@@ -324,13 +324,13 @@ func find_hero_attack_target(
 			continue
 		candidates.append({
 			"entity_id": int(raw_id),
-			"position": entity.global_position,
+			"position": entity.position,
 			"radius": _world._get_target_body_radius(entity),
 		})
 	var reach: float = max_distance
 	if not is_finite(reach) or reach <= 0.0:
 		reach = SkirmishHeroRules.HERO_ATTACK_REACH
-	return SkirmishHeroRules.select_attack_target(candidates, hero.global_position, aim_direction, reach)
+	return SkirmishHeroRules.select_attack_target(candidates, hero.position, aim_direction, reach)
 
 
 func request_hero_attack(player_id: int, hero_entity_id: int, target_entity_id: int) -> bool:
@@ -380,7 +380,7 @@ func request_hero_ranged_attack(
 			)
 		):
 			var target_id: int = _world._hero_ranged_service._select_target(
-				player_id, hero, hero.global_position, aim, hero_def, aim_distance
+				player_id, hero, hero.position, aim, hero_def, aim_distance
 			)
 			var target: Node3D = _world.get_entity_by_id(target_id)
 			if target != null and _world._attack_blocked_by_siege_requirement(hero.definition, target):
@@ -596,7 +596,7 @@ func _on_hero_rpg_relic_picked_up(player_id: int, relic_id: StringName, _entity_
 	var position: Vector3 = Vector3.ZERO
 	var hero: SkirmishUnitEntity = get_hero_unit(player_id)
 	if hero != null:
-		position = hero.global_position
+		position = hero.position
 	_world._invalidate_passive_income()
 	_world.hero_relic_picked_up.emit(player_id, relic_id, position)
 
@@ -747,7 +747,7 @@ func _get_hero_command_aura_damage_multiplier(
 		_aura_cache[player_id] = Vector2(radius, multiplier)
 	if radius <= 0.0:
 		return 1.0
-	if _world._planar_distance_xz(source_unit.global_position, hero.global_position) > radius:
+	if _world._planar_distance_xz(source_unit.position, hero.position) > radius:
 		return 1.0
 	return multiplier
 

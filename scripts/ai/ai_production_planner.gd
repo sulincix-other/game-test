@@ -103,6 +103,23 @@ func _total_queued_military_count() -> int:
 	return total
 
 
+func _queued_population_and_military() -> Vector2i:
+	var pop: int = 0
+	var military: int = 0
+	for building: BuildingEntity in _ai._own_buildings():
+		if building == null or not building.is_alive() or not building.is_constructed():
+			continue
+		for entry: Dictionary in _ai._world.get_production_queue_entries(building.entity_id):
+			var unit_id: StringName = StringName(entry.get("unit_id", &""))
+			var definition: UnitDefinition = _ai._world.get_unit_definition(unit_id)
+			if definition == null:
+				continue
+			pop += definition.population_cost
+			if unit_id != _ai.PRIEST_UNIT_ID and not definition.is_worker() and not definition.is_naval():
+				military += 1
+	return Vector2i(pop, military)
+
+
 func _try_train_units() -> void:
 	var fighters: int = _count_fighters()
 	var age_order: int = _ai._own_age_order()
@@ -118,9 +135,10 @@ func _try_train_units() -> void:
 	var total_resources: int = 0
 	for kind: StringName in _ai.RESOURCE_KIND_ORDER:
 		total_resources += maxi(int(resources.get(kind, 0)), 0)
-	# Count queued land fighters toward the goal/floor so multiple buildings
-	# cannot overfill the queue past the save floor and drain the age bank.
-	var effective_fighters: int = fighters + _total_queued_military_count()
+	# Count queued land fighters/population in one building pass so multiple
+	# buildings cannot overfill the queue past the save floor/age bank.
+	var queued_counts: Vector2i = _queued_population_and_military()
+	var effective_fighters: int = fighters + queued_counts.y
 	if not AiProgressionRules.should_train_army(
 		effective_fighters, goal, save_floor, saving, total_resources, _ai._assault_engaged
 	):
@@ -130,9 +148,12 @@ func _try_train_units() -> void:
 	var population: Dictionary = _ai._world.get_population(_ai._player_id)
 	var used_pop: int = int(population["used"])
 	var cap_pop: int = int(population["cap"])
-	var queued_pop: int = _total_queued_population()
+	var queued_pop: int = queued_counts.x
 	_ai._refresh_army_composition()
 	var preference_cycle: Array[StringName] = _ai._training_preference_cycle()
+	var unlocked_cache: Dictionary = {}
+	var ordered_candidate_cache: Dictionary = {}
+	var unit_def_cache: Dictionary = {}
 	for building: BuildingEntity in _ai._own_buildings():
 		if not building.is_constructed() or building.definition == null or building.is_upgrading():
 			continue
@@ -145,51 +166,59 @@ func _try_train_units() -> void:
 			continue
 		if _queue_length(building) >= _ai.MAX_QUEUE_PER_BUILDING:
 			continue
-		var candidates: Array[StringName] = []
-		for unit_id: StringName in building.definition.trains:
-			if unit_id == _ai.PRIEST_UNIT_ID:
-				continue
-			if not _ai._world.is_unit_unlocked(_ai._player_id, unit_id):
-				continue
-			# Siege weapons cannot board transports: on crossing maps they would
-			# garrison the home island forever and drain the invasion budget.
-			if _ai._naval_crossing_needed:
-				var unit_def: UnitDefinition = _ai._world.get_unit_definition(unit_id)
-				if unit_def != null and TransportRules.is_siege_weapon(unit_def):
-					continue
-			candidates.append(unit_id)
-		if candidates.is_empty():
-			continue
-		resources = _ai._world.get_player_resources(_ai._player_id)
-		var base_start: int = _ai._tier_added_start_index(building.definition, candidates) % candidates.size()
-		var rotation_state: Dictionary = _ai._building_train_rotations.get(building.entity_id, {}) as Dictionary
-		# Stable ordered list: seeded combined-arms cycle members first, then
-		# remaining trainable units (counter-ranked when enemy intel exists).
 		var ordered_candidates: Array[StringName] = []
-		for cycle_id: StringName in preference_cycle:
-			if candidates.has(cycle_id) and not ordered_candidates.has(cycle_id):
-				ordered_candidates.append(cycle_id)
-		var remaining: Array[StringName] = []
-		for offset: int in range(candidates.size()):
-			var candidate_id: StringName = candidates[(base_start + offset) % candidates.size()]
-			if not ordered_candidates.has(candidate_id) and not remaining.has(candidate_id):
-				remaining.append(candidate_id)
-		if not _ai._observed_enemy_entries.is_empty() and _ai._profile != null and not remaining.is_empty():
-			var ranked: Array[Dictionary] = CounterProduction.rank_counters(
-				_ai._observed_enemy_entries, remaining, _ai._profile, {"has_water": _ai._world.has_water()}
-			)
-			var counter_order: Array[StringName] = []
-			for entry: Dictionary in ranked:
-				var ranked_id: StringName = entry.get("unit_id", &"") as StringName
-				if remaining.has(ranked_id) and not counter_order.has(ranked_id):
-					counter_order.append(ranked_id)
-			for remaining_id: StringName in remaining:
-				if not counter_order.has(remaining_id):
-					counter_order.append(remaining_id)
-			remaining = counter_order
-		ordered_candidates.append_array(remaining)
-		if ordered_candidates.is_empty():
-			continue
+		var def_id: StringName = building.definition.building_id
+		if ordered_candidate_cache.has(def_id):
+			ordered_candidates = (ordered_candidate_cache[def_id] as Array[StringName]).duplicate()
+		else:
+			var candidates: Array[StringName] = []
+			for unit_id: StringName in building.definition.trains:
+				if unit_id == _ai.PRIEST_UNIT_ID:
+					continue
+				var unlocked: Variant = unlocked_cache.get(unit_id)
+				if unlocked == null:
+					unlocked = _ai._world.is_unit_unlocked(_ai._player_id, unit_id)
+					unlocked_cache[unit_id] = unlocked
+				if not bool(unlocked):
+					continue
+				# Siege weapons cannot board transports: on crossing maps they would
+				# garrison the home island forever and drain the invasion budget.
+				if _ai._naval_crossing_needed:
+					var siege_def: UnitDefinition = _ai._world.get_unit_definition(unit_id)
+					if siege_def != null and TransportRules.is_siege_weapon(siege_def):
+						continue
+				candidates.append(unit_id)
+			if candidates.is_empty():
+				continue
+			var base_start: int = _ai._tier_added_start_index(building.definition, candidates) % candidates.size()
+			# Stable ordered list: seeded combined-arms cycle members first, then
+			# remaining trainable units (counter-ranked when enemy intel exists).
+			for cycle_id: StringName in preference_cycle:
+				if candidates.has(cycle_id) and not ordered_candidates.has(cycle_id):
+					ordered_candidates.append(cycle_id)
+			var remaining: Array[StringName] = []
+			for offset: int in range(candidates.size()):
+				var candidate_id: StringName = candidates[(base_start + offset) % candidates.size()]
+				if not ordered_candidates.has(candidate_id) and not remaining.has(candidate_id):
+					remaining.append(candidate_id)
+			if not _ai._observed_enemy_entries.is_empty() and _ai._profile != null and not remaining.is_empty():
+				var ranked: Array[Dictionary] = CounterProduction.rank_counters(
+					_ai._observed_enemy_entries, remaining, _ai._profile, {"has_water": _ai._world.has_water()}
+				)
+				var counter_order: Array[StringName] = []
+				for entry: Dictionary in ranked:
+					var ranked_id: StringName = entry.get("unit_id", &"") as StringName
+					if remaining.has(ranked_id) and not counter_order.has(ranked_id):
+						counter_order.append(ranked_id)
+				for remaining_id: StringName in remaining:
+					if not counter_order.has(remaining_id):
+						counter_order.append(remaining_id)
+				remaining = counter_order
+			ordered_candidates.append_array(remaining)
+			if ordered_candidates.is_empty():
+				continue
+			ordered_candidate_cache[def_id] = ordered_candidates.duplicate()
+		var rotation_state: Dictionary = _ai._building_train_rotations.get(building.entity_id, {}) as Dictionary
 		# Resume after the last trained unit so every composition member (and
 		# fallback candidate) cycles in turn instead of re-queuing one top pick.
 		var start: int = 0
@@ -212,7 +241,11 @@ func _try_train_units() -> void:
 			var key: String = "train:%s:%s" % [String(building.definition.building_id), String(candidate_id)]
 			if _ai._action_memory.is_blocked(key, _ai._elapsed):
 				continue
-			var candidate_def: UnitDefinition = _ai._world.get_unit_definition(candidate_id)
+			var candidate_def: UnitDefinition = unit_def_cache.get(candidate_id) as UnitDefinition
+			if candidate_def == null:
+				candidate_def = _ai._world.get_unit_definition(candidate_id)
+				if candidate_def != null:
+					unit_def_cache[candidate_id] = candidate_def
 			var candidate_cost: Dictionary = _ai._unit_cost(candidate_id)
 			if candidate_def == null or not _ai._can_afford_cost(candidate_cost, resources):
 				continue
@@ -235,6 +268,7 @@ func _try_train_units() -> void:
 					"index": (ordered_candidates.find(candidate_id) + 1) % ordered_candidates.size(),
 				}
 				used_pop += candidate_def.population_cost
+				resources = _ai._world.get_player_resources(_ai._player_id)
 				break
 			_ai._action_memory.record_failure(key, _ai._elapsed, String(result.get("reason", "")))
 	_try_train_priest()
@@ -329,10 +363,10 @@ func _pick_conversion_target(
 		if service.is_converted(target.entity_id):
 			continue
 		if not ConversionRules.is_within_range(
-			priest.global_position, target.global_position, definition.conversion_range
+			priest.position, target.position, definition.conversion_range
 		):
 			continue
-		var distance: float = _ai._planar_distance(priest.global_position, target.global_position)
+		var distance: float = _ai._planar_distance(priest.position, target.position)
 		if distance < best_distance - 0.0001:
 			best_distance = distance
 			best_id = target.entity_id

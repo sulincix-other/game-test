@@ -91,6 +91,11 @@ class _DomainRef:
 	var entries: Array[_Entry] = []
 	var last_inst: Transform3D = Transform3D()
 	var has_last: bool = false
+	## Transform from VisualRoot to this domain's parent (constant chain); or
+	## for the root domain the full VisualRoot -> domain root transform.
+	var parent_to_visual: Transform3D = Transform3D.IDENTITY
+	var static_visual_xform: Transform3D = Transform3D.IDENTITY
+	var is_root: bool = false
 
 
 class _Binding:
@@ -104,6 +109,11 @@ class _Binding:
 	var color_entries: Array[_Entry] = []
 	var hidden_written: bool = false
 	var visual_root: Node3D = null
+	## Local-transform fast path: entity is a direct child of an identity
+	## ancestor chain (world root), so global transforms compose from cheap
+	## local Node3D transforms without per-domain global_transform lookups.
+	var entity_node: Node3D = null
+	var local_fast: bool = false
 	## >1 = transform writes are staggered across `lod_divisor` frames (4 for
 	## idle LOD, 2-4 for far camera-distance LOD). 1 = full-rate writes.
 	var lod_divisor: int = 1
@@ -201,10 +211,64 @@ static func register_unit(
 			batch_root2.free()
 	model_root.set_meta(META_BINDING, binding)
 	binding.visual_root = model_root.get_parent() as Node3D
+	_prepare_local_fast(binding)
 	_bindings.append(binding)
 	_bucket_add(binding)
 	_units_registered += 1
 	return {"registered": true, "buckets": buckets}
+
+
+## Precomputes local-to-VisualRoot chains when the entity lives under an
+## identity ancestor chain (the standard skirmish world root). Keeps an exact
+## fallback to global_transform composition for transformed parents/tests.
+static func _prepare_local_fast(binding: _Binding) -> void:
+	binding.local_fast = false
+	var vroot: Node3D = binding.visual_root
+	if vroot == null or not is_instance_valid(vroot):
+		return
+	var entity: Node3D = vroot.get_parent() as Node3D
+	if entity == null or not is_instance_valid(entity):
+		return
+	if not _identity_ancestors(entity.get_parent()):
+		return
+	var root_domain: Node3D = binding.model_root
+	for domain: _DomainRef in binding.domains:
+		domain.is_root = domain.domain_root == root_domain
+		if domain.is_root:
+			domain.static_visual_xform = _local_chain_to_ancestor(domain.domain_root, vroot)
+		else:
+			var parent_node: Node = domain.domain_root.get_parent() if domain.domain_root != null else null
+			if not (parent_node is Node3D):
+				return
+			domain.parent_to_visual = _local_chain_to_ancestor(parent_node as Node3D, vroot)
+	binding.entity_node = entity
+	binding.local_fast = true
+
+
+static func _identity_ancestors(node: Node) -> bool:
+	var current: Node = node
+	var guard: int = 0
+	while current != null and guard < 10:
+		if current is Node3D:
+			var xf: Transform3D = (current as Node3D).transform
+			if xf != Transform3D.IDENTITY:
+				return false
+		current = current.get_parent()
+		guard += 1
+	return true
+
+
+static func _local_chain_to_ancestor(node: Node3D, ancestor: Node3D) -> Transform3D:
+	var xf: Transform3D = Transform3D.IDENTITY
+	var current: Node = node
+	var guard: int = 0
+	while current != null and current != ancestor and guard < 32:
+		if not (current is Node3D):
+			return Transform3D.IDENTITY
+		xf = (current as Node3D).transform * xf
+		current = current.get_parent()
+		guard += 1
+	return xf
 
 
 static func _bucket_add(binding: _Binding) -> void:
@@ -449,11 +513,29 @@ static func _tick() -> void:
 			continue
 		binding.hidden_written = false
 		var domain_count: int = 1 if binding.root_only else binding.domains.size()
+		var local_fast: bool = binding.local_fast and binding.entity_node != null \
+			and is_instance_valid(binding.entity_node)
+		var base_xf: Transform3D = Transform3D.IDENTITY
+		if local_fast:
+			var entity: Node3D = binding.entity_node
+			var vroot_xf: Transform3D = binding.visual_root.transform if binding.visual_root != null \
+				and is_instance_valid(binding.visual_root) else Transform3D.IDENTITY
+			base_xf = entity.transform * vroot_xf
 		for di: int in range(domain_count):
 			var domain: _DomainRef = binding.domains[di]
-			# Node3D already composes entity/VisualRoot/model/pivot transforms
-			# in C++; its cached global matrix equals the manual chain product.
-			var inst: Transform3D = domain.domain_root.global_transform
+			var inst: Transform3D
+			if local_fast:
+				var rel: Transform3D
+				if domain.is_root:
+					rel = domain.static_visual_xform
+				elif domain.parent_to_visual == Transform3D.IDENTITY:
+					rel = domain.domain_root.transform
+				else:
+					rel = domain.parent_to_visual * domain.domain_root.transform
+				inst = rel if rel == Transform3D.IDENTITY else base_xf * rel
+			else:
+				# Fallback for transformed parent chains/tests.
+				inst = domain.domain_root.global_transform
 			if domain.has_last and domain.last_inst == inst:
 				continue
 			domain.last_inst = inst

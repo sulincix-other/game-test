@@ -643,7 +643,7 @@ func _update_entity_visibility(record: EntityRecord) -> void:
 	var entity: Node3D = record.entity
 	if record.culled or (_update_count & 15) == 0 or record.visual_root == null:
 		_refresh_entity_nodes(record)
-	var center: Vector3 = entity.global_position + ENTITY_CENTER_OFFSET
+	var center: Vector3 = entity.position + ENTITY_CENTER_OFFSET
 	var radius: float = record.radius
 	var visible_now: bool = true
 	if _view_mode == VIEW_MODE_HERO and not _within_hero_view_distance(center, radius):

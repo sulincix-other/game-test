@@ -77,6 +77,20 @@ var _obs_flat: PackedFloat32Array = PackedFloat32Array()
 var _obs_buckets: Dictionary = {}
 var _obb_flat: PackedFloat32Array = PackedFloat32Array()
 var _obb_buckets: Dictionary = {}
+## Cached cell-index overlays for the current OBB/bridge/ditch layers so a
+## version bump caused by natural obstacles skips re-rasterising every building.
+var _obb_last_flat: PackedFloat32Array = PackedFloat32Array()
+var _obb_cache_valid: bool = false
+var _obb_active_cells: PackedInt32Array = PackedInt32Array()
+var _obb_blocked_cells: PackedInt32Array = PackedInt32Array()
+var _bridge_last_flat: PackedFloat32Array = PackedFloat32Array()
+var _bridge_cache_valid: bool = false
+var _bridge_active_cells: PackedInt32Array = PackedInt32Array()
+var _bridge_carve_cells: PackedInt32Array = PackedInt32Array()
+var _ditch_last_flat: PackedFloat32Array = PackedFloat32Array()
+var _ditch_cache_valid: bool = false
+var _ditch_active_cells: PackedInt32Array = PackedInt32Array()
+var _ditch_carve_cells: PackedInt32Array = PackedInt32Array()
 ## Walkable constructed bridge deck OBBs (land domain only): carved passable
 ## over water/land and matched exactly by point queries.
 var _bridge_obbs: PackedFloat32Array = PackedFloat32Array()
@@ -105,6 +119,18 @@ func configure(
 	_static_ready = false
 	_base_cells = PackedByteArray()
 	_cells_version = -1
+	_obb_cache_valid = false
+	_bridge_cache_valid = false
+	_ditch_cache_valid = false
+	_obb_last_flat = PackedFloat32Array()
+	_bridge_last_flat = PackedFloat32Array()
+	_ditch_last_flat = PackedFloat32Array()
+	_obb_active_cells = PackedInt32Array()
+	_obb_blocked_cells = PackedInt32Array()
+	_bridge_active_cells = PackedInt32Array()
+	_bridge_carve_cells = PackedInt32Array()
+	_ditch_active_cells = PackedInt32Array()
+	_ditch_carve_cells = PackedInt32Array()
 	_safe_rect = bounds.grow(-inset)
 	_build_terrain_filters(_safe_rect)
 
@@ -681,99 +707,59 @@ func get_cells(
 	# Navigable filled-ditch channels (naval domain): carve passable water
 	# cells over land BEFORE dynamic OBB blockers are rasterised so walls,
 	# buildings and especially bridge footprints still block ships on top.
-	_ditch_water_obbs = ditch_water_obbs if _domain == &"naval" else PackedFloat32Array()
-	_ditch_water_buckets.clear()
-	var ditch_count: int = _ditch_water_obbs.size() / OBB_STRIDE
-	for i: int in range(ditch_count):
-		var dbase: int = i * OBB_STRIDE
-		var dcx: float = _ditch_water_obbs[dbase]
-		var dcz: float = _ditch_water_obbs[dbase + 1]
-		var dext_x: float = _ditch_water_obbs[dbase + 6]
-		var dext_z: float = _ditch_water_obbs[dbase + 7]
-		var db: Vector4i = _spatial_cell_range(
-			dcx - dext_x, dcz - dext_z, dcx + dext_x, dcz + dext_z
-		)
-		for dcz_i: int in range(db.y, db.w + 1):
-			for dcx_i: int in range(db.x, db.z + 1):
-				var dkey: int = _spatial_key(dcx_i, dcz_i)
-				var dbucket: Array = _ditch_water_buckets.get(dkey, []) as Array
-				if not _ditch_water_buckets.has(dkey):
-					_ditch_water_buckets[dkey] = dbucket
-				dbucket.append(i)
-		var dc0: int = maxi(0, floori((dcx - dext_x - _origin.x) / _cell_size))
-		var dc1: int = mini(_cols - 1, floori((dcx + dext_x - _origin.x) / _cell_size))
-		var dr0: int = maxi(0, floori((dcz - dext_z - _origin.y) / _cell_size))
-		var dr1: int = mini(_rows - 1, floori((dcz + dext_z - _origin.y) / _cell_size))
-		for drow: int in range(dr0, dr1 + 1):
-			var drow_base: int = drow * _cols
-			var dcz_center: float = _cell_center_z(drow)
-			for dcol: int in range(dc0, dc1 + 1):
-				if _obb_overlaps_in(_ditch_water_obbs, dbase, _cell_center_x(dcol), dcz_center, 0.0):
-					var didx: int = drow_base + dcol
-					_cells[didx] = PASSABLE
-					_active[didx] = _active[didx] | 1
+	if _domain == &"naval" and not ditch_water_obbs.is_empty():
+		_ditch_water_obbs = ditch_water_obbs
+		if not _ditch_cache_valid or _ditch_water_obbs != _ditch_last_flat:
+			_ditch_last_flat = _ditch_water_obbs.duplicate()
+			_ditch_cache_valid = true
+			var ditch_cache: Dictionary = RouteBlockOverlay.build_ditch_cache(self, _ditch_water_obbs)
+			_ditch_active_cells = ditch_cache["active"] as PackedInt32Array
+			_ditch_carve_cells = ditch_cache["carve"] as PackedInt32Array
+			_ditch_water_buckets = ditch_cache["buckets"] as Dictionary
+		for idx: int in _ditch_active_cells:
+			_active[idx] = _active[idx] | 1
+		for idx: int in _ditch_carve_cells:
+			_cells[idx] = PASSABLE
+	else:
+		_ditch_water_obbs = PackedFloat32Array()
+		_ditch_water_buckets.clear()
+		_ditch_cache_valid = false
 	if has_ditch_water:
 		# Obstacles block carved channels, so they are rasterised on top.
 		for slot: int in range(_obs_flat.size() / OBSTACLE_STRIDE):
 			_rasterize_slot(slot)
 	# Building OBBs.
-	_obb_flat = obb_flat
-	_obb_buckets.clear()
-	var obb_count: int = obb_flat.size() / OBB_STRIDE
-	for i: int in range(obb_count):
-		var base: int = i * OBB_STRIDE
-		var cx: float = obb_flat[base]
-		var cz: float = obb_flat[base + 1]
-		var ext_x: float = obb_flat[base + 6]
-		var ext_z: float = obb_flat[base + 7]
-		var b: Vector4i = _spatial_cell_range(
-			cx - ext_x - _radius, cz - ext_z - _radius,
-			cx + ext_x + _radius, cz + ext_z + _radius
-		)
-		for cz_i: int in range(b.y, b.w + 1):
-			for cx_i: int in range(b.x, b.z + 1):
-				var key: int = _spatial_key(cx_i, cz_i)
-				var bucket: Array = _obb_buckets.get(key, []) as Array
-				if not _obb_buckets.has(key):
-					_obb_buckets[key] = bucket
-				bucket.append(i)
-		_rasterize_obb(base)
+	if not _obb_cache_valid or obb_flat != _obb_last_flat:
+		_obb_last_flat = obb_flat.duplicate()
+		_obb_cache_valid = true
+		_obb_flat = obb_flat
+		var obb_cache: Dictionary = RouteBlockOverlay.build_obb_cache(self, obb_flat)
+		_obb_active_cells = obb_cache["active"] as PackedInt32Array
+		_obb_blocked_cells = obb_cache["blocked"] as PackedInt32Array
+		_obb_buckets = obb_cache["buckets"] as Dictionary
+	for idx: int in _obb_active_cells:
+		_active[idx] = _active[idx] | 2
+	for idx: int in _obb_blocked_cells:
+		_cells[idx] = BLOCKED
 	# Walkable constructed bridge decks (land domain): carve covered cells
-	# passable over water and index the exact OBBs for point queries.
-	_bridge_obbs = bridge_obbs if _domain == &"land" else PackedFloat32Array()
-	_bridge_buckets.clear()
-	var bridge_count: int = _bridge_obbs.size() / OBB_STRIDE
-	for i: int in range(bridge_count):
-		var base: int = i * OBB_STRIDE
-		var bx: float = _bridge_obbs[base]
-		var bz: float = _bridge_obbs[base + 1]
-		var bext_x: float = _bridge_obbs[base + 6]
-		var bext_z: float = _bridge_obbs[base + 7]
-		var bb: Vector4i = _spatial_cell_range(
-			bx - bext_x, bz - bext_z, bx + bext_x, bz + bext_z
-		)
-		for bcz: int in range(bb.y, bb.w + 1):
-			for bcx: int in range(bb.x, bb.z + 1):
-				var bkey: int = _spatial_key(bcx, bcz)
-				var bbucket: Array = _bridge_buckets.get(bkey, []) as Array
-				if not _bridge_buckets.has(bkey):
-					_bridge_buckets[bkey] = bbucket
-				bbucket.append(i)
-		var c0: int = maxi(0, floori((bx - bext_x - _origin.x) / _cell_size))
-		var c1: int = mini(_cols - 1, floori((bx + bext_x - _origin.x) / _cell_size))
-		var r0: int = maxi(0, floori((bz - bext_z - _origin.y) / _cell_size))
-		var r1: int = mini(_rows - 1, floori((bz + bext_z - _origin.y) / _cell_size))
-		for row: int in range(r0, r1 + 1):
-			var row_base: int = row * _cols
-			var cz: float = _cell_center_z(row)
-			for col: int in range(c0, c1 + 1):
-				# Carve cells whose centre is within body radius of the deck OBB
-				# so land routes connect across a ditch blocker ring that is
-				# expanded by unit radius (deck walkability wins over ditches).
-				if _obb_overlaps_in(_bridge_obbs, base, _cell_center_x(col), cz, _radius):
-					var idx: int = row_base + col
-					_cells[idx] = PASSABLE
-					_active[idx] = _active[idx] | 1
+	# passable over water and land, and index exact OBBs for point queries.
+	if _domain == &"land" and not bridge_obbs.is_empty():
+		_bridge_obbs = bridge_obbs
+		if not _bridge_cache_valid or _bridge_obbs != _bridge_last_flat:
+			_bridge_last_flat = _bridge_obbs.duplicate()
+			_bridge_cache_valid = true
+			var bridge_cache: Dictionary = RouteBlockOverlay.build_bridge_cache(self, _bridge_obbs)
+			_bridge_active_cells = bridge_cache["active"] as PackedInt32Array
+			_bridge_carve_cells = bridge_cache["carve"] as PackedInt32Array
+			_bridge_buckets = bridge_cache["buckets"] as Dictionary
+		for idx: int in _bridge_active_cells:
+			_active[idx] = _active[idx] | 1
+		for idx: int in _bridge_carve_cells:
+			_cells[idx] = PASSABLE
+	else:
+		_bridge_obbs = PackedFloat32Array()
+		_bridge_buckets.clear()
+		_bridge_cache_valid = false
 	_cells_version = version
 	last_dynamic_ms = float(Time.get_ticks_usec() - start) / 1000.0
 	return _cells
@@ -940,9 +926,8 @@ func _rasterize_obb(base: int) -> void:
 
 func is_point_blocked(x: float, z: float) -> bool:
 	if _domain == &"land" and not _bridge_obbs.is_empty():
-		var bcx: int = floori(x * _inv_spatial)
-		var bcz: int = floori(z * _inv_spatial)
-		var bridge_bucket: Variant = _bridge_buckets.get(_spatial_key(bcx, bcz))
+		var bkey: int = (floori(x * _inv_spatial) << 16) | (floori(z * _inv_spatial) & 0xFFFF)
+		var bridge_bucket: Variant = _bridge_buckets.get(bkey)
 		if bridge_bucket != null:
 			for raw_bi: Variant in bridge_bucket as Array:
 				# A unit body overlapping the deck shoulder counts as supported by
@@ -950,9 +935,8 @@ func is_point_blocked(x: float, z: float) -> bool:
 				if _obb_overlaps_in(_bridge_obbs, int(raw_bi) * OBB_STRIDE, x, z, _radius):
 					return false
 	if _domain == &"naval" and not _ditch_water_obbs.is_empty():
-		var wcx: int = floori(x * _inv_spatial)
-		var wcz: int = floori(z * _inv_spatial)
-		var ditch_bucket: Variant = _ditch_water_buckets.get(_spatial_key(wcx, wcz))
+		var wkey: int = (floori(x * _inv_spatial) << 16) | (floori(z * _inv_spatial) & 0xFFFF)
+		var ditch_bucket: Variant = _ditch_water_buckets.get(wkey)
 		if ditch_bucket != null:
 			for raw_di: Variant in ditch_bucket as Array:
 				if _obb_overlaps_in(_ditch_water_obbs, int(raw_di) * OBB_STRIDE, x, z, 0.0):
@@ -976,17 +960,16 @@ func is_point_blocked(x: float, z: float) -> bool:
 ## water-fill overrides terrain, but OBB blockers (bridges/walls/buildings) and
 ## natural obstacles still block the point.
 func _point_hits_dynamic_blockers(x: float, z: float) -> bool:
-	var cx: int = floori(x * _inv_spatial)
-	var cz: int = floori(z * _inv_spatial)
+	var key: int = (floori(x * _inv_spatial) << 16) | (floori(z * _inv_spatial) & 0xFFFF)
 	if not _obb_buckets.is_empty():
-		var obb_bucket: Variant = _obb_buckets.get(_spatial_key(cx, cz))
+		var obb_bucket: Variant = _obb_buckets.get(key)
 		if obb_bucket != null:
 			for raw_i: Variant in obb_bucket as Array:
 				if _obb_overlaps_in(_obb_flat, int(raw_i) * OBB_STRIDE, x, z, _radius):
 					return true
 	# Obstacles are registered in every bucket their radius-expanded circle
 	# touches, so the point's own bucket already holds each one covering it.
-	var bucket: Variant = _obs_buckets.get(_spatial_key(cx, cz))
+	var bucket: Variant = _obs_buckets.get(key)
 	if bucket == null:
 		return false
 	for raw_i: Variant in bucket as Array:

@@ -9,6 +9,7 @@ const QUERIES: GDScript = preload("res://scripts/presentation/skirmish/match_pre
 
 var _match: Node3D = null
 var _hud_refresh_queued: bool = false
+var _territory_refresh_queued: bool = false
 
 
 func setup(match_node: Node3D) -> void:
@@ -131,15 +132,32 @@ func on_entity_removed(entity_id: int) -> void:
 func on_site_owner_changed(
 	_site_id: StringName, _owner_team: int, _capturing_team: int
 ) -> void:
-	refresh_territory_views()
+	_request_coalesced_territory_refresh()
 
 
 func on_site_contested_changed(_site_id: StringName, _contested: bool) -> void:
-	refresh_territory_views()
+	_request_coalesced_territory_refresh()
+
+
+func _request_coalesced_territory_refresh() -> void:
+	if _territory_refresh_queued:
+		return
+	_territory_refresh_queued = true
+	_run_coalesced_territory_refresh.call_deferred()
+
+
+func _run_coalesced_territory_refresh() -> void:
+	_territory_refresh_queued = false
+	if _match != null and is_instance_valid(_match) and _match.is_inside_tree():
+		refresh_territory_views()
 
 
 func on_score_changed(_team_id: int, _score: float) -> void:
-	refresh_territory_views()
+	# Integer score ticks happen every second per team: the territory HUD panel
+	# refreshes itself from match_score_changed, while terrain markers and the
+	# minimap only depend on site ownership/capture state. Skip rebuilding the
+	# 3D landmark layer and minimap blips just to bump a score label.
+	pass
 
 
 func refresh_territory_views() -> void:
@@ -379,27 +397,27 @@ func on_worker_specialized(worker: Variant, _specialization_id: StringName) -> v
 func on_research_started(player_id: int, _tech_id: StringName) -> void:
 	if player_id != int(_match.LOCAL_PLAYER_ID) or bool(_match._match_over):
 		return
-	_match._refresh_hud(true)
+	_request_coalesced_hud_refresh()
 
 
 func on_research_completed(player_id: int, _tech_id: StringName) -> void:
 	if player_id != int(_match.LOCAL_PLAYER_ID) or bool(_match._match_over):
 		return
 	_match._selection_presenter.invalidate_counter_cache()
-	_match._refresh_hud(true)
+	_request_coalesced_hud_refresh()
 
 
 func on_age_advance_started(player_id: int, _target_age_id: StringName) -> void:
 	if player_id != int(_match.LOCAL_PLAYER_ID) or bool(_match._match_over):
 		return
-	_match._refresh_hud(true)
+	_request_coalesced_hud_refresh()
 
 
 func on_age_advanced(player_id: int, _previous_age_id: StringName, _new_age_id: StringName) -> void:
 	if player_id != int(_match.LOCAL_PLAYER_ID) or bool(_match._match_over):
 		return
 	_match._selection_presenter.invalidate_counter_cache()
-	_match._refresh_hud(true)
+	_request_coalesced_hud_refresh()
 
 
 func on_building_upgraded(building: Variant, _previous_id: StringName, _new_id: StringName) -> void:

@@ -29,7 +29,7 @@ func wall_gate_target_id_for(definition: BuildingDefinition) -> StringName:
 
 func _wall_snap_descriptor_for(building: BuildingEntity) -> Dictionary:
 	var descriptor: Dictionary = WallLinePlanner.make_wall_snap_descriptor(
-		building.global_position, building.get_yaw(), building.definition.footprint
+		building.position, building.get_yaw(), building.definition.footprint
 	)
 	descriptor["entity_id"] = building.entity_id
 	return descriptor
@@ -50,7 +50,7 @@ func is_reserved_as_gate_neighbor(entity_id: int) -> bool:
 func validate_wall_gate_pair(
 	player_id: int, building: BuildingEntity, target_def: BuildingDefinition
 ) -> Dictionary:
-	var selected_pos: Vector3 = building.global_position
+	var selected_pos: Vector3 = building.position
 	var selected_yaw: float = WallLinePlanner.normalize_free_yaw(building.get_yaw())
 	var failure: Dictionary = {
 		"ok": false, "reason": &"wall_neighbor_missing", "neighbor_id": 0,
@@ -176,7 +176,7 @@ func complete_wall_gate_pair(building: BuildingEntity, entry: Dictionary) -> boo
 	var neighbor: BuildingEntity = _world.get_building_by_id(neighbor_id)
 	if neighbor == null or not is_instance_valid(neighbor) or not neighbor.is_alive():
 		return false
-	var center: Vector3 = entry.get("center", building.global_position) as Vector3
+	var center: Vector3 = entry.get("center", building.position) as Vector3
 	var yaw: float = WallLinePlanner.normalize_free_yaw(float(entry.get("yaw", building.get_yaw())))
 	var anchor_y: float = _world._building_anchor_y(building.definition, center, yaw)
 	building.foundation_skirt_depth = _world._foundation_skirt_depth_for(

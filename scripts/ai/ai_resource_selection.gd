@@ -80,7 +80,7 @@ func _fill_from_world_index(
 				continue
 			if (
 				kind != &"fish"
-				and _ai._naval_crossing.island_of(node.global_position) != home_island
+				and _ai._naval_crossing.island_of(node.position) != home_island
 			):
 				continue
 			filtered.append(node)
@@ -111,7 +111,7 @@ func _fill_from_nodes(
 			continue
 		if (
 			kind != &"fish" and is_island
-			and _ai._naval_crossing.island_of(node.global_position) != home_island
+			and _ai._naval_crossing.island_of(node.position) != home_island
 		):
 			continue
 		var list_variant: Variant = _kind_nodes_cache.get(kind)
@@ -155,7 +155,7 @@ func pick_safe_node_of_kind(
 				continue
 			if _ai._economy_planner._is_worker_node_blocked(worker_id, node.entity_id):
 				continue
-			var pos: Vector3 = node.global_position
+			var pos: Vector3 = node.position
 			if has_boars and _ai._economy_planner._is_near_boar(pos, boar_positions):
 				continue
 			var dx: float = pos.x - from.x
@@ -213,7 +213,7 @@ func pick_safe_node_of_kind(
 			continue
 		if _ai._economy_planner._is_worker_node_blocked(worker_id, node.entity_id):
 			continue
-		var pos: Vector3 = node.global_position
+		var pos: Vector3 = node.position
 		var dx: float = pos.x - from.x
 		var dz: float = pos.z - from.z
 		var dsq: float = dx * dx + dz * dz
@@ -254,7 +254,7 @@ func pick_node_of_kind(
 			not node.is_alive() or node.get_remaining() <= 0 or node.is_carried()
 		):
 			continue
-		var distance: float = _ai._planar_distance(node.global_position, from)
+		var distance: float = _ai._planar_distance(node.position, from)
 		if distance < best_distance:
 			best_distance = distance
 			best = node
@@ -271,9 +271,9 @@ func nearest_node_matching(
 			continue
 		if _ai._economy_planner._is_hostile_owned_live_sheep(node):
 			continue
-		if not kinds.has(node.resource_kind) or not _ai._query_cache._on_home_island(node.global_position):
+		if not kinds.has(node.resource_kind) or not _ai._query_cache._on_home_island(node.position):
 			continue
-		var distance: float = _ai._planar_distance(node.global_position, from)
+		var distance: float = _ai._planar_distance(node.position, from)
 		if distance < best_distance:
 			best_distance = distance
 			best = node

@@ -18,7 +18,7 @@ extends RefCounted
 const DEFAULT_CELL_SIZE: float = 0.8
 const MAX_EXPANSIONS: int = 60000
 const NEAREST_CELL_SEARCH_RADIUS: int = 24
-const LINE_STEP: float = 0.1
+const LINE_STEP: float = 0.14
 const SQRT2: float = 1.41421356237
 const OCTILE_TIE: float = SQRT2 - 1.0
 ## Bounded suboptimal A*: the octile heuristic is inflated slightly so routes
@@ -69,6 +69,9 @@ var _is_blocked: Callable = Callable()
 ## Diagnostics for performance tests.
 var last_expansions: int = 0
 var last_edge_checks: int = 0
+var last_astar_us: int = 0
+var last_pull_us: int = 0
+var last_line_clear_calls: int = 0
 var callback_evaluations: int = 0
 var max_expansions: int = MAX_EXPANSIONS
 var _heap_idx: PackedInt32Array = PackedInt32Array()
@@ -101,6 +104,11 @@ var last_component_build_ms: float = 0.0
 var _cell_flags: PackedByteArray = PackedByteArray()
 var _coarse: RoutePlanner = null
 var _coarse_enabled: bool = false
+## When the caller's map is a single connected landmass, skip connected
+## component labelling and the per-query pocket flood; direct A* returns the
+## same reachable routes far cheaper after frequent blocker version bumps.
+var _assume_connected: bool = false
+var _heuristic_weight: float = HEURISTIC_WEIGHT
 ## Set on coarse grids: passable neighbours imply a clear edge.
 var _trust_cells: bool = false
 
@@ -142,8 +150,8 @@ func ensure_grid(
 		_blocked = PackedByteArray()
 		_blocked.resize(_cols * _rows)
 		_blocked.fill(_ACCESS_UNKNOWN)
-	_edge_state = PackedByteArray()
-	_edge_state.resize(_cols * _rows)
+	if _edge_state.size() != _cols * _rows:
+		_edge_state.resize(_cols * _rows)
 	_edge_state.fill(0)
 	_components_ready = false
 	_run_row_begin = PackedInt32Array()
@@ -179,6 +187,14 @@ func ensure_grid(
 
 func set_coarse_search(enabled: bool) -> void:
 	_coarse_enabled = enabled
+
+
+func set_assume_connected(enabled: bool) -> void:
+	_assume_connected = enabled
+
+
+func set_heuristic_weight(weight: float) -> void:
+	_heuristic_weight = clampf(weight, 1.0, 4.0) if is_finite(weight) else HEURISTIC_WEIGHT
 
 
 ## Supplies the exact mask's per-cell flags for the current grid version.
@@ -276,39 +292,7 @@ func nearest_passable_cell(target: Vector2i, max_ring: int = NEAREST_CELL_SEARCH
 ## True when a straight segment stays inside the playable inset and is clear of
 ## blockers at regular samples (exact world blocker callback).
 func line_clear(from: Vector2, to: Vector2) -> bool:
-	if _safe_rect.size.x <= 0.0:
-		return true
-	if not _safe_rect.has_point(from) or not _safe_rect.has_point(to):
-		return false
-	if not _is_blocked.is_valid():
-		return true
-	var delta: Vector2 = to - from
-	var distance: float = delta.length()
-	var steps: int = maxi(1, ceili(distance / LINE_STEP))
-	var usable: bool = true
-	var flagged: bool = not _cell_flags.is_empty()
-	var inv_cell: float = 1.0 / _cell_size
-	var callback: Callable = _is_blocked
-	var evals: int = callback_evaluations
-	for step: int in range(steps + 1):
-		var t: float = float(step) / float(steps)
-		var point: Vector2 = from + delta * t
-		if flagged:
-			var cell_x: int = floori((point.x - _origin.x) * inv_cell)
-			var cell_y: int = floori((point.y - _origin.y) * inv_cell)
-			if (
-				cell_x >= 0 and cell_y >= 0 and cell_x < _cols and cell_y < _rows
-				and _cell_flags[cell_y * _cols + cell_x] == 0
-			):
-				continue
-		# _safe_rect is convex and both endpoints were checked above.
-		evals += 1
-		if bool(callback.call(point.x, point.y)):
-			usable = false
-			break
-	callback_evaluations = evals
-	return usable
-
+	return RoutePlannerLine.line_clear(self, from, to)
 
 ## True when [method find_path] would reach [param to] (or its nearest passable
 ## cell) from [param from], answered from connected components without a search.
@@ -319,6 +303,8 @@ func can_connect(from: Vector2, to: Vector2) -> bool:
 	var goal_cell: Vector2i = nearest_passable_cell(world_to_cell(to))
 	if goal_cell.x < 0:
 		return false
+	if _assume_connected:
+		return true
 	_ensure_components()
 	return _cells_connected(start_cell, goal_cell)
 
@@ -330,6 +316,9 @@ func can_connect(from: Vector2, to: Vector2) -> bool:
 func find_path(from: Vector2, to: Vector2) -> Dictionary:
 	last_expansions = 0
 	last_edge_checks = 0
+	last_astar_us = 0
+	last_pull_us = 0
+	last_line_clear_calls = 0
 	var start_cell: Vector2i = world_to_cell(from)
 	if not is_cell_passable(start_cell):
 		start_cell = nearest_passable_cell(start_cell)
@@ -343,6 +332,7 @@ func find_path(from: Vector2, to: Vector2) -> Dictionary:
 		return {"ok": false, "no_path": true, "adjusted": true, "target": Vector3(to.x, 0.0, to.y), "waypoints": [] as Array[Vector3]}
 	var desired_cell: Vector2i = world_to_cell(to)
 	var expansion_limit: int = maxi(max_expansions, 1)
+	var astar_start_us: int = Time.get_ticks_usec()
 	var astar: Dictionary = _coarse_route(start_cell, goal_cell) if _coarse_enabled else {}
 	if not astar.is_empty():
 		pass
@@ -372,6 +362,7 @@ func find_path(from: Vector2, to: Vector2) -> Dictionary:
 				start_cell, goal_cell, desired_cell,
 				mini(expansion_limit, UNREACHABLE_PARTIAL_EXPANSIONS)
 			)
+	last_astar_us = Time.get_ticks_usec() - astar_start_us
 	var cells: Array[Vector2i] = astar.get("cells", [] as Array[Vector2i]) as Array[Vector2i]
 	if cells.is_empty():
 		return {"ok": false, "no_path": true, "adjusted": true, "target": Vector3(to.x, 0.0, to.y), "waypoints": [] as Array[Vector3]}
@@ -390,7 +381,9 @@ func find_path(from: Vector2, to: Vector2) -> Dictionary:
 		raw.append(cell_to_world(start_cell))
 	if reached_goal and to_clear and raw[raw.size() - 1].distance_to(to) > 0.05:
 		raw.append(to)
+	var pull_start_us: int = Time.get_ticks_usec()
 	var simplified: Array[Vector2] = _string_pull(raw)
+	last_pull_us = Time.get_ticks_usec() - pull_start_us
 	var waypoints: Array[Vector3] = []
 	for point: Vector2 in simplified:
 		waypoints.append(Vector3(point.x, 0.0, point.y))
@@ -546,73 +539,7 @@ func _flood_passable(index: int, cell_x: int, cell_y: int, precomputed: bool) ->
 func _ensure_components() -> void:
 	if _components_ready:
 		return
-	var start: int = Time.get_ticks_usec()
-	_evaluate_all_cells()
-	var cols: int = _cols
-	var rows: int = _rows
-	var cells: PackedByteArray = _blocked
-	var row_begin := PackedInt32Array()
-	row_begin.resize(rows + 1)
-	var starts := PackedInt32Array()
-	var ends := PackedInt32Array()
-	var next_run: int = cells.find(_ACCESS_PASSABLE, 0)
-	for y: int in range(rows):
-		row_begin[y] = starts.size()
-		var row_base: int = y * cols
-		var row_end: int = row_base + cols
-		var pos: int = row_base
-		while pos < row_end:
-			# Reuse the last hit so empty rows never rescan the rest of the grid.
-			if next_run >= 0 and next_run < pos:
-				next_run = cells.find(_ACCESS_PASSABLE, pos)
-			var run_s: int = next_run
-			if run_s < 0 or run_s >= row_end:
-				break
-			var stop: int = cells.find(_ACCESS_BLOCKED, run_s)
-			if stop < 0 or stop > row_end:
-				stop = row_end
-			starts.append(run_s - row_base)
-			ends.append(stop - 1 - row_base)
-			pos = stop
-	row_begin[rows] = starts.size()
-	var run_count: int = starts.size()
-	var parent := PackedInt32Array()
-	parent.resize(run_count)
-	for i: int in range(run_count):
-		parent[i] = i
-	for y: int in range(1, rows):
-		var p: int = row_begin[y - 1]
-		var p_end: int = row_begin[y]
-		var c: int = row_begin[y]
-		var c_end: int = row_begin[y + 1]
-		while c < c_end:
-			var cs: int = starts[c]
-			var ce: int = ends[c]
-			while p < p_end and ends[p] < cs:
-				p += 1
-			var q: int = p
-			while q < p_end and starts[q] <= ce:
-				var ra: int = c
-				while parent[ra] != ra:
-					parent[ra] = parent[parent[ra]]
-					ra = parent[ra]
-				var rb: int = q
-				while parent[rb] != rb:
-					parent[rb] = parent[parent[rb]]
-					rb = parent[rb]
-				if ra != rb:
-					if ra < rb:
-						parent[rb] = ra
-					else:
-						parent[ra] = rb
-				q += 1
-			c += 1
-	_run_row_begin = row_begin
-	_run_start = starts
-	_run_end = ends
-	_comp_parent = parent
-	_components_ready = true
-	last_component_build_ms = float(Time.get_ticks_usec() - start) / 1000.0
+	RoutePlannerComponents.ensure_components(self)
 
 
 func _evaluate_all_cells() -> void:
@@ -705,7 +632,8 @@ func _astar(
 	_heap_len = 0
 	_g_gen[start_index] = gen
 	_g_score[start_index] = 0.0
-	var start_h: float = _heuristic(start, goal) * HEURISTIC_WEIGHT
+	var weight: float = _heuristic_weight
+	var start_h: float = _heuristic(start, goal) * weight
 	_heap_push(start_index, start_h, start_h)
 	var expansions: int = 0
 	var found: bool = false
@@ -716,6 +644,9 @@ func _astar(
 	var desired_x: int = desired_cell.x
 	var desired_y: int = desired_cell.y
 	var blocked: PackedByteArray = _blocked
+	var cell_flags: PackedByteArray = _cell_flags
+	var has_flags: bool = not cell_flags.is_empty()
+	var trust_edges: bool = _trust_cells
 	while _heap_len > 0 and expansions < expansion_limit:
 		var current: int = _heap_pop()
 		if _closed_gen[current] == gen:
@@ -769,8 +700,22 @@ func _astar(
 			var old_g: float = _g_score[next_index] if _g_gen[next_index] == gen else INF
 			if tentative >= old_g:
 				continue
-			if not _edge_is_clear_idx(current_x, current_y, nx, ny, dx, dy):
-				continue
+			if not trust_edges:
+				var edge_clear: bool = false
+				if has_flags:
+					var row_cur: int = current_y * cols
+					var row_nxt: int = ny * cols
+					if (
+						cell_flags[row_cur + current_x] == 0 and cell_flags[row_nxt + nx] == 0
+						and cell_flags[row_cur + nx] == 0 and cell_flags[row_nxt + current_x] == 0
+					):
+						edge_clear = true
+					else:
+						edge_clear = _edge_is_clear_idx(current_x, current_y, nx, ny, dx, dy)
+				else:
+					edge_clear = _edge_is_clear_idx(current_x, current_y, nx, ny, dx, dy)
+				if not edge_clear:
+					continue
 			_g_gen[next_index] = gen
 			_g_score[next_index] = tentative
 			_came_gen[next_index] = gen
@@ -781,7 +726,7 @@ func _astar(
 				hx = -hx
 			if hy < 0:
 				hy = -hy
-			var h: float = (float(maxi(hx, hy)) + OCTILE_TIE * float(mini(hx, hy))) * HEURISTIC_WEIGHT
+			var h: float = (float(maxi(hx, hy)) + OCTILE_TIE * float(mini(hx, hy))) * weight
 			_heap_push(next_index, tentative + h, h)
 	last_expansions = expansions
 	var cells: Array[Vector2i] = []
@@ -858,7 +803,7 @@ func _edge_is_clear_idx(
 	var to: Vector2 = _origin + (Vector2(float(nx), float(ny)) + Vector2(0.5, 0.5)) * cell_size
 	var delta: Vector2 = to - from
 	var distance: float = delta.length()
-	var steps: int = maxi(1, ceili(distance / LINE_STEP))
+	var steps: int = maxi(1, ceili(distance / 0.22))
 	var clear: bool = true
 	var min_x: float = _safe_rect.position.x
 	var min_z: float = _safe_rect.position.y
@@ -867,17 +812,24 @@ func _edge_is_clear_idx(
 	var rect_valid: bool = max_x > min_x and max_z > min_z
 	var callback: Callable = _is_blocked
 	var evals: int = callback_evaluations
-	for step: int in range(1, steps):
-		var point: Vector2 = from + delta * (float(step) / float(steps))
-		if not rect_valid or point.x < min_x or point.x >= max_x \
-				or point.y < min_z or point.y >= max_z:
+	var has_callback: bool = callback.is_valid()
+	var inv_steps: float = 1.0 / float(steps)
+	var step_x: float = delta.x * inv_steps
+	var step_y: float = delta.y * inv_steps
+	var point_x: float = from.x + step_x
+	var point_y: float = from.y + step_y
+	for _step: int in range(1, steps):
+		if not rect_valid or point_x < min_x or point_x >= max_x \
+				or point_y < min_z or point_y >= max_z:
 			clear = false
 			break
-		if callback.is_valid():
+		if has_callback:
 			evals += 1
-			if bool(callback.call(point.x, point.y)):
+			if bool(callback.call(point_x, point_y)):
 				clear = false
 				break
+		point_x += step_x
+		point_y += step_y
 	callback_evaluations = evals
 	_edge_state[base_index] = _edge_state[base_index] | ((_EDGE_CLEAR if clear else _EDGE_BLOCKED) << shift)
 	return clear

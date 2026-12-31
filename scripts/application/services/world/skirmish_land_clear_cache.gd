@@ -37,8 +37,13 @@ var _origin: Vector2 = Vector2.ZERO
 var _cell_size: float = FINE_CELL_SIZE
 var _inv_cell_size: float = 1.0 / FINE_CELL_SIZE
 var _slack: float = 0.0
-var _static_mask: PackedByteArray = PackedByteArray()
-var _static_mask_version: int = -1
+var _natural_counts: PackedInt32Array = PackedInt32Array()
+var _natural_ready: bool = false
+var _obb_mask: PackedByteArray = PackedByteArray()
+var _obb_mask_ready: bool = false
+var _obb_hard_last: PackedFloat32Array = PackedFloat32Array()
+var _obb_ditch_last: PackedFloat32Array = PackedFloat32Array()
+var _obb_bridge_last: PackedFloat32Array = PackedFloat32Array()
 var _water_masks: PackedByteArray = PackedByteArray()
 ## Cached static water/river geometry for the current map definition.
 var _cached_definition: MapDefinition = null
@@ -78,8 +83,13 @@ func reset() -> void:
 	_cell_size = FINE_CELL_SIZE
 	_inv_cell_size = 1.0 / FINE_CELL_SIZE
 	_slack = 0.0
-	_static_mask = PackedByteArray()
-	_static_mask_version = -1
+	_natural_counts = PackedInt32Array()
+	_natural_ready = false
+	_obb_mask = PackedByteArray()
+	_obb_mask_ready = false
+	_obb_hard_last = PackedFloat32Array()
+	_obb_ditch_last = PackedFloat32Array()
+	_obb_bridge_last = PackedFloat32Array()
 	_water_masks = PackedByteArray()
 	_cached_definition = null
 	_lake_enabled = false
@@ -290,8 +300,13 @@ func _configure_grid(navigation: SkirmishWorldNavigation) -> bool:
 	_cells = PackedByteArray()
 	_cells.resize(cols * rows)
 	_cells.fill(0)
-	_static_mask = PackedByteArray()
-	_static_mask_version = -1
+	_natural_counts = PackedInt32Array()
+	_natural_ready = false
+	_obb_mask = PackedByteArray()
+	_obb_mask_ready = false
+	_obb_hard_last = PackedFloat32Array()
+	_obb_ditch_last = PackedFloat32Array()
+	_obb_bridge_last = PackedFloat32Array()
 	_water_masks = PackedByteArray()
 	_water_masks.resize(cols * rows)
 	_water_masks.fill(0)
@@ -303,9 +318,8 @@ func _classify_cell(
 	navigation: SkirmishWorldNavigation, definition: MapDefinition,
 	cell_x: int, cell_z: int, index: int
 ) -> int:
-	if not _ensure_static_mask(navigation):
-		return 1
-	if _static_mask[index] != 0:
+	_ensure_static_masks(navigation)
+	if _natural_counts[index] != 0 or _obb_mask[index] != 0:
 		return 1
 	var center_x: float = _origin.x + (float(cell_x) + 0.5) * _cell_size
 	var center_z: float = _origin.y + (float(cell_z) + 0.5) * _cell_size
@@ -352,41 +366,83 @@ func _classify_cell(
 	return 3
 
 
-## Builds the static blocker mask once per route-blocker version. Cells whose
-## area can touch a natural obstacle circle (expanded by the default body
-## radius) or a solid/ditch/bridge OBB are marked non-clear; all other cells
-## cannot be blocked by static geometry.
-func _ensure_static_mask(navigation: SkirmishWorldNavigation) -> bool:
-	var version: int = navigation._route_blocker_version
-	if _static_mask_version == version and _static_mask.size() == _cols * _rows:
-		return true
-	var total: int = _cols * _rows
-	if _static_mask.size() != total:
-		_static_mask.resize(total)
-	_static_mask.fill(0)
-	_static_mask_version = version
-	var body: float = SkirmishWorld.UNIT_BODY_RADIUS + OBSTACLE_PAD
-	if not navigation._natural_obstacle_grid.is_empty():
-		navigation._ensure_obstacle_cell_flat()
-		for raw_flat: Variant in navigation._obstacle_cell_flat.values():
-			var flat: PackedFloat32Array = raw_flat as PackedFloat32Array
-			var flat_index: int = 0
-			var flat_total: int = flat.size()
-			while flat_index + 3 <= flat_total:
-				var obstacle_radius: float = flat[flat_index + 2]
-				if obstacle_radius > 0.0:
-					_mark_circle(
-						flat[flat_index], flat[flat_index + 1],
-						obstacle_radius + body
-					)
-				flat_index += 3
-	_mark_obb_flat(navigation._hard_land_blocker_obbs, body)
-	_mark_obb_flat(navigation._ditch.blocker_obbs(), body)
-	_mark_obb_flat(navigation._bridge_deck_obbs, body)
-	return true
+## Builds the two static blocker masks lazily: natural obstacles are keyed by
+## the obstacle-grid version (building placements do not rebuild them), and
+## OBB/ditch/bridge overlays rebuild only when their flat arrays change.
+func prewarm_static(navigation: SkirmishWorldNavigation) -> void:
+	if _cols <= 0 or _rows <= 0:
+		if not _configure_grid(navigation):
+			return
+	if _cached_definition != navigation._world._cached_map_definition:
+		_cache_definition(navigation._world._cached_map_definition)
+	_ensure_static_masks(navigation)
 
+
+func clear_natural_obstacles() -> void:
+	_natural_counts = PackedInt32Array()
+	_natural_ready = false
+
+
+func apply_natural_delta(old_entry: Vector3, new_entry: Vector3) -> void:
+	if not _natural_ready or _cols <= 0 or _rows <= 0:
+		return
+	var body: float = SkirmishWorld.UNIT_BODY_RADIUS + OBSTACLE_PAD
+	if old_entry.z > 0.0:
+		_apply_circle_delta(old_entry.x, old_entry.y, old_entry.z + body, -1)
+	if new_entry.z > 0.0:
+		_apply_circle_delta(new_entry.x, new_entry.y, new_entry.z + body, 1)
+
+
+## Builds the two static blocker masks lazily: natural obstacle coverage counts
+## update incrementally by cell (no full rebuild when trees are felled), and
+## OBB/ditch/bridge overlays rebuild only when their flat arrays change.
+func _ensure_static_masks(navigation: SkirmishWorldNavigation) -> void:
+	var total: int = _cols * _rows
+	if not _natural_ready or _natural_counts.size() != total:
+		_natural_counts.resize(total)
+		_natural_counts.fill(0)
+		_natural_ready = true
+		var body: float = SkirmishWorld.UNIT_BODY_RADIUS + OBSTACLE_PAD
+		if not navigation._natural_obstacle_grid.is_empty():
+			navigation._ensure_obstacle_cell_flat()
+			for raw_flat: Variant in navigation._obstacle_cell_flat.values():
+				var flat: PackedFloat32Array = raw_flat as PackedFloat32Array
+				var flat_index: int = 0
+				var flat_total: int = flat.size()
+				while flat_index + 3 <= flat_total:
+					var obstacle_radius: float = flat[flat_index + 2]
+					if obstacle_radius > 0.0:
+						_mark_circle(
+							flat[flat_index], flat[flat_index + 1],
+							obstacle_radius + body
+						)
+					flat_index += 3
+	var hard: PackedFloat32Array = navigation._hard_land_blocker_obbs
+	var ditch: PackedFloat32Array = navigation._ditch.blocker_obbs()
+	var bridge: PackedFloat32Array = navigation._bridge_deck_obbs
+	if (
+		not _obb_mask_ready or _obb_mask.size() != total
+		or hard != _obb_hard_last or ditch != _obb_ditch_last or bridge != _obb_bridge_last
+	):
+		if _obb_mask.size() != total:
+			_obb_mask.resize(total)
+		_obb_mask.fill(0)
+		_obb_hard_last = hard.duplicate()
+		_obb_ditch_last = ditch.duplicate()
+		_obb_bridge_last = bridge.duplicate()
+		_obb_mask_ready = true
+		var body_obb: float = SkirmishWorld.UNIT_BODY_RADIUS + OBSTACLE_PAD
+		_mark_obb_flat(hard, body_obb)
+		_mark_obb_flat(ditch, body_obb)
+		_mark_obb_flat(bridge, body_obb)
 
 func _mark_circle(center_x: float, center_z: float, radius: float) -> void:
+	_apply_circle_delta(center_x, center_z, radius, 1)
+
+
+func _apply_circle_delta(
+	center_x: float, center_z: float, radius: float, delta: int
+) -> void:
 	var radius_sq: float = radius * radius
 	var min_cx: int = int(floor((center_x - radius - _origin.x) * _inv_cell_size))
 	var max_cx: int = int(floor((center_x + radius - _origin.x) * _inv_cell_size))
@@ -414,7 +470,7 @@ func _mark_circle(center_x: float, center_z: float, radius: float) -> void:
 			var nearest_x: float = clampf(center_x, min_x, max_x)
 			var dx: float = center_x - nearest_x
 			if dx * dx + dz_sq <= radius_sq:
-				_static_mask[row_base + cx] = 1
+				_natural_counts[row_base + cx] += delta
 
 
 ## Marks every fine cell intersecting any stride-8 flattened OBB AABB expanded
@@ -442,5 +498,5 @@ func _mark_obb_flat(flat: PackedFloat32Array, body: float) -> void:
 		for cz: int in range(min_cz, max_cz + 1):
 			var row_base: int = cz * _cols
 			for cx: int in range(min_cx, max_cx + 1):
-				_static_mask[row_base + cx] = 1
+				_obb_mask[row_base + cx] = 1
 		index += 8

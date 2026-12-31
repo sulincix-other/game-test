@@ -38,6 +38,10 @@ var _upgrade_target: BuildingDefinition = null
 var _selected: bool = false
 var _visual_root: Node3D = null
 var _primary_model: Node3D = null
+## Unfinished construction sites defer the (hidden) finished model build until
+## the partial-shell stage or completion, keeping request_build off the frame
+## spike path.
+var _site_model_pending: bool = false
 var _foundation: Node3D = null
 var _construction_visual: BuildingConstructionVisual = null
 var _aura_visual: BuildingAuraVisual = null
@@ -468,15 +472,40 @@ func _set_field_group_visible(root: Node, group_name: String, visible_flag: bool
 		_set_field_group_visible(child, group_name, visible_flag)
 
 
+func _uses_lazy_site_model() -> bool:
+	return (
+		not _constructed and not _natural_feature and definition != null
+		and not definition.is_ditch and not definition.is_bridge
+	)
+
+
+func _ensure_primary_model_visual() -> void:
+	if _primary_model != null and is_instance_valid(_primary_model):
+		return
+	if _visual_root == null or definition == null:
+		return
+	_site_model_pending = false
+	_primary_model = _build_primary_model()
+	_visual_root.add_child(_primary_model)
+	_insert_foundation(_primary_model)
+	_apply_team_visuals()
+	_ensure_damage_visual()
+	_reapply_field_visual()
+	_ensure_construction_visual()
+	_ensure_aura_visual()
+
+
 func _ensure_visuals() -> void:
 	if _visual_root != null or definition == null:
 		return
 	_visual_root = Node3D.new()
 	_visual_root.name = "VisualRoot"
 	add_child(_visual_root)
-	_primary_model = _build_primary_model()
-	_visual_root.add_child(_primary_model)
-	_insert_foundation(_primary_model)
+	_site_model_pending = _uses_lazy_site_model()
+	if not _site_model_pending:
+		_primary_model = _build_primary_model()
+		_visual_root.add_child(_primary_model)
+		_insert_foundation(_primary_model)
 	_selection_indicator = SkirmishSelectionIndicator.create(
 		SkirmishSelectionIndicator.building_ring_radius(get_footprint_radius()),
 		0.12, _is_friendly_owner(), owner_player_id, true
@@ -484,11 +513,29 @@ func _ensure_visuals() -> void:
 	add_child(_selection_indicator)
 	if _selected:
 		_selection_indicator.visible = true
+	if _site_model_pending:
+		_ensure_construction_visual()
+		return
 	_apply_team_visuals()
 	_ensure_damage_visual()
 	_reapply_field_visual()
 	_ensure_construction_visual()
 	_ensure_aura_visual()
+
+
+## Raw building model PackedScene templates keyed by model key; completed and
+## scaffolding buildings instantiate shared-resource templates instead of
+## rebuilding 100+ primitive meshes inside the simulation tick.
+static var _primary_model_template_cache: Dictionary = {}
+static var _primary_model_bounds_cache: Dictionary = {}
+
+
+static func _set_template_owners(node: Node, owner: Node) -> bool:
+	for child: Node in node.get_children():
+		child.owner = owner
+		if not _set_template_owners(child, owner):
+			return false
+	return true
 
 
 ## Builds the finished model (factory output) or the primitive fallback.
@@ -499,7 +546,18 @@ func _build_primary_model() -> Node3D:
 	elif definition.is_bridge:
 		model = WoodenBridgeModel.build()
 	else:
-		model = PlaceholderModelFactory.build_model(definition.model_key)
+		var model_key_text: String = String(definition.model_key)
+		var cached_variant: Variant = _primary_model_template_cache.get(model_key_text)
+		if cached_variant is PackedScene:
+			model = (cached_variant as PackedScene).instantiate() as Node3D
+		else:
+			model = PlaceholderModelFactory.build_model(definition.model_key)
+			if model != null:
+				var packed := PackedScene.new()
+				if _set_template_owners(model, model) and packed.pack(model) == OK:
+					_primary_model_template_cache[model_key_text] = packed
+				if not _primary_model_bounds_cache.has(model_key_text):
+					_primary_model_bounds_cache[model_key_text] = BuildingGrounding.model_bounds(model)
 	if model != null:
 		return model
 	return _build_fallback_visual()
@@ -640,7 +698,15 @@ func _insert_foundation(model: Node3D) -> void:
 		return
 	if not BuildingGrounding.is_supported(definition.building_id, definition):
 		return
-	var bounds: AABB = BuildingGrounding.model_bounds(model) if model != null else AABB()
+	var bounds: AABB = AABB()
+	if model != null:
+		var bounds_key: String = String(definition.model_key)
+		var cached_bounds: Variant = _primary_model_bounds_cache.get(bounds_key)
+		if cached_bounds is AABB:
+			bounds = cached_bounds as AABB
+		else:
+			bounds = BuildingGrounding.model_bounds(model)
+			_primary_model_bounds_cache[bounds_key] = bounds
 	var margin: float = BuildingGrounding.margin_for(definition)
 	var foundation: Node3D = BuildingGrounding.build_foundation(
 		bounds, definition.footprint, margin, foundation_skirt_depth
@@ -673,6 +739,11 @@ func _update_construction_visual() -> void:
 	# Construction progress is shown only by the staged ConstructionVisual:
 	# the root never grows/squashes, so unfinished sites render full-size.
 	_visual_root.scale = Vector3.ONE
+	var stage_now: int = BuildingConstructionVisual.stage_for_progress(
+		_construction_progress, _constructed
+	)
+	if _site_model_pending and stage_now >= BuildingConstructionVisual.STAGE_SHELL_SCAFFOLD:
+		_ensure_primary_model_visual()
 	if _construction_visual != null and is_instance_valid(_construction_visual):
 		_construction_visual.update_state(_construction_progress, _constructed)
 	_refresh_aura_visual()

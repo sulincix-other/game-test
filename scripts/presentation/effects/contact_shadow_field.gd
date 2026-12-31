@@ -62,6 +62,7 @@ var _tree_signature: int = -1
 var _refresh_elapsed: float = 0.0
 var _static_elapsed: float = 0.0
 var _static_dirty: bool = true
+var _units_dirty: bool = true
 var _auto_process: bool = true
 var _hub: PresentationSignalHub = PresentationSignalHub.new()
 var _timer: Timer = null
@@ -113,6 +114,7 @@ func configure(world: Node3D, map: Node3D) -> void:
 	_unit_root_cache.clear()
 	_mmi.multimesh.visible_instance_count = 0
 	_static_dirty = true
+	_units_dirty = true
 	_scan_map_trees()
 	_refresh_all()
 	_ensure_timer()
@@ -217,7 +219,9 @@ func _tick(delta: float) -> void:
 		static_start = _rebuild_static_if_needed()
 	if units_due:
 		_refresh_elapsed = 0.0
-		_refresh_units()
+		if _units_dirty:
+			_units_dirty = false
+			_refresh_units()
 	var static_before: int = _static_count
 	_sync_static_write(static_start)
 	if static_before != _static_count:
@@ -266,6 +270,7 @@ func _schedule_next_tick() -> void:
 
 func _on_world_entities_changed(_arg1: Variant = null, _arg2: Variant = null, _arg3: Variant = null, _arg4: Variant = null) -> void:
 	_static_dirty = true
+	_units_dirty = true
 	_refresh_elapsed = REFRESH_INTERVAL
 	if _timer != null and is_instance_valid(_timer) and not _timer.is_stopped():
 		_timer.stop()
@@ -294,6 +299,7 @@ func _refresh_all() -> void:
 	if _world == null or not is_instance_valid(_world):
 		return
 	_static_dirty = false
+	_units_dirty = false
 	_static_elapsed = 0.0
 	_refresh_elapsed = 0.0
 	_rebuild_static_if_needed()
@@ -537,7 +543,7 @@ func _write_units() -> void:
 		var base: int = slot * STRIDE
 		if base + STRIDE > buf_size:
 			break
-		var pos: Vector3 = node.global_position
+		var pos: Vector3 = node.position
 		var radius: float = _unit_radii[index]
 		buf[base] = radius
 		buf[base + 3] = pos.x

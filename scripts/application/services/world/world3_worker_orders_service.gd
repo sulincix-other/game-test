@@ -47,8 +47,8 @@ func request_gather(player_id: int, worker_ids: Array[int], node_entity_id: int)
 		if worker_naval:
 			# Reject shoals in another disconnected pond/lake so a boat never
 			# runs into the bank and stalls trying to reach unreachable water.
-			var boat_point := Vector2(worker.global_position.x, worker.global_position.z)
-			var fish_point := Vector2(node.global_position.x, node.global_position.z)
+			var boat_point := Vector2(worker.position.x, worker.position.z)
+			var fish_point := Vector2(node.position.x, node.position.z)
 			if not _world.can_naval_reach(boat_point, fish_point):
 				_world._emit_feedback(player_id, "No water route to that fish shoal.", true)
 				return false
@@ -73,7 +73,7 @@ func request_gather(player_id: int, worker_ids: Array[int], node_entity_id: int)
 			if chosen == null:
 				var best_distance: float = INF
 				for worker: SkirmishUnitEntity in workers:
-					var distance: float = _world._planar_distance_xz(worker.global_position, node.global_position)
+					var distance: float = _world._planar_distance_xz(worker.position, node.position)
 					if chosen == null or distance < best_distance - 0.0001 \
 							or (absf(distance - best_distance) <= 0.0001 and worker.entity_id < chosen.entity_id):
 						chosen = worker
@@ -89,24 +89,83 @@ func request_gather(player_id: int, worker_ids: Array[int], node_entity_id: int)
 	return true
 
 
+## Per-world-tick tree gatherer occupancy index (target id -> worker id or -1
+## for multiple). Rebuilt once per _tick_units; invalidated before AI/order
+## mutations so request-time queries fall back to the exact unit scan.
+var _tick_tree_occupants: Dictionary = {}
+var _tick_tree_occupants_valid: bool = false
+
+
+func rebuild_tick_tree_occupants(units: Array[SkirmishUnitEntity]) -> void:
+	_tick_tree_occupants.clear()
+	_tick_tree_occupants_valid = true
+	for unit: SkirmishUnitEntity in units:
+		if unit == null or not is_instance_valid(unit):
+			continue
+		var state: UnitState = unit._state
+		if state == null or not state._is_alive or not unit._is_worker_cached:
+			continue
+		var task: StringName = unit._task
+		if task != SkirmishUnitEntity.TASK_GATHER and task != SkirmishUnitEntity.TASK_DELIVER:
+			continue
+		var target_id: int = unit._task_target_id
+		if target_id <= 0:
+			continue
+		var existing: Variant = _tick_tree_occupants.get(target_id)
+		if existing == null:
+			_tick_tree_occupants[target_id] = unit.entity_id
+		elif int(existing) != unit.entity_id:
+			_tick_tree_occupants[target_id] = -1
+
+
+func clear_tick_tree_occupants() -> void:
+	_tick_tree_occupants_valid = false
+	_tick_tree_occupants.clear()
+
+
 func is_tree_work_occupied(node_entity_id: int, excluding_worker_id: int = 0) -> bool:
 	if node_entity_id <= 0:
 		return false
-	var ignored: Array[int] = []
+	if _tick_tree_occupants_valid and _tick_tree_occupants.has(node_entity_id):
+		var occupant: int = int(_tick_tree_occupants[node_entity_id])
+		if occupant > 0:
+			if occupant == excluding_worker_id:
+				return false
+			var occ_unit: SkirmishUnitEntity = _world._entities.get(occupant) as SkirmishUnitEntity
+			if (
+				occ_unit != null and is_instance_valid(occ_unit)
+				and occ_unit._state != null and occ_unit._state._is_alive
+				and occ_unit._task_target_id == node_entity_id
+				and (occ_unit._task == SkirmishUnitEntity.TASK_GATHER
+					or occ_unit._task == SkirmishUnitEntity.TASK_DELIVER)
+			):
+				return true
+		else:
+			var ignored: Array[int] = []
+			if excluding_worker_id > 0:
+				ignored.append(excluding_worker_id)
+			return _tree_worker_occupant_id(node_entity_id, ignored) != 0
+	var ignored_list: Array[int] = []
 	if excluding_worker_id > 0:
-		ignored.append(excluding_worker_id)
-	return _tree_worker_occupant_id(node_entity_id, ignored) != 0
+		ignored_list.append(excluding_worker_id)
+	return _tree_worker_occupant_id(node_entity_id, ignored_list) != 0
 
 
 func _tree_worker_occupant_id(node_entity_id: int, ignored_ids: Array[int]) -> int:
 	for unit: SkirmishUnitEntity in _world._unit_entities:
-		if not is_instance_valid(unit) or not unit.is_alive() or ignored_ids.has(unit.entity_id):
+		if unit == null or not is_instance_valid(unit):
 			continue
-		var task: StringName = unit.get_worker_task()
+		var state: UnitState = unit._state
+		if state == null or not state._is_alive or not unit._is_worker_cached:
+			continue
+		var task: StringName = unit._task
 		if task != SkirmishUnitEntity.TASK_GATHER and task != SkirmishUnitEntity.TASK_DELIVER:
 			continue
-		if unit.get_task_target_id() == node_entity_id:
-			return unit.entity_id
+		if unit._task_target_id != node_entity_id:
+			continue
+		if not ignored_ids.is_empty() and ignored_ids.has(unit.entity_id):
+			continue
+		return unit.entity_id
 	return 0
 
 
@@ -136,7 +195,7 @@ func can_plant_sapling(player_id: int, position: Vector3, ignored_worker_id: int
 			continue
 		if node.is_sapling() and int(_world._sapling_planters.get(node.entity_id, 0)) == player_id:
 			sapling_count += 1
-		var node_dist: float = Vector2(x - node.global_position.x, z - node.global_position.z).length()
+		var node_dist: float = Vector2(x - node.position.x, z - node.position.z).length()
 		var required: float = TreePlantingRules.MIN_SAPLING_SPACING if node.is_sapling() else clearance + maxf(node.get_blocking_radius(), 0.0)
 		if node_dist < required:
 			return too_close_result
@@ -147,14 +206,14 @@ func can_plant_sapling(player_id: int, position: Vector3, ignored_worker_id: int
 			continue
 		if ignored_worker_id > 0 and unit.entity_id == ignored_worker_id:
 			continue
-		if unit.is_alive() and not unit.is_naval() and Vector2(x - unit.global_position.x, z - unit.global_position.z).length() < clearance:
+		if unit.is_alive() and not unit.is_naval() and Vector2(x - unit.position.x, z - unit.position.z).length() < clearance:
 			return too_close_result
 	for building: BuildingEntity in _world._building_entities:
 		if not is_instance_valid(building):
 			continue
 		if building.is_alive():
 			var footprint: Vector2 = building.definition.footprint if building.definition != null else Vector2(2.2, 2.2)
-			if Vector2(x - building.global_position.x, z - building.global_position.z).length() < footprint.length() * 0.5 + clearance:
+			if Vector2(x - building.position.x, z - building.position.z).length() < footprint.length() * 0.5 + clearance:
 				return too_close_result
 	var inventory: ResourceInventory = _world._economies.get(player_id) as ResourceInventory
 	if inventory == null or not inventory.can_afford_cost(cost):
@@ -215,7 +274,7 @@ func complete_sapling_planting(unit: SkirmishUnitEntity, position: Vector3) -> D
 		return {"ok": false, "reason": TreePlantingRules.REASON_MATCH_OVER, "message": "The match is over."}
 	if not unit.is_worker() or unit.is_naval() or not _world.is_active_player(player_id):
 		return {"ok": false, "reason": TreePlantingRules.REASON_NO_WORKER, "message": TreePlantingRules.get_no_worker_feedback()}
-	if not position.is_finite() or _world._planar_distance_xz(unit.global_position, position) > TreePlantingRules.WORKER_REACH + 0.2:
+	if not position.is_finite() or _world._planar_distance_xz(unit.position, position) > TreePlantingRules.WORKER_REACH + 0.2:
 		return {"ok": false, "reason": TreePlantingRules.REASON_INVALID_POSITION, "message": TreePlantingRules.FEEDBACK_INVALID_POSITION}
 	var cost: Dictionary = TreePlantingRules.get_cost()
 	var validation: Dictionary = can_plant_sapling(player_id, position, unit.entity_id)
@@ -239,16 +298,16 @@ func complete_sapling_planting(unit: SkirmishUnitEntity, position: Vector3) -> D
 	_world._sapling_planters[sapling.entity_id] = player_id
 	var feedback_text: String = TreePlantingRules.get_planted_feedback(TreePlantingRules.FOOD_COST)
 	_world._emit_feedback(player_id, feedback_text, false)
-	_world.sapling_planted.emit(sapling.entity_id, sapling.global_position, species)
+	_world.sapling_planted.emit(sapling.entity_id, sapling.position, species)
 	EventBus.publish(&"sapling_planted", {
 		"node_id": sapling.entity_id, "owner_player_id": sapling.get_owner_player_id(),
 		"planter_player_id": player_id,
-		"variant": species, "position": sapling.global_position,
+		"variant": species, "position": sapling.position,
 	})
 	return {
 		"ok": true, "reason": &"ok", "message": feedback_text, "cost": cost,
 		"entity_id": sapling.entity_id, "variant": species,
-		"position": sapling.global_position, "owner_player_id": 0, "planter_player_id": player_id,
+		"position": sapling.position, "owner_player_id": 0, "planter_player_id": player_id,
 	}
 
 

@@ -26,6 +26,7 @@ var _human: bool = false
 var _size_id: StringName = &""
 var _label: String = "run"
 var _profile_enabled: bool = true
+var _window_seconds: int = 0
 
 
 func _initialize() -> void:
@@ -57,6 +58,7 @@ func _read_env() -> void:
 	var label_text: String = OS.get_environment("AI_BENCH_LABEL").strip_edges()
 	if not label_text.is_empty():
 		_label = label_text
+	_window_seconds = maxi(_env_int("AI_BENCH_WINDOW_SECONDS", 0), 0)
 
 
 func _prepare_plan() -> bool:
@@ -127,6 +129,10 @@ func _run() -> void:
 		_label, _players, controllers.size(), _size_id, _seed, str(_human), _seconds,
 	])
 	var ticks: int = int(_seconds / TICK_DELTA)
+	var window_ticks: int = int(float(_window_seconds) / TICK_DELTA) if _window_seconds > 0 else 0
+	var win_world: Array[float] = []
+	var win_burst: Array[float] = []
+	var win_start_sim: float = 0.0
 	var world_ms: Array[float] = []
 	var ai_burst_ms: Array[float] = []
 	var wall_start: int = Time.get_ticks_msec()
@@ -134,13 +140,26 @@ func _run() -> void:
 		var before_counts: Dictionary = _profiler_counts(profilers)
 		var start: int = Time.get_ticks_usec()
 		world.advance(TICK_DELTA)
-		world_ms.append(float(Time.get_ticks_usec() - start) / 1000.0)
-		ai_burst_ms.append(_profiler_new_total(profilers, before_counts))
+		var elapsed_ms: float = float(Time.get_ticks_usec() - start) / 1000.0
+		var burst_ms: float = _profiler_new_total(profilers, before_counts)
+		world_ms.append(elapsed_ms)
+		ai_burst_ms.append(burst_ms)
+		win_world.append(elapsed_ms)
+		win_burst.append(burst_ms)
+		if window_ticks > 0 and ((tick + 1) % window_ticks == 0 or tick + 1 == ticks):
+			_report_window(world, profilers, win_world, win_burst, win_start_sim, float(tick + 1) * TICK_DELTA)
+			win_world.clear()
+			win_burst.clear()
+			win_start_sim = float(tick + 1) * TICK_DELTA
+			for raw_prof: Variant in profilers.values():
+				(raw_prof as ProfilerScript).phases.clear()
 		if world.is_match_over():
 			print("AI_BENCH_MATCH_OVER tick=%d" % tick)
 			break
 	var wall_ms: int = Time.get_ticks_msec() - wall_start
 	_report(world, profilers, world_ms, ai_burst_ms, wall_ms)
+	if OS.get_environment("AI_BENCH_WORLD_PROBES").strip_edges() == "1":
+		_world_phase_probes(world)
 	if OS.get_environment("AI_BENCH_ROUTE_PROBE").strip_edges() == "1":
 		_route_probe(world)
 	quit(0)
@@ -151,6 +170,11 @@ func _run() -> void:
 func _route_probe(world: SkirmishWorld) -> void:
 	var resolve_ms: Array[float] = []
 	var route_ms: Array[float] = []
+	var expansions: Array[float] = []
+	var astar_ms: Array[float] = []
+	var pull_ms: Array[float] = []
+	var line_calls: Array[float] = []
+	var edge_checks: Array[float] = []
 	var no_path: int = 0
 	var targets: Array[Vector3] = []
 	for player_id: int in world.get_active_player_ids():
@@ -172,13 +196,35 @@ func _route_probe(world: SkirmishWorld) -> void:
 				var t2: int = Time.get_ticks_usec()
 				resolve_ms.append(float(t1 - t0) / 1000.0)
 				route_ms.append(float(t2 - t1) / 1000.0)
+				var route_expansions: float = float(world.get_last_route_expansions())
+				expansions.append(route_expansions)
+				if route_expansions > 0.0:
+					var planner: RoutePlanner = world._navigation._get_route_planner(
+						SkirmishWorld.UNIT_BODY_RADIUS, &"land"
+					)
+					astar_ms.append(float(planner.last_astar_us) / 1000.0)
+					pull_ms.append(float(planner.last_pull_us) / 1000.0)
+					line_calls.append(float(planner.last_line_clear_calls))
+					edge_checks.append(float(planner.last_edge_checks))
 				if bool(route.get("no_path", false)):
 					no_path += 1
 	var rs: Dictionary = BenchLib.summarize(resolve_ms)
 	var ro: Dictionary = BenchLib.summarize(route_ms)
-	print("AI_BENCH_ROUTE samples=%d no_path=%d resolve_avg=%.3f resolve_max=%.3f route_avg=%.3f route_max=%.3f" % [
+	var es: Dictionary = BenchLib.summarize(expansions)
+	print("AI_BENCH_ROUTE samples=%d no_path=%d resolve_avg=%.3f resolve_max=%.3f route_avg=%.3f route_max=%.3f exp_avg=%.0f exp_max=%.0f" % [
 		route_ms.size(), no_path, float(rs.get("avg_ms", 0.0)), float(rs.get("max_ms", 0.0)),
 		float(ro.get("avg_ms", 0.0)), float(ro.get("max_ms", 0.0)),
+		float(es.get("avg_ms", 0.0)), float(es.get("max_ms", 0.0)),
+	])
+	var asum: Dictionary = BenchLib.summarize(astar_ms)
+	var psum: Dictionary = BenchLib.summarize(pull_ms)
+	var lsum: Dictionary = BenchLib.summarize(line_calls)
+	var esum: Dictionary = BenchLib.summarize(edge_checks)
+	print("AI_BENCH_ROUTE_DETAIL samples=%d astar_avg=%.3f astar_max=%.3f pull_avg=%.3f pull_max=%.3f lines_avg=%.1f lines_max=%.0f edges_avg=%.1f edges_max=%.0f" % [
+		astar_ms.size(), float(asum.get("avg_ms", 0.0)), float(asum.get("max_ms", 0.0)),
+		float(psum.get("avg_ms", 0.0)), float(psum.get("max_ms", 0.0)),
+		float(lsum.get("avg_ms", 0.0)), float(lsum.get("max_ms", 0.0)),
+		float(esum.get("avg_ms", 0.0)), float(esum.get("max_ms", 0.0)),
 	])
 
 
@@ -275,6 +321,164 @@ func _report(
 		])
 	print("AI_BENCH_FINGERPRINT label=%s %s" % [_label, str(_fingerprint(world))])
 
+
+
+func _report_window(
+	world: SkirmishWorld, profilers: Dictionary, win_world: Array[float],
+	win_burst: Array[float], t0: float, t1: float
+) -> void:
+	if win_world.is_empty():
+		return
+	var ws: Dictionary = BenchLib.summarize(win_world)
+	var bs: Dictionary = BenchLib.summarize(win_burst)
+	var units: int = 0
+	var buildings: int = 0
+	for player_id: int in world.get_active_player_ids():
+		units += world.get_units(player_id).size()
+		buildings += world.get_buildings(player_id).size()
+	var over8: int = 0
+	for sample: float in win_burst:
+		if sample > SPIKE_THRESHOLD_MS:
+			over8 += 1
+	print("AI_BENCH_WIN label=%s t0=%.0f t1=%.0f units=%d buildings=%d tick_avg=%.3f tick_p95=%.3f tick_max=%.3f burst_avg=%.3f burst_p95=%.3f burst_max=%.3f over8=%d" % [
+		_label, t0, t1, units, buildings,
+		float(ws.get("avg_ms", 0.0)), float(ws.get("p95_ms", 0.0)), float(ws.get("max_ms", 0.0)),
+		float(bs.get("avg_ms", 0.0)), float(bs.get("p95_ms", 0.0)), float(bs.get("max_ms", 0.0)), over8,
+	])
+	var merged: Dictionary = {}
+	for raw: Variant in profilers.values():
+		var profiler: ProfilerScript = raw as ProfilerScript
+		for raw_phase: Variant in profiler.phases.keys():
+			var entry: Dictionary = profiler.phases[raw_phase] as Dictionary
+			var into: Dictionary = merged.get(raw_phase, {"sum_ms": 0.0, "max_ms": 0.0, "count": 0}) as Dictionary
+			into["sum_ms"] = float(into["sum_ms"]) + float(entry["sum_ms"])
+			into["max_ms"] = maxf(float(into["max_ms"]), float(entry["max_ms"]))
+			into["count"] = int(into["count"]) + int(entry["count"])
+			merged[raw_phase] = into
+	var rows: Array[Dictionary] = []
+	for raw_phase: Variant in merged.keys():
+		var entry2: Dictionary = merged[raw_phase] as Dictionary
+		rows.append({
+			"phase": raw_phase, "sum_ms": float(entry2["sum_ms"]), "max_ms": float(entry2["max_ms"]),
+			"count": int(entry2["count"]),
+		})
+	rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["sum_ms"]) > float(b["sum_ms"]))
+	var sum_rows: Array[Dictionary] = rows.duplicate()
+	sum_rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["sum_ms"]) > float(b["sum_ms"]))
+	for index: int in range(mini(sum_rows.size(), 8)):
+		var row: Dictionary = sum_rows[index]
+		print("AI_BENCH_WIN_PHASE label=%s t1=%.0f phase=%s sum=%.1f max=%.3f count=%d" % [
+			_label, t1, String(row["phase"]), float(row["sum_ms"]), float(row["max_ms"]), int(row["count"]),
+		])
+	rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["max_ms"]) > float(b["max_ms"]))
+	for index: int in range(mini(rows.size(), 8)):
+		var row: Dictionary = rows[index]
+		print("AI_BENCH_WIN_MAX label=%s t1=%.0f phase=%s max=%.3f sum=%.1f count=%d" % [
+			_label, t1, String(row["phase"]), float(row["max_ms"]), float(row["sum_ms"]), int(row["count"]),
+		])
+
+
+func _world_phase_probes(world: SkirmishWorld) -> void:
+	var units: Array[SkirmishUnitEntity] = []
+	var tasks: Dictionary = {}
+	var total_buildings: int = 0
+	for player_id: int in world.get_active_player_ids():
+		total_buildings += world.get_buildings(player_id).size()
+		for unit: SkirmishUnitEntity in world.get_units(player_id):
+			units.append(unit)
+			var task_name: String = String(unit._task)
+			tasks[task_name] = int(tasks.get(task_name, 0)) + 1
+	var node_counts: Dictionary = {}
+	for node: ResourceNodeEntity in world.get_resource_nodes():
+		var kind: String = String(node.resource_kind)
+		node_counts[kind] = int(node_counts.get(kind, 0)) + 1
+	print("AI_BENCH_PROBE_STATE units=%d buildings=%d tasks=%s nodes=%s order_queues=%d command_orders=%d attack_routes=%d move_stall=%d" % [
+		units.size(), total_buildings, str(tasks), str(node_counts),
+		(world.get("_order_queues") as Dictionary).size(),
+		(world.get("_command_orders") as Dictionary).size(),
+		(world.get("_attack_route_targets") as Dictionary).size(),
+		(world.get("_move_stall_time") as Dictionary).size(),
+	])
+	var delta: float = 1.0 / 30.0
+	var iters: int = 5
+	_time_probe("world_advance", iters, func() -> void: world.advance(delta))
+	_time_probe("world_tick_units", iters, func() -> void: world.call("_tick_units", delta))
+	_time_probe("world_resolve_unit_spacing", iters, func() -> void: world._resolve_unit_spacing(units))
+	_time_probe("world_tick_auto_attack", iters, func() -> void: world.call("_tick_auto_attack", units))
+	_time_probe("world_resolve_units_inside_buildings", iters, func() -> void: world.call("_resolve_units_inside_solid_buildings"))
+	_time_probe("world_enforce_bounds", iters, func() -> void: world.enforce_world_bounds(true))
+	_time_probe("world_tick_move_tasks", iters, func() -> void:
+		for unit: SkirmishUnitEntity in units:
+			if unit._state != null and unit._state._is_alive and unit._task == SkirmishUnitEntity.TASK_MOVE:
+				world.call("_tick_move_task", unit, delta)
+	)
+	_time_probe("world_tick_attack_tasks", iters, func() -> void:
+		for unit: SkirmishUnitEntity in units:
+			if unit._state != null and unit._state._is_alive and unit._task == SkirmishUnitEntity.TASK_ATTACK:
+				world.call("_tick_attack_task", unit, delta)
+	)
+	_time_probe("world_tick_resource_nodes", iters, func() -> void: world.call("_tick_resource_nodes", delta))
+	_time_probe("world_tick_production", iters, func() -> void: world.call("_tick_production", delta))
+	_time_probe("world_tick_fields", iters, func() -> void: world.call("_tick_fields", delta))
+	_time_probe("world_tick_towers", iters, func() -> void: world.call("_tick_towers", delta))
+	_time_probe("world_tick_income", iters, func() -> void: world.call("_tick_income", delta))
+	_time_probe("world_tick_workers", iters, func() -> void:
+		for unit: SkirmishUnitEntity in units:
+			if unit._state == null or not unit._state._is_alive or not unit._is_worker_cached:
+				continue
+			if unit._task == SkirmishUnitEntity.TASK_GATHER or unit._task == SkirmishUnitEntity.TASK_DELIVER \
+					or unit._task == SkirmishUnitEntity.TASK_BUILD or unit._task == SkirmishUnitEntity.TASK_REPAIR \
+					or unit._task == SkirmishUnitEntity.TASK_DEMOLISH or unit._task == SkirmishUnitEntity.TASK_PLANT:
+				world._worker_service.tick_worker(unit, delta)
+	)
+	_time_probe("world_tick_research", iters, func() -> void: world.call("_tick_research", delta))
+	_time_probe("world_tick_age_advance", iters, func() -> void: world.call("_tick_age_advance", delta))
+	_time_probe("world_tick_upgrades", iters, func() -> void: world.call("_tick_upgrades", delta))
+	_time_probe("world_tick_gates", iters, func() -> void: world.call("_tick_gates", delta))
+	_time_probe("world_tick_garrison_alarm", iters, func() -> void: world.call("_tick_garrison_alarm", delta))
+	_time_probe("world_tick_combat_morale", iters, func() -> void: world.call("_tick_combat_morale", delta))
+	_time_probe("world_tick_healing", iters, func() -> void: world.call("_tick_healing", delta))
+	_time_probe("world_sync_carried_livestock", iters, func() -> void: world.call("_sync_carried_livestock_nodes", units))
+	for service_key: String in ["_hero_ranged_service", "_hero_skill_service", "_hero_rpg_service", "_conversion_service"]:
+		var svc: Variant = world.get(service_key)
+		if svc != null and svc is Object and (svc as Object).has_method("tick"):
+			_time_probe("world%s_tick" % service_key, iters, func() -> void: (svc as Object).call("tick", delta))
+		elif svc != null and svc is Object and (svc as Object).has_method("advance"):
+			_time_probe("world%s_advance" % service_key, iters, func() -> void: (svc as Object).call("advance", delta))
+	var territory: Variant = world.get("_territory_service")
+	if territory != null and territory is Object and (territory as Object).has_method("tick"):
+		_time_probe("world_territory_tick", iters, func() -> void: (territory as Object).call("tick", delta))
+	var vis: Variant = world.get("_visibility")
+	if vis != null and (vis as Object).has_method("tick_cadence"):
+		_time_probe("world_visibility_cadence", iters, func() -> void: (vis as Object).call("tick_cadence"))
+	var nav: Variant = world.get("_navigation")
+	if nav != null and nav is Object and (nav as Object).has_method("invalidate_routes"):
+		_time_probe("world_route_mask_sync_after_invalidate", 3, func() -> void:
+			(nav as Object).call("invalidate_routes")
+			(nav as Object).call("_get_route_planner", SkirmishWorld.UNIT_BODY_RADIUS, &"land")
+		)
+	var ai_manager: Variant = world.get("_ai_manager")
+	if ai_manager != null and ai_manager is Object and (ai_manager as Object).has_method("advance"):
+		_time_probe("world_ai_manager_advance", iters, func() -> void: (ai_manager as Object).call("advance", delta))
+	var queues: Variant = world.get("_order_queues")
+	if queues is Dictionary and not (queues as Dictionary).is_empty():
+		_time_probe("world_advance_idle_order_queues", iters, func() -> void: world.call("_advance_idle_order_queues", units))
+	var orders: Variant = world.get("_command_orders")
+	if orders is Dictionary and not (orders as Dictionary).is_empty():
+		_time_probe("world_tick_command_orders", iters, func() -> void: world.call("_tick_command_orders", units))
+
+
+func _time_probe(label: String, iterations: int, action: Callable) -> void:
+	var samples: Array[float] = []
+	for _index: int in range(iterations):
+		var start: int = Time.get_ticks_usec()
+		action.call()
+		samples.append(float(Time.get_ticks_usec() - start) / 1000.0)
+	var summary: Dictionary = BenchLib.summarize(samples)
+	print("AI_BENCH_WORLD_PROBE label=%s probe=%s avg=%.3f p95=%.3f max=%.3f" % [
+		_label, label, float(summary.get("avg_ms", 0.0)),
+		float(summary.get("p95_ms", 0.0)), float(summary.get("max_ms", 0.0)),
+	])
 
 func _percentile(samples: Array[float], fraction: float) -> float:
 	if samples.is_empty():

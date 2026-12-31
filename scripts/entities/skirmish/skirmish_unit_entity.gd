@@ -839,7 +839,7 @@ func was_step_blocked() -> bool:
 ## Steps the unit toward [param target] on the XZ plane, stopping at
 ## [param stop_distance]. Returns true when within stopping distance.
 func advance_towards(target: Vector3, stop_distance: float, delta: float) -> bool:
-	var pos: Vector3 = global_position
+	var pos: Vector3 = position
 	var current_x: float = pos.x
 	var current_z: float = pos.z
 	var offset_x: float = target.x - current_x
@@ -854,7 +854,7 @@ func advance_towards(target: Vector3, stop_distance: float, delta: float) -> boo
 	var dir_x: float = offset_x / distance
 	var dir_z: float = offset_z / distance
 	if _movement_blocker_nav == null and not _movement_blocker.is_valid():
-		global_position = Vector3(
+		position = Vector3(
 			current_x + dir_x * step, pos.y, current_z + dir_z * step
 		)
 		rotation.y = atan2(dir_x, dir_z)
@@ -881,7 +881,7 @@ func advance_towards(target: Vector3, stop_distance: float, delta: float) -> boo
 		return false
 	var new_x: float = current_x + moved_x
 	var new_z: float = current_z + moved_z
-	global_position = Vector3(new_x, pos.y, new_z)
+	position = Vector3(new_x, pos.y, new_z)
 	rotation.y = atan2(moved_x, moved_z)
 	_is_moving = true
 	var remaining_x: float = target.x - new_x
@@ -901,10 +901,9 @@ func _ensure_visuals() -> void:
 	_visual_root = Node3D.new()
 	_visual_root.name = "VisualRoot"
 	add_child(_visual_root)
-	var model: Node3D = PlaceholderModelFactory.build_model(definition.model_key)
+	var model: Node3D = UnitModelBatch.build_unit_visual(definition.model_key, String(definition.model_key))
 	if model != null:
 		_visual_root.add_child(model)
-		UnitModelBatch.merge_unit_model(model, String(definition.model_key))
 	else:
 		# Missing model keys (e.g. a not-yet-registered unit.worker) fall back to
 		# a readable team-colored capsule instead of breaking gameplay.

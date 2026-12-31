@@ -229,7 +229,7 @@ const SPACING_GRID_KEY_OFFSET: int = 1048576
 ## Grid route planner cell size (metres) and stall/repath timing. 0.3 m
 ## resolves 1-tile (1.1 m) aisles between 1x1 tree footprints whose free
 ## centre corridor is 1.1 - 2 * (0.55 + 0.38) = 0.34 m.
-const ROUTE_CELL_SIZE: float = 0.3
+const ROUTE_CELL_SIZE: float = 0.45
 ## Building placement may not sit on mountain skirts/slopes steeper than this.
 const MAX_BUILDING_SLOPE_DEGREES: float = 22.0
 const MOUNTAIN_BUILDING_CLEARANCE: float = 0.75
@@ -357,6 +357,8 @@ var _unit_entities: Array[SkirmishUnitEntity] = []
 var _live_units_by_owner: Dictionary = {}
 var _live_unit_cache_ready: bool = false
 var _building_entities: Array[BuildingEntity] = []
+## entity_id -> {pos/yaw/footprint key, obb}; avoids per-tick OBB dict rebuilds.
+var _building_obb_cache: Dictionary = {}
 var _resource_node_entities: Array[ResourceNodeEntity] = []
 ## Reused per-tick snapshot buffers to avoid fresh array churn every tick.
 var _tick_unit_buffer: Array[SkirmishUnitEntity] = []
@@ -534,6 +536,8 @@ var _passive_income_version: int = 0
 ## Bumped whenever a resource node registers/unregisters or changes dynamic
 ## category (e.g. sapling matures) so wildlife tick buffers rebuild lazily.
 var _resource_node_revision: int = 0
+## Bumped whenever the building layout (member/count/footprint/yaw) changes.
+var _building_layout_revision: int = 0
 ## Bounds-check cache: static resource nodes are validated once on registration
 ## while only living animals are rechecked each simulation tick.
 var _bounds_new_resource_nodes: Array[ResourceNodeEntity] = []
@@ -1374,7 +1378,7 @@ func is_entity_visible_to(player_id: int, entity_or_id: Variant) -> bool:
 		and not is_hostile(player_id, owner_id)
 	):
 		return true
-	return _visibility.is_entity_visible(player_id, owner_id, entity.global_position)
+	return _visibility.is_entity_visible(player_id, owner_id, entity.position)
 
 
 ## Sorted ids of hostile units currently visible to [param player_id].
@@ -1746,7 +1750,7 @@ func _ghost_resource_spot_ok(kind: StringName, candidate: Vector2) -> bool:
 		if not is_instance_valid(other):
 			continue
 		if kind != &"fish" and _planar_distance_xz(
-			Vector3(candidate.x, 0.0, candidate.y), other.global_position
+			Vector3(candidate.x, 0.0, candidate.y), other.position
 		) < min_spacing:
 			return false
 	return true
@@ -1804,7 +1808,7 @@ func _animal_spot_ok(candidate: Vector2, anchors: Array[Vector2]) -> bool:
 	if is_water_position(candidate.x, candidate.y, 0.1):
 		return false
 	for node: ResourceNodeEntity in _resource_node_entities:
-		if is_instance_valid(node) and Vector2(node.global_position.x, node.global_position.z).distance_to(candidate) < ANIMAL_NODE_CLEARANCE:
+		if is_instance_valid(node) and Vector2(node.position.x, node.position.z).distance_to(candidate) < ANIMAL_NODE_CLEARANCE:
 			return false
 	return true
 
@@ -1835,6 +1839,7 @@ func _register_entity(entity: Node3D, entity_id: int) -> void:
 		_visibility.mark_dirty()
 	elif entity is BuildingEntity:
 		_building_entities.append(entity as BuildingEntity)
+		_building_layout_revision += 1
 		_invalidate_passive_income()
 		_visibility.mark_dirty()
 	elif entity is ResourceNodeEntity:
@@ -1860,6 +1865,8 @@ func _unregister_entity(entity_id: int, entity: Node3D) -> void:
 		_visibility.mark_dirty(not defer_refresh)
 	elif entity is BuildingEntity:
 		_building_entities.erase(entity as BuildingEntity)
+		_building_obb_cache.erase(entity_id)
+		_building_layout_revision += 1
 		_invalidate_passive_income()
 		_visibility.mark_dirty()
 	elif entity is ResourceNodeEntity:
@@ -2064,7 +2071,23 @@ func get_building_obb(building: BuildingEntity) -> Dictionary:
 	if building == null or not is_instance_valid(building):
 		return FootprintCollision.make_obb(Vector2.ZERO, Vector2(2.2, 2.2), 0.0)
 	var footprint: Vector2 = building.definition.footprint if building.definition != null else Vector2(2.2, 2.2)
-	return FootprintCollision.make_building_obb(building.global_position, footprint, building.get_yaw())
+	var pos: Vector3 = building.position
+	var yaw: float = building.get_yaw()
+	var cached_variant: Variant = _building_obb_cache.get(building.entity_id)
+	if cached_variant is Dictionary:
+		var cached: Dictionary = cached_variant as Dictionary
+		if (
+			is_equal_approx(float(cached.get("x", 0.0)), pos.x)
+			and is_equal_approx(float(cached.get("z", 0.0)), pos.z)
+			and is_equal_approx(float(cached.get("yaw", 0.0)), yaw)
+			and (cached.get("footprint", Vector2.ZERO) as Vector2).is_equal_approx(footprint)
+		):
+			return cached.get("obb") as Dictionary
+	var obb: Dictionary = FootprintCollision.make_building_obb(pos, footprint, yaw)
+	_building_obb_cache[building.entity_id] = {
+		"x": pos.x, "z": pos.z, "yaw": yaw, "footprint": footprint, "obb": obb,
+	}
+	return obb
 
 
 func _spawn_building(
@@ -2181,7 +2204,7 @@ static func _world_unit_worker_task_uses_route(task: StringName) -> bool:
 
 
 func _replan_moving_land_units_for_open_gate(gate: BuildingEntity) -> void:
-	var gate_pos: Vector3 = gate.global_position
+	var gate_pos: Vector3 = gate.position
 	for unit: SkirmishUnitEntity in _unit_entities:
 		if not is_instance_valid(unit) or not unit.is_alive() or unit.is_naval():
 			continue
@@ -2196,9 +2219,9 @@ func _replan_moving_land_units_for_open_gate(gate: BuildingEntity) -> void:
 				if _worker_service != null:
 					_worker_service.clear_route_targets()
 			continue
-		if not unit.has_move_via() and _planar_distance_xz(unit.global_position, gate_pos) > 16.0:
+		if not unit.has_move_via() and _planar_distance_xz(unit.position, gate_pos) > 16.0:
 			continue
-		if _planar_distance_xz(unit.global_position, gate_pos) > 28.0 and not unit.has_move_via():
+		if _planar_distance_xz(unit.position, gate_pos) > 28.0 and not unit.has_move_via():
 			continue
 		_replan_unit_route(unit)
 
@@ -2214,8 +2237,8 @@ func _gate_has_friendly_in_radius(gate: BuildingEntity) -> bool:
 			continue
 		if is_hostile(gate.owner_player_id, unit.owner_player_id):
 			continue
-		var dx: float = unit.global_position.x - gate.global_position.x
-		var dz: float = unit.global_position.z - gate.global_position.z
+		var dx: float = unit.position.x - gate.position.x
+		var dz: float = unit.position.z - gate.position.z
 		if dx * dx + dz * dz <= radius_sq:
 			return true
 	return false
@@ -2231,7 +2254,7 @@ func _gate_has_unit_overlap(gate: BuildingEntity) -> bool:
 		if not is_instance_valid(unit) or not unit.is_alive() or unit.is_naval():
 			continue
 		if FootprintCollision.circle_overlap(
-			obb, Vector2(unit.global_position.x, unit.global_position.z),
+			obb, Vector2(unit.position.x, unit.position.z),
 			UNIT_BODY_RADIUS + 0.05
 		):
 			return true
@@ -2465,7 +2488,7 @@ func _bridge_anchor_clear_of_filled_ditches(
 		var ditch_obb: Dictionary = get_building_obb(other)
 		if not FootprintCollision.obb_overlap(bridge_obb, ditch_obb, 0.0):
 			continue
-		var ditch_surface: float = DitchRules.water_surface_y(other.global_position.y)
+		var ditch_surface: float = DitchRules.water_surface_y(other.position.y)
 		result = maxf(
 			result, ditch_surface - WoodenBridgeModel.DECK_SURFACE_Y + 0.03
 		)
@@ -2491,7 +2514,7 @@ func _recompute_ditch_water_state() -> bool:
 			continue
 		entries.append({
 			"id": building.entity_id,
-			"obb": _definition_obb(building.definition, building.global_position, building.get_yaw()),
+			"obb": _definition_obb(building.definition, building.position, building.get_yaw()),
 			"completed": building.is_constructed(),
 		})
 		ditches.append(building)
@@ -3639,7 +3662,7 @@ func _order_unit_move_with_route(
 	unit: SkirmishUnitEntity, target_world: Vector3, domain: StringName
 ) -> bool:
 	var radius: float = UNIT_BODY_RADIUS
-	var from2 := Vector2(unit.global_position.x, unit.global_position.z)
+	var from2 := Vector2(unit.position.x, unit.position.z)
 	var clamped: Vector3 = _clamp_to_bounds(target_world, MOVE_BOUNDS_INSET)
 	var desired2 := Vector2(clamped.x, clamped.z)
 	var resolved: Vector3 = resolve_reachable_destination(from2, desired2, radius, domain)
@@ -3663,6 +3686,7 @@ func _order_unit_move_with_route(
 
 ## Bumps the dynamic route-blocker version and clears cached land paths.
 func _invalidate_routes() -> void:
+	_building_layout_revision += 1
 	_navigation.invalidate_routes()
 
 
@@ -4773,6 +4797,7 @@ func _tick_units(delta: float) -> void:
 		):
 			_wall_attack_blockers.append(building)
 	_unit_tick_count += 1
+	_world3_worker_orders.rebuild_tick_tree_occupants(units)
 	var massive_battle: bool = units.size() >= 1024
 	for unit: SkirmishUnitEntity in units:
 		if not is_instance_valid(unit):
@@ -4799,7 +4824,7 @@ func _tick_units(delta: float) -> void:
 			continue
 		var task_delta: float = delta * morale_speed
 		if has_fords and not unit._is_naval_cached:
-			var unit_pos: Vector3 = unit.global_position
+			var unit_pos: Vector3 = unit.position
 			if (
 				_ford_bounds_valid
 				and unit_pos.x >= _ford_min_x and unit_pos.x <= _ford_max_x
@@ -4825,6 +4850,7 @@ func _tick_units(delta: float) -> void:
 			_tick_move_task(unit, task_delta)
 		elif task == SkirmishUnitEntity.TASK_ATTACK:
 			_tick_attack_task(unit, task_delta)
+	_world3_worker_orders.clear_tick_tree_occupants()
 	# RTS command layer: attack-move/patrol decisions and Shift queue advance
 	# run after per-unit task ticks and before auto-attack acquisition so an
 	# actively ordered unit never gets hijacked by idle auto-attack.
@@ -4859,15 +4885,16 @@ func _tick_auto_attack(units: Array[SkirmishUnitEntity]) -> void:
 
 func _tick_move_task(unit: SkirmishUnitEntity, delta: float) -> void:
 	var task_delta: float = _get_formation_task_delta(unit, delta)
-	var has_via: bool = unit.has_move_via()
-	var goal: Vector3 = unit.peek_move_via() if has_via else unit.get_move_target()
-	var before_x: float = unit.global_position.x
-	var before_z: float = unit.global_position.z
+	var via: Array[Vector3] = unit._move_via
+	var has_via: bool = not via.is_empty()
+	var goal: Vector3 = via[0] if has_via else unit._move_target
+	var before_x: float = unit.position.x
+	var before_z: float = unit.position.z
 	var arrived: bool = unit.advance_towards(goal, ARRIVAL_DISTANCE, task_delta)
 	_snap_unit_if_moved(unit, before_x, before_z, arrived)
 	if has_via:
 		if arrived:
-			unit.pop_move_via()
+			via.remove_at(0)
 			_move_stall_time.erase(unit.entity_id)
 		elif _update_move_stall(unit, goal, delta):
 			return
@@ -4936,11 +4963,17 @@ func _unit_formation_for(unit: SkirmishUnitEntity) -> StringName:
 func _snap_unit_if_moved(
 	unit: SkirmishUnitEntity, before_x: float, before_z: float, force_snap: bool = false
 ) -> void:
-	var pos: Vector3 = unit.global_position
+	var pos: Vector3 = unit.position
 	if pos.x == before_x and pos.z == before_z:
 		return
-	if not force_snap and unit.ground_anchor_drift_sq(pos.x, pos.z) < UNIT_GROUND_SNAP_DRIFT_SQ:
-		return
+	if not force_snap:
+		var anchor_x: float = unit._ground_anchor_x
+		var anchor_z: float = unit._ground_anchor_z
+		if is_finite(anchor_x) and is_finite(anchor_z):
+			var drift_x: float = pos.x - anchor_x
+			var drift_z: float = pos.z - anchor_z
+			if drift_x * drift_x + drift_z * drift_z < UNIT_GROUND_SNAP_DRIFT_SQ:
+				return
 	_snap_unit_to_ground_at(unit, pos)
 
 
@@ -4948,10 +4981,11 @@ func _snap_unit_if_moved(
 ## requests one deterministic replan, then settles the order at the blocker
 ## edge after a longer stall so units never spin in place forever.
 func _update_move_stall(unit: SkirmishUnitEntity, goal: Vector3, delta: float) -> bool:
-	if not unit.was_step_blocked():
-		_move_stall_time.erase(unit.entity_id)
+	if not unit._step_blocked:
+		if not _move_stall_time.is_empty():
+			_move_stall_time.erase(unit.entity_id)
 		return false
-	var pos2 := Vector2(unit.global_position.x, unit.global_position.z)
+	var pos2 := Vector2(unit.position.x, unit.position.z)
 	var record: Dictionary = _move_stall_time.get(unit.entity_id, {}) as Dictionary
 	var stall_time: float = float(record.get("time", 0.0))
 	var recorded_target: Variant = record.get("target")
@@ -5002,7 +5036,7 @@ func _replan_unit_route(unit: SkirmishUnitEntity) -> bool:
 		domain = unit.definition.movement_domain
 	var target: Vector3 = unit.get_move_target()
 	var radius: float = UNIT_BODY_RADIUS
-	var from2 := Vector2(unit.global_position.x, unit.global_position.z)
+	var from2 := Vector2(unit.position.x, unit.position.z)
 	var resolved: Vector3 = resolve_reachable_destination(
 		from2, Vector2(target.x, target.z), radius, domain
 	)
@@ -5104,8 +5138,8 @@ func _tick_attack_task(unit: SkirmishUnitEntity, delta: float) -> void:
 	var reach: float = unit._scaled_attack_range + (
 		TARGET_UNIT_RADIUS if target_is_unit else _get_target_body_radius(target)
 	)
-	var target_pos: Vector3 = target.global_position
-	var before_pos: Vector3 = unit.global_position
+	var target_pos: Vector3 = target.position
+	var before_pos: Vector3 = unit.position
 	var diff_x: float = before_pos.x - target_pos.x
 	var diff_z: float = before_pos.z - target_pos.z
 	# Squared reach test avoids a sqrt for every attacking unit every tick.
@@ -5113,7 +5147,7 @@ func _tick_attack_task(unit: SkirmishUnitEntity, delta: float) -> void:
 	var arrived: bool = false
 	var in_reach: bool = planar_sq <= reach * reach
 	if in_reach:
-		if _attack_route_targets.has(unit_id) or unit.has_move_via():
+		if not _attack_route_targets.is_empty() or not unit._move_via.is_empty():
 			_clear_attack_route(unit)
 		# advance_towards() would immediately stop at stop_distance == reach;
 		# apply its stop-state side effects directly to skip redundant work.
@@ -5138,7 +5172,7 @@ func _tick_attack_task(unit: SkirmishUnitEntity, delta: float) -> void:
 			var waypoint: Vector3 = unit.peek_move_via()
 			if unit.advance_towards(waypoint, ARRIVAL_DISTANCE, task_delta):
 				unit.pop_move_via()
-			if _planar_distance_xz(unit.global_position, target_pos) <= reach:
+			if _planar_distance_xz(unit.position, target_pos) <= reach:
 				_clear_attack_route(unit)
 				arrived = unit.advance_towards(target_pos, reach, task_delta)
 		else:
@@ -5168,7 +5202,7 @@ func _tick_attack_task(unit: SkirmishUnitEntity, delta: float) -> void:
 
 func _clear_attack_route(unit: SkirmishUnitEntity) -> void:
 	_attack_route_targets.erase(unit.entity_id)
-	if unit.has_move_via():
+	if not unit._move_via.is_empty():
 		unit.set_move_via([] as Array[Vector3])
 
 
@@ -5176,7 +5210,7 @@ func _clear_attack_route(unit: SkirmishUnitEntity) -> void:
 ## point so attackers walk around natural obstacles / buildings instead of
 ## pushing against them forever. Enemy walls keep the auto-switch behavior.
 func _ensure_attack_route(unit: SkirmishUnitEntity, target: Node3D, reach: float) -> void:
-	var target_pos: Vector3 = target.global_position
+	var target_pos: Vector3 = target.position
 	var unit_id: int = unit.entity_id
 	if _attack_route_targets.has(unit_id):
 		var state: AttackRouteState = _attack_route_targets[unit_id] as AttackRouteState
@@ -5206,7 +5240,7 @@ func _ensure_attack_route(unit: SkirmishUnitEntity, target: Node3D, reach: float
 		# planning if terrain/buildings actually block the approach.
 		_set_direct_attack_state(unit_id, target, target_pos)
 		return
-	var from2 := Vector2(unit.global_position.x, unit.global_position.z)
+	var from2 := Vector2(unit.position.x, unit.position.z)
 	var approach: Vector2 = _attack_approach_point(unit, target, reach)
 	# Ships chase on the naval route graph; land-routing a ship target would
 	# resolve to the nearest shore and strand the attacker away from the fight.
@@ -5252,11 +5286,11 @@ func _set_direct_attack_state(
 ## Reachable point outside a blocking target's footprint on the side facing
 ## [param unit] (keeps interaction reach working for buildings/walls).
 func _attack_approach_point(unit: SkirmishUnitEntity, target: Node3D, reach: float) -> Vector2:
-	var center := Vector2(target.global_position.x, target.global_position.z)
+	var center := Vector2(target.position.x, target.position.z)
 	if not (target is BuildingEntity):
 		return center
 	var building: BuildingEntity = target as BuildingEntity
-	var from2 := Vector2(unit.global_position.x, unit.global_position.z)
+	var from2 := Vector2(unit.position.x, unit.position.z)
 	var obb: Dictionary = get_building_obb(building)
 	var stand_off: float = UNIT_BODY_RADIUS + 0.2
 	if FootprintCollision.point_in_obb(obb, from2, 0.0):
@@ -5284,8 +5318,8 @@ func _attack_approach_point(unit: SkirmishUnitEntity, target: Node3D, reach: flo
 ## True when an alive enemy movement-blocking wall/building lies across the
 ## straight segment from [param unit] to [param target] (excluding the target).
 func _enemy_wall_blocks_attack_line(unit: SkirmishUnitEntity, target: Node3D) -> bool:
-	var from2 := Vector2(unit.global_position.x, unit.global_position.z)
-	var to2 := Vector2(target.global_position.x, target.global_position.z)
+	var from2 := Vector2(unit.position.x, unit.position.z)
+	var to2 := Vector2(target.position.x, target.position.z)
 	if from2.distance_squared_to(to2) <= 0.0001:
 		return false
 	var target_building_id: int = -1
@@ -5362,7 +5396,7 @@ func _find_blocking_enemy_wall(unit: SkirmishUnitEntity, max_distance: float) ->
 			and (unit.definition == null or not SiegeRules.is_siege_attacker(unit.definition))
 		):
 			continue
-		var distance: float = _planar_distance_xz(unit.global_position, building.global_position)
+		var distance: float = _planar_distance_xz(unit.position, building.position)
 		if distance <= best_distance:
 			best_distance = distance
 			best = building
@@ -5971,7 +6005,7 @@ func _is_land_destination_blocked(x: float, z: float, radius: float) -> bool:
 func snap_unit_to_ground(unit: SkirmishUnitEntity) -> void:
 	if unit == null or not is_instance_valid(unit):
 		return
-	_snap_unit_to_ground_at(unit, unit.global_position)
+	_snap_unit_to_ground_at(unit, unit.position)
 
 
 ## Inlined terrain-re-snap core using the cached bounds/map definition so hot
@@ -5998,7 +6032,7 @@ func _snap_unit_to_ground_at(unit: SkirmishUnitEntity, pos: Vector3) -> void:
 		)
 		if not is_finite(water_y):
 			water_y = _cached_water_level if _map != null else 0.0
-		unit.global_position = Vector3(clamped_x, water_y, clamped_z)
+		unit.position = Vector3(clamped_x, water_y, clamped_z)
 	else:
 		var ground_y: float = NAN
 		var navigation: SkirmishWorldNavigation = _navigation
@@ -6020,7 +6054,7 @@ func _snap_unit_to_ground_at(unit: SkirmishUnitEntity, pos: Vector3) -> void:
 						clampf(clamped_x, -half.x, half.x),
 						clampf(clamped_z, -half.y, half.y)
 					)
-		unit.global_position = Vector3(clamped_x, ground_y, clamped_z)
+		unit.position = Vector3(clamped_x, ground_y, clamped_z)
 	unit.mark_ground_anchor(clamped_x, clamped_z)
 
 
@@ -6702,15 +6736,15 @@ func clamp_entity_to_bounds(entity: Node3D, inset: float = MOVE_BOUNDS_INSET) ->
 	var bounds: Rect2 = get_bounds()
 	if bounds.size.x <= 0.0 or bounds.size.y <= 0.0:
 		return false
-	var pos: Vector3 = entity.global_position
+	var pos: Vector3 = entity.position
 	if not is_finite(pos.x) or not is_finite(pos.z):
 		var center := Vector3(bounds.position.x + bounds.size.x * 0.5, pos.y, bounds.position.y + bounds.size.y * 0.5)
-		entity.global_position = _clamp_to_bounds(center, inset)
+		entity.position = _clamp_to_bounds(center, inset)
 		return true
 	var clamped: Vector3 = _clamp_to_bounds(pos, inset)
 	if clamped.x == pos.x and clamped.z == pos.z:
 		return false
-	entity.global_position = clamped
+	entity.position = clamped
 	return true
 
 
@@ -6738,9 +6772,9 @@ func enforce_world_bounds(use_spacing_bounds: bool = false) -> int:
 		for unit: SkirmishUnitEntity in _unit_entities:
 			if unit == null or not is_instance_valid(unit):
 				continue
-			var pos: Vector3 = unit.global_position
+			var pos: Vector3 = unit.position
 			if not is_finite(pos.x) or not is_finite(pos.z):
-				unit.global_position = _clamp_to_bounds(
+				unit.position = _clamp_to_bounds(
 					Vector3(bounds.position.x + bounds.size.x * 0.5, pos.y, bounds.position.y + bounds.size.y * 0.5),
 					unit_inset
 				)
@@ -6749,7 +6783,7 @@ func enforce_world_bounds(use_spacing_bounds: bool = false) -> int:
 				continue
 			if pos.x >= unit_min_x and pos.x <= unit_max_x and pos.z >= unit_min_z and pos.z <= unit_max_z:
 				continue
-			unit.global_position = Vector3(
+			unit.position = Vector3(
 				clampf(pos.x, unit_min_x, unit_max_x), pos.y, clampf(pos.z, unit_min_z, unit_max_z)
 			)
 			snap_unit_to_ground(unit)
@@ -6804,9 +6838,9 @@ func _enforce_resource_node_bounds(
 	node_inset: float, node_min_x: float, node_max_x: float,
 	node_min_z: float, node_max_z: float
 ) -> bool:
-	var node_pos: Vector3 = node.global_position
+	var node_pos: Vector3 = node.position
 	if not is_finite(node_pos.x) or not is_finite(node_pos.z):
-		node.global_position = _clamp_to_bounds(
+		node.position = _clamp_to_bounds(
 			Vector3(bounds.position.x + bounds.size.x * 0.5, node_pos.y, bounds.position.y + bounds.size.y * 0.5),
 			node_inset
 		)
@@ -6814,15 +6848,15 @@ func _enforce_resource_node_bounds(
 		node_pos.x < node_min_x or node_pos.x > node_max_x
 		or node_pos.z < node_min_z or node_pos.z > node_max_z
 	):
-		node.global_position = Vector3(
+		node.position = Vector3(
 			clampf(node_pos.x, node_min_x, node_max_x), node_pos.y, clampf(node_pos.z, node_min_z, node_max_z)
 		)
 	else:
 		return false
-	var node_y: float = get_water_level() if node_kind == &"fish" else _ground_height_at(node.global_position.x, node.global_position.z)
-	node.global_position = Vector3(node.global_position.x, node_y, node.global_position.z)
+	var node_y: float = get_water_level() if node_kind == &"fish" else _ground_height_at(node.position.x, node.position.z)
+	node.position = Vector3(node.position.x, node_y, node.position.z)
 	if node_kind == &"sheep":
-		node.set_home_position(node.global_position)
+		node.set_home_position(node.position)
 	return true
 
 

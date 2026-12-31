@@ -110,14 +110,14 @@ func _command_beachhead(ids: Array[int], island: int) -> void:
 			and unit.get_task_target_id() == target_id
 		):
 			continue
-		if _ai._planar_distance(unit.global_position, target.global_position) <= _ai.ATTACK_APPROACH_DISTANCE:
+		if _ai._planar_distance(unit.position, target.position) <= _ai.ATTACK_APPROACH_DISTANCE:
 			near_ids.append(entity_id)
 		else:
 			far_ids.append(entity_id)
 	if not near_ids.is_empty():
 		strategy._request_attack(near_ids, target_id)
 	if not far_ids.is_empty():
-		strategy._move_ids_toward(far_ids, target.global_position, 0)
+		strategy._move_ids_toward(far_ids, target.position, 0)
 	_ai._attack_last_target_id = target_id
 
 
@@ -133,12 +133,12 @@ func _pick_target(ids: Array[int], island: int) -> Node3D:
 		for unit: SkirmishUnitEntity in _ai._hostile_units(hostile_id):
 			if unit == null or not unit.is_alive() or unit.is_naval():
 				continue
-			if _ai._naval_crossing.island_of(unit.global_position) != island or not strategy._target_is_usable(unit):
+			if _ai._naval_crossing.island_of(unit.position) != island or not strategy._target_is_usable(unit):
 				continue
 			var weight: float = 1.0
 			if unit.is_worker():
 				weight = 0.35 if style == AiVariety.STYLE_RAID else 0.7
-			elif _ai._planar_distance(unit.global_position, origin) <= DEFENDER_RADIUS:
+			elif _ai._planar_distance(unit.position, origin) <= DEFENDER_RADIUS:
 				weight = 0.25
 			var score: float = _score(unit, unit.entity_id, hostile_id, origin, weight)
 			if score < best_score:
@@ -148,7 +148,7 @@ func _pick_target(ids: Array[int], island: int) -> Node3D:
 			if building == null or not building.is_alive() or building.definition == null:
 				continue
 			if (
-				_ai._naval_crossing.island_of(building.global_position) != island
+				_ai._naval_crossing.island_of(building.position) != island
 				or not strategy._target_is_usable(building)
 			):
 				continue
@@ -166,7 +166,7 @@ func _pick_target(ids: Array[int], island: int) -> Node3D:
 
 func _score(target: Node3D, entity_id: int, owner_id: int, origin: Vector3, weight: float) -> float:
 	var score: float = (
-		(_ai._planar_distance(target.global_position, origin) + 4.0) * weight
+		(_ai._planar_distance(target.position, origin) + 4.0) * weight
 		* _ai._variety.target_bias(entity_id, owner_id)
 	)
 	# Finishing the current target beats switching to a marginally better one.

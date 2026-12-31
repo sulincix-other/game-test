@@ -3,6 +3,10 @@ extends RefCounted
 ## Extracted behavior module for [SkirmishWorld] (entity_hooks_service).
 ## Owns no state; all authoritative state stays on the world facade.
 
+## Reused calm-boar prefilter buffer (no per-boar array allocation).
+var _boar_candidate_buffer: Array[SkirmishUnitEntity] = []
+var _boar_melee_buffer: Array[SkirmishUnitEntity] = []
+
 var _world: SkirmishWorld = null
 var _resource_index: World3ResourceIndex = World3ResourceIndex.new()
 
@@ -27,7 +31,7 @@ func _build_boar_unit_grid(units: Array[SkirmishUnitEntity]) -> void:
 	_boar_unit_grid.clear()
 	for index: int in range(units.size()):
 		var unit: SkirmishUnitEntity = units[index]
-		var pos: Vector3 = unit.global_position
+		var pos: Vector3 = unit.position
 		var cell_x: int = floori(pos.x / 4.0)
 		var cell_z: int = floori(pos.z / 4.0)
 		var key: int = (cell_x & 0xffff) | ((cell_z & 0xffff) << 16)
@@ -160,12 +164,14 @@ func _tick_resource_nodes(delta: float) -> void:
 			delta, units if has_distressed_sheep else _empty_unit_list,
 			map_context, false
 		)
-		handle_game_killed(node, false, 0)
+		if node._kill_event_pending:
+			handle_game_killed(node, false, 0)
 	for node: ResourceNodeEntity in deer_nodes:
 		if not is_instance_valid(node):
 			continue
 		node.advance_behavior(delta, _empty_unit_list, map_context, true)
-		handle_game_killed(node, false, 0)
+		if node._kill_event_pending:
+			handle_game_killed(node, false, 0)
 	for node: ResourceNodeEntity in boar_nodes:
 		if not is_instance_valid(node):
 			continue
@@ -173,20 +179,22 @@ func _tick_resource_nodes(delta: float) -> void:
 		if node.is_boar_enraged():
 			boar_units = units
 		elif has_calm_boar:
-			var boar_pos: Vector3 = node.global_position
-			var boar_candidates: Array[SkirmishUnitEntity] = (
-				_world._unit_spacing.collect_land_units_in_rect(
-					Rect2(
-						boar_pos.x - boar_reach, boar_pos.z - boar_reach,
-						boar_reach * 2.0, boar_reach * 2.0
-					)
-				)
+			var boar_pos: Vector3 = node.position
+			var boar_candidates: Array[SkirmishUnitEntity] = _boar_candidate_buffer
+			SkirmishSpacingRectQuery.collect(
+				_world._unit_spacing,
+				Rect2(
+					boar_pos.x - boar_reach, boar_pos.z - boar_reach,
+					boar_reach * 2.0, boar_reach * 2.0
+				),
+				boar_candidates
 			)
 			if boar_candidates.size() > 1:
 				_sort_units_by_entity_id(boar_candidates)
 			boar_units = boar_candidates
 		node.advance_behavior(delta, boar_units, map_context, false)
-		handle_game_killed(node, false, 0)
+		if node._kill_event_pending:
+			handle_game_killed(node, false, 0)
 	for node: ResourceNodeEntity in berry_nodes:
 		if not is_instance_valid(node):
 			continue
@@ -227,7 +235,7 @@ func _mature_sapling_node(node: ResourceNodeEntity) -> void:
 	var planter_id: int = int(_world._sapling_planters.get(node.entity_id, 0))
 	_world._sapling_planters.erase(node.entity_id)
 	var variant: StringName = node.get_variant()
-	var ground_pos: Vector3 = _ground_position(node.global_position)
+	var ground_pos: Vector3 = _ground_position(node.position)
 	var blocking_radius: float = node.get_blocking_radius()
 	_world._sync_natural_obstacle_node(node)
 	_push_units_out_of_obstacle(ground_pos.x, ground_pos.z, blocking_radius)
@@ -255,7 +263,7 @@ func handle_resource_node_depleted(node: ResourceNodeEntity, player_id: int = 0)
 		node.set_selected(false)
 		_world._sync_natural_obstacle_node(node)
 		_world.notify_resource_node_state_changed(node)
-		var bush_pos: Vector3 = _ground_position(node.global_position)
+		var bush_pos: Vector3 = _ground_position(node.position)
 		_world.berry_bush_depleted.emit(node.entity_id, bush_pos)
 		EventBus.publish(&"berry_bush_depleted", {
 			"node_id": node.entity_id,
@@ -280,8 +288,8 @@ func _push_units_out_of_obstacle(x: float, z: float, obstacle_radius: float) -> 
 	for unit: SkirmishUnitEntity in _world._unit_entities:
 		if not is_instance_valid(unit) or not unit.is_alive() or unit.is_naval():
 			continue
-		var dx: float = unit.global_position.x - x
-		var dz: float = unit.global_position.z - z
+		var dx: float = unit.position.x - x
+		var dz: float = unit.position.z - z
 		var distance_sq: float = dx * dx + dz * dz
 		if distance_sq >= minimum_sq:
 			continue
@@ -291,9 +299,9 @@ func _push_units_out_of_obstacle(x: float, z: float, obstacle_radius: float) -> 
 		if distance > 0.0001:
 			dir_x = dx / distance
 			dir_z = dz / distance
-		var pushed := Vector3(x + dir_x * minimum, unit.global_position.y, z + dir_z * minimum)
+		var pushed := Vector3(x + dir_x * minimum, unit.position.y, z + dir_z * minimum)
 		pushed = _world._clamp_to_bounds(pushed, SkirmishWorld.MOVE_BOUNDS_INSET)
-		unit.global_position = Vector3(pushed.x, _world._ground_height_at(pushed.x, pushed.z), pushed.z)
+		unit.position = Vector3(pushed.x, _world._ground_height_at(pushed.x, pushed.z), pushed.z)
 		var cleared: Array[Vector3] = []
 		unit.set_move_via(cleared)
 
@@ -304,7 +312,7 @@ func handle_tree_felled(node: ResourceNodeEntity) -> ResourceNodeEntity:
 	if _world._entities.get(node.entity_id) != node or not node.is_fellable():
 		return null
 	var tree_id: int = node.entity_id
-	var ground_pos: Vector3 = _ground_position(node.global_position)
+	var ground_pos: Vector3 = _ground_position(node.position)
 	var variant: StringName = node.get_variant()
 	var wood_amount: int = maxi(node.get_yield_amount(), 0)
 	_world._last_felled_variant = variant
@@ -348,7 +356,7 @@ func handle_game_killed(node: ResourceNodeEntity, by_combat: bool, killer_player
 	if not node.consume_kill_event():
 		return false
 	var kind: StringName = node.resource_kind
-	var ground_pos: Vector3 = _ground_position(node.global_position)
+	var ground_pos: Vector3 = _ground_position(node.position)
 	_clear_attackers_of(node.entity_id)
 	if kind == &"sheep":
 		# A sheep killed while linked to a carrier must free the worker's hands.
@@ -387,7 +395,7 @@ func report_harvest_strikes(
 	var strike_kind: StringName = HarvestState.get_strike_kind_for_kind(node.resource_kind)
 	if strike_kind == &"":
 		return
-	var ground_pos: Vector3 = _ground_position(node.global_position)
+	var ground_pos: Vector3 = _ground_position(node.position)
 	var hits: Vector2i = node.get_stage_hits()
 	_world.harvest_strike.emit(
 		node.entity_id, node.resource_kind, strike_kind, hits.x, hits.y, ground_pos
@@ -408,7 +416,7 @@ func _on_berry_bush_regrown(node: ResourceNodeEntity) -> void:
 		return
 	_world._sync_natural_obstacle_node(node)
 	_world.notify_resource_node_state_changed(node)
-	var ground_pos: Vector3 = _ground_position(node.global_position)
+	var ground_pos: Vector3 = _ground_position(node.position)
 	_world.berry_bush_regrown.emit(node.entity_id, ground_pos)
 	EventBus.publish(&"berry_bush_regrown", {
 		"node_id": node.entity_id,
@@ -462,7 +470,7 @@ func _on_unit_died(unit: SkirmishUnitEntity) -> void:
 	if unit == null or _world._entities.get(unit.entity_id) != unit:
 		return
 	var death_owner_id: int = unit.owner_player_id
-	var death_position: Vector3 = unit.global_position
+	var death_position: Vector3 = unit.position
 	_world._clear_auto_attack(unit.entity_id)
 	_world._clear_command_layer(unit.entity_id)
 	_world._blocked_attack_time.erase(unit.entity_id)
@@ -514,7 +522,7 @@ func _on_building_died(building: BuildingEntity) -> void:
 	if building == null or _world._entities.get(building.entity_id) != building:
 		return
 	var building_owner_id: int = building.owner_player_id
-	var building_position: Vector3 = building.global_position
+	var building_position: Vector3 = building.position
 	_world._invalidate_routes()
 	if (
 		building.definition != null and building.definition.is_bridge
@@ -571,8 +579,8 @@ func _relocate_units_from_destroyed_bridge(bridge: BuildingEntity) -> void:
 	for unit: SkirmishUnitEntity in _world._unit_entities.duplicate():
 		if not is_instance_valid(unit) or not unit.is_alive() or unit.is_naval():
 			continue
-		var ux: float = unit.global_position.x
-		var uz: float = unit.global_position.z
+		var ux: float = unit.position.x
+		var uz: float = unit.position.z
 		if not FootprintCollision.point_in_obb(
 			obb, Vector2(ux, uz), WoodenBridgeModel.DECK_WALK_MARGIN
 		):
@@ -586,7 +594,7 @@ func _relocate_units_from_destroyed_bridge(bridge: BuildingEntity) -> void:
 		var safe: Vector2 = _nearest_safe_land_for_relocation(Vector2(ux, uz), radius)
 		unit.order_stop()
 		unit.set_move_via([] as Array[Vector3])
-		unit.global_position = Vector3(
+		unit.position = Vector3(
 			safe.x, _world.get_land_ground_y(safe.x, safe.y), safe.y
 		)
 		_world.clamp_entity_to_bounds(unit, SkirmishWorld.MOVE_BOUNDS_INSET)
@@ -725,7 +733,7 @@ func _on_conversion_completed(
 		"from_player_id": from_player_id,
 		"to_player_id": to_player_id,
 		"duration_seconds": duration_seconds,
-		"world_position": unit.global_position,
+		"world_position": unit.position,
 	})
 	_world.unit_converted.emit(unit, from_player_id, to_player_id, duration_seconds)
 	var seconds: int = int(roundf(duration_seconds))
@@ -744,7 +752,7 @@ func _on_conversion_reverted(target_entity_id: int, to_player_id: int) -> void:
 		"entity_id": target_entity_id,
 		"from_player_id": converter_id,
 		"to_player_id": to_player_id,
-		"world_position": unit.global_position,
+		"world_position": unit.position,
 	})
 	_world.unit_conversion_reverted.emit(unit, to_player_id)
 	_world._emit_feedback(to_player_id, "%s returned to your command." % unit_name, false)

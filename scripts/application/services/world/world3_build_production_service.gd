@@ -661,7 +661,7 @@ func validate_upgrade_footprint(building: BuildingEntity, target: BuildingDefini
 	var source_fp: Vector2 = building.definition.footprint
 	if target.footprint.x <= source_fp.x + 0.001 and target.footprint.y <= source_fp.y + 0.001:
 		return &""
-	var position: Vector3 = building.global_position
+	var position: Vector3 = building.position
 	var yaw: float = building.get_yaw()
 	var obb: Dictionary = _world._definition_obb(target, position, yaw)
 	if not _world._placement_service.placement_within_bounds(obb):
@@ -765,7 +765,7 @@ func request_upgrade_building(
 			return {"ok": false, "reason": pair.get("reason", &"wall_neighbor_missing") as StringName}
 		_world._wall_gate_pairs[building_entity_id] = {
 			"neighbor_id": int(pair.get("neighbor_id", 0)),
-			"center": pair.get("center", building.global_position) as Vector3,
+			"center": pair.get("center", building.position) as Vector3,
 			"yaw": float(pair.get("yaw", building.get_yaw())),
 		}
 	_world._emit_feedback(player_id, "Upgrading %s to %s." % [old_name, target.display_name], false)

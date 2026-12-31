@@ -77,3 +77,51 @@ static func position_allowed(x: float, z: float, map_context: Variant) -> bool:
 		if is_dry is Callable and not bool((is_dry as Callable).call(x, z)):
 			return false
 	return true
+
+## Allocation-free straight/axis candidate movement shared by sheep and deer:
+## tries forward, X-only, then Z-only in order, applying leash, walkability and
+## ground snap into [param out] and returning it.
+static func try_cardinal_move(
+	pos: Vector3, forward: Vector2, leash_radius: float, leash_center: Vector3,
+	is_walkable: Callable, ground_height: Callable, out: Dictionary
+) -> Dictionary:
+	var moves_x: float = forward.x
+	var moves_z: float = forward.y
+	var current_home: float = Vector2(pos.x - leash_center.x, pos.z - leash_center.z).length()
+	for pass_index: int in range(3):
+		var move_x: float = moves_x
+		var move_z: float = moves_z
+		if pass_index == 1:
+			move_z = 0.0
+		elif pass_index == 2:
+			move_x = 0.0
+		if move_x * move_x + move_z * move_z <= 0.0000001:
+			continue
+		var candidate := Vector3(pos.x + move_x, pos.y, pos.z + move_z)
+		var home_distance: float = Vector2(
+			candidate.x - leash_center.x, candidate.z - leash_center.z
+		).length()
+		if home_distance > leash_radius and home_distance >= current_home:
+			continue
+		if not _is_walkable(is_walkable, candidate.x, candidate.z):
+			continue
+		if ground_height.is_valid():
+			var height_value: Variant = ground_height.call(candidate.x, candidate.z)
+			if (height_value is float or height_value is int) and is_finite(float(height_value)):
+				candidate.y = float(height_value)
+		out["position"] = candidate
+		out["moved"] = true
+		out["blocked"] = false
+		return out
+	out["position"] = pos
+	out["moved"] = false
+	out["blocked"] = true
+	return out
+
+
+static func _is_walkable(is_walkable: Callable, x: float, z: float) -> bool:
+	if not is_finite(x) or not is_finite(z):
+		return false
+	if not is_walkable.is_valid():
+		return true
+	return bool(is_walkable.call(x, z))

@@ -95,12 +95,12 @@ func _split_off_colonists() -> void:
 	var home: int = crossing.home_island()
 	var at_home: Array[SkirmishUnitEntity] = []
 	for worker: SkirmishUnitEntity in _ai._cached_own_workers:
-		if crossing.island_of(worker.global_position) != home:
+		if crossing.island_of(worker.position) != home:
 			_ai._cached_own_colonists.append(worker)
 		elif not party.has(worker.entity_id):
 			at_home.append(worker)
 	if at_home.is_empty() and _ai._cached_own_town_center == null and not _ai._cached_own_colonists.is_empty():
-		_ai._home_position = _ai._cached_own_colonists[0].global_position
+		_ai._home_position = _ai._cached_own_colonists[0].position
 		at_home = _ai._cached_own_colonists.duplicate()
 		_ai._cached_own_colonists.clear()
 	_ai._cached_own_workers = at_home
@@ -217,7 +217,7 @@ func _get_own_town_center() -> BuildingEntity:
 func _get_own_town_center_position() -> Vector3:
 	var camp: BuildingEntity = _get_own_town_center()
 	if camp != null:
-		return camp.global_position
+		return camp.position
 	return _ai._home_position if is_finite(_ai._home_position.x) else Vector3.ZERO
 
 
@@ -281,6 +281,6 @@ func _count_enemy_military_near_in(
 		return 0
 	var count: int = 0
 	for unit: SkirmishUnitEntity in hostile_units:
-		if _ai._planar_distance(unit.global_position, position) <= radius:
+		if _ai._planar_distance(unit.position, position) <= radius:
 			count += 1
 	return count

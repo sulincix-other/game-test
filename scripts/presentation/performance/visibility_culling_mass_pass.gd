@@ -86,7 +86,7 @@ static func apply_range(controller: VisibilityCullingController, start: int, end
 				and (not is_instance_valid(record.visual_root) \
 					or record.visual_root.get_parent() != entity)):
 			controller._refresh_entity_nodes(record)
-		var position: Vector3 = entity.global_position
+		var position: Vector3 = entity.position
 		if not has_filter and record.visual_root != null \
 				and record.last_frustum_version == version \
 				and record.last_position == position:

@@ -26,7 +26,7 @@ const LAYER_INDEX: int = 7
 const REFRESH_INTERVAL: float = 0.05
 ## Mass battles (512+ cached units) keep markers readable at 6-10 Hz instead of
 ## unprojecting 2,000 units every frame.
-const MASS_REFRESH_INTERVAL: float = 0.15
+const MASS_REFRESH_INTERVAL: float = 0.25
 const MASS_MARKER_UNIT_THRESHOLD: int = 512
 const ENTITY_CACHE_INTERVAL: float = 0.1
 const OCCLUDER_CACHE_INTERVAL: float = 0.1
@@ -580,10 +580,9 @@ func _collect_marks(camera: Camera3D) -> void:
 		var unit_entity: SkirmishUnitEntity = _unit_cache[unit_index]
 		if not is_instance_valid(unit_entity):
 			continue
-		var unit_state: UnitState = unit_entity._state
-		if unit_state == null or not unit_state._is_alive:
+		if unit_entity._state == null or not unit_entity._state._is_alive:
 			continue
-		var unit_position: Vector3 = unit_entity.global_position
+		var unit_position: Vector3 = unit_entity.position
 		# Skip out-of-frustum units before any unprojection or occluder test:
 		# markers are only painted on-screen.
 		if not camera.is_position_in_frustum(unit_position):
@@ -702,6 +701,8 @@ func _resolve_camera() -> Camera3D:
 
 
 func _entity_position(entity: Node3D) -> Vector3:
+	if entity is SkirmishUnitEntity or entity is BuildingEntity:
+		return entity.position
 	return entity.global_position if entity.is_inside_tree() else entity.position
 
 
@@ -719,6 +720,11 @@ func _entity_kind(entity: Node3D) -> StringName:
 
 
 func _entity_alive(entity: Node3D) -> bool:
+	if entity is SkirmishUnitEntity:
+		var state: UnitState = (entity as SkirmishUnitEntity)._state
+		return state != null and state._is_alive
+	if entity is BuildingEntity:
+		return (entity as BuildingEntity).is_alive()
 	return bool(entity.call("is_alive")) if entity.has_method("is_alive") else true
 
 
@@ -731,10 +737,18 @@ func _entity_visible(entity: Node3D) -> bool:
 
 
 func _is_selected(entity: Node3D) -> bool:
+	if entity is SkirmishUnitEntity:
+		return (entity as SkirmishUnitEntity)._selected
+	if entity is BuildingEntity:
+		return (entity as BuildingEntity)._selected
 	return entity.has_method("is_selected") and bool(entity.call("is_selected"))
 
 
 func _read_owner_id(entity: Node3D) -> int:
+	if entity is SkirmishUnitEntity:
+		return (entity as SkirmishUnitEntity).owner_player_id
+	if entity is BuildingEntity:
+		return (entity as BuildingEntity).owner_player_id
 	var raw: Variant = entity.get("owner_player_id")
 	return int(raw) if raw is int or raw is float else 0
 

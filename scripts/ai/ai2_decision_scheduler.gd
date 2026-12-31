@@ -89,7 +89,7 @@ func reset_timers() -> void:
 	_ai._saving_research_age_order = -1
 	var camp: BuildingEntity = _ai._get_own_town_center()
 	if camp != null:
-		_ai._home_position = camp.global_position
+		_ai._home_position = camp.position
 
 
 ## Advances AI timers/decisions by [param delta] seconds. Called directly by

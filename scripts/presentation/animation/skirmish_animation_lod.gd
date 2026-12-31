@@ -73,7 +73,7 @@ func refresh(camera: Camera3D, entity: Node3D, entity_id: int, clock: float) -> 
 		divisor = 1
 		phase = 0
 	else:
-		divisor = divisor_for_positions(camera.global_position, entity.global_position)
+		divisor = divisor_for_positions(camera.global_position, entity.position)
 		phase = posmod(entity_id, divisor) if divisor > 1 else 0
 	return divisor
 
@@ -90,7 +90,7 @@ static func refresh_record(
 	record.lod_next_check = clock + CHECK_INTERVAL + (
 		phase_offset(record.entity_id) if first_check else 0.0
 	)
-	var epos: Vector3 = entity.global_position
+	var epos: Vector3 = entity.position
 	var dx: float = epos.x - cam_x
 	var dy: float = epos.y - cam_y
 	var dz: float = epos.z - cam_z

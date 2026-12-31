@@ -382,7 +382,7 @@ func _capture_garrison_snapshot(worker: SkirmishUnitEntity) -> Dictionary:
 		"gather_phase": worker.get_gather_phase(),
 		"dropoff_id": worker.get_dropoff_id(),
 		"move_target": worker.get_move_target(),
-		"position": worker.global_position,
+		"position": worker.position,
 	}
 
 

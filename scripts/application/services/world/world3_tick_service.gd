@@ -4,6 +4,9 @@ extends RefCounted
 ## Owns no state; all authoritative state stays on the world facade.
 
 var _world: SkirmishWorld = null
+## Reused tower candidate query buffer (no per-tower array allocations).
+var _tower_candidate_buffer: Array[SkirmishUnitEntity] = []
+var _tower_hostile_cache: Dictionary = {}
 
 
 func configure(world: SkirmishWorld) -> void:
@@ -181,7 +184,7 @@ func _cancel_upgrade_with_refund(
 
 ## Re-seats a converted building whose footprint changed on the terrain.
 func _reanchor_converted_building(building: BuildingEntity) -> void:
-	var position: Vector3 = building.global_position
+	var position: Vector3 = building.position
 	var yaw: float = building.get_yaw()
 	var anchor_y: float = _world._building_anchor_y(building.definition, position, yaw)
 	building.foundation_skirt_depth = _world._foundation_skirt_depth_for(
@@ -266,7 +269,7 @@ func _tick_fields(delta: float) -> void:
 			"building_id": building.definition.building_id,
 			"entity_id": building.entity_id,
 			"player_id": building.owner_player_id,
-			"position": _world._ground_position(building.global_position),
+			"position": _world._ground_position(building.position),
 			"remaining": field_state.get_remaining(),
 			"capacity": field_state.get_capacity(),
 		})
@@ -294,7 +297,7 @@ func _try_start_field_renew(building: BuildingEntity, field_state: FieldState) -
 		"building_id": building.definition.building_id,
 		"entity_id": building.entity_id,
 		"player_id": player_id,
-		"position": _world._ground_position(building.global_position),
+		"position": _world._ground_position(building.position),
 		"wood_spent": cost,
 	})
 	_world._emit_feedback(player_id, "Spent %d wood to replant the %s." % [cost, building.get_display_name()], false)
@@ -341,6 +344,8 @@ func _tick_towers(delta: float) -> void:
 	for key: Variant in _world._tower_cooldowns:
 		_world._tower_cooldowns[key] = maxf(float(_world._tower_cooldowns[key]) - delta, 0.0)
 	var buildings: Array[BuildingEntity] = _snapshot_buildings()
+	_tower_hostile_cache.clear()
+	var has_naval_scan: bool = _world._unit_spacing.has_naval_units()
 	for building: BuildingEntity in buildings:
 		if not is_instance_valid(building) or not building.is_alive() or not building.is_constructed():
 			continue
@@ -352,8 +357,8 @@ func _tick_towers(delta: float) -> void:
 		var cooldown: float = float(_world._tower_cooldowns.get(building.entity_id, 0.0))
 		if cooldown > 0.0:
 			continue
-		var target: SkirmishUnitEntity = _find_nearest_hostile_unit(
-			building.owner_player_id, building.global_position, definition.attack_range
+		var target: SkirmishUnitEntity = _find_nearest_hostile_unit_cached(
+			building.owner_player_id, building.position, definition.attack_range, has_naval_scan
 		)
 		if target == null:
 			continue
@@ -379,10 +384,64 @@ func _tick_healing(delta: float) -> void:
 				or unit.owner_player_id != owner_id
 			):
 				continue
-			if _world._planar_distance_xz(unit.global_position, building.global_position) > SkirmishWorld.HEAL_RADIUS:
+			if _world._planar_distance_xz(unit.position, building.position) > SkirmishWorld.HEAL_RADIUS:
 				continue
 			if unit.get_health() < unit.get_max_health():
 				unit.get_state().heal(amount)
+
+
+## Tower-tick variant: caches sorted hostile ids per owner for the tick and
+## reuses the spacing query scratch buffer instead of allocating arrays.
+func _find_nearest_hostile_unit_cached(
+	player_id: int, from: Vector3, max_range: float, has_naval_scan: bool
+) -> SkirmishUnitEntity:
+	var hostile_variant: Variant = _tower_hostile_cache.get(player_id)
+	var hostile_ids: Array[int]
+	if hostile_variant is Array[int]:
+		hostile_ids = hostile_variant as Array[int]
+	else:
+		hostile_ids = _world.get_hostile_player_ids(player_id)
+		_tower_hostile_cache[player_id] = hostile_ids
+	var best: SkirmishUnitEntity = null
+	var best_distance: float = max_range + 0.0001
+	var search_rect: Rect2 = Rect2(
+		from.x - max_range, from.z - max_range, max_range * 2.0, max_range * 2.0
+	)
+	var candidates: Array[SkirmishUnitEntity] = _tower_candidate_buffer
+	SkirmishSpacingRectQuery.collect(_world._unit_spacing, search_rect, candidates)
+	for raw_candidate: SkirmishUnitEntity in candidates:
+		if not is_instance_valid(raw_candidate) or not raw_candidate.is_alive():
+			continue
+		var candidate_owner: int = raw_candidate.owner_player_id
+		if candidate_owner <= 0 or not hostile_ids.has(candidate_owner):
+			continue
+		var unit_pos: Vector3 = raw_candidate.position
+		var dx: float = unit_pos.x - from.x
+		var dz: float = unit_pos.z - from.z
+		if absf(dx) > best_distance or absf(dz) > best_distance:
+			continue
+		var distance: float = sqrt(dx * dx + dz * dz)
+		if distance <= best_distance:
+			best_distance = distance
+			best = raw_candidate
+	if not has_naval_scan:
+		return best
+	for hostile_id: int in hostile_ids:
+		for raw_unit: SkirmishUnitEntity in _world._unit_entities:
+			if not raw_unit.is_naval() or raw_unit.owner_player_id != hostile_id:
+				continue
+			if not is_instance_valid(raw_unit) or not raw_unit.is_alive():
+				continue
+			var unit_pos2: Vector3 = raw_unit.position
+			var dx2: float = unit_pos2.x - from.x
+			var dz2: float = unit_pos2.z - from.z
+			if absf(dx2) > best_distance or absf(dz2) > best_distance:
+				continue
+			var distance2: float = sqrt(dx2 * dx2 + dz2 * dz2)
+			if distance2 <= best_distance:
+				best_distance = distance2
+				best = raw_unit
+	return best
 
 
 func _find_nearest_hostile_unit(
@@ -404,7 +463,7 @@ func _find_nearest_hostile_unit(
 			var candidate_owner: int = raw_candidate.owner_player_id
 			if candidate_owner <= 0 or not hostile_ids.has(candidate_owner):
 				continue
-			var unit_pos: Vector3 = raw_candidate.global_position
+			var unit_pos: Vector3 = raw_candidate.position
 			var dx: float = unit_pos.x - from.x
 			var dz: float = unit_pos.z - from.z
 			if absf(dx) > best_distance or absf(dz) > best_distance:
@@ -422,7 +481,7 @@ func _find_nearest_hostile_unit(
 					continue
 				if not is_instance_valid(raw_unit) or not raw_unit.is_alive():
 					continue
-				var unit_pos2: Vector3 = raw_unit.global_position
+				var unit_pos2: Vector3 = raw_unit.position
 				var dx2: float = unit_pos2.x - from.x
 				var dz2: float = unit_pos2.z - from.z
 				if absf(dx2) > best_distance or absf(dz2) > best_distance:
@@ -442,7 +501,7 @@ func _find_nearest_hostile_unit(
 			var unit: SkirmishUnitEntity = raw_unit as SkirmishUnitEntity
 			if not is_instance_valid(unit) or not unit.is_alive():
 				continue
-			var distance: float = _world._planar_distance_xz(unit.global_position, from)
+			var distance: float = _world._planar_distance_xz(unit.position, from)
 			if distance <= best_distance:
 				best_distance = distance
 				best = unit

@@ -90,7 +90,7 @@ func request_fire(
 	var aim: Vector3 = SkirmishHeroRangedRules.sanitize_aim_direction(aim_direction)
 	if aim == Vector3.ZERO or not is_finite(aim_direction.y):
 		return build_failure_result(SkirmishHeroRangedRules.REASON_INVALID_AIM, remaining)
-	var origin: Vector3 = hero.global_position
+	var origin: Vector3 = hero.position
 	var mounted: bool = _is_hero_mounted(player_id)
 	var shot_origin: Vector3 = SkirmishHeroRangedRules.get_shot_origin(origin, aim, mounted)
 	var exact: bool = SkirmishHeroRangedRules.is_exact_aim_intent(aim_direction, aim_distance)
@@ -124,7 +124,7 @@ func request_fire(
 					SkirmishHeroRangedRules.IMPACT_HEIGHT_BUILDING
 					if target_node is BuildingEntity else SkirmishHeroRangedRules.IMPACT_HEIGHT_UNIT
 				)
-				impact_point = SkirmishHeroRangedRules.compute_target_impact(target_node.global_position, height)
+				impact_point = SkirmishHeroRangedRules.compute_target_impact(target_node.position, height)
 		else:
 			var distance: float = SkirmishHeroRangedRules.sanitize_aim_distance(
 				aim_distance, max_range
@@ -246,7 +246,7 @@ func _select_target(
 		if not _is_visible_to(player_id, entity):
 			continue
 		candidates.append({
-			"entity_id": entity_id, "position": entity.global_position,
+			"entity_id": entity_id, "position": entity.position,
 			"radius": _get_target_radius(entity),
 		})
 	return SkirmishHeroRangedRules.select_line_target(
@@ -288,12 +288,12 @@ static func build_entity_hit_volume(entity: Node3D, entity_id: int = 0) -> Dicti
 		else:
 			half = Vector2.ONE * building.get_footprint_radius()
 		return SkirmishHeroRangedRules.make_building_volume(
-			id, building.global_position, half, building.rotation.y
+			id, building.position, half, building.rotation.y
 		)
 	var radius: float = SkirmishHeroRangedRules.DEFAULT_HIT_RADIUS
 	if entity.has_method("get_selection_radius"):
 		radius = maxf(float(entity.call("get_selection_radius")), 0.25)
-	return SkirmishHeroRangedRules.make_unit_volume(id, entity.global_position, radius)
+	return SkirmishHeroRangedRules.make_unit_volume(id, entity.position, radius)
 
 
 ## Hostile units and buildings gathered from the world's public getters, in a

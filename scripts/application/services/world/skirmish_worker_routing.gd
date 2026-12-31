@@ -39,7 +39,7 @@ static func plan_route_to_point(
 	route_cache[unit.entity_id] = {
 		"kind": kind, "target_id": target_id, "aux_id": 0, "target": target,
 	}
-	var from2 := Vector2(unit.global_position.x, unit.global_position.z)
+	var from2 := Vector2(unit.position.x, unit.position.z)
 	var to2 := Vector2(target.x, target.z)
 	var via: Array[Vector3] = world.plan_land_route(from2, to2)
 	if not via.is_empty():

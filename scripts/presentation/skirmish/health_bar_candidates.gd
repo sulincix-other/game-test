@@ -91,7 +91,7 @@ static func is_offscreen_calm_unit(
 		return false
 	if entry.needed or entry.alpha > 0.0 or entry.unit_entity == null or entry.unit_entity._selected:
 		return false
-	var unit_pos: Vector3 = entity.global_position
+	var unit_pos: Vector3 = entity.position
 	if camera.is_position_behind(unit_pos):
 		return true
 	var max_draw: float = WorldHealthBarLayer.MAX_DRAW_DISTANCE

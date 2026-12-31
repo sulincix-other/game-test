@@ -102,7 +102,7 @@ func clear_camera_provider() -> void:
 	_camera_provider = Callable()
 
 func _is_entity_visible(entity: Node3D, kind: StringName) -> bool:
-	var center: Vector3 = entity.global_position + Vector3(0.0, 1.4, 0.0)
+	var center: Vector3 = entity.position + Vector3(0.0, 1.4, 0.0)
 	var radius: float = 2.0 if kind == KIND_UNIT else 4.0
 	var value: Variant = _visibility_provider.call(center, radius)
 	if value is bool:
@@ -649,13 +649,31 @@ func advance(delta: float) -> void:
 		var due_step: float = step1
 		if has_provider:
 			var vroot_quick: Node3D = record.visual_root
-			if record.was_hidden and vroot_quick != null and is_instance_valid(vroot_quick) \
-					and not vroot_quick.visible:
+			var vroot_hidden: bool = vroot_quick != null and is_instance_valid(vroot_quick) \
+				and not vroot_quick.visible
+			if record.was_hidden and vroot_hidden:
 				if _clock >= record.next_hidden_baseline:
 					record.next_hidden_baseline = _clock + HIDDEN_BASELINE_INTERVAL
 					_sync_hidden_baseline(record, entity)
 				continue
-			if not _record_visible(record):
+			var visible_now: bool
+			if _tracked.size() <= 64:
+				record.was_hidden = false
+				visible_now = _is_entity_visible(entity, record.kind)
+			elif vroot_hidden:
+				record.next_visibility_check = 0.0
+				visible_now = false
+			elif not record.visibility_checked or _clock >= record.next_visibility_check:
+				var first_vis_check: bool = not record.visibility_checked
+				record.visibility_checked = true
+				record.next_visibility_check = _clock + VISIBILITY_CHECK_INTERVAL + (
+					_visibility_phase_offset(record.entity_id) if first_vis_check else 0.0
+				)
+				record.visible_cached = _is_entity_visible(entity, record.kind)
+				visible_now = record.visible_cached
+			else:
+				visible_now = record.visible_cached
+			if not visible_now:
 				if not record.was_hidden:
 					record.was_hidden = true
 					_bucket_remove(record)
@@ -705,7 +723,7 @@ func advance(delta: float) -> void:
 				defer_pose = (_lod_phase_tick % 12) != (record.entity_id % 12)
 			else:
 				defer_pose = phase4 != (record.entity_id & 3)
-		if not steady_idle or not _try_advance_steady_idle(record, due_step, defer_pose):
+		if not steady_idle or not SkirmishAnimUnitUpdater.try_advance_steady_idle(record, due_step, defer_pose):
 			var deferred_step: float = record.lod_deferred_step
 			record.lod_deferred_step = 0.0
 			_update_record(record, due_step + deferred_step)
@@ -713,51 +731,6 @@ func advance(delta: float) -> void:
 	_get_sheep_tracker().advance(step)
 	_get_wild_tracker().advance(step)
 	_get_fish_tracker().advance(step)
-
-func _try_advance_steady_idle(record: SkirmishAnimRecord, step: float, defer_pose: bool = false) -> bool:
-	var unit: SkirmishUnitEntity = record.unit_entity
-	if (
-		unit == null or record.kind != KIND_UNIT or record.is_worker_unit
-		or not record.lod_idle
-	):
-		return false
-	var ustate: UnitState = unit._state
-	if ustate == null or not ustate._is_alive:
-		return false
-	if unit._task != SkirmishUnitEntity.TASK_IDLE or unit._is_moving:
-		return false
-	var animator: ProceduralAnimator = record.animator
-	if (
-		animator._mode != ProceduralAnimator.Mode.IDLE or not animator._idle_off_valid
-		or animator._attack_timer > 0.0 or animator._hit_timer > 0.0 or animator._pop_timer > 0.0
-		or animator._ship_mode
-	):
-		return false
-	var health_now: float = ustate._current_health
-	if health_now < record.last_health - HEALTH_DROP_EPSILON and health_now > 0.0:
-		return false
-	if record.seen_hit_count != animator._hit_pulse_count:
-		return false
-	if defer_pose:
-		# Idle MultiMesh bindings are sampled at LOD_PHASES cadence; accumulate
-		# the breathing/blend time and evaluate it on the unit's due phase.
-		record.lod_deferred_step += step
-		record.last_health = health_now
-		record.last_task = unit._task
-		record.last_cooldown = unit._attack_cooldown
-		return true
-	var total_step: float = step + record.lod_deferred_step
-	record.lod_deferred_step = 0.0
-	if not ProceduralAnimatorPoses.try_advance_idle_controller(animator, total_step):
-		return false
-	var root_only_now: bool = not animator._blender._active
-	if record.batch_root_only != root_only_now:
-		record.batch_root_only = root_only_now
-		UnitMultiMeshBatch.set_binding_root_only(record.visual_root, root_only_now)
-	record.last_health = health_now
-	record.last_task = unit._task
-	record.last_cooldown = unit._attack_cooldown
-	return true
 
 func _record_alive(record: SkirmishAnimRecord) -> bool:
 	var unit: SkirmishUnitEntity = record.unit_entity
@@ -994,6 +967,6 @@ func _is_attack_target_in_reach(record: SkirmishAnimRecord) -> bool:
 		var reach: float = record.attack_range + body_radius
 		record.attack_reach_sq = reach * reach
 	var entity: Node3D = record.entity
-	var dx: float = entity.global_position.x - target.global_position.x
-	var dz: float = entity.global_position.z - target.global_position.z
+	var dx: float = entity.position.x - target.position.x
+	var dz: float = entity.position.z - target.position.z
 	return dx * dx + dz * dz <= record.attack_reach_sq

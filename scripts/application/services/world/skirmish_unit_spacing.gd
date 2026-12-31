@@ -22,17 +22,19 @@ const FALLBACK_BOUNDS: Rect2 = Rect2(-128.0, -128.0, 256.0, 256.0)
 ## (1/30 s) of extra body overlap during a crush.
 const LARGE_BATTLE_SPACING_THRESHOLD: int = 256
 const LARGE_BATTLE_SPACING_PERIOD: int = 2
-## Massive 1,000+ per-side battles resolve separation every third tick (~10 Hz
-## at 30 Hz simulation) while still rebuilding the query grid every tick; cuts
-## the dominant apply-pass spike with at most two ticks of extra soft overlap.
+## Massive 1,000+ per-side battles resolve separation and refresh the query-only
+## grid every fourth tick (~7.5 Hz at 30 Hz sim), bounding apply spikes.
 const MASSIVE_BATTLE_SPACING_THRESHOLD: int = 1024
-const MASSIVE_BATTLE_SPACING_PERIOD: int = 3
+const MASSIVE_BATTLE_SPACING_PERIOD: int = 4
 
 var _spacing_pass_index: int = 0
 var _large_indices: PackedInt32Array = PackedInt32Array()
 
 var _world: SkirmishWorld = null
 var _land_units: Array[SkirmishUnitEntity] = []
+## Unit snapshot matching the spatial grid's stored slot order; kept separate
+## from _land_units so query-only slots stay valid across skipped rebuild ticks.
+var _grid_land_units: Array[SkirmishUnitEntity] = []
 var _naval_units: Array[SkirmishUnitEntity] = []
 var _pos_x: PackedFloat32Array = PackedFloat32Array()
 var _pos_z: PackedFloat32Array = PackedFloat32Array()
@@ -108,6 +110,7 @@ func reset() -> void:
 	_q_z = PackedFloat32Array()
 	_dirty_indices.clear()
 	_land_units.clear()
+	_grid_land_units.clear()
 	_naval_units.clear()
 	_grid_domain = &""
 	_grid_cols = 0
@@ -148,13 +151,13 @@ func resolve_unit_spacing(units: Array[SkirmishUnitEntity]) -> void:
 		_land_clear_cache = _navigation._land_clear_cache
 	_land_units.clear()
 	_naval_units.clear()
-	_bounds.reset()
 	_grid_domain = &""
 	_spacing_pass_index += 1
 	var conversion_service: ConversionService = _world._conversion_service
 	var has_channels: bool = (
 		conversion_service != null and not conversion_service._channels.is_empty()
 	)
+	var channel_positions: Array[Vector2] = []
 	for unit: SkirmishUnitEntity in units:
 		if unit == null or not is_instance_valid(unit):
 			continue
@@ -165,22 +168,38 @@ func resolve_unit_spacing(units: Array[SkirmishUnitEntity]) -> void:
 			_naval_units.append(unit)
 			continue
 		if has_channels and conversion_service.is_channeling(unit.entity_id):
-			var position: Vector3 = unit.global_position
-			_bounds.include_channeling(position.x, position.z)
+			var position: Vector3 = unit.position
+			channel_positions.append(Vector2(position.x, position.z))
 			continue
 		_land_units.append(unit)
-	if _land_units.size() >= 2:
+	var land_count: int = _land_units.size()
+	var pass_mod: int = _spacing_pass_index % MASSIVE_BATTLE_SPACING_PERIOD
+	var skip_massive_tick: bool = land_count >= MASSIVE_BATTLE_SPACING_THRESHOLD and (pass_mod == 0 or pass_mod == 2)
+	if not skip_massive_tick:
+		_bounds.reset()
+	for channel_point: Vector2 in channel_positions:
+		_bounds.include_channeling(channel_point.x, channel_point.y)
+	if skip_massive_tick:
+		# Keep the previous land grid/snapshot and bounds for one tick.
+		_grid_domain = &"land"
+		if _naval_units.size() >= 2:
+			_resolve_spacing_domain(&"naval", _naval_units)
+		elif _naval_units.size() == 1:
+			var single_naval_skip: Vector3 = _naval_units[0].position
+			_bounds.include_all(single_naval_skip.x, single_naval_skip.z)
+		return
+	if land_count >= 2:
 		_resolve_spacing_domain(&"land", _land_units)
-	elif _land_units.size() == 1:
+	elif land_count == 1:
 		var single_land: SkirmishUnitEntity = _land_units[0]
-		var land_pos: Vector3 = single_land.global_position
+		var land_pos: Vector3 = single_land.position
 		_bounds.include_all(land_pos.x, land_pos.z)
 		_bounds.include_land(land_pos.x, land_pos.z)
 	if _naval_units.size() >= 2:
 		_resolve_spacing_domain(&"naval", _naval_units)
 	elif _naval_units.size() == 1:
 		var single_naval: SkirmishUnitEntity = _naval_units[0]
-		var naval_pos: Vector3 = single_naval.global_position
+		var naval_pos: Vector3 = single_naval.position
 		_bounds.include_all(naval_pos.x, naval_pos.z)
 
 
@@ -221,7 +240,7 @@ func _resolve_spacing_light_pass(
 	var inv_cell: float = 1.0 / cell_size
 	for index: int in range(count - 1, -1, -1):
 		var unit: SkirmishUnitEntity = list[index]
-		var position: Vector3 = unit.global_position
+		var position: Vector3 = unit.position
 		var px: float = position.x
 		var pz: float = position.z
 		qx[index] = px
@@ -290,7 +309,7 @@ func can_query_land_rect() -> bool:
 	return (
 		_grid_domain == &"land" and _cell_count > 0
 		and _grid_cell_size > 0.0 and _grid_cols > 0 and _grid_rows > 0
-		and (_grid_head_mode or _land_units.size() == _pos_x.size())
+		and _grid_land_units.size() == _pos_x.size()
 	)
 
 
@@ -390,6 +409,8 @@ func _resolve_spacing_domain(domain: StringName, list: Array[SkirmishUnitEntity]
 		_resolve_spacing_light_pass(
 			list, count, cols, rows, origin_x, origin_z, cell_size, grid, grid_touched
 		)
+		_grid_land_units.clear()
+		_grid_land_units.append_array(list)
 		return
 	var neighbour_offsets: PackedInt32Array = _neighbour_offsets
 	if neighbour_offsets.size() != 4:
@@ -448,7 +469,7 @@ func _resolve_spacing_domain(domain: StringName, list: Array[SkirmishUnitEntity]
 	var rows_m3: int = rows - 3
 	for index: int in range(count):
 		var unit: SkirmishUnitEntity = list[index]
-		var position: Vector3 = unit.global_position
+		var position: Vector3 = unit.position
 		var px: float = position.x
 		var pz: float = position.z
 		pos_x[index] = px
@@ -547,14 +568,20 @@ func _resolve_spacing_domain(domain: StringName, list: Array[SkirmishUnitEntity]
 	_cell_indices_by_id = cell_indices
 	_neighbour_offsets = neighbour_offsets
 	if not apply_pass:
+		if is_land:
+			_grid_land_units.clear()
+			_grid_land_units.append_array(list)
 		_bounds.write(
 			is_land, count, shared_bounds, lminx, lmaxx, lminz, lmaxz,
 			aminx, amaxx, aminz, amaxz
 		)
 		return
-	# Large battles apply on 1 of every 2-3 passes (massive 1,000+ battles use
-	# period 3) so separation cost spreads across ticks; the cell grid still
-	# refreshes every tick for exact wildlife/tower/spacing queries.
+	# Large battles apply on 1 of every 2-4 passes (massive 1,000+ battles use
+	# period 4 with a light query-grid refresh on pass 3) so separation cost
+	# spreads across ticks while proximity queries stay accurate.
+	if is_land:
+		_grid_land_units.clear()
+		_grid_land_units.append_array(list)
 	var gap: float = UnitSpacingRules.SEPARATION_GAP
 	for cell_id: int in range(cell_count):
 		var start: int = cell_starts[cell_id]
@@ -770,7 +797,7 @@ func _resolve_spacing_domain(domain: StringName, list: Array[SkirmishUnitEntity]
 				continue
 			var push_x: float = sorted_delta_x[slot]
 			var push_z: float = sorted_delta_z[slot]
-			var base_pos: Vector3 = unit.global_position
+			var base_pos: Vector3 = unit.position
 			var base_x: float = base_pos.x
 			var base_z: float = base_pos.z
 			var full_x: float = base_x + push_x
@@ -834,7 +861,7 @@ func _resolve_spacing_domain(domain: StringName, list: Array[SkirmishUnitEntity]
 			var candidate_dz: float = candidate_z - base_z
 			if candidate_dx * candidate_dx + candidate_dz * candidate_dz <= 0.0000001:
 				continue
-			unit.global_position = Vector3(candidate_x, base_pos.y, candidate_z)
+			unit.position = Vector3(candidate_x, base_pos.y, candidate_z)
 			if is_land:
 				if candidate_x < lminx: lminx = candidate_x
 				elif candidate_x > lmaxx: lmaxx = candidate_x
@@ -867,90 +894,8 @@ func _resolve_spacing_domain(domain: StringName, list: Array[SkirmishUnitEntity]
 ## to scanning the retained land-unit list.
 func collect_land_units_in_rect(rect: Rect2) -> Array[SkirmishUnitEntity]:
 	var result: Array[SkirmishUnitEntity] = []
-	if _bounds.land_valid and (
-		rect.end.x < _bounds.land_min_x or rect.position.x > _bounds.land_max_x
-		or rect.end.y < _bounds.land_min_z or rect.position.y > _bounds.land_max_z
-	):
-		return result
-	if (
-		_grid_domain == &"land" and _cell_count > 0
-		and _grid_cell_size > 0.0 and _grid_cols > 0 and _grid_rows > 0
-		and (_grid_head_mode or _land_units.size() == _pos_x.size())
-	):
-		var min_cx: int = int(floor((rect.position.x - _grid_origin_x) / _grid_cell_size))
-		var max_cx: int = int(floor((rect.end.x - _grid_origin_x) / _grid_cell_size))
-		var min_cz: int = int(floor((rect.position.y - _grid_origin_z) / _grid_cell_size))
-		var max_cz: int = int(floor((rect.end.y - _grid_origin_z) / _grid_cell_size))
-		if min_cx < 1:
-			min_cx = 1
-		if min_cz < 1:
-			min_cz = 1
-		if max_cx > _grid_cols - 2:
-			max_cx = _grid_cols - 2
-		if max_cz > _grid_rows - 2:
-			max_cz = _grid_rows - 2
-		var grid: PackedInt32Array = _cell_id_grid
-		var cols: int = _grid_cols
-		if _grid_head_mode:
-			var qx: PackedFloat32Array = _q_x
-			var qz: PackedFloat32Array = _q_z
-			var qnext: PackedInt32Array = _q_next
-			for cell_z: int in range(min_cz, max_cz + 1):
-				var row_base2: int = cell_z * cols
-				for cell_x2: int in range(min_cx, max_cx + 1):
-					var slot2: int = grid[row_base2 + cell_x2]
-					while slot2 >= 0:
-						var px2: float = qx[slot2]
-						var pz2: float = qz[slot2]
-						if (
-							px2 >= rect.position.x and px2 <= rect.end.x
-							and pz2 >= rect.position.y and pz2 <= rect.end.y
-						):
-							result.append(_land_units[slot2])
-						slot2 = qnext[slot2]
-			return result
-		var cell_starts: PackedInt32Array = _cell_starts
-		var cell_ends: PackedInt32Array = _cell_ends
-		var sorted_orig: PackedInt32Array = _sorted_orig
-		var sorted_x: PackedFloat32Array = _sorted_x
-		var sorted_z: PackedFloat32Array = _sorted_z
-		for cell_z: int in range(min_cz, max_cz + 1):
-			var row_base: int = cell_z * cols
-			for cell_x: int in range(min_cx, max_cx + 1):
-				var cell_id: int = grid[row_base + cell_x]
-				if cell_id < 0:
-					continue
-				var index_pos: int = cell_starts[cell_id]
-				var index_end: int = cell_ends[cell_id]
-				while index_pos < index_end:
-					var slot: int = index_pos
-					index_pos += 1
-					var px: float = sorted_x[slot]
-					var pz: float = sorted_z[slot]
-					if (
-						px >= rect.position.x and px <= rect.end.x
-						and pz >= rect.position.y and pz <= rect.end.y
-					):
-						result.append(_land_units[sorted_orig[slot]])
-		return result
-	var fallback_units: Array[SkirmishUnitEntity] = _land_units
-	if fallback_units.is_empty() and _world != null:
-		fallback_units = _world._unit_entities
-	for unit: SkirmishUnitEntity in fallback_units:
-		if not is_instance_valid(unit) or not unit.is_alive() or unit.is_naval():
-			continue
-		var position: Vector3 = unit.global_position
-		if (
-			position.x >= rect.position.x and position.x <= rect.end.x
-			and position.z >= rect.position.y and position.z <= rect.end.y
-		):
-			result.append(unit)
+	SkirmishSpacingRectQuery.collect(self, rect, result)
 	return result
-
-
-## True when living ships existed in the last spacing pass.
-func has_naval_units() -> bool:
-	return not _naval_units.is_empty()
 
 
 func _is_blocked_candidate(
@@ -969,3 +914,8 @@ func _is_blocked_candidate(
 	return navigation.is_position_blocked_for_unit(
 		x, z, SkirmishWorld.UNIT_BODY_RADIUS, domain
 	)
+
+
+## True when living ships existed in the last spacing pass.
+func has_naval_units() -> bool:
+	return not _naval_units.is_empty()

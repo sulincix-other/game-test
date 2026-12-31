@@ -216,6 +216,14 @@ static func apply_attack_pose_cached(a: ProceduralAnimator) -> void:
 		a._attack_pose_model_key = String(a.get_meta(&"procedural_animation_model_key", &""))
 	var model_key: String = a._attack_pose_model_key
 	var p: float = fmod(a._mode_time, ProceduralAnimator.ATTACK_CYCLE) / ProceduralAnimator.ATTACK_CYCLE
+	# Quantize phase to 64 steps/cycle (11.7 ms): keeps swing motion smooth while
+	# letting desynced formations share cached entries (raw float keys missed).
+	var phase_step: int = int(p * 64.0)
+	if phase_step > 63:
+		phase_step = 63
+	elif phase_step < 0:
+		phase_step = 0
+	p = float(phase_step) / 64.0
 	if model_key.is_empty():
 		WeaponStancePoses.apply_ready_stance(a, a._weapon_kind, a._offhand_kind, a._tool_kind, 0.0)
 		a._add_attack_pose(p)

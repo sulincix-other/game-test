@@ -28,6 +28,123 @@ static var _result_meshes_total: int = 0
 static var _multimesh_buckets_total: int = 0
 
 
+## Prebuilt visual template cache: model_key+mode -> {"scene": PackedScene,
+## "before": int, "pivots": int}. Repeated unit spawns instantiate the
+## already-batched tree instead of rebuilding 50-90 primitive meshes and
+## re-merging their geometry every spawn.
+static var _visual_template_cache: Dictionary = {}
+
+
+## Builds one unit model visual ready for a fresh unit. Uses a cached batched
+## PackedScene template on repeat spawns (mesh resources shared), then binds it
+## to UnitMultiMeshBatch when multimesh batching is enabled.
+static func build_unit_visual(model_key: StringName, cache_key: String = "") -> Node3D:
+	var domain_key: String = cache_key.strip_edges()
+	if domain_key.is_empty():
+		domain_key = String(model_key)
+	if not enabled or not StaticModelBatcher.enabled:
+		return PlaceholderModelFactory.build_model(model_key)
+	var use_multimesh: bool = multimesh_enabled and UnitMultiMeshBatch.enabled
+	var template_key: String = "%s|%s" % [domain_key, "mt" if use_multimesh else "std"]
+	var cached_variant: Variant = _visual_template_cache.get(template_key)
+	if cached_variant is Dictionary:
+		var cached: Dictionary = cached_variant as Dictionary
+		var scene: PackedScene = cached.get("scene") as PackedScene
+		if scene != null:
+			var instance: Node3D = scene.instantiate() as Node3D
+			if instance != null:
+				_finalize_prepared_model(
+					instance, domain_key, use_multimesh,
+					int(cached.get("before", 0)), int(cached.get("pivots", 0))
+				)
+				return instance
+	var model: Node3D = PlaceholderModelFactory.build_model(model_key)
+	if model == null:
+		return null
+	var before: int = StaticModelBatcher.count_mesh_instances(model)
+	if before < 2:
+		return model
+	var prepared: Dictionary = _prepare_batched_model(model, domain_key, use_multimesh)
+	var pivots_count: int = int(prepared.get("pivots", 0))
+	var scene_new := PackedScene.new()
+	var owners_set: bool = _set_owners_recursive(model, model)
+	if owners_set and scene_new.pack(model) == OK:
+		_visual_template_cache[template_key] = {
+			"scene": scene_new, "before": before, "pivots": pivots_count,
+		}
+	_finalize_prepared_model(model, domain_key, use_multimesh, before, pivots_count)
+	return model
+
+
+static func _set_owners_recursive(node: Node, owner: Node) -> bool:
+	for child: Node in node.get_children():
+		child.owner = owner
+		if not _set_owners_recursive(child, owner):
+			return false
+	return true
+
+
+## Runs the exact StaticModelBatcher merge pass used by [method merge_unit_model]
+## (root + each animation pivot domain), leaving batch roots under the domains.
+static func _prepare_batched_model(
+	model_root: Node3D, domain_key: String, use_multimesh: bool
+) -> Dictionary:
+	var pivots: Array[Node3D] = []
+	_collect_animation_pivots(model_root, pivots)
+	for pivot: Node3D in pivots:
+		pivot.set_meta(StaticModelBatcher.MODEL_EXCLUDE_META, true)
+	StaticModelBatcher.merge_model(
+		model_root, "unit|%s|root" % domain_key, use_multimesh
+	)
+	for pivot: Node3D in pivots:
+		var pivot_name: String = _relative_name_path(pivot, model_root)
+		StaticModelBatcher.merge_model(
+			pivot, "unit|%s|%s" % [domain_key, pivot_name], use_multimesh
+		)
+		pivot.remove_meta(StaticModelBatcher.MODEL_EXCLUDE_META)
+	return {"pivots": pivots.size()}
+
+
+## Registers the prepared batch roots into UnitMultiMeshBatch (freeing them)
+## and stamps the same bookkeeping metadata/counters as merge_unit_model.
+static func _finalize_prepared_model(
+	model_root: Node3D, domain_key: String, use_multimesh: bool,
+	before: int, pivots_count: int
+) -> void:
+	var domain_batches: Array = []
+	if use_multimesh:
+		_collect_batch_domains(model_root, model_root, domain_batches)
+	var multimesh_applied: bool = false
+	var bucket_count: int = 0
+	if use_multimesh and not domain_batches.is_empty():
+		var reg: Dictionary = UnitMultiMeshBatch.register_unit(model_root, domain_key, domain_batches)
+		multimesh_applied = bool(reg.get("registered", false))
+		bucket_count = int(reg.get("buckets", 0))
+	var after: int = StaticModelBatcher.count_mesh_instances(model_root)
+	model_root.set_meta(META_BATCHED, true)
+	model_root.set_meta(META_SOURCE_MESHES, before)
+	model_root.set_meta(META_BATCHED_MESHES, after)
+	model_root.set_meta(META_PIVOTS, pivots_count)
+	model_root.set_meta(&"unit_multimesh_applied", multimesh_applied)
+	model_root.set_meta(&"unit_multimesh_buckets", bucket_count)
+	_models_batched += 1
+	_source_meshes_total += before
+	_result_meshes_total += after
+	_multimesh_buckets_total += bucket_count
+
+
+static func _collect_batch_domains(
+	node: Node3D, model_root: Node3D, out: Array
+) -> void:
+	var batch_child: Node = node.get_node_or_null(StaticModelBatcher.BATCH_ROOT_NAME)
+	if batch_child is Node3D:
+		var path: String = "." if node == model_root else _relative_name_path(node, model_root)
+		out.append({"path": path, "root": node, "batch_root": batch_child})
+	for child: Node in node.get_children():
+		if child is Node3D and child != batch_child:
+			_collect_batch_domains(child as Node3D, model_root, out)
+
+
 ## Merges static meshes of [param model_root] per material, preserving
 ## ProceduralAnimator pivot nodes. Returns stats:
 ## {"applied": bool, "before": int, "after": int, "pivots": int,

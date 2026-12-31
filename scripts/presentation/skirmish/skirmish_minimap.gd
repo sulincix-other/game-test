@@ -4,6 +4,7 @@ extends Control
 ## footprint polygon, left click/drag camera focus and right-click move orders.
 ## Presentation-only; forwards camera focus / move intents via world contracts.
 signal feedback(message: String, is_error: bool)
+const MINIMAP_BLIP_COLLECTOR: Script = preload("res://scripts/presentation/skirmish/minimap_blip_collector.gd")
 const PANEL_SIZE: Vector2 = Vector2(200.0, 216.0)
 const MAP_RECT: Rect2 = Rect2(8.0, 24.0, 184.0, 184.0)
 ## Minimap refresh cadence: update frequency is inversely proportional to the
@@ -87,28 +88,36 @@ var _blip_has_explored: bool = false
 var _blip_has_position_vis: bool = false
 var _blips_dirty: bool = true
 var _event_bridge: MINIMAP_EVENT_BRIDGE = MINIMAP_EVENT_BRIDGE.new()
+
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	custom_minimum_size = PANEL_SIZE
 	_event_bridge.bind(self, _world, _selection)
 	refresh()
+
 func _exit_tree() -> void:
 	_event_bridge.dispose()
+
 func _on_world_event() -> void:
 	_blips_dirty = true
 	_event_bridge.wake()
+
 func set_immediate_event_refresh(enabled: bool) -> void:
 	_event_bridge.set_immediate_wake(enabled)
+
 func is_idle_waiting() -> bool:
 	return _event_bridge.is_idle_waiting()
+
 func get_event_connection_count() -> int:
 	return _event_bridge.connection_count()
+
 func _process(delta: float) -> void:
 	if not _auto_process:
 		return
 	if not is_visible_in_tree():
 		return
 	advance(delta)
+
 func configure(
 	world: Node3D,
 	camera_rig: Node,
@@ -128,6 +137,7 @@ func configure(
 	if is_inside_tree():
 		refresh()
 	_event_bridge.sync(self)
+
 func set_map_name(map_name: String) -> void:
 	var trimmed: String = map_name.strip_edges()
 	_map_title = trimmed if not trimmed.is_empty() else "Test Valley"
@@ -135,23 +145,28 @@ func set_map_name(map_name: String) -> void:
 		_static_bake.invalidate()
 	if is_inside_tree():
 		queue_redraw()
+
 func get_map_title() -> String:
 	return _map_title
-
 ## Pause-aware process toggle: when disabled neither refresh nor marker pulse
 ## advances until re-enabled.
+
 func set_auto_process(enabled: bool) -> void:
 	_auto_process = enabled
 	_event_bridge.sync(self)
+
 func is_auto_processing() -> bool:
 	return _auto_process
+
 func set_threat_provider(provider: MinimapThreatProvider) -> void:
 	_threat_provider = provider
 	_last_threat_markers = _collect_threat_markers()
 	if is_inside_tree():
 		queue_redraw()
+
 func get_threat_provider() -> MinimapThreatProvider:
 	return _threat_provider
+
 func set_map_definition(definition: MapDefinition) -> void:
 	_map_definition = definition
 	_baked_map_definition = null
@@ -159,12 +174,15 @@ func set_map_definition(definition: MapDefinition) -> void:
 		_static_bake.invalidate()
 	if is_inside_tree():
 		queue_redraw()
+
 func get_map_definition() -> MapDefinition:
 	_resolve_map_definition()
 	return _map_definition
+
 func has_water_rendering() -> bool:
 	_resolve_map_definition()
 	return _map_definition != null and _map_definition.has_water()
+
 func get_water_feature_counts() -> Dictionary:
 	_resolve_map_definition()
 	var counts: Dictionary = {"lake": 0, "river_points": 0, "fords": 0}
@@ -176,18 +194,23 @@ func get_water_feature_counts() -> Dictionary:
 		counts["river_points"] = _map_definition.river_points.size()
 	counts["fords"] = _map_definition.ford_points.size()
 	return counts
+
 func has_ocean_rendering() -> bool:
 	_resolve_map_definition()
 	return _map_definition != null and _map_definition.has_ocean()
+
 func get_ocean_island_count() -> int:
 	return get_ocean_island_shapes().size()
+
 func get_ocean_island_shapes(definition: MapDefinition = null) -> Array[Dictionary]:
 	if definition == null:
 		_resolve_map_definition()
 		definition = _map_definition
 	return MINIMAP_OCEAN_LAYER.build_shapes(definition, _water_bounds(), get_map_rect())
+
 func has_terrain_feature_rendering() -> bool:
 	return not get_terrain_feature_shapes().is_empty()
+
 func get_terrain_feature_counts() -> Dictionary:
 	var counts: Dictionary = {"mountains": 0, "hills": 0, "snow_caps": 0}
 	for shape: Dictionary in get_terrain_feature_shapes():
@@ -199,31 +222,38 @@ func get_terrain_feature_counts() -> Dictionary:
 		elif kind == &"hill":
 			counts["hills"] = int(counts["hills"]) + 1
 	return counts
+
 func get_terrain_feature_shapes(definition: MapDefinition = null) -> Array[Dictionary]:
 	if definition == null:
 		_resolve_map_definition()
 		definition = _map_definition
 	return MinimapTerrainLayer.build_shapes(definition, _water_bounds(), get_map_rect())
+
 func get_pulse_time() -> float:
 	return _pulse_time
+
 func get_threat_markers() -> Array[Dictionary]:
 	var copy: Array[Dictionary] = []
 	copy.assign(_last_threat_markers)
 	return copy
+
 func get_threat_marker_count() -> int:
 	return _last_threat_markers.size()
+
 func get_objective_markers() -> Array[Dictionary]:
 	var copy: Array[Dictionary] = []
 	copy.assign(_last_objective_markers)
 	return copy
+
 func get_objective_marker_count() -> int:
 	return _last_objective_markers.size()
+
 func has_contested_objective() -> bool:
 	return _contested_objective_active
-
 ## Adds a fading under-attack ping ring at [param world_position]. Pings in the
 ## same minimap area merge (refresh the timer) instead of stacking; returns
 ## true when a new ping was created.
+
 func add_ping(
 	world_position: Vector3, color: Color = COLOR_PING_UNIT,
 	duration: float = PING_DEFAULT_DURATION, severity: StringName = &"unit"
@@ -241,17 +271,14 @@ func add_ping(
 		queue_redraw()
 	return created
 
-
 func get_pings() -> Array[Dictionary]:
 	var copy: Array[Dictionary] = []
 	for ping: Dictionary in _pings:
 		copy.append(ping.duplicate(true))
 	return copy
 
-
 func get_ping_count() -> int:
 	return _pings.size()
-
 
 func clear_pings() -> void:
 	if _pings.is_empty():
@@ -259,31 +286,27 @@ func clear_pings() -> void:
 	_pings.clear()
 	if is_inside_tree():
 		queue_redraw()
-
-
 ## Fades active ping rings; returns true when any ping state changed.
+
 func advance_pings(delta: float) -> bool:
 	var changed: bool = MinimapPingLayer.advance(_pings, delta)
 	if changed and is_inside_tree():
 		queue_redraw()
 	return changed
-
-
 ## Minimap refresh interval for [param unit_count] units. Frequency is
 ## inversely proportional to unit count: interval = max(300 ms, 0.5 ms * units),
 ## so 1000 units refresh every 500 ms and 2000 units every 1000 ms.
+
 static func refresh_interval_for_unit_count(unit_count: int) -> float:
 	var count: int = maxi(unit_count, 0)
 	return maxf(MIN_REFRESH_INTERVAL, float(count) * REFRESH_SECONDS_PER_UNIT)
-
-
 ## Current unit count used by the dynamic refresh cadence.
+
 func get_world_unit_count() -> int:
 	return _world_unit_count
-
-
 ## Advances the refresh timer + marker pulse; blips/polygon refresh at the
 ## unit-scaled interval (minimum 300 ms).
+
 func advance(delta: float) -> void:
 	if not _auto_process:
 		return
@@ -305,11 +328,12 @@ func advance(delta: float) -> void:
 		if threat_changed or not _last_threat_markers.is_empty() or _contested_objective_active:
 			queue_redraw()
 	_event_bridge.sync(self)
-
 ## Rebuilds blips, counts, camera footprint and queues a redraw when changed.
+
 func refresh() -> void:
 	_blips_dirty = false
 	_refresh_state(true)
+
 func _refresh_state(include_threats: bool) -> void:
 	_resolve_map_definition()
 	var panel_size: Vector2 = size
@@ -363,18 +387,18 @@ func _refresh_state(include_threats: bool) -> void:
 	_camera_marker = marker if marker_valid else _camera_marker
 	if changed:
 		queue_redraw()
+
 func _refresh_threat_markers() -> bool:
 	var new_markers: Array[Dictionary] = _collect_threat_markers()
 	var changed: bool = new_markers != _last_threat_markers
 	_last_threat_markers = new_markers
 	return changed
+
 func get_map_rect() -> Rect2:
 	return MAP_RECT
-
-
 # --- Coordinates -------------------------------------------------------------
-
 ## Maps a world XZ position into inner-map local pixels (clamped to the map).
+
 func world_to_minimap(world_pos: Vector3) -> Vector2:
 	var bounds: Rect2 = _world_bounds()
 	if bounds.size.x <= 0.0 or bounds.size.y <= 0.0:
@@ -388,9 +412,8 @@ func world_to_minimap(world_pos: Vector3) -> Vector2:
 		clampf(map.position.x + nx * map.size.x, map.position.x, map.end.x),
 		clampf(map.position.y + nz * map.size.y, map.position.y, map.end.y)
 	)
-
-
 ## Maps inner-map local pixels to a world XZ position on the ground (clamped).
+
 func minimap_to_world(local_pos: Vector2) -> Vector3:
 	var bounds: Rect2 = _world_bounds()
 	if bounds.size.x <= 0.0 or bounds.size.y <= 0.0:
@@ -410,7 +433,6 @@ func minimap_to_world(local_pos: Vector2) -> Vector3:
 		bounds.position.y + nz * bounds.size.y
 	)
 
-
 func _world_bounds() -> Rect2:
 	if _world == null or not is_instance_valid(_world) or not _world.has_method("get_bounds"):
 		return Rect2()
@@ -418,7 +440,6 @@ func _world_bounds() -> Rect2:
 	if raw is Rect2:
 		return raw as Rect2
 	return Rect2()
-
 
 func _resolve_map_definition() -> void:
 	if _map_definition != null or _world == null or not is_instance_valid(_world):
@@ -532,129 +553,7 @@ func _blip_signature(blips: Array[Dictionary]) -> int:
 
 
 func _collect_blips() -> Array[Dictionary]:
-	var blips: Array[Dictionary] = []
-	_world_unit_count = 0
-	if _world == null or not is_instance_valid(_world):
-		return blips
-	_blip_fog_checked = true
-	_blip_fog_enabled = true
-	if _world.has_method("is_fog_enabled"):
-		var fog_raw: Variant = _world.call("is_fog_enabled")
-		if fog_raw is bool:
-			_blip_fog_enabled = bool(fog_raw)
-	_blip_has_entity_vis = _world.has_method("is_entity_visible_to")
-	_blip_has_explored = _world.has_method("is_position_explored_to")
-	_blip_has_position_vis = _world.has_method("is_position_visible_to")
-	var entity_vis_callable: Callable = Callable(_world, &"is_entity_visible_to") if _blip_has_entity_vis else Callable()
-	var pos_exp_callable: Callable = Callable(_world, &"is_position_explored_to") if _blip_has_explored else Callable()
-	var pos_vis_callable: Callable = Callable(_world, &"is_position_visible_to") if _blip_has_position_vis else Callable()
-	var selectables: Array = []
-	if _world.has_method("get_selectables"):
-		var raw: Variant = _world.call("get_selectables")
-		if raw is Array:
-			selectables = raw as Array
-	var local_id: int = _local_player_id()
-	var bounds: Rect2 = _world_bounds()
-	var map: Rect2 = get_map_rect()
-	var bpos_x: float = bounds.position.x
-	var bpos_z: float = bounds.position.y
-	var bsize_x: float = bounds.size.x
-	var bsize_z: float = bounds.size.y
-	var mpos_x: float = map.position.x
-	var mpos_y: float = map.position.y
-	var msize_x: float = map.size.x
-	var msize_y: float = map.size.y
-	var grid: FogGrid = _fog_grid if _fog_grid != null and _fog_grid.is_configured() else null
-	var grid_ok: bool = grid != null
-	var allied: Array = []
-	if local_id > 0 and _world.has_method("get_allied_player_ids"):
-		var raw_allied: Variant = _world.call("get_allied_player_ids", local_id)
-		if raw_allied is Array:
-			allied = raw_allied as Array
-	var selection_empty: bool = false
-	if _selection != null and typeof(_selection) == TYPE_OBJECT and is_instance_valid(_selection):
-		if _selection.has_method("is_empty"):
-			selection_empty = bool(_selection.call("is_empty"))
-	var fog_rule_active: bool = _blip_fog_enabled and _blip_has_entity_vis
-	for entity: Variant in selectables:
-		if not _is_valid_object(entity):
-			continue
-		if entity.has_method("is_alive") and not bool(entity.call("is_alive")):
-			continue
-		var entity_kind: StringName = StringName(entity.get_entity_kind())
-		var kind: StringName = &""
-		if entity_kind == &"unit":
-			kind = &"unit"
-			_world_unit_count += 1
-		elif entity_kind == &"building":
-			kind = &"building"
-		elif entity_kind == &"resource_node":
-			kind = &"resource"
-		else:
-			continue
-		var owner_id: int = 0
-		var owner_value: Variant = entity.get("owner_player_id")
-		if owner_value != null:
-			owner_id = int(owner_value)
-		var world_pos := Vector3.ZERO
-		if entity is Node3D:
-			world_pos = (entity as Node3D).global_position
-		if fog_rule_active and local_id > 0 and owner_id != local_id:
-			var visible_blip: bool = true
-			if owner_id > 0:
-				if allied.has(owner_id):
-					visible_blip = true
-				elif grid_ok:
-					visible_blip = grid.is_visible_at(world_pos)
-				else:
-					visible_blip = _as_bool(entity_vis_callable.call(local_id, entity), true)
-			elif grid_ok:
-				if FogVisibilityPresenter.is_live_animal_entity(entity):
-					visible_blip = grid.is_visible_at(world_pos)
-				else:
-					visible_blip = grid.is_explored_at(world_pos)
-			else:
-				if FogVisibilityPresenter.is_live_animal_entity(entity):
-					visible_blip = _as_bool(entity_vis_callable.call(local_id, entity), false)
-				else:
-					var discovered: bool = pos_exp_callable.is_valid() and _as_bool(pos_exp_callable.call(local_id, world_pos), false)
-					if not discovered and pos_vis_callable.is_valid():
-						discovered = _as_bool(pos_vis_callable.call(local_id, world_pos), false)
-					visible_blip = discovered if (pos_exp_callable.is_valid() or pos_vis_callable.is_valid()) else true
-			if not visible_blip:
-				continue
-		elif fog_rule_active and local_id <= 0:
-			if not _as_bool(entity_vis_callable.call(local_id, entity), true) if entity_vis_callable.is_valid() else true:
-				continue
-		var minimap_pos: Vector2
-		if bsize_x > 0.0 and bsize_z > 0.0 and is_finite(world_pos.x) and is_finite(world_pos.z):
-			minimap_pos = Vector2(
-				clampf(mpos_x + ((world_pos.x - bpos_x) / bsize_x) * msize_x, mpos_x, map.end.x),
-				clampf(mpos_y + ((world_pos.z - bpos_z) / bsize_z) * msize_y, mpos_y, map.end.y)
-			)
-		else:
-			minimap_pos = Vector2.ZERO
-		var selected: bool = false if selection_empty else _is_blip_selected(entity)
-		var friendly: bool = owner_id == local_id
-		var blip: Dictionary = {
-			"kind": kind,
-			"owner": owner_id,
-			"world_position": world_pos,
-			"minimap_position": minimap_pos,
-			"selected": selected,
-			"friendly": friendly,
-			"cue_shape": AccessibilityPalette.minimap_blip_shape(kind, friendly),
-		}
-		if kind == &"resource":
-			var resource_kind: Variant = entity.get("resource_kind")
-			blip["resource_kind"] = StringName(str(resource_kind)) if resource_kind != null else &""
-		if kind == &"building" or kind == &"unit":
-			blip["cue_color"] = AccessibilityPalette.minimap_blip_color(kind, friendly)
-		blips.append(blip)
-	blips.append_array(MinimapRelicBlips.collect_blips(_world, local_id, Callable(self, "world_to_minimap")))
-	return blips
-
-
+	return MINIMAP_BLIP_COLLECTOR.collect_blips(self)
 func has_fog_rendering() -> bool:
 	return _fog_active and _fog_texture != null
 
@@ -782,6 +681,7 @@ func _is_blip_selected(entity: Variant) -> bool:
 
 ## Handles a click in minimap-local coordinates. Returns true when consumed.
 ## Left focuses the camera; right orders selected own units to move there.
+
 func handle_minimap_click(local_pos: Vector2, button: MouseButton = MOUSE_BUTTON_LEFT) -> bool:
 	if not get_map_rect().has_point(local_pos):
 		return false
@@ -793,6 +693,7 @@ func handle_minimap_click(local_pos: Vector2, button: MouseButton = MOUSE_BUTTON
 
 
 ## Left-drag panning: focuses the camera at the mapped point while inside.
+
 func handle_minimap_drag(local_pos: Vector2) -> bool:
 	if not get_map_rect().has_point(local_pos):
 		return false

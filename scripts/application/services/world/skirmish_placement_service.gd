@@ -18,6 +18,17 @@ var _terrain_sample_cache_map: MapDefinition = null
 var _resource_query_buffer: Array[ResourceNodeEntity] = []
 
 
+## Cached spatial index of building OBBs for placement queries. Rebuilt lazily
+## when the world building layout revision changes; query results are identical
+## to scanning every live building.
+const PLACEMENT_CELL_SIZE: float = 8.0
+var _building_cache_revision: int = -1
+var _building_entries: Array[Dictionary] = []
+var _building_cells: Dictionary = {}
+var _building_query_stamp: PackedInt32Array = PackedInt32Array()
+var _building_query_id: int = 0
+
+
 func configure(world: SkirmishWorld) -> void:
 	_world = world
 
@@ -60,6 +71,90 @@ func circle_overlaps_building(
 ## [WallLinePlanner.find_wall_snap]. Returns {ok, reason,
 ## missing_prerequisites, position, yaw}; [code]position[/code]/[code]yaw[/code]
 ## are the authoritative values.
+func _ensure_building_placement_cache() -> void:
+	var revision: int = _world._building_layout_revision
+	if revision == _building_cache_revision:
+		return
+	_building_cache_revision = revision
+	_building_entries.clear()
+	_building_cells.clear()
+	for other: BuildingEntity in _world._building_entities:
+		if not is_instance_valid(other) or not other.is_alive():
+			continue
+		var obb: Dictionary = _world.get_building_obb(other)
+		var bounds: Rect2 = FootprintCollision.obb_bounds(obb)
+		var definition: BuildingDefinition = other.definition
+		var wall_like: bool = (
+			definition != null and definition.blocks_movement
+			and not definition.is_bridge and not definition.is_ditch
+		)
+		var entry: Dictionary = {
+			"building": other,
+			"obb": obb,
+			"bounds": bounds,
+			"wall_like": wall_like,
+			"tower_like": definition != null and WallLinePlanner.is_defensive_tower(definition),
+			"bridge": definition != null and definition.is_bridge,
+			"ditch": definition != null and definition.is_ditch,
+		}
+		var entry_index: int = _building_entries.size()
+		_building_entries.append(entry)
+		var inv: float = 1.0 / PLACEMENT_CELL_SIZE
+		var min_cx: int = floori(bounds.position.x * inv)
+		var max_cx: int = floori(bounds.end.x * inv)
+		var min_cz: int = floori(bounds.position.y * inv)
+		var max_cz: int = floori(bounds.end.y * inv)
+		for cz: int in range(min_cz, max_cz + 1):
+			for cx: int in range(min_cx, max_cx + 1):
+				var key: int = (cx << 16) | (cz & 0xffff)
+				var bucket_variant: Variant = _building_cells.get(key)
+				var bucket: Array[int]
+				if bucket_variant is Array:
+					bucket = bucket_variant as Array[int]
+				else:
+					bucket = [] as Array[int]
+					_building_cells[key] = bucket
+				bucket.append(entry_index)
+	_building_query_stamp.resize(_building_entries.size())
+	_building_query_stamp.fill(0)
+	_building_query_id = 0
+
+
+func _placement_entries_near(obb: Dictionary) -> Array[Dictionary]:
+	_ensure_building_placement_cache()
+	var result: Array[Dictionary] = []
+	if _building_entries.is_empty():
+		return result
+	_building_query_id += 1
+	if _building_query_id >= 2147483000:
+		_building_query_stamp.fill(0)
+		_building_query_id = 1
+	var stamp: int = _building_query_id
+	var bounds: Rect2 = FootprintCollision.obb_bounds(obb).grow(
+		SkirmishWorld.PLACEMENT_GAP + SkirmishWorld.WALL_JOIN_TOLERANCE + 0.01
+	)
+	var inv: float = 1.0 / PLACEMENT_CELL_SIZE
+	var min_cx: int = floori(bounds.position.x * inv)
+	var max_cx: int = floori(bounds.end.x * inv)
+	var min_cz: int = floori(bounds.position.y * inv)
+	var max_cz: int = floori(bounds.end.y * inv)
+	for cz: int in range(min_cz, max_cz + 1):
+		for cx: int in range(min_cx, max_cx + 1):
+			var key: int = (cx << 16) | (cz & 0xffff)
+			var bucket_variant: Variant = _building_cells.get(key)
+			if not (bucket_variant is Array):
+				continue
+			for raw_index: Variant in bucket_variant as Array:
+				var entry_index: int = int(raw_index)
+				if entry_index < 0 or entry_index >= _building_entries.size():
+					continue
+				if _building_query_stamp[entry_index] == stamp:
+					continue
+				_building_query_stamp[entry_index] = stamp
+				result.append(_building_entries[entry_index])
+	return result
+
+
 func can_place_building(
 	player_id: int,
 	building_id: StringName,
@@ -112,19 +207,14 @@ func can_place_building(
 	var ditch_like: bool = definition.is_ditch
 	var wall_like: bool = definition.blocks_movement and not definition.is_bridge and not ditch_like
 	var tower_like: bool = WallLinePlanner.is_defensive_tower(definition)
-	for other: BuildingEntity in _world._building_entities:
-		if not is_instance_valid(other) or not other.is_alive():
+	for candidate_entry: Dictionary in _placement_entries_near(obb):
+		var other: BuildingEntity = candidate_entry.get("building") as BuildingEntity
+		if other == null or not is_instance_valid(other) or not other.is_alive():
 			continue
-		var other_ditch: bool = other.definition != null and other.definition.is_ditch
-		var other_bridge: bool = other.definition != null and other.definition.is_bridge
-		var other_wall_like: bool = (
-			other.definition != null
-			and other.definition.blocks_movement
-			and not other_bridge and not other_ditch
-		)
-		var other_tower_like: bool = (
-			other.definition != null and WallLinePlanner.is_defensive_tower(other.definition)
-		)
+		var other_ditch: bool = bool(candidate_entry.get("ditch", false))
+		var other_bridge: bool = bool(candidate_entry.get("bridge", false))
+		var other_wall_like: bool = bool(candidate_entry.get("wall_like", false))
+		var other_tower_like: bool = bool(candidate_entry.get("tower_like", false))
 		var both_bridges: bool = definition.is_bridge and other_bridge
 		var both_ditches: bool = ditch_like and other_ditch
 		var bridge_over_ditch: bool = (definition.is_bridge and other_ditch) or (ditch_like and other_bridge)
@@ -136,21 +226,20 @@ func can_place_building(
 			# allowed; each segment still pays full cost/time and passes bounds,
 			# terrain, resource and other-building checks (no free stacking).
 			continue
+		var other_obb: Dictionary = candidate_entry.get("obb") as Dictionary
 		if (wall_like and other_tower_like) or (tower_like and other_wall_like) or (tower_like and other_tower_like):
 			# Flush wall/gate/tower adjacency: touching (or small join overlap
 			# within WALL_JOIN_TOLERANCE) is allowed so snapping never trips the
 			# ordinary PLACEMENT_GAP clearance, while real stacking/overlap is
 			# still rejected.
-			if FootprintCollision.obb_overlap(
-				obb, _world.get_building_obb(other), -SkirmishWorld.WALL_JOIN_TOLERANCE
-			):
+			if FootprintCollision.obb_overlap(obb, other_obb, -SkirmishWorld.WALL_JOIN_TOLERANCE):
 				return {
 					"ok": false, "reason": &"blocked",
 					"missing_prerequisites": [] as Array[StringName],
 					"position": snapped, "yaw": effective_yaw,
 				}
 			continue
-		if FootprintCollision.obb_overlap(obb, _world.get_building_obb(other), SkirmishWorld.PLACEMENT_GAP):
+		if FootprintCollision.obb_overlap(obb, other_obb, SkirmishWorld.PLACEMENT_GAP):
 			return {
 				"ok": false, "reason": &"blocked",
 				"missing_prerequisites": [] as Array[StringName],
@@ -236,15 +325,16 @@ func validate_gate_pair_footprint(
 	var terrain_reason: StringName = validate_building_terrain(definition, position, effective_yaw)
 	if terrain_reason != &"":
 		return terrain_reason
-	for other: BuildingEntity in _world._building_entities:
-		if not is_instance_valid(other) or not other.is_alive() or other.definition == null:
+	for candidate_entry: Dictionary in _placement_entries_near(obb):
+		var other: BuildingEntity = candidate_entry.get("building") as BuildingEntity
+		if other == null or not is_instance_valid(other) or not other.is_alive() or other.definition == null:
 			continue
 		if (
-			other.definition.blocks_movement or other.definition.is_bridge
-			or other.definition.is_ditch
+			bool(candidate_entry.get("wall_like", false)) or bool(candidate_entry.get("bridge", false))
+			or bool(candidate_entry.get("ditch", false))
 		):
 			continue
-		if FootprintCollision.obb_overlap(obb, _world.get_building_obb(other), SkirmishWorld.PLACEMENT_GAP):
+		if FootprintCollision.obb_overlap(obb, candidate_entry.get("obb") as Dictionary, SkirmishWorld.PLACEMENT_GAP):
 			return &"blocked"
 	return &""
 
@@ -263,7 +353,7 @@ func collect_wall_snap_descriptors(exclude_building_id: int = 0) -> Array[Dictio
 		if other.definition == null or not WallLinePlanner.is_snap_anchor(other.definition):
 			continue
 		descriptors.append(WallLinePlanner.make_wall_snap_descriptor(
-			other.global_position, other.get_yaw(), other.definition.footprint
+			other.position, other.get_yaw(), other.definition.footprint
 		))
 	descriptors.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		var pa: Vector3 = a["position"] as Vector3
@@ -549,7 +639,7 @@ func find_naval_spawn_near_building(building: BuildingEntity) -> Vector3:
 	var map_definition: MapDefinition = _world.get_map_definition()
 	if not map_has_navigable_water(map_definition):
 		return Vector3.INF
-	var center: Vector3 = building.global_position
+	var center: Vector3 = building.position
 	var center_xz := Vector2(center.x, center.z)
 	var shore: Vector2 = TerrainShape.nearest_water_point(map_definition, center_xz)
 	var to_shore: Vector2 = shore - center_xz
@@ -646,7 +736,7 @@ func _is_naval_spawn_free(candidate: Vector3) -> bool:
 
 
 func find_spawn_position(building: BuildingEntity) -> Vector3:
-	var center: Vector3 = building.global_position
+	var center: Vector3 = building.position
 	var half: Vector2 = building.get_footprint_half_extents()
 	var base_distance: float = maxf(half.x, half.y) + 1.1
 	var best_candidate: Vector3 = _world._clamp_to_bounds(

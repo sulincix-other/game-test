@@ -479,7 +479,7 @@ func _evaluate_world_snapshot(world: Object, enemy_player_ids: Array[int] = []) 
 			if own_worker:
 				own_value = _cached_definition_value(typed_own.definition) * WORKER_VALUE_FACTOR
 			own_entities.append({
-				"id": typed_own.entity_id, "position": typed_own.global_position, "kind": &"unit",
+				"id": typed_own.entity_id, "position": typed_own.position, "kind": &"unit",
 				"definition": typed_own.definition, "is_worker": own_worker, "value": own_value,
 			})
 		elif raw is Object:
@@ -496,7 +496,7 @@ func _evaluate_world_snapshot(world: Object, enemy_player_ids: Array[int] = []) 
 		if raw is BuildingEntity:
 			var typed_building: BuildingEntity = raw as BuildingEntity
 			own_entities.append({
-				"id": typed_building.entity_id, "position": typed_building.global_position,
+				"id": typed_building.entity_id, "position": typed_building.position,
 				"kind": &"building",
 			})
 			if (
@@ -504,7 +504,7 @@ func _evaluate_world_snapshot(world: Object, enemy_player_ids: Array[int] = []) 
 				and typed_building.definition.building_id == &"building.campfire"
 				and base_position == null
 			):
-				base_position = typed_building.global_position
+				base_position = typed_building.position
 			continue
 		var building: Object = raw as Object
 		var building_id: StringName = _definition_id(_entity_definition(building))
@@ -525,7 +525,7 @@ func _evaluate_world_snapshot(world: Object, enemy_player_ids: Array[int] = []) 
 				var typed_enemy: SkirmishUnitEntity = raw as SkirmishUnitEntity
 				var enemy_def: UnitDefinition = typed_enemy.definition
 				var typed_entry: Dictionary = {
-					"id": typed_enemy.entity_id, "position": typed_enemy.global_position,
+					"id": typed_enemy.entity_id, "position": typed_enemy.position,
 					"unit_id": enemy_def.unit_id if enemy_def != null else &"",
 					"definition": enemy_def,
 					"value": _cached_definition_value(enemy_def),
@@ -881,7 +881,7 @@ func _entity_id(entity: Object) -> int:
 
 func _entity_position(entity: Object) -> Vector3:
 	if entity is Node3D:
-		return (entity as Node3D).global_position
+		return (entity as Node3D).position
 	var value: Variant = entity.get("global_position")
 	return value as Vector3 if value is Vector3 else Vector3.ZERO
 

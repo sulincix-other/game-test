@@ -193,7 +193,7 @@ func _same_island_ids(ids: Array[int], destination: Vector3) -> Array[int]:
 		var unit: SkirmishUnitEntity = _ai._world.get_unit_by_id(entity_id)
 		if unit == null or not unit.is_alive():
 			continue
-		if unit.is_naval() or _ai._naval_crossing.island_of(unit.global_position) == target_island:
+		if unit.is_naval() or _ai._naval_crossing.island_of(unit.position) == target_island:
 			result.append(entity_id)
 	return result
 

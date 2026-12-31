@@ -128,7 +128,7 @@ func _build_planner_state() -> Dictionary:
 			"value": unit_value,
 			"health_ratio": health_ratio,
 			"morale": morale_value, "state": morale_state,
-			"position": unit.global_position,
+			"position": unit.position,
 			"is_siege": definition != null and definition.role == &"siege",
 		}
 		own_army.append(entry)
@@ -190,7 +190,7 @@ func _build_planner_state() -> Dictionary:
 				continue
 			var definition: UnitDefinition = unit.definition
 			var value: float = _definition_value(definition)
-			var enemy_position: Vector3 = unit.global_position
+			var enemy_position: Vector3 = unit.position
 			var entry: Dictionary = {
 				"unit_id": definition.unit_id if definition != null else &"",
 				"definition": definition,
@@ -233,7 +233,7 @@ func _build_planner_state() -> Dictionary:
 				continue
 			enemy_buildings.append({
 				"building_id": building.definition.building_id,
-				"position": building.global_position,
+				"position": building.position,
 				"is_fortification": _is_fortification_definition(building.definition),
 			})
 	# Read-only snapshot shared with CounterProduction; the planner never mutates it.
@@ -255,7 +255,7 @@ func _build_planner_state() -> Dictionary:
 	var town_center: BuildingEntity = _ai._get_own_town_center()
 	var base_position: Vector3 = Vector3.INF
 	if town_center != null:
-		base_position = town_center.global_position
+		base_position = town_center.position
 	elif not own_army.is_empty():
 		base_position = own_army[0]["position"] as Vector3
 	var field_army: bool = (
@@ -359,7 +359,7 @@ func _battle_context(own_army: Array, enemy_units: Array, base: Vector3) -> Dict
 func _get_base_position(own_army: Array) -> Vector3:
 	var town_center: BuildingEntity = _ai._get_own_town_center()
 	if town_center != null:
-		return town_center.global_position
+		return town_center.position
 	for entry: Dictionary in own_army:
 		return entry.get("position", Vector3.ZERO) as Vector3
 	return Vector3.INF

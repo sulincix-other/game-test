@@ -179,28 +179,31 @@ static func apply_weapon_wrist_targets(animator: ProceduralAnimator) -> void:
 		animator._weapon_aim_l_requested = true
 		req_l = true
 	var offsets: Array[Vector3] = animator._off
+	var has_template: bool = animator._attack_pose_entry is Array
 	if req_l and has_l:
+		var aim_l: Vector3 = animator._weapon_aim_l
+		var rest_l: Vector3 = animator._wrist_rest_axis_l
 		var arm_l_total: Vector3 = animator._arm_l_base + offsets[0]
 		if animator._wc_valid_l and animator._wc_arm_l == arm_l_total \
-				and animator._wc_dir_l == animator._weapon_aim_l \
-				and animator._wc_rest_l == animator._wrist_rest_axis_l:
+				and animator._wc_dir_l == aim_l and animator._wc_rest_l == rest_l:
 			offsets[12] = animator._wc_out_l
 			animator._last_wrist_mode_l = animator._mode
-		elif not _try_cached_wrist_aim(
-			animator, true, arm_l_total, animator._weapon_aim_l, animator._wrist_rest_axis_l
-		):
-			_solve_wrist_aim(animator, true, animator._weapon_aim_l, animator._wrist_rest_axis_l)
+		elif has_template and _try_cached_wrist_aim(animator, true, arm_l_total, aim_l, rest_l):
+			pass
+		else:
+			_solve_wrist_aim(animator, true, aim_l, rest_l)
 	if animator._weapon_aim_r_requested and (mask & 8192) != 0:
+		var aim_r: Vector3 = animator._weapon_aim_r
+		var rest_r: Vector3 = animator._wrist_rest_axis_r
 		var arm_r_total: Vector3 = animator._arm_r_base + offsets[1]
 		if animator._wc_valid_r and animator._wc_arm_r == arm_r_total \
-				and animator._wc_dir_r == animator._weapon_aim_r \
-				and animator._wc_rest_r == animator._wrist_rest_axis_r:
+				and animator._wc_dir_r == aim_r and animator._wc_rest_r == rest_r:
 			offsets[13] = animator._wc_out_r
 			animator._last_wrist_mode_r = animator._mode
-		elif not _try_cached_wrist_aim(
-			animator, false, arm_r_total, animator._weapon_aim_r, animator._wrist_rest_axis_r
-		):
-			_solve_wrist_aim(animator, false, animator._weapon_aim_r, animator._wrist_rest_axis_r)
+		elif has_template and _try_cached_wrist_aim(animator, false, arm_r_total, aim_r, rest_r):
+			pass
+		else:
+			_solve_wrist_aim(animator, false, aim_r, rest_r)
 
 
 ## Reuses the shared attack pose cache's precomputed wrist Euler template for
@@ -256,20 +259,6 @@ static func _solve_wrist_aim(
 	var arm_base: Vector3 = animator._arm_l_base if left_side else animator._arm_r_base
 	var arm_total: Vector3 = arm_base + (animator._off[arm_idx] as Vector3)
 	var rest: Vector3 = rest_axis if rest_axis.length_squared() > 0.000001 else Vector3.UP
-	# Exact cached solve: arm pose + aim direction + rest axis unchanged since a
-	# previous non-slew-clamped solve. Covers steady guard/offhand/walk frames.
-	if left_side:
-		if animator._wc_valid_l and animator._wc_arm_l == arm_total:
-			if animator._wc_dir_l == target_dir and animator._wc_rest_l == rest:
-				animator._off[12] = animator._wc_out_l
-				animator._last_wrist_mode_l = animator._mode
-				return
-	else:
-		if animator._wc_valid_r and animator._wc_arm_r == arm_total:
-			if animator._wc_dir_r == target_dir and animator._wc_rest_r == rest:
-				animator._off[13] = animator._wc_out_r
-				animator._last_wrist_mode_r = animator._mode
-				return
 	# Cache the aim rotation premultiplied by the arm rest basis: the arm rest
 	# basis is fixed per rig, so repeated walking swings with steady aim reuse
 	# one basis multiply per solve.
@@ -310,7 +299,8 @@ static func _solve_wrist_aim(
 				)
 				wrist_basis = Basis(wrist_q)
 	var basis_euler: Vector3 = wrist_basis.get_euler()
-	_store_wrist_template(animator, left_side, arm_total, target_dir, rest, basis_euler)
+	if animator._attack_pose_entry is Array:
+		_store_wrist_template(animator, left_side, arm_total, target_dir, rest, basis_euler)
 	_finalize_wrist_aim(animator, left_side, arm_total, target_dir, rest, basis_euler)
 
 
@@ -320,7 +310,15 @@ static func _finalize_wrist_aim(
 ) -> void:
 	var prev: Vector3 = animator._last_wrist_euler_l if left_side else animator._last_wrist_euler_r
 	var prev_mode: int = animator._last_wrist_mode_l if left_side else animator._last_wrist_mode_r
-	var solved: Vector3 = nearest_euler_equivalent_from_euler(basis_euler, prev)
+	var solved: Vector3
+	if absf(basis_euler.x) < 1.3 and absf(prev.x) < 1.3:
+		solved = Vector3(
+			basis_euler.x + roundf((prev.x - basis_euler.x) / TAU) * TAU,
+			basis_euler.y + roundf((prev.y - basis_euler.y) / TAU) * TAU,
+			basis_euler.z + roundf((prev.z - basis_euler.z) / TAU) * TAU
+		)
+	else:
+		solved = nearest_euler_equivalent_from_euler(basis_euler, prev)
 	var clamped: bool = false
 	var budget: float = animator._wrist_slew_budget
 	if budget > 0.0 and prev_mode == animator._mode:

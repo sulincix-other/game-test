@@ -61,6 +61,9 @@ class Tracker:
 	var _window_distance: float = 0.0
 	var _window_time: float = 0.0
 	var _host_3d: Node3D = null
+	## Host lives under an identity ancestor chain (standard skirmish world),
+	## so local position equals world position without a global_transform read.
+	var _host_local_fast: bool = false
 	var _speed_callable: Callable = Callable()
 	var _ref_speed: float = UnitGaitRules.REFERENCE_SPEED
 	var _speed_ticks: int = 0
@@ -95,7 +98,10 @@ class Tracker:
 		if not allow_motion and speed == 0.0 and _window_distance == 0.0 and _window_time == 0.0 and has_last:
 			return
 		var host_valid: bool = _host_3d != null and is_instance_valid(_host_3d)
-		var pos: Vector3 = _host_3d.global_position if host_valid else last_position
+		var pos: Vector3 = (
+			(_host_3d.position if _host_local_fast else _host_3d.global_position)
+			if host_valid else last_position
+		)
 		_speed_ticks += 1
 		if _speed_ticks >= 30:
 			_speed_ticks = 0
@@ -140,6 +146,17 @@ class Tracker:
 			speed = 0.0
 		speed_ratio = clampf(speed / maxf(ref_speed, MIN_REFERENCE_SPEED), 0.0, MAX_SPEED_RATIO)
 
+	static func _identity_ancestors(node: Node) -> bool:
+		var current: Node = node
+		var guard: int = 0
+		while current != null and guard < 10:
+			if current is Node3D:
+				if (current as Node3D).transform != Transform3D.IDENTITY:
+					return false
+			current = current.get_parent()
+			guard += 1
+		return true
+
 	## Re-seeds the last position from [param host] so re-binding or resetting
 	## never produces a phantom stride kick.
 	func reset_host(host: Node) -> void:
@@ -147,6 +164,7 @@ class Tracker:
 		_ref_speed = UnitGaitRules.REFERENCE_SPEED
 		if host is Node3D and is_instance_valid(host):
 			_host_3d = host as Node3D
+			_host_local_fast = _identity_ancestors(_host_3d.get_parent())
 			var speed_callable: Callable = Callable()
 			if host.has_method(&"get_move_speed"):
 				speed_callable = Callable(host, &"get_move_speed")

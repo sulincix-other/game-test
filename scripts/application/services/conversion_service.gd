@@ -105,7 +105,7 @@ func _validate_request(player_id: int, priest_entity_id: int, target_entity_id: 
 	if _is_target_reserved(target_entity_id):
 		return ConversionRules.REASON_TARGET_RESERVED
 	if not ConversionRules.is_within_range(
-		priest.global_position, target.global_position, definition.conversion_range
+		priest.position, target.position, definition.conversion_range
 	):
 		return ConversionRules.REASON_OUT_OF_RANGE
 	return &""
@@ -185,7 +185,7 @@ func _tick_channel(priest_id: int, delta: float) -> void:
 		_cancel_channel(priest_id, ConversionRules.REASON_TARGET_OWNER_CHANGED, true)
 		return
 	if not ConversionRules.is_within_range(
-		priest.global_position, target.global_position, definition.conversion_range, RANGE_GRACE
+		priest.position, target.position, definition.conversion_range, RANGE_GRACE
 	):
 		_cancel_channel(priest_id, ConversionRules.REASON_TARGET_OUT_OF_RANGE, true)
 		return

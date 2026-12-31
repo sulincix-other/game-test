@@ -147,7 +147,7 @@ func fighters_by_island() -> Dictionary:
 	for unit: SkirmishUnitEntity in _ai._query_cache._own_fighter_units():
 		if not unit.is_alive():
 			continue
-		var island: int = island_of(unit.global_position)
+		var island: int = island_of(unit.position)
 		if not groups.has(island):
 			groups[island] = [] as Array[int]
 		(groups[island] as Array[int]).append(unit.entity_id)
@@ -164,16 +164,16 @@ func _hostile_islands() -> Dictionary:
 		for building: BuildingEntity in _ai._hostile_buildings(hostile_id):
 			if building == null or not building.is_alive() or building.definition == null:
 				continue
-			var island: int = island_of(building.global_position)
+			var island: int = island_of(building.position)
 			if building.definition.building_id == &"building.town_center":
 				if not by_center.has(island):
-					by_center[island] = building.global_position
+					by_center[island] = building.position
 			elif not by_building.has(island):
-				by_building[island] = building.global_position
+				by_building[island] = building.position
 		if by_center.is_empty() and by_building.is_empty():
 			for unit: SkirmishUnitEntity in _ai._hostile_units(hostile_id):
 				if unit != null and unit.is_alive() and not unit.is_naval():
-					by_unit[island_of(unit.global_position)] = unit.global_position
+					by_unit[island_of(unit.position)] = unit.position
 					break
 	if not by_center.is_empty():
 		return by_center
@@ -186,7 +186,7 @@ func hostile_building_islands() -> Dictionary:
 	for hostile_id: int in _ai._hostile_player_ids():
 		for building: BuildingEntity in _ai._hostile_buildings(hostile_id):
 			if building != null and building.is_alive():
-				islands[island_of(building.global_position)] = true
+				islands[island_of(building.position)] = true
 	return islands
 
 
@@ -446,19 +446,19 @@ func _berth_for(island: int, slot: int, ship: SkirmishUnitEntity) -> Dictionary:
 	var key: String = "%d:%d" % [island, slot]
 	if _berths.has(key):
 		return _berths[key] as Dictionary
-	var anchor: Vector3 = ship.global_position
+	var anchor: Vector3 = ship.position
 	if island == home_island():
 		var dock: BuildingEntity = _ai._constructed_dock_or_shipyard()
 		if dock != null:
-			anchor = dock.global_position
+			anchor = dock.position
 	else:
 		var squad: Array = fighters_by_island().get(island, []) as Array
 		if not squad.is_empty():
-			anchor = _ai._world.get_unit_by_id(int(squad[0])).global_position
+			anchor = _ai._world.get_unit_by_id(int(squad[0])).position
 	var definition: MapDefinition = _map()
 	var step: float = BERTH_SPACING / maxf(definition.land_radii[island], 1.0)
 	var base: float = _angle_from_island(island, anchor)
-	var ship_point := Vector2(ship.global_position.x, ship.global_position.z)
+	var ship_point := Vector2(ship.position.x, ship.position.z)
 	for attempt: int in range(12):
 		var index: int = slot + attempt
 		var offset: float = float((index + 1) / 2) * (1.0 if index % 2 == 1 else -1.0)
@@ -526,14 +526,14 @@ func _beach_danger(position: Vector3) -> float:
 		for unit: SkirmishUnitEntity in _ai._hostile_units(hostile_id):
 			if (
 				unit != null and unit.is_alive() and not unit.is_worker()
-				and _ai._planar_distance(unit.global_position, position) <= HOT_BEACH_RADIUS
+				and _ai._planar_distance(unit.position, position) <= HOT_BEACH_RADIUS
 				and _ai._combat_strategy._is_target_observable(unit)
 			):
 				danger += 1.0
 		for building: BuildingEntity in _ai._hostile_buildings(hostile_id):
 			if (
 				building != null and building.is_alive() and building.definition != null
-				and _ai._planar_distance(building.global_position, position) <= HOT_BEACH_RADIUS
+				and _ai._planar_distance(building.position, position) <= HOT_BEACH_RADIUS
 				and _ai._combat_strategy._is_target_observable(building)
 			):
 				# Defended coasts are dangerous, built-up coasts leave no room
@@ -560,7 +560,7 @@ func _pick_beach(voyage: Voyage, ship: SkirmishUnitEntity) -> void:
 		if voyage.beaches_tried.has(index):
 			continue
 		var water: Vector3 = beaches[index]["water"] as Vector3
-		var score: float = _ai._planar_distance(ship.global_position, water) * _ai._variety.jitter(1.0, 0.6, 1.5)
+		var score: float = _ai._planar_distance(ship.position, water) * _ai._variety.jitter(1.0, 0.6, 1.5)
 		score += _beach_danger(beaches[index]["land"] as Vector3) * 12.0
 		if convoy_beach.is_finite():
 			var gap: float = _ai._planar_distance(convoy_beach, water)
@@ -597,8 +597,8 @@ func _run_naval_crossing_step() -> void:
 	if ships.is_empty():
 		return
 	if _ai._naval_crossing_needed:
-		_extend_beaches(_target_island, ships[0].global_position)
-	_extend_beaches(_ai._colony_planner.expedition_island(), ships[0].global_position)
+		_extend_beaches(_target_island, ships[0].position)
+	_extend_beaches(_ai._colony_planner.expedition_island(), ships[0].position)
 	var origin: int = _choose_origin()
 	for slot: int in range(ships.size()):
 		var ship: SkirmishUnitEntity = ships[slot]
@@ -698,7 +698,7 @@ func _embarkable(island: int) -> Array[SkirmishUnitEntity]:
 			continue
 		if float(_boarding_blocked.get(unit.entity_id, -1.0)) > _ai._elapsed:
 			continue
-		if island_of(unit.global_position) == island:
+		if island_of(unit.position) == island:
 			result.append(unit)
 	return result
 
@@ -722,7 +722,7 @@ func _step_load(
 		if voyage.berth.is_empty():
 			return
 	var water: Vector3 = voyage.berth["water"] as Vector3
-	var docked: bool = _ai._planar_distance(ship.global_position, water) <= BERTH_ARRIVE_DISTANCE
+	var docked: bool = _ai._planar_distance(ship.position, water) <= BERTH_ARRIVE_DISTANCE
 	if not docked:
 		_order_ship(ship, water)
 		if _is_stuck(voyage, ship, delta):
@@ -793,8 +793,8 @@ func _assign_boarding(voyage: Voyage, waiting: Array[SkirmishUnitEntity], free_s
 		return
 	var land: Vector3 = voyage.berth["land"] as Vector3
 	waiting.sort_custom(func(a: SkirmishUnitEntity, b: SkirmishUnitEntity) -> bool:
-		var da: float = _ai._planar_distance(a.global_position, land)
-		var db: float = _ai._planar_distance(b.global_position, land)
+		var da: float = _ai._planar_distance(a.position, land)
+		var db: float = _ai._planar_distance(b.position, land)
 		return da < db if absf(da - db) > 0.0001 else a.entity_id < b.entity_id)
 	for index: int in range(mini(free_slots, waiting.size())):
 		voyage.boarding[waiting[index].entity_id] = 0.0
@@ -806,7 +806,7 @@ func _board_units(voyage: Voyage, ship: SkirmishUnitEntity) -> int:
 		var unit: SkirmishUnitEntity = _ai._world.get_unit_by_id(int(raw_id))
 		if (
 			unit == null
-			or _ai._planar_distance(unit.global_position, ship.global_position)
+			or _ai._planar_distance(unit.position, ship.position)
 			> AmphibiousRules.DEFAULT_DOCK_INTERACTION_RADIUS
 		):
 			continue
@@ -822,7 +822,7 @@ func _call_boarding_units(voyage: Voyage) -> void:
 	var land: Vector3 = voyage.berth["land"] as Vector3
 	for raw_id: Variant in voyage.boarding.keys():
 		var unit: SkirmishUnitEntity = _ai._world.get_unit_by_id(int(raw_id))
-		if unit == null or _ai._planar_distance(unit.global_position, land) <= 0.8:
+		if unit == null or _ai._planar_distance(unit.position, land) <= 0.8:
 			continue
 		_ai._order_gate().request_move([unit.entity_id] as Array[int], land, "board")
 
@@ -849,7 +849,7 @@ func _step_sail(voyage: Voyage, ship: SkirmishUnitEntity, delta: float) -> void:
 		if voyage.beach.is_empty():
 			return
 	var water: Vector3 = voyage.beach["water"] as Vector3
-	var distance: float = _ai._planar_distance(ship.global_position, water)
+	var distance: float = _ai._planar_distance(ship.position, water)
 	if distance <= _ai.CROSSING_ARRIVE_DISTANCE:
 		voyage.enter(PHASE_UNLOAD)
 		_step_unload(voyage, ship)
@@ -928,9 +928,9 @@ func _order_ship(ship: SkirmishUnitEntity, target: Vector3) -> void:
 func _is_stuck(voyage: Voyage, ship: SkirmishUnitEntity, delta: float) -> bool:
 	var moved: bool = (
 		not voyage.last_position.is_finite()
-		or _ai._planar_distance(ship.global_position, voyage.last_position) >= 0.2
+		or _ai._planar_distance(ship.position, voyage.last_position) >= 0.2
 	)
-	voyage.last_position = ship.global_position
+	voyage.last_position = ship.position
 	voyage.stuck_time = 0.0 if moved else voyage.stuck_time + delta
 	if voyage.stuck_time < _ai.CROSSING_STUCK_SECONDS:
 		return false
@@ -946,5 +946,5 @@ func get_escort_position() -> Vector3:
 			continue
 		var ship: SkirmishUnitEntity = _ai._world.get_unit_by_id(voyage.ship_id)
 		if ship != null and ship.is_alive():
-			return ship.global_position
+			return ship.position
 	return Vector3.INF

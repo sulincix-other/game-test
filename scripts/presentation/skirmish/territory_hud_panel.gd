@@ -15,7 +15,7 @@ const EVENT_REFRESH_INTERVAL: float = 1.0
 const WORLD_SIGNALS: Array[StringName] = [
 	&"capture_site_owner_changed", &"capture_site_contested_changed",
 	&"match_score_changed", &"match_ended", &"player_eliminated",
-	&"entity_spawned", &"entity_removed",
+	&"entity_spawned",
 ]
 const PANEL_WIDTH: float = 304.0
 const COLOR_KICKER := Color(0.882, 0.753, 0.49, 0.95)
@@ -113,6 +113,10 @@ func _on_refresh_timer_timeout() -> void:
 
 func _on_world_event(_arg1: Variant = null, _arg2: Variant = null, _arg3: Variant = null, _arg4: Variant = null) -> void:
 	if not _auto_process:
+		return
+	# entity_spawned passes the spawned entity object; territory state does not
+	# change with unit/building spawns, so skip that per-spawn flood.
+	if _arg1 is Object:
 		return
 	refresh()
 

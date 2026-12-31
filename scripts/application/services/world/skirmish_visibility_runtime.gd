@@ -166,7 +166,7 @@ func update_visibility(viewer_filter: Array[int] = []) -> bool:
 			if not is_finite(unit_radius) or unit_radius <= 0.0:
 				continue
 			pending.ids.append(unit.entity_id)
-			pending.positions.append(unit.global_position)
+			pending.positions.append(unit.position)
 			pending.radii.append(unit_radius)
 		for building: BuildingEntity in _world._building_entities:
 			if not is_instance_valid(building) or not building.is_alive():
@@ -180,7 +180,7 @@ func update_visibility(viewer_filter: Array[int] = []) -> bool:
 			if not is_finite(building_radius) or building_radius <= 0.0:
 				continue
 			pending.ids.append(building.entity_id)
-			pending.positions.append(building.global_position)
+			pending.positions.append(building.position)
 			pending.radii.append(building_radius)
 	else:
 		_collect_sources_general(viewer_ids, pending_list)
@@ -231,7 +231,7 @@ func _collect_sources_general(
 		if not is_finite(unit_radius) or unit_radius <= 0.0:
 			continue
 		var unit_id: int = unit.entity_id
-		var unit_pos: Vector3 = unit.global_position
+		var unit_pos: Vector3 = unit.position
 		for viewer_index: int in (unit_viewers_variant as Array[int]):
 			var pending: ViewerSourceCache = pending_list[viewer_index]
 			pending.ids.append(unit_id)
@@ -252,7 +252,7 @@ func _collect_sources_general(
 		if not is_finite(building_radius) or building_radius <= 0.0:
 			continue
 		var building_id: int = building.entity_id
-		var building_pos: Vector3 = building.global_position
+		var building_pos: Vector3 = building.position
 		for viewer_index: int in (building_viewers_variant as Array[int]):
 			var pending: ViewerSourceCache = pending_list[viewer_index]
 			pending.ids.append(building_id)
@@ -636,7 +636,7 @@ func _collect_single_viewer_sources(viewer_id: int, pending: ViewerSourceCache) 
 		if not is_finite(unit_radius) or unit_radius <= 0.0:
 			continue
 		pending.ids.append(unit.entity_id)
-		pending.positions.append(unit.global_position)
+		pending.positions.append(unit.position)
 		pending.radii.append(unit_radius)
 	for building: BuildingEntity in _world._building_entities:
 		if not is_instance_valid(building) or not building.is_alive():
@@ -650,7 +650,7 @@ func _collect_single_viewer_sources(viewer_id: int, pending: ViewerSourceCache) 
 		if not is_finite(building_radius) or building_radius <= 0.0:
 			continue
 		pending.ids.append(building.entity_id)
-		pending.positions.append(building.global_position)
+		pending.positions.append(building.position)
 		pending.radii.append(building_radius)
 
 

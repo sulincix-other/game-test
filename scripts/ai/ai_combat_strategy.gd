@@ -229,15 +229,15 @@ func _run_attack_step() -> void:
 					and same_target and target_max_health > 0.0 and target_health > 0.0
 					and _ai._attack_last_target_health > target_health
 					and target_health >= target_max_health * 0.97
-					and _ai._planar_distance(centroid, target.global_position) <= _ai.ATTACK_APPROACH_DISTANCE
+					and _ai._planar_distance(centroid, target.position) <= _ai.ATTACK_APPROACH_DISTANCE
 					and _ai._attack_last_centroid.is_finite()
-					and _ai._planar_distance(_ai._attack_last_centroid, target.global_position) <= _ai.ATTACK_APPROACH_DISTANCE
+					and _ai._planar_distance(_ai._attack_last_centroid, target.position) <= _ai.ATTACK_APPROACH_DISTANCE
 					and _ai._attack_last_target_health - target_health < target_max_health * 0.05
 				):
 					_ai._tc_too_tough = true
 					_ai._action_memory.cooldown_target(target_id, _ai._elapsed, 60.0)
 				if unmoved and undamaged:
-					_move_ids_toward(attack_group, target.global_position, target_id)
+					_move_ids_toward(attack_group, target.position, target_id)
 				elif target is BuildingEntity:
 					var near_ids: Array[int] = []
 					var far_ids: Array[int] = []
@@ -251,7 +251,7 @@ func _run_attack_step() -> void:
 						):
 							continue
 						if (
-							_ai._planar_distance(fighter.global_position, target.global_position)
+							_ai._planar_distance(fighter.position, target.position)
 							<= _ai.ATTACK_APPROACH_DISTANCE
 						):
 							near_ids.append(entity_id)
@@ -260,7 +260,7 @@ func _run_attack_step() -> void:
 					if not near_ids.is_empty():
 						_request_attack(near_ids, target_id)
 					if not far_ids.is_empty():
-						_move_ids_toward(far_ids, target.global_position, 0)
+						_move_ids_toward(far_ids, target.position, 0)
 				else:
 					var fresh_ids: Array[int] = []
 					for entity_id: int in attack_group:
@@ -312,7 +312,7 @@ func _should_retarget_after_target_lost() -> bool:
 ## point beside the direct line, then attacks from there.
 func _begin_wave_staging(centroid: Vector3, target: Node3D) -> void:
 	_ai._wave_staging = Vector3.INF
-	var point: Vector3 = _ai._variety.flank_point(centroid, target.global_position)
+	var point: Vector3 = _ai._variety.flank_point(centroid, target.position)
 	if not point.is_finite() or not _ai._world.get_bounds().has_point(Vector2(point.x, point.z)):
 		return
 	var flat := Vector2(point.x, point.z)
@@ -328,7 +328,7 @@ func _hold_for_staging(ids: Array[int], centroid: Vector3, target: Node3D) -> bo
 	if (
 		_ai._elapsed >= _ai._wave_staging_until
 		or _ai._planar_distance(centroid, _ai._wave_staging) <= STAGING_ARRIVE_DISTANCE
-		or _ai._planar_distance(centroid, target.global_position) <= STAGING_BREAK_DISTANCE
+		or _ai._planar_distance(centroid, target.position) <= STAGING_BREAK_DISTANCE
 	):
 		_ai._wave_staging = Vector3.INF
 		return false
@@ -357,12 +357,12 @@ func _handle_attack_ships(ships: Array[int]) -> void:
 	var naval_target: Node3D = _pick_naval_attack_target(warships)
 	if escort.is_finite() and (
 		naval_target == null
-		or _ai._planar_distance(naval_target.global_position, escort) > ESCORT_ENGAGE_RADIUS
+		or _ai._planar_distance(naval_target.position, escort) > ESCORT_ENGAGE_RADIUS
 	):
 		var late: Array[int] = []
 		for ship_id: int in warships:
 			var ship: SkirmishUnitEntity = _ai._world.get_unit_by_id(ship_id)
-			if _ai._planar_distance(ship.global_position, escort) > ESCORT_LEASH_RADIUS:
+			if _ai._planar_distance(ship.position, escort) > ESCORT_LEASH_RADIUS:
 				late.append(ship_id)
 		if not late.is_empty():
 			_request_move(late, escort, "escort")
@@ -408,7 +408,7 @@ func _execute_retreat(
 		var unit: SkirmishUnitEntity = _ai._world.get_unit_by_id(entity_id)
 		if unit == null or not unit.is_alive():
 			continue
-		if _ai._planar_distance(unit.global_position, retreat_point) <= 3.0:
+		if _ai._planar_distance(unit.position, retreat_point) <= 3.0:
 			continue
 		if (
 			unit.get_task() == SkirmishUnitEntity.TASK_MOVE
@@ -443,7 +443,7 @@ func _pick_home_defend_hotspot(home_position: Vector3) -> Dictionary:
 			for building: BuildingEntity in own_buildings:
 				if building == null or not building.is_alive() or building.definition == null:
 					continue
-				if _ai._planar_distance(position, building.global_position) <= _ai.HERO_DEFENSE_THREAT_RADIUS + 6.0:
+				if _ai._planar_distance(position, building.position) <= _ai.HERO_DEFENSE_THREAT_RADIUS + 6.0:
 					near_home = true
 					break
 		if not near_home:
@@ -495,7 +495,7 @@ func _execute_home_defense(
 		var fighter: SkirmishUnitEntity = _ai._world.get_unit_by_id(entity_id)
 		if fighter == null or not fighter.is_alive():
 			continue
-		if _ai._planar_distance(fighter.global_position, defend_point) <= 2.5:
+		if _ai._planar_distance(fighter.position, defend_point) <= 2.5:
 			continue
 		if (
 			fighter.get_task() == SkirmishUnitEntity.TASK_MOVE
@@ -521,7 +521,7 @@ func _pick_home_defense_target(hotspot: Dictionary) -> SkirmishUnitEntity:
 			continue
 		if not _ai._is_enemy_observed(enemy):
 			continue
-		var distance: float = _ai._planar_distance(enemy.global_position, home_position)
+		var distance: float = _ai._planar_distance(enemy.position, home_position)
 		if distance > AiTacticsRules.DEFAULT_DEFEND_LEASH_RADIUS + _ai.HERO_DEFENSE_THREAT_RADIUS:
 			continue
 		if (
@@ -577,8 +577,8 @@ func _try_contest_capture_site(
 	sorted_ids.sort_custom(func(a: int, b: int) -> bool:
 		var unit_a: SkirmishUnitEntity = _ai._world.get_unit_by_id(a)
 		var unit_b: SkirmishUnitEntity = _ai._world.get_unit_by_id(b)
-		var da: float = _ai._planar_distance(unit_a.global_position, position) if unit_a != null else INF
-		var db: float = _ai._planar_distance(unit_b.global_position, position) if unit_b != null else INF
+		var da: float = _ai._planar_distance(unit_a.position, position) if unit_a != null else INF
+		var db: float = _ai._planar_distance(unit_b.position, position) if unit_b != null else INF
 		if absf(da - db) > 0.0001:
 			return da < db
 		return a < b)
@@ -613,7 +613,7 @@ func _try_contest_capture_site(
 		):
 			continue
 		squad.append(entity_id)
-		if _ai._planar_distance(unit.global_position, position) <= hold_radius:
+		if _ai._planar_distance(unit.position, position) <= hold_radius:
 			# Re-anchor a stale move order (e.g. a cleared home-defense move)
 			# instead of letting the guard keep walking away from the site.
 			if (
@@ -679,7 +679,7 @@ func _fighters_centroid(fighter_ids: Array[int]) -> Vector3:
 		var unit: SkirmishUnitEntity = _ai._world.get_unit_by_id(entity_id)
 		if unit == null or not unit.is_alive():
 			continue
-		sum += unit.global_position
+		sum += unit.position
 		count += 1
 	if count <= 0:
 		return Vector3.ZERO
@@ -701,7 +701,7 @@ func _can_assault_town_center() -> bool:
 func _is_coastal(building: BuildingEntity, ship_position: Vector3) -> bool:
 	if not _coastal_buildings.has(building.entity_id):
 		var water: Vector3 = _ai._world.find_nearest_naval_water_point(
-			building.global_position, COASTAL_REACH
+			building.position, COASTAL_REACH
 		)
 		_coastal_buildings[building.entity_id] = water != Vector3.INF and _ai._world.can_naval_reach(
 			Vector2(ship_position.x, ship_position.z), Vector2(water.x, water.z)
@@ -716,14 +716,14 @@ func _pick_naval_attack_target(ships: Array[int] = []) -> Node3D:
 	var own_naval_positions: Array[Vector3] = []
 	for own: SkirmishUnitEntity in _ai._own_units():
 		if own.is_alive() and own.is_naval():
-			own_naval_positions.append(own.global_position)
+			own_naval_positions.append(own.position)
 	if not own_naval_positions.is_empty():
 		for hostile_id: int in hostiles:
 			for unit: SkirmishUnitEntity in _ai._hostile_units(hostile_id):
 				if not unit.is_alive() or not unit.is_naval():
 					continue
 				for own_position: Vector3 in own_naval_positions:
-					var distance: float = _ai._planar_distance(unit.global_position, own_position)
+					var distance: float = _ai._planar_distance(unit.position, own_position)
 					if distance < best_distance:
 						best_distance = distance
 						best = unit
@@ -740,10 +740,10 @@ func _pick_naval_attack_target(ships: Array[int] = []) -> Node3D:
 	var nearest_distance: float = INF
 	for hostile_id: int in hostiles:
 		for building: BuildingEntity in _ai._hostile_buildings(hostile_id):
-			if building.definition == null or not _is_coastal(building, lead.global_position):
+			if building.definition == null or not _is_coastal(building, lead.position):
 				continue
 			var distance: float = (
-				_ai._planar_distance(building.global_position, lead.global_position)
+				_ai._planar_distance(building.position, lead.position)
 				* _ai._variety.target_bias(building.entity_id, hostile_id)
 			)
 			if distance < nearest_distance:
@@ -825,7 +825,7 @@ func _nearest_hostile_unit(
 				continue
 			if not _target_is_usable(unit):
 				continue
-			var distance: float = _ai._planar_distance(unit.global_position, origin)
+			var distance: float = _ai._planar_distance(unit.position, origin)
 			if biased:
 				distance *= _ai._variety.target_bias(unit.entity_id, hostile_id)
 			if distance < best_distance:
@@ -857,7 +857,7 @@ func _nearest_hostile_building(
 			elif _is_military_production(building.definition.building_id):
 				priority = 0
 			var distance: float = (
-				_ai._planar_distance(building.global_position, origin)
+				_ai._planar_distance(building.position, origin)
 				* _ai._variety.target_bias(building.entity_id, hostile_id)
 			)
 			if priority < best_priority or (priority == best_priority and distance < best_distance):

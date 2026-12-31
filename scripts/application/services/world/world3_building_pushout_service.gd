@@ -82,7 +82,7 @@ func _cache_matches(live: Array[BuildingEntity]) -> bool:
 			return false
 		if building.get_yaw() != _solid_yaws[index]:
 			return false
-		if building.global_position != _solid_positions[index]:
+		if building.position != _solid_positions[index]:
 			return false
 	return true
 
@@ -111,7 +111,7 @@ func _rebuild_cache(live: Array[BuildingEntity]) -> void:
 		_solid_def_ids.append(
 			building.definition.building_id if building.definition != null else &""
 		)
-		_solid_positions.append(building.global_position)
+		_solid_positions.append(building.position)
 		_solid_yaws.append(building.get_yaw())
 		_index_blocker_cells(index, bounds_rect)
 
@@ -151,7 +151,7 @@ func push_units_out_of_completed_wall(wall: BuildingEntity) -> int:
 	ensure_solid_blocker_cache()
 	if not _world._building_blocks_land_units(wall):
 		return 0
-	return push_overlapping_units_out(_solid_blockers, _solid_obbs, _solid_obb_bounds)
+	return push_overlapping_units_out(_solid_blockers, _solid_obbs, _solid_obb_bounds, true)
 
 
 ## Event-driven push used on placement / completion / upgrade. Scans the live
@@ -160,7 +160,8 @@ func push_units_out_of_completed_wall(wall: BuildingEntity) -> int:
 func push_overlapping_units_out(
 	blockers: Array[BuildingEntity],
 	obbs: Array = [],
-	obb_bounds: Array = []
+	obb_bounds: Array = [],
+	use_cached_cell_map: bool = false
 ) -> int:
 	if blockers.is_empty():
 		return 0
@@ -176,13 +177,33 @@ func push_overlapping_units_out(
 		var unit: SkirmishUnitEntity = raw_unit as SkirmishUnitEntity
 		if not is_instance_valid(unit) or not unit.is_alive() or unit.is_naval():
 			continue
-		var pos: Vector3 = unit.global_position
-		if has_union and not _rect_contains_point(union_rect, Vector2(pos.x, pos.z)):
+		var pos: Vector3 = unit.position
+		var point := Vector2(pos.x, pos.z)
+		if has_union and not _rect_contains_point(union_rect, point):
+			continue
+		if use_cached_cell_map:
+			var key: int = (
+				((floori(pos.x * 0.125) & 0xffff) << 16)
+				| (floori(pos.z * 0.125) & 0xffff)
+			)
+			var bucket_variant: Variant = _solid_cell_map.get(key)
+			if not (bucket_variant is Array):
+				continue
+			if not _point_overlaps_cell_blockers(pos.x, pos.z, bucket_variant as Array):
+				continue
+		elif not _point_overlaps_any_bound(use_bounds, point):
 			continue
 		if push_unit_out_of_solid_buildings(unit, blockers, use_obbs, use_bounds):
 			_world.snap_unit_to_ground(unit)
 			moved_count += 1
 	return moved_count
+
+
+func _point_overlaps_any_bound(bounds_list: Array, point: Vector2) -> bool:
+	for raw_rect: Variant in bounds_list:
+		if _rect_contains_point(raw_rect as Rect2, point):
+			return true
+	return false
 
 
 ## Per-tick server-authority safety net: any living land unit whose body
@@ -198,8 +219,8 @@ func resolve_units_inside_solid_buildings() -> int:
 	if _world._unit_spacing.has_unit_bounds():
 		var unit_bounds: Rect2 = _world._unit_spacing.get_all_bounds()
 		if (
-			unit_bounds.end.x < move_rect.position.x or unit_bounds.position.x > move_rect.end.x
-			or unit_bounds.end.y < move_rect.position.y or unit_bounds.position.y > move_rect.end.y
+			unit_bounds.end.x < move_rect.position.x - 2.0 or unit_bounds.position.x > move_rect.end.x + 2.0
+			or unit_bounds.end.y < move_rect.position.y - 2.0 or unit_bounds.position.y > move_rect.end.y + 2.0
 		):
 			return 0
 	var moved_count: int = 0
@@ -207,7 +228,7 @@ func resolve_units_inside_solid_buildings() -> int:
 	# blocker broadphase rect instead of scanning all 2,000+ live units each
 	# tick. Small worlds keep the live-list scan (covers externally teleported
 	# units within the same tick, exercised by unit tests).
-	if _world._unit_entities.size() > 64 and _world._unit_spacing.can_query_land_rect():
+	if _world._unit_entities.size() > 512 and _world._unit_spacing.can_query_land_rect():
 		var seen: Dictionary = {}
 		for blocker_index: int in range(_solid_obb_bounds.size()):
 			var broad: Rect2 = _solid_obb_bounds[blocker_index] as Rect2
@@ -237,7 +258,7 @@ func resolve_units_inside_solid_buildings() -> int:
 		var unit_state: UnitState = unit._state
 		if unit_state == null or not unit_state._is_alive or unit._is_naval_cached:
 			continue
-		var pos: Vector3 = unit.global_position
+		var pos: Vector3 = unit.position
 		var px: float = pos.x
 		var pz: float = pos.z
 		if px < min_x or px > max_x or pz < min_z or pz > max_z:
@@ -319,7 +340,7 @@ func push_unit_out_of_solid_buildings(
 	var resolved: Dictionary = _resolve_blocker_geometry(blockers, obbs, obb_bounds)
 	var use_obbs: Array = resolved["obbs"] as Array
 	var use_bounds: Array = resolved["bounds"] as Array
-	var point := Vector2(unit.global_position.x, unit.global_position.z)
+	var point := Vector2(unit.position.x, unit.position.z)
 	if not is_finite(point.x) or not is_finite(point.y):
 		return false
 	var current: Vector2 = point
@@ -341,8 +362,8 @@ func push_unit_out_of_solid_buildings(
 		moved = true
 	if not moved:
 		return false
-	unit.global_position.x = current.x
-	unit.global_position.z = current.y
+	var pushed_pos: Vector3 = unit.position
+	unit.position = Vector3(current.x, pushed_pos.y, current.y)
 	_clear_stale_move_via_after_push(unit, blockers, use_obbs)
 	return true
 
@@ -549,7 +570,7 @@ func _clear_stale_move_via_after_push(
 ) -> void:
 	if not unit.has_move_via():
 		return
-	var start := Vector2(unit.global_position.x, unit.global_position.z)
+	var start := Vector2(unit.position.x, unit.position.z)
 	var next_via: Vector3 = unit.peek_move_via()
 	var target := Vector2(next_via.x, next_via.z)
 	var start_on_deck: bool = _world.is_position_on_bridge_deck(

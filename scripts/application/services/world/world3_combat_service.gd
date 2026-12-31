@@ -130,7 +130,7 @@ func _apply_damage_to_entity(target: Node3D, amount: float, source: Node3D = nul
 		# Living game animals take combat damage; the killing hit turns them
 		# into a harvestable carcass and stops their attackers.
 		if source != null and target_animal.is_live_animal():
-			target_animal.note_threat(source.global_position, attacker_id)
+			target_animal.note_threat(source.position, attacker_id)
 		var killed: bool = target_animal.apply_damage(applied_amount)
 		_emit_combat_hit(resolution, applied_amount, attacker_def, target_def, attacker_id, target_id, target_kind, 0, not killed)
 		if killed:
@@ -171,7 +171,7 @@ func _apply_damage_to_entity(target: Node3D, amount: float, source: Node3D = nul
 	if hostile_hit and target_kind == &"building" and still_alive:
 		_world._note_garrison_host_damage(target_id, _world._world_sim_time)
 	if hostile_hit and target_owner > 0 and (target_kind == &"unit" or target_kind == &"building"):
-		_world._maybe_emit_under_attack_alert(target_owner, target_id, target.global_position, target_kind)
+		_world._maybe_emit_under_attack_alert(target_owner, target_id, target.position, target_kind)
 	if target_building != null:
 		_update_wall_breach_state(target_building, attacker_def)
 	if morale_enabled and target_kind == &"unit" and still_alive and health_before > health_after:
@@ -282,7 +282,7 @@ func _is_unit_in_ford(unit: SkirmishUnitEntity) -> bool:
 			_refresh_ford_cache(_world.get_map_definition())
 		if not _ford_bounds_valid:
 			return false
-	var pos: Vector3 = unit.global_position
+	var pos: Vector3 = unit.position
 	if (
 		pos.x < _ford_min_x or pos.x > _ford_max_x
 		or pos.z < _ford_min_z or pos.z > _ford_max_z
@@ -297,11 +297,11 @@ func _get_retreat_point_for(player_id: int) -> Vector3:
 		if not is_instance_valid(building) or not building.is_alive() or not building.is_constructed():
 			continue
 		if building.definition != null and building.definition.building_id == &"building.town_center":
-			return building.global_position
+			return building.position
 		if fallback == null:
 			fallback = building
 	if fallback != null:
-		return fallback.global_position
+		return fallback.position
 	if _world._map == null:
 		return Vector3.INF
 	return _world._spawn_position_for_player(player_id)
@@ -312,7 +312,7 @@ func _tick_routed_unit(unit: SkirmishUnitEntity, delta: float) -> void:
 	if not is_finite(retreat.x) or not is_finite(retreat.z):
 		unit.order_stop()
 		return
-	if _world._planar_distance_xz(unit.global_position, retreat) <= SkirmishWorld.ARRIVAL_DISTANCE:
+	if _world._planar_distance_xz(unit.position, retreat) <= SkirmishWorld.ARRIVAL_DISTANCE:
 		unit.order_stop()
 		return
 	if unit.get_task() != SkirmishUnitEntity.TASK_MOVE or unit.get_move_target().distance_squared_to(retreat) > 0.01:
@@ -403,8 +403,8 @@ func _apply_death_morale_shock(
 			continue
 		if ally.owner_player_id != owner_player_id:
 			continue
-		var dx: float = ally.global_position.x - world_position.x
-		var dz: float = ally.global_position.z - world_position.z
+		var dx: float = ally.position.x - world_position.x
+		var dz: float = ally.position.z - world_position.z
 		if dx * dx + dz * dz > shock_radius_sq:
 			continue
 		_apply_morale_delta_and_emit(ally.entity_id, delta, &"death_shock")
@@ -435,7 +435,7 @@ func _update_wall_breach_state(building: BuildingEntity, attacker_def: Variant =
 	payload["entity_id"] = building.entity_id
 	payload["owner_player_id"] = building.owner_player_id
 	payload["building_id"] = definition.building_id
-	payload["position"] = building.global_position
+	payload["position"] = building.position
 	payload["health"] = building.get_health()
 	payload["max_health"] = building.get_max_health()
 	payload["siege_keyword"] = SiegeRules.get_siege_keyword(attacker_def)

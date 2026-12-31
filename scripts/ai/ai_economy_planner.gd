@@ -142,12 +142,12 @@ func _assign_idle_boats() -> void:
 				continue
 		var best: ResourceNodeEntity = null
 		var best_distance: float = INF
-		var boat_point := Vector2(unit.global_position.x, unit.global_position.z)
+		var boat_point := Vector2(unit.position.x, unit.position.z)
 		for node: ResourceNodeEntity in fish_nodes:
-			var distance: float = _ai._planar_distance(node.global_position, unit.global_position)
+			var distance: float = _ai._planar_distance(node.position, unit.position)
 			if distance >= best_distance:
 				continue
-			var fish_point := Vector2(node.global_position.x, node.global_position.z)
+			var fish_point := Vector2(node.position.x, node.position.z)
 			if not _ai._world.can_naval_reach(boat_point, fish_point):
 				continue
 			best_distance = distance
@@ -208,7 +208,7 @@ func _assign_idle_workers() -> void:
 					if specialty_behind:
 						var move_ids: Array[int] = [worker.entity_id]
 						var target_node: ResourceNodeEntity = _pick_safe_node_of_kind(
-							nodes, fallback_kind, worker.global_position, occupied,
+							nodes, fallback_kind, worker.position, occupied,
 							boar_positions, worker.entity_id
 						)
 						if target_node != null and _request_gather_with_memory(worker, target_node):
@@ -230,7 +230,7 @@ func _assign_idle_workers() -> void:
 		var kind: StringName = _pick_needed_kind(worker, assigned, desired, nodes)
 		if kind != &"":
 			var node: ResourceNodeEntity = _pick_safe_node_of_kind(
-				nodes, kind, worker.global_position, occupied, boar_positions, worker.entity_id
+				nodes, kind, worker.position, occupied, boar_positions, worker.entity_id
 			)
 			if node != null and _request_gather_with_memory(worker, node):
 				occupied[node.entity_id] = int(occupied.get(node.entity_id, 0)) + 1
@@ -293,7 +293,7 @@ func _own_field_snapshots() -> Array[Dictionary]:
 			continue
 		fields.append({
 			"owner_id": _ai._player_id,
-			"position": Vector2(building.global_position.x, building.global_position.z),
+			"position": Vector2(building.position.x, building.position.z),
 			"constructed": true, "alive": true, "definition": building.definition,
 		})
 	return fields
@@ -320,7 +320,7 @@ func _count_own_fields_in_income_auras() -> int:
 		if not building.definition.requires_field_aura():
 			continue
 		count += PassiveIncomeRules.count_aura_fields(
-			_ai._player_id, Vector2(building.global_position.x, building.global_position.z),
+			_ai._player_id, Vector2(building.position.x, building.position.z),
 			building.definition.income_field_aura_radius, fields
 		)
 	return count
@@ -390,7 +390,7 @@ func _rebalance_gatherer(
 		):
 			continue
 		var target_node: ResourceNodeEntity = _pick_safe_node_of_kind(
-			nodes, kind, worker.global_position, occupied, boar_positions, worker.entity_id
+			nodes, kind, worker.position, occupied, boar_positions, worker.entity_id
 		)
 		if target_node == null:
 			continue
@@ -432,7 +432,7 @@ func _live_boar_positions(nodes: Array[ResourceNodeEntity]) -> Array[Vector3]:
 			continue
 		if not node.is_alive() or node.get_remaining() <= 0:
 			continue
-		var position: Vector3 = node.global_position
+		var position: Vector3 = node.position
 		_boar_positions_cache.append(position)
 		_boar_grid.upsert(node.entity_id, position)
 	return _boar_positions_cache
@@ -453,7 +453,7 @@ func _worker_is_stuck_en_route(
 	if worker.get_gather_phase() != SkirmishUnitEntity.PHASE_TO_NODE:
 		_ai._worker_stuck_state.erase(worker.entity_id)
 		return false
-	var position: Vector3 = worker.global_position
+	var position: Vector3 = worker.position
 	var target_id: int = worker.get_task_target_id()
 	var entry: Variant = _ai._worker_stuck_state.get(worker.entity_id)
 	if not (entry is Dictionary):

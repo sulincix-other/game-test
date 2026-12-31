@@ -39,7 +39,7 @@ func _is_worker_demolish_reachable(unit: SkirmishUnitEntity, building: BuildingE
 	if unit == null or not is_instance_valid(unit) or building == null or not is_instance_valid(building):
 		return false
 	var obb: Dictionary = _world.get_building_obb(building)
-	var point := Vector2(unit.global_position.x, unit.global_position.z)
+	var point := Vector2(unit.position.x, unit.position.z)
 	# Workers hammer from outside the footprint edge (never on the deck/fill).
 	if FootprintCollision.point_in_obb(obb, point, 0.02):
 		return false
