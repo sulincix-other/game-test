@@ -1,4 +1,10 @@
-# AGENTS.md Devir Teslim — Sonraki Ajan İçin Görev Listesi (Rev 117, AI hot-path unnecessary-work cuts; base `1437eda`)
+# AGENTS.md Devir Teslim — Sonraki Ajan İçin Görev Listesi (Rev 118, 1.5.6 release packaging; base `11142b7`)
+
+## Rev 118 — 1.5.6 release packaging (2026-12-31, no score change; base `11142b7`)
+
+- **Release metadata:** SemVer patch **1.5.6**; `project.godot` `config/version="1.5.6"`, Windows preset `file_version`/`product_version="1.5.6.0"`, Android `version/code=14` / `version/name="1.5.6"`, ana menü fallback `RELEASE  ·  v1.5.6`, `BuildInfo` doc examples 1.5.6. Yeni `docs/RELEASE_NOTES_1.5.6.md`; CHANGELOG `[1.5.6]` Rev 112/114/115/116/117 dalgalarını kapsıyor; README/RELEASE/RELEASE_ARTIFACTS/RELEASE_CHECKLIST/KNOWN_LIMITATIONS/GAME_DESIGN/PROJECT_SCORECARD Rev 118/HANDOFF/NEXT_TODO/LEAD_CHECKLIST/github_release_pages senkron; `CODEBASE_MAP` `11142b7-rev118`.
+- **Kapsam:** 1.5.6 performans patch'i: Rev 112 paylaşımlı `World3ResourceIndex`/placement/wildlife/visual spawn cuts, Rev 114 8p late-game incremental obstacle/clear-cache/route/OBB/prebatched template cuts, Rev 115 event-driven HUD, Rev 116 human-only fog grids + AI-only HUD/minimap kapalı, Rev 117 AI O(1) mask/cache/lazy hostile/idle-tick/build-order cuts. Gameplay/content/protocol değişmedi; score 96.9/96.91 sabit, #37 99.
+- **Doğrulama:** full suite **91 suites / 729 tests / 729 passed / 0 failed / 23,978 assertions PASS**; validator **227 `.tres` 0/0**; hijyen **4/4**; version grepleri + `git diff --check` clean; `CODEBASE_MAP --check` clean. `master` push'u `release.yml` auto-tag/release `v1.5.6` ve `pages.yml` WebGL refresh tetikler; hosted run/asset/CI/Pages sonucu push sonrası `docs/integration/github_release_pages.md` + `RELEASE_CHECKLIST.md`'ye kaydedilecek.
 
 ## Rev 117 — AI hot-path unnecessary-work cuts (2026-12-31, no version bump; base `1437eda`)
 

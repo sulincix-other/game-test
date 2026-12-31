@@ -1,29 +1,33 @@
 # Changelog — Wars of Zurna
 
-All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the Semantic Versioning policy in `docs/RELEASE.md` §2. Latest product release: **[1.5.5]** (build label `release`, tag `v1.5.5`; prior releases [1.5.4], [1.5.3], [1.5.2], [1.5.1], [1.5.0], [1.4.0], [1.3.0], [1.2.2], [1.2.1], [1.2.0], [1.1.0] and [1.0.0] historical). Entries summarize verified wave commits; exact per-file details are in `git log` and `docs/integration/*.md`. Release docs are synced at scorecard Rev 111 — snapshot **96.9/100** (weighted 96.91); 1.5.5 packages the Rev 109–110 2,000-unit performance waves (`d84e34a`, `1fb318d`; release metadata Rev 111) on top of 1.5.4. Historical pre-1.0.0 wave sections are kept below as an audit trail.
+All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the Semantic Versioning policy in `docs/RELEASE.md` §2. Latest product release: **[1.5.6]** (build label `release`, tag `v1.5.6`; prior releases [1.5.5], [1.5.4], [1.5.3], [1.5.2], [1.5.1], [1.5.0], [1.4.0], [1.3.0], [1.2.2], [1.2.1], [1.2.0], [1.1.0] and [1.0.0] historical). Entries summarize verified wave commits; exact per-file details are in `git log` and `docs/integration/*.md`. Release docs are synced at scorecard Rev 118 — snapshot **96.9/100** (weighted 96.91); 1.5.6 packages the Rev 112/114/115/116/117 performance waves (`e16bd7f`, `8cab927`, `cc633ab`, `1437eda`, `11142b7`; release metadata Rev 118) on top of 1.5.5. Historical pre-1.0.0 wave sections are kept below as an audit trail.
 
-## [Unreleased] — Rev 117 (2026-12-31, no version bump; base `1437eda`)
+## [1.5.6] — 2026-12-31 (build label `release`; tag `v1.5.6`)
+
+**1.5.6 performance patch** packages the Rev 112/114/115/116/117 waves on top of 1.5.5; no gameplay/content/protocol change. Hosted `release.yml` auto-tag/release result is recorded in `docs/integration/github_release_pages.md` and `docs/RELEASE_CHECKLIST.md` after the version-bump push. Full suite **91 suites / 729 tests / 729 passed / 0 failed / 23,978 assertions PASS**; validator **227 `.tres` 0/0**; hygiene **4/4**.
+
+### Rev 117 — AI hot-path unnecessary-work cuts
 
 ### Changed
 
 - **AI hot-path unnecessary-work cuts:** world `is_ai_player` uses an O(1) roster AI bitmask; sorted hostile/allied id lists cached and cleared on roster changes. AI query cache invalidates via flag only (no per-tick 12-array clears), loads hostile id lists and hostile unit/building snapshots lazily (own-only stages never copy enemy lists), and AI planner/query/hero/combat code no longer queries fog visibility. `SkirmishAiManager` caches sorted controller ids; controllers with no shared stage budget use a timer/route-stride-preserving idle tick fast path. Economy planner builds field slots lazily and validates fields directly; colony planner caches the island-map predicate; `stage_naval` exits early on non-island maps; construction planner caches the seeded ordered build plan (reset-invalidated). AI-only spectator connects only result/relic/capture-site 3D visual world signals (no HUD/stats/feedback fan-out).
 - **Evidence/validation:** sequential same-host headless 8p all-AI 90 s seed 4242: world tick avg **8.209→4.068 ms** (p95 12.099→6.011, p99 20.549→10.686, wall 22,239→11,007 ms), AI decision avg **0.499→0.266 ms**, burst avg **0.909→0.386 ms** (p99 4.054→2.249, >8 ms ticks 2→0), fingerprint `1340097304` identical. Full suite **91 suites / 729 tests / 729 passed / 0 failed / 23,978 assertions PASS**; new `test_ai_unneeded_work.gd` 2 tests; targeted 43 PASS; validator **227 `.tres` 0/0**; hygiene **4/4**; `CODEBASE_MAP` `1437eda-rev117`; X11 not rerun.
 
-## [Unreleased] — Rev 116 (2026-12-31, no version bump; base `cc633ab`)
+### Rev 116 — AI seats skip HUD/minimap/fog (base `cc633ab`)
 
 ### Changed
 
 - **AI seats skip HUD/minimap/fog work:** fog viewer grids are limited to human roster seats (`get_fog_viewer_ids`; legacy fallback seat 1) with `allow_empty_viewers`; AI players get no `FogGrid` and all world fog queries plus auto-attack fast paths return visible/explored for AI. 1 human + 7 AI rasterises 8→1 grids, all-AI 0; roster/AI takeover reconciles viewers via `VisibilityService.set_viewer_ids` (retained human grids keep explored memory, takeover grid dropped) and invalidates auto-attack visibility caches. All-AI spectator (`has_local_human_viewer() == false`) hides the HUD root, disables HUD process/resource insights/territory panel/event bridge/thumbnail preload, skips HUD providers (combat log, minimap threat), minimap processing/refresh, selected/progression/carry/tutorial projections, stats tracking and feedback toasts; static spectator labels/banner and 3D territory/relic visuals remain, result overlay re-enables HUD at match end. Human matches retain full HUD/minimap/fog.
 - **Evidence/validation:** full suite **90 suites / 727 tests / 727 passed / 0 failed / 23,951 assertions PASS**; new `test_ai_fog_viewers.gd` 3 tests + updated HUD/spectator tests; targeted 33 PASS; validator **227 `.tres` 0/0**; hygiene **4/4**; `git diff --check` clean; `CODEBASE_MAP` `cc633ab-rev116`. Local headless perf (`/tmp/opencode/rev116_perf.json`, `PERF_SKIP_SCENE=1`): world_8p avg 6.679 ms (p95 9.895/max 16.914) vs stored `bench_latest.json` 11.396 ms (different host/run); X11 not rerun.
 
-## [Unreleased] — Rev 115 (2026-12-31, no version bump; base `8cab927`)
+### Rev 115 — Event-driven HUD refresh (base `8cab927`)
 
 ### Changed
 
 - **Event-driven HUD refresh (minimap untouched):** replaced unconditional 10 Hz full `refresh_hud(false)` polling in `match3_lifecycle.process` with selected-entity-only dynamic sync (`refresh_selected_entity`: selection card, order queue, train queue/progress, worker panel, rally, build hint). Idle/no-selection lifecycle runs zero full HUD refreshes. Progression sync is dirty/active-age-research gated (`is_progression_active`, signal dirty marks on resources/food/pop/research/age/building events); event/UI refresh paths no longer force minimap, relic visuals, territory HUD, combat-log snapshots or world-state reads; world signal refreshes coalesce to non-forced `refresh_hud(false)` (own worker-specialized contract kept immediate); carry indicators update at 4 Hz; resource-insights idle fallback poll slows 1 s→2 s while its event bridge stays live. `TerritoryHudPanel` and minimap keep their own event/timer cadence.
 - **Evidence/validation:** full suite **89 suites / 723 tests / 723 passed / 0 failed / 23,893 assertions PASS**; new lifecycle idle-vs-selected test and coalesced non-forced event refresh test PASS; targeted HUD/presentation/selection 55 tests PASS; validator **227 `.tres` 0/0**; hygiene **4/4**; `git diff --check` clean; `CODEBASE_MAP` `8cab927-rev115`. Structural HUD work: idle full-refresh polling **10 Hz → 0**, event refresh trimmed, selected-only 10 Hz retained; minimap cadence unchanged.
 
-## [Unreleased] — Rev 114 (2026-12-31, no version bump; base `e16bd7f`)
+### Rev 114 — 8p AI late-game world/route/visual performance (base `e16bd7f`)
 
 ### Changed
 
@@ -31,7 +35,7 @@ All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](
 - **Evidence:** paired headless 8p 480 s seed 4242 (`rev114_ai8_p7.log` → `rev114_ai8_p12.log`, 0 SCRIPT ERROR): window world tick avg **4.639→3.964 / 5.259→4.102 / 7.709→5.189 / 8.084→6.083 ms** (all four 120 s windows), `world_advance` probe **8.337→6.439 ms**, route avg **5.625→4.278 ms** / max **18.624→14.158**, resolve max **11.39→0.194**, `world_territory_tick` probe 2.16→0.27, fingerprint `912750744` stable across p11/p12. Residual per-window max ticks 51–74 ms from contested site/HUD + placement/route/AI stacking; 1000v1000 60 FPS remains open.
 - **Validation:** full suite **89 suites / 721 tests / 721 passed / 0 failed / 23,890 assertions PASS**; validator **227 `.tres` 0 errors / 0 warnings**; hygiene **4/4**; `git diff --check` clean; `CODEBASE_MAP` `e16bd7f-rev114`. Score unchanged 96.9 / weighted 96.91, #37 stays 99 (`docs/HANDOFF.md` Rev 114, `docs/PROJECT_SCORECARD.md` Rev 114).
 
-## [Unreleased] — Rev 112 (2026-12-31, no version bump; base `7525c23`)
+### Rev 112 — 8p AI resource-index/decision wave (base `7525c23`)
 
 ### Changed
 

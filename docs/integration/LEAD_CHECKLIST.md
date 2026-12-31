@@ -893,3 +893,9 @@ Pending wiring tasks collected from agent reports; do them when the owning files
 - [x] Manager cached sorted controller ids + idle-tick fast path (`note_idle_tick`, same timers/route stride); lazy field slots/direct field validation; cached island-map predicate + non-island `stage_naval` early exit; cached ordered build plan reset invalidation; AI-only spectator reduced world-signal wiring.
 - [x] Evidence/tests: sequential same-host headless 8p all-AI 90 s seed 4242 world tick avg **8.209→4.068 ms**, decision **0.499→0.266**, burst p99 **4.054→2.249**, fingerprint `1340097304` identical; new `test_ai_unneeded_work.gd` 2 tests; full suite **91/729/729/0 (23,978 assertions)**; validator **227 `.tres` 0/0**; hygiene **4/4**; `CODEBASE_MAP` `1437eda-rev117`; `git diff --check` clean.
 - [ ] Remaining: X11 8p/1000v1000 not rerun; 1000v1000 60 FPS open; AI threat/plan scans still every 2 s per AI (shared snapshot could be future wave).
+
+## Rev 118 — 1.5.6 release packaging (2026-12-31)
+
+- [x] SemVer patch 1.5.6 version bump: `project.godot`, Windows preset 1.5.6.0, Android code 14 / name 1.5.6, menu stamp `RELEASE  ·  v1.5.6`, `BuildInfo` examples; new `docs/RELEASE_NOTES_1.5.6.md`; CHANGELOG `[1.5.6]` consolidates Rev 112/114/115/116/117; README/RELEASE/RELEASE_ARTIFACTS/RELEASE_CHECKLIST/KNOWN_LIMITATIONS/GAME_DESIGN/PROJECT_SCORECARD Rev 118/HANDOFF/NEXT_TODO/github_release_pages synced; `CODEBASE_MAP` `11142b7-rev118`.
+- [x] Local gate: full suite **91 suites / 729 tests / 729 passed / 0 failed / 23,978 assertions**; validator **227 `.tres` 0/0**; hygiene **4/4**; version greps + `git diff --check` + CODEBASE_MAP `--check` clean.
+- [ ] Remaining: hosted `release.yml` auto-tag/release `v1.5.6` + CI + Pages + advisory Windows smoke verification after push; 60 FPS open; X11 8p/1000v1000 not rerun in Rev 115–117 headless waves.

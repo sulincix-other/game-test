@@ -1,5 +1,11 @@
 # Wars of Zurna — Project Readiness Scorecard (40-category detailed rubric)
 
+## Revision 118 — 1.5.6 release packaging (2026-12-31)
+
+- **No score change: snapshot 96.9 / 100 (weighted 96.91, 40 categories); #37 stays 99 while 1000v1000 60 FPS is open.** 1.5.6 is release-metadata/packaging for the Rev 112/114/115/116/117 performance waves (`e16bd7f`, `8cab927`, `cc633ab`, `1437eda`, `11142b7`) on top of 1.5.5; strict 3D/limb animation, server authority, deterministic `RoutePlanner`, 5 AI profiles/`AiRuntimeConfig` time-slicing and fixed manual graphics quality unchanged.
+- **Release metadata:** `project.godot` `config/version="1.5.6"`, Windows preset `file_version`/`product_version="1.5.6.0"`, Android `version/code=14` / `version/name="1.5.6"`, main menu fallback `RELEASE  ·  v1.5.6`, `BuildInfo` examples; new `docs/RELEASE_NOTES_1.5.6.md`; CHANGELOG `[1.5.6]`; README/RELEASE/RELEASE_ARTIFACTS/RELEASE_CHECKLIST/KNOWN_LIMITATIONS/GAME_DESIGN/PROJECT_SCORECARD Rev 118/HANDOFF/NEXT_TODO/LEAD_CHECKLIST/github_release_pages synced; `CODEBASE_MAP` refreshed (`11142b7-rev118`, `--check` clean).
+- **Validation:** full suite **91 suites / 729 tests / 729 passed / 0 failed / 23,978 assertions PASS**; validator **227 `.tres` 0 errors / 0 warnings**; hygiene **4/4**; version-string greps + `git diff --check` clean. 1.5.6 includes Rev 115 event-driven HUD (idle full polling 10 Hz→0), Rev 116 human-only fog grids + AI-only HUD/minimap disabled, Rev 117 AI hot-path cuts (8p 90 s world tick **8.209→4.068 ms**, decision **0.499→0.266 ms**, burst p99 **4.054→2.249**, fingerprint `1340097304` identical), Rev 114 8p late-game tick avg **8.084→6.083 ms**, Rev 112 resource index/X11 8p **16.97→15.99 ms / 73.80→80.68 FPS** and 1000v1000 **39.70/39.94 ms**. Hosted `v1.5.6` release/CI/Pages result recorded after push.
+
 ## Revision 117 — AI hot-path unnecessary-work cuts (2026-12-31)
 
 - **No score change: snapshot 96.9 / 100 (weighted 96.91, 40 categories); #37 stays 99 while 1000v1000 60 FPS is open.** Post-Rev116 AI wave on `1437eda`; no version bump; server authority, deterministic `RoutePlanner`, 5 AI profiles/`AiRuntimeConfig` time-slicing, fixed manual graphics quality, strict 3D/limb animation and human HUD/minimap/fog behavior unchanged.
@@ -639,9 +645,9 @@
   server `free()->queue_free()` fix, AGENTS.md test-efficiency rule `0a13e1e`.
 - **Scale:** 0–100 per category; weighted total uses weights summing to 100. A category is
   100 only when every listed criterion is implemented, verified and documented with no
-  material known limitation. Current total: **96.9 / 100** (Rev 117; 40 categories; weighted 96.91).
+  material known limitation. Current total: **96.9 / 100** (Rev 118; 40 categories; weighted 96.91).
 
-## Score at Rev 117 — 40 categories (weighted total 96.91; snapshot 96.9; scores unchanged from Rev 94)
+## Score at Rev 118 — 40 categories (weighted total 96.91; snapshot 96.9; scores unchanged from Rev 94)
 
 | # | Category | Weight | Score | Wtd | Detailed analysis (evidence → gaps to 100) |
 |---:|---|---:|---:|---:|---|
