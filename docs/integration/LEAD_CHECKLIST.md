@@ -898,7 +898,8 @@ Pending wiring tasks collected from agent reports; do them when the owning files
 
 - [x] SemVer patch 1.5.7 version bump: `project.godot`, Windows preset 1.5.7.0, Android code 15 / name 1.5.7, menu stamp `RELEASE  ·  v1.5.7`, `BuildInfo` examples; new `docs/RELEASE_NOTES_1.5.7.md`; CHANGELOG `[1.5.7]` consolidates Rev 119 visual batching/construction fixes + behind-building marker removal; README/RELEASE/RELEASE_ARTIFACTS/RELEASE_CHECKLIST/KNOWN_LIMITATIONS/GAME_DESIGN/PROJECT_SCORECARD Rev 120/HANDOFF/NEXT_TODO/github_release_pages synced; `CODEBASE_MAP` `9ff896d-rev120`.
 - [x] Local gate: full suite **92 suites / 733 tests / 733 passed / 0 failed / 24,041 assertions**; validator **227 `.tres` 0/0**; hygiene **4/4**; version greps + `git diff --check` + CODEBASE_MAP `--check` clean.
-- [ ] Remaining: hosted `release.yml` auto-tag/release `v1.5.7` + CI + Pages + advisory Windows smoke verification after push; 60 FPS open; X11 8p/1000v1000 not rerun in Rev 119.
+- [x] Hosted verified: release run **52999741818 success** (all 4 jobs incl. advisory Windows client runtime smoke — first green hosted run), `v1.5.7` latest target `0b5f64e` 2026-12-31T16:31:48Z with 8 assets; CI **52999741714** success; Pages **52999741866** success; deploy **52999887172** success.
+- [ ] Remaining: 60 FPS open; X11 8p/1000v1000 not rerun in Rev 119.
 
 ## Rev 119 — Visual batching/construction fixes + expensive optional behind-building markers removed (2026-12-31)
 

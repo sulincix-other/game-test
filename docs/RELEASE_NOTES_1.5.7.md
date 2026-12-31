@@ -23,7 +23,7 @@ Wars of Zurna is a competitive hybrid **RTS + hero action** game built with type
 - Full suite at release tree: **92 suites / 733 tests / 733 passed / 0 failed / 24,041 assertions PASS** (`tests/run_tests.gd`, `/tmp/opencode/rev119_full_suite.log`, 0 SCRIPT ERROR).
 - Content validator: **227 `.tres`, 9 registry maps / 182 entries, 0 errors / 0 warnings**. Code hygiene: **4/4 PASS**. Editor class-cache import exit 0; `git diff --check` clean; `CODEBASE_MAP` `9ff896d-rev120` (`--check` clean).
 - Rendered probes inspected: `/tmp/opencode/visual_fix_probe.png` (two scaffolded construction sites, live sheep + visible carcass at correct positions, aligned militia limbs/gear), `/tmp/opencode/unit_closeup.png`, `/tmp/opencode/match_closeup.png`.
-- 1000v1000 X11 60 FPS target remains open (~39.7–39.9 ms / ~25–26 FPS latest clean Rev 112 runs; X11 8p/1000v1000 benchmarks not rerun in Rev 119). Windows runtime smoke remains advisory; hosted result recorded in `docs/integration/github_release_pages.md` and `docs/RELEASE_CHECKLIST.md` after push.
+- 1000v1000 X11 60 FPS target remains open (~39.7–39.9 ms / ~25–26 FPS latest clean Rev 112 runs; X11 8p/1000v1000 benchmarks not rerun in Rev 119). **Hosted release verified:** `release.yml` run **52999741818** completed **success** (all 4 jobs incl. advisory Windows client runtime smoke — first green hosted run), `v1.5.7` published latest 2026-12-31T16:31:48Z target `0b5f64e` with 8 assets; CI **52999741714** success; Pages **52999741866** success; deploy **52999887172** success. Full record in `docs/integration/github_release_pages.md` and `docs/RELEASE_CHECKLIST.md`.
 
 ## Builds and assets
 
@@ -35,6 +35,8 @@ The GitHub Release for `v1.5.7` publishes fresh builds from the version-bump pus
 - **WebGL/Web bundle:** `WarsOfZurna-web.zip` (single-threaded WebGL 2; GitHub Pages `https://sulincix-other.github.io/game-test/`)
 - **Android APK:** `WarsOfZurna-debug.apk` (or owner-signed when keystore secrets are configured), arm64-v8a + x86_64, version 1.5.7 / code 15
 - **Integrity manifests:** `SHA256SUMS`, `RELEASE_ASSETS_SHA256SUMS`, `BUILD_INFO.txt` (records `version: 1.5.7`)
+
+**Hosted result:** `release.yml` run **52999741818** success (all 4 jobs, including advisory Windows client runtime smoke); assets: x86_64 88,196,056 B, server 88,196,120 B, exe 116,912,856 B, web zip 20,494,694 B, debug APK 66,427,629 B, SHA256SUMS 440 B, RELEASE_ASSETS_SHA256SUMS 432 B, BUILD_INFO 788 B.
 
 ## Known limitations
 

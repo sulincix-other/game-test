@@ -4,7 +4,7 @@ All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](
 
 ## [1.5.7] — 2026-12-31 (build label `release`; tag `v1.5.7`)
 
-**1.5.7 visual-fix and optional-cost removal patch** packages Rev 119 on top of 1.5.6; no gameplay/content/protocol change; server authority, deterministic `RoutePlanner`, 5 AI profiles/`AiRuntimeConfig`, fixed manual graphics quality, 28/44/56 m animation LOD and full 3D/limb animation preserved. Full suite **92 suites / 733 tests / 733 passed / 0 failed / 24,041 assertions PASS**; validator **227 `.tres` 0/0**; hygiene **4/4**; release notes `docs/RELEASE_NOTES_1.5.7.md`. Hosted `release.yml` auto-tag/release result recorded in `docs/integration/github_release_pages.md` and `docs/RELEASE_CHECKLIST.md` after the version-bump push.
+**1.5.7 visual-fix and optional-cost removal patch** packages Rev 119 on top of 1.5.6; no gameplay/content/protocol change; server authority, deterministic `RoutePlanner`, 5 AI profiles/`AiRuntimeConfig`, fixed manual graphics quality, 28/44/56 m animation LOD and full 3D/limb animation preserved. Full suite **92 suites / 733 tests / 733 passed / 0 failed / 24,041 assertions PASS**; validator **227 `.tres` 0/0**; hygiene **4/4**; release notes `docs/RELEASE_NOTES_1.5.7.md`. Hosted `release.yml` run **52999741818** completed **success** (all 4 jobs incl. advisory Windows client runtime smoke), publishing latest `v1.5.7` (target `0b5f64e`, 2026-12-31T16:31:48Z, 8 assets); CI **52999741714** success; Pages **52999741866** success; deploy **52999887172** success. Details in `docs/integration/github_release_pages.md` and `docs/RELEASE_CHECKLIST.md`.
 
 ### Changed
 
