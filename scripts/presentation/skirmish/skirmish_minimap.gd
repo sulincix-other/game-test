@@ -12,6 +12,11 @@ const MAP_RECT: Rect2 = Rect2(8.0, 24.0, 184.0, 184.0)
 const REFRESH_INTERVAL: float = 0.300
 const MIN_REFRESH_INTERVAL: float = 0.300
 const REFRESH_SECONDS_PER_UNIT: float = 0.0005
+## Periodic refreshes above this entity count are sliced across frames
+## (192 selectables/frame: ~14 frames for 2,500 entities) instead of one
+## multi-millisecond main-thread spike.
+const REFRESH_SLICE_MIN_ENTITIES: int = 64
+const REFRESH_SLICE_ENTITIES: int = 192
 const LOCAL_PLAYER_FALLBACK: int = 1
 const COLOR_PANEL := Color(0.106, 0.137, 0.169, 0.98)
 const COLOR_PANEL_BORDER := Color(0.847, 0.722, 0.451, 0.95)
@@ -87,6 +92,8 @@ var _blip_has_entity_vis: bool = false
 var _blip_has_explored: bool = false
 var _blip_has_position_vis: bool = false
 var _blips_dirty: bool = true
+var _blip_job: Variant = null
+var _blip_job_include_threats: bool = false
 var _event_bridge: MINIMAP_EVENT_BRIDGE = MINIMAP_EVENT_BRIDGE.new()
 
 func _ready() -> void:
@@ -96,6 +103,7 @@ func _ready() -> void:
 	refresh()
 
 func _exit_tree() -> void:
+	_blip_job = null
 	_event_bridge.dispose()
 
 func _on_world_event() -> void:
@@ -317,11 +325,20 @@ func advance(delta: float) -> void:
 	advance_pings(step)
 	_refresh_accumulator += step
 	_threat_accumulator += step
-	if (_event_bridge.is_immediate_wake() and _blips_dirty) \
-			or _refresh_accumulator >= refresh_interval_for_unit_count(_world_unit_count):
+	if _event_bridge.is_immediate_wake() and _blips_dirty:
 		_refresh_accumulator = 0.0
 		_blips_dirty = false
+		_blip_job = null
 		_refresh_state(false)
+	elif _blip_job != null:
+		_step_sliced_refresh()
+	elif _refresh_accumulator >= refresh_interval_for_unit_count(_world_unit_count):
+		_refresh_accumulator = 0.0
+		_blips_dirty = false
+		if _world_unit_count >= REFRESH_SLICE_MIN_ENTITIES:
+			_start_sliced_refresh(false)
+		else:
+			_refresh_state(false)
 	if _threat_accumulator >= THREAT_REFRESH_INTERVAL and (_contested_objective_active or _threat_provider != null):
 		_threat_accumulator = 0.0
 		var threat_changed: bool = _refresh_threat_markers()
@@ -332,9 +349,42 @@ func advance(delta: float) -> void:
 
 func refresh() -> void:
 	_blips_dirty = false
+	_blip_job = null
 	_refresh_state(true)
 
+func has_active_refresh_job() -> bool:
+	return _blip_job != null
+
+func _start_sliced_refresh(include_threats: bool) -> void:
+	_resolve_map_definition()
+	_refresh_fog_cache()
+	_blip_job = MINIMAP_BLIP_COLLECTOR.begin_job(self)
+	_blip_job_include_threats = include_threats
+	if bool(_blip_job.get("finished")):
+		_finish_sliced_refresh()
+
+func _step_sliced_refresh() -> void:
+	if _blip_job == null:
+		return
+	if not bool(_blip_job.call("step", REFRESH_SLICE_ENTITIES)):
+		return
+	_finish_sliced_refresh()
+
+func _finish_sliced_refresh() -> void:
+	var job: Variant = _blip_job
+	_blip_job = null
+	if job == null:
+		return
+	var blips: Array[Dictionary] = []
+	blips.assign(job.get("blips") as Array)
+	_world_unit_count = int(job.get("unit_count"))
+	_refresh_accumulator = 0.0
+	_refresh_state_with_blips(_blip_job_include_threats, blips)
+
 func _refresh_state(include_threats: bool) -> void:
+	_refresh_state_with_blips(include_threats, _collect_blips())
+
+func _refresh_state_with_blips(include_threats: bool, blips: Array[Dictionary]) -> void:
 	_resolve_map_definition()
 	var panel_size: Vector2 = size
 	if panel_size.x <= 0.0 or panel_size.y <= 0.0:
@@ -352,7 +402,6 @@ func _refresh_state(include_threats: bool) -> void:
 		_world, Callable(self, "world_to_minimap"), _local_player_id()
 	)
 	var contested: bool = MinimapObjectiveLayer.has_contested(objectives)
-	var blips: Array[Dictionary] = _collect_blips()
 	var polygon := PackedVector2Array()
 	if _world != null and is_instance_valid(_world):
 		var viewport_size := Vector2(1600.0, 900.0)

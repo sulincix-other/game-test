@@ -108,7 +108,7 @@ func sync(layer: SkirmishMinimap) -> void:
 		not layer._pings.is_empty() or not layer._last_threat_markers.is_empty()
 		or layer._contested_objective_active
 	)
-	if animated:
+	if animated or layer.has_active_refresh_job():
 		_stop_timer()
 		_set_layer_process(true)
 		return

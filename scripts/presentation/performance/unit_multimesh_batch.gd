@@ -96,6 +96,10 @@ class _DomainRef:
 	var parent_to_visual: Transform3D = Transform3D.IDENTITY
 	var static_visual_xform: Transform3D = Transform3D.IDENTITY
 	var is_root: bool = false
+	## Local-fast nested pivot chain: nearest animated ancestor domain index
+	## and the constant local chain from this domain's parent up to it.
+	var parent_domain_index: int = -1
+	var parent_prefix: Transform3D = Transform3D.IDENTITY
 
 
 class _Binding:
@@ -114,6 +118,9 @@ class _Binding:
 	## local Node3D transforms without per-domain global_transform lookups.
 	var entity_node: Node3D = null
 	var local_fast: bool = false
+	var local_fast_prepared: bool = false
+	## Scratch per-domain world transforms for local-fast ticks.
+	var domain_world: Array[Transform3D] = []
 	## >1 = transform writes are staggered across `lod_divisor` frames (4 for
 	## idle LOD, 2-4 for far camera-distance LOD). 1 = full-rate writes.
 	var lod_divisor: int = 1
@@ -222,38 +229,59 @@ static func register_unit(
 ## fallback to global_transform composition for transformed parents/tests.
 static func _prepare_local_fast(binding: _Binding) -> void:
 	binding.local_fast = false
+	binding.local_fast_prepared = false
 	var vroot: Node3D = binding.visual_root
 	if vroot == null or not is_instance_valid(vroot):
 		return
 	var entity: Node3D = vroot.get_parent() as Node3D
 	if entity == null or not is_instance_valid(entity):
 		return
+	binding.local_fast_prepared = true
 	if not _identity_ancestors(entity.get_parent()):
 		return
 	var root_domain: Node3D = binding.model_root
-	var animated_roots: Dictionary = {}
-	for domain: _DomainRef in binding.domains:
-		if domain.domain_root != null:
-			animated_roots[domain.domain_root.get_instance_id()] = true
-	for domain: _DomainRef in binding.domains:
+	var index_by_id: Dictionary = {}
+	for di: int in range(binding.domains.size()):
+		var mapped_domain: _DomainRef = binding.domains[di]
+		if mapped_domain.domain_root != null:
+			index_by_id[mapped_domain.domain_root.get_instance_id()] = di
+	for di: int in range(binding.domains.size()):
+		var domain: _DomainRef = binding.domains[di]
+		domain.parent_domain_index = -1
+		domain.parent_prefix = Transform3D.IDENTITY
 		domain.is_root = domain.domain_root == root_domain
 		if domain.is_root:
 			domain.static_visual_xform = _local_chain_to_ancestor(domain.domain_root, vroot)
-		else:
-			var parent_node: Node = domain.domain_root.get_parent() if domain.domain_root != null else null
-			if not (parent_node is Node3D):
-				return
-			# Nested animated pivots (e.g. HandAnchor under ArmLeft, Ear under
-			# NeckPivot) move relative to the cached rest chain; use the exact
-			# global-transform fallback for the whole binding.
-			var chain_node: Node = parent_node
-			var guard: int = 0
-			while chain_node != null and chain_node != root_domain and guard < 32:
-				if chain_node is Node3D and animated_roots.has(chain_node.get_instance_id()):
-					return
-				chain_node = chain_node.get_parent()
-				guard += 1
-			domain.parent_to_visual = _local_chain_to_ancestor(parent_node as Node3D, vroot)
+			continue
+		var parent_node: Node3D = domain.domain_root.get_parent() as Node3D if domain.domain_root != null else null
+		if parent_node == null:
+			binding.local_fast = false
+			return
+		# Nested animated pivots (HandAnchor under ArmLeft, Ear under NeckPivot)
+		# compose from the nearest animated ancestor domain's relative transform
+		# instead of reading global_transform from the SceneTree.
+		var chain_node: Node = parent_node
+		var found_parent_domain: bool = false
+		var guard: int = 0
+		while chain_node != null and chain_node != vroot and guard < 32:
+			if chain_node is Node3D:
+				var mapped: Variant = index_by_id.get(chain_node.get_instance_id())
+				if mapped != null:
+					var parent_index: int = int(mapped)
+					if parent_index >= di:
+						binding.local_fast = false
+						return
+					domain.parent_domain_index = parent_index
+					domain.parent_prefix = _local_chain_to_ancestor(
+						parent_node, chain_node as Node3D
+					)
+					found_parent_domain = true
+					break
+			chain_node = chain_node.get_parent()
+			guard += 1
+		if not found_parent_domain:
+			domain.parent_to_visual = _local_chain_to_ancestor(parent_node, vroot)
+	binding.domain_world.resize(binding.domains.size())
 	binding.entity_node = entity
 	binding.local_fast = true
 
@@ -367,11 +395,13 @@ static func _create_group(
 	mm.mesh = mesh
 	mm.instance_count = 0
 	mm.visible_instance_count = 0
+	mm.custom_aabb = FAR_AABB
 	group.multimesh = mm
 	group.rid = mm.get_rid()
 	var mmi: MultiMeshInstance3D = MultiMeshInstance3D.new()
 	mmi.name = "UnitMM"
 	mmi.multimesh = mm
+	mmi.custom_aabb = FAR_AABB
 	mmi.cast_shadow = (
 		GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_shadow
 		else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -515,6 +545,10 @@ static func _tick() -> void:
 		if root == null or not is_instance_valid(root):
 			_unregister_binding(binding)
 			continue
+		if not binding.local_fast_prepared and binding.visual_root == null:
+			binding.visual_root = root.get_parent() as Node3D
+			if binding.visual_root != null:
+				_prepare_local_fast(binding)
 		if not root.is_inside_tree():
 			_write_binding_hidden(binding)
 			continue
@@ -534,21 +568,31 @@ static func _tick() -> void:
 			var vroot_xf: Transform3D = binding.visual_root.transform if binding.visual_root != null \
 				and is_instance_valid(binding.visual_root) else Transform3D.IDENTITY
 			base_xf = entity.transform * vroot_xf
+		var worlds: Array[Transform3D] = binding.domain_world
 		for di: int in range(domain_count):
 			var domain: _DomainRef = binding.domains[di]
 			var inst: Transform3D
 			if local_fast:
-				var rel: Transform3D
 				if domain.is_root:
-					rel = domain.static_visual_xform
+					# Always compose the entity/VisualRoot base transform; even
+					# a local-identity root domain (carcasses, root static
+					# meshes) still has to follow its entity position.
+					inst = base_xf * domain.static_visual_xform
+				elif domain.parent_domain_index >= 0:
+					# Nested animated pivot: compose from the ancestor domain's
+					# world transform instead of reading global_transform.
+					inst = (
+						worlds[domain.parent_domain_index] * domain.parent_prefix
+						* domain.domain_root.transform
+					)
 				elif domain.parent_to_visual == Transform3D.IDENTITY:
-					rel = domain.domain_root.transform
+					inst = base_xf * domain.domain_root.transform
 				else:
-					rel = domain.parent_to_visual * domain.domain_root.transform
-				# Always compose the entity/VisualRoot base transform; even a
-				# local-identity root domain (carcasses, root static meshes)
-				# still has to follow its entity position.
-				inst = base_xf * rel
+					inst = (
+						base_xf * domain.parent_to_visual
+						* domain.domain_root.transform
+					)
+				worlds[di] = inst
 			else:
 				# Fallback for transformed parent chains/tests.
 				inst = domain.domain_root.global_transform

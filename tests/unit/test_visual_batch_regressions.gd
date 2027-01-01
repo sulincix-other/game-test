@@ -2,7 +2,8 @@ extends "res://tests/framework/test_case.gd"
 ## Regression coverage for presentation batching/construction visuals:
 ## - repeated construction sites instantiate non-empty stage templates
 ## - local_fast batching always composes the entity/VisualRoot transform
-## - nested animated pivots fall back to exact global transforms
+## - nested animated pivots compose from their animated ancestor's local chain
+## - transformed/non-Node3D parents fall back to exact global transforms
 ## - idle units keep limb domains attached when the entity moves/rotates
 
 const DT: float = 1.0 / 60.0
@@ -101,7 +102,7 @@ func test_nested_animated_pivot_domain_tracks_global_transform() -> void:
 	if not model.has_meta(UnitMultiMeshBatch.META_BINDING):
 		return
 	var binding: Variant = model.get_meta(UnitMultiMeshBatch.META_BINDING)
-	assert_false(bool(binding.local_fast), "nested animated pivots use exact global fallback")
+	assert_false(bool(binding.local_fast), "non-Node3D parent uses exact global fallback")
 	var animator := SheepAnimator.new()
 	assert_true(animator.bind(visual_root, 9301), "sheep animator binds to batched model")
 	animator.advance(0.8, &"graze", false, 0.0)
@@ -122,6 +123,80 @@ func test_nested_animated_pivot_domain_tracks_global_transform() -> void:
 			found_neck = true
 	assert_true(found_neck, "NeckPivot has its own batch domain")
 	animator.unbind()
+
+
+func test_nested_animated_pivot_uses_local_fast_chain() -> void:
+	var entity := Node3D.new()
+	entity.position = Vector3(5.0, 0.0, -3.0)
+	entity.rotation.y = 0.7
+	add_root_node(entity)
+	var visual_root := Node3D.new()
+	visual_root.position = Vector3(0.0, 0.15, 0.0)
+	entity.add_child(visual_root)
+	var model: Node3D = SheepModelBuilder.build_sheep()
+	visual_root.add_child(model)
+	var stats: Dictionary = AnimatedResourceBatcher.batch_model(model, &"sheep")
+	assert_true(bool(stats.get("applied", false)), "sheep model batches")
+	assert_true(model.has_meta(UnitMultiMeshBatch.META_BINDING), "sheep binding registered")
+	if not model.has_meta(UnitMultiMeshBatch.META_BINDING):
+		return
+	var binding: Variant = model.get_meta(UnitMultiMeshBatch.META_BINDING)
+	assert_true(bool(binding.local_fast), "nested animated pivots use local_fast chain")
+	var animator := SheepAnimator.new()
+	assert_true(animator.bind(visual_root, 9311), "sheep animator binds")
+	animator.advance(0.8, &"graze", false, 0.0)
+	UnitMultiMeshBatch._tick()
+	var neck: Node3D = visual_root.find_child("NeckPivot", true, false) as Node3D
+	assert_not_null(neck, "NeckPivot preserved")
+	var found_neck: bool = false
+	for raw_domain: Variant in binding.domains:
+		var domain: Variant = raw_domain
+		var root: Node3D = domain.domain_root as Node3D
+		assert_true(bool(domain.has_last), "domain %s written" % root.name)
+		var actual: Transform3D = domain.last_inst as Transform3D
+		var expected: Transform3D = root.global_transform
+		assert_almost_eq(
+			actual.origin.distance_to(expected.origin), 0.0, 0.01,
+			"domain %s origin matches global transform" % root.name
+		)
+		assert_almost_eq(
+			actual.basis.x.distance_to(expected.basis.x)
+				+ actual.basis.y.distance_to(expected.basis.y)
+				+ actual.basis.z.distance_to(expected.basis.z),
+			0.0, 0.01, "domain %s basis matches global transform" % root.name
+		)
+		if root == neck:
+			found_neck = true
+	assert_true(found_neck, "NeckPivot has its own batch domain")
+	animator.unbind()
+
+
+func test_transformed_ancestor_uses_global_fallback() -> void:
+	var parent := Node3D.new()
+	parent.position = Vector3(2.0, 0.0, 1.0)
+	add_root_node(parent)
+	var entity := Node3D.new()
+	parent.add_child(entity)
+	var visual_root := Node3D.new()
+	entity.add_child(visual_root)
+	var model: Node3D = SheepModelBuilder.build_sheep()
+	visual_root.add_child(model)
+	var stats: Dictionary = AnimatedResourceBatcher.batch_model(model, &"sheep")
+	assert_true(bool(stats.get("applied", false)), "sheep model batches")
+	if not model.has_meta(UnitMultiMeshBatch.META_BINDING):
+		return
+	var binding: Variant = model.get_meta(UnitMultiMeshBatch.META_BINDING)
+	assert_false(bool(binding.local_fast), "transformed ancestor disables local_fast")
+	UnitMultiMeshBatch._tick()
+	for raw_domain: Variant in binding.domains:
+		var domain: Variant = raw_domain
+		var root: Node3D = domain.domain_root as Node3D
+		var actual: Transform3D = domain.last_inst as Transform3D
+		var expected: Transform3D = root.global_transform
+		assert_almost_eq(
+			actual.origin.distance_to(expected.origin), 0.0, 0.01,
+			"fallback domain %s follows transformed ancestor" % root.name
+		)
 
 
 func _is_descendant_of(node: Node, root: Node) -> bool:
