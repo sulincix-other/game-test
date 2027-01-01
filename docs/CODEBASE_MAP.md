@@ -1,7 +1,7 @@
 # Wars of Zurna — Codebase Map (variables, scripts, scenes, data)
 
 > Auto-generated from the live filesystem by `tools/generate_codebase_map.py`; do not edit by hand. Regenerate after structural changes.
-> Generated: 2027-01-01 | Revision: `585cbdc-rev122` | Scope: live tree scan (822 `.gd`, 19 `.tscn`, 227 `.tres`).
+> Generated: 2027-01-01 | Revision: `3233b13-rev123` | Scope: live tree scan (824 `.gd`, 19 `.tscn`, 227 `.tres`).
 > Structural inventory only; runtime wiring, rules and limitations live in `docs/TECHNICAL_DESIGN.md`, `docs/GAME_DESIGN.md`, `docs/integration/*.md` and `docs/KNOWN_LIMITATIONS.md`.
 > Reproducible refresh: `python3 tools/generate_codebase_map.py --date YYYY-MM-DD --revision REV`; verify with `--check`.
 
@@ -17,10 +17,10 @@
 | `data/` | 229 | 0 | 0 | 227 | 0 | 0 |
 | `docs/` | 75 | 0 | 0 | 0 | 0 | 0 |
 | `scenes/` | 19 | 0 | 19 | 0 | 0 | 0 |
-| `scripts/` | 710 | 703 | 0 | 0 | 0 | 256,733 |
-| `tests/` | 98 | 98 | 0 | 0 | 94 | 22,187 |
+| `scripts/` | 711 | 704 | 0 | 0 | 0 | 256,825 |
+| `tests/` | 99 | 99 | 0 | 0 | 95 | 22,285 |
 | `tools/` | 34 | 21 | 0 | 0 | 0 | 9,243 |
-| **Total** | 1,260 | 822 | 19 | 227 | 94 | 288,163 |
+| **Total** | 1,262 | 824 | 19 | 227 | 95 | 288,353 |
 
 ## 2. Scenes (`.tscn`) inventory
 
@@ -48,7 +48,7 @@
 
 ## 3. Scripts by layer (line counts, `class_name`)
 
-> 703 scripts in `scripts/`, 256,733 lines, 640 with `class_name` (`—` = none). Paths are relative to each layer directory and sorted by feature folder.
+> 704 scripts in `scripts/`, 256,825 lines, 640 with `class_name` (`—` = none). Paths are relative to each layer directory and sorted by feature folder.
 
 ### `scripts/ai/` — 36 scripts, 14,991 lines
 - `ai2_action_memory.gd` 172L `AiActionMemory` · `ai2_asset_maintenance.gd` 159L — · `ai2_controller_state.gd` 530L — · `ai2_cost_rules.gd` 72L —
@@ -179,25 +179,25 @@
   `skirmish/skirmish_view_sync.gd` 328L `SkirmishViewSync` · `skirmish/skirmish_wire.gd` 947L `SkirmishWire` · `skirmish/skirmish_wire_decode.gd` 838L `SkirmishWireDecode`
   `skirmish/skirmish_wire_details.gd` 584L `SkirmishWireDetails` · `skirmish/skirmish_wire_relics.gd` 160L `SkirmishWireRelics`
 
-### `scripts/presentation/` — 411 scripts, 145,568 lines
-- `animation/battlefield_vfx_controller.gd` 938L `BattlefieldVfxController` · `animation/combat_animation_feedback.gd` 67L `CombatAnimationFeedback`
-  `animation/fish_shoal_animator.gd` 286L `FishShoalAnimator` · `animation/fish_shoal_tracker.gd` 272L `FishShoalTracker`
-  `animation/procedural_animation_binder.gd` 515L `ProceduralAnimationBinder` · `animation/procedural_animator.gd` 980L `ProceduralAnimator`
-  `animation/procedural_animator_poses.gd` 308L `ProceduralAnimatorPoses` · `animation/procedural_attack_poses.gd` 300L `ProceduralAttackPoses`
-  `animation/procedural_pose_blender.gd` 120L `ProceduralPoseBlender` · `animation/procedural_pose_writer.gd` 350L `ProceduralPoseWriter`
-  `animation/procedural_ship_pose.gd` 196L `ProceduralShipPose` · `animation/sheep_animator.gd` 655L `SheepAnimator` · `animation/sheep_tracker.gd` 224L —
-  `animation/skirmish_anim_record.gd` 57L `SkirmishAnimRecord` · `animation/skirmish_anim_unit_updater.gd` 141L `SkirmishAnimUnitUpdater`
-  `animation/skirmish_animation_controller.gd` 964L `SkirmishAnimationController` · `animation/skirmish_animation_lod.gd` 98L `SkirmishAnimationLod`
-  `animation/skirmish_animation_readers.gd` 143L `SkirmishAnimationReaders` · `animation/skirmish_worker_animation_sync.gd` 56L —
-  `animation/tree_felling_fx_controller.gd` 694L `TreeFellingFxController` · `animation/unit_gait_rules.gd` 319L `UnitGaitRules` · `animation/vfx_constants.gd` 127L `VfxConstants`
-  `animation/vfx_entity_readers.gd` 296L `VfxEntityReaders` · `animation/vfx_math.gd` 18L `VfxMath` · `animation/vfx_mesh_material_cache.gd` 144L `VfxMeshMaterialCache`
-  `animation/vfx_records.gd` 77L `VfxRecords` · `animation/vfx_spawner.gd` 294L `VfxSpawner` · `animation/weapon_stance_poses.gd` 194L `WeaponStancePoses`
-  `animation/wild_animal_animator.gd` 726L `WildAnimalAnimator` · `animation/wild_animal_tracker.gd` 533L `WildAnimalTracker`
-  `animation/worker_tool_poses.gd` 147L `WorkerToolPoses` · `animation/worker_tool_rig.gd` 128L `WorkerToolRig` · `animation/worker_tool_rules.gd` 134L `WorkerToolRules`
-  `animation/worker_work_animator.gd` 562L `WorkerWorkAnimator` · `audio/ambience_context_rules.gd` 108L `AmbienceContextRules`
-  `audio/ambience_director.gd` 529L `AmbienceDirector` · `audio/audio_cue_catalog.gd` 356L `AudioCueCatalog` · `audio/audio_cue_service.gd` 985L `AudioCueService`
-  `audio/audio_world_bridge.gd` 428L `AudioWorldBridge` · `audio/menu_music_controller.gd` 66L `MenuMusicController` · `audio/music_director.gd` 688L `MusicDirector`
-  `audio/music_track_renderer.gd` 428L `MusicTrackRenderer` · `audio/network_audio_parity.gd` 166L `NetworkAudioParity`
+### `scripts/presentation/` — 412 scripts, 145,660 lines
+- `animation/animation_reconcile_job.gd` 57L — · `animation/battlefield_vfx_controller.gd` 938L `BattlefieldVfxController`
+  `animation/combat_animation_feedback.gd` 67L `CombatAnimationFeedback` · `animation/fish_shoal_animator.gd` 286L `FishShoalAnimator`
+  `animation/fish_shoal_tracker.gd` 272L `FishShoalTracker` · `animation/procedural_animation_binder.gd` 515L `ProceduralAnimationBinder`
+  `animation/procedural_animator.gd` 980L `ProceduralAnimator` · `animation/procedural_animator_poses.gd` 308L `ProceduralAnimatorPoses`
+  `animation/procedural_attack_poses.gd` 300L `ProceduralAttackPoses` · `animation/procedural_pose_blender.gd` 120L `ProceduralPoseBlender`
+  `animation/procedural_pose_writer.gd` 350L `ProceduralPoseWriter` · `animation/procedural_ship_pose.gd` 196L `ProceduralShipPose`
+  `animation/sheep_animator.gd` 655L `SheepAnimator` · `animation/sheep_tracker.gd` 224L — · `animation/skirmish_anim_record.gd` 57L `SkirmishAnimRecord`
+  `animation/skirmish_anim_unit_updater.gd` 141L `SkirmishAnimUnitUpdater` · `animation/skirmish_animation_controller.gd` 999L `SkirmishAnimationController`
+  `animation/skirmish_animation_lod.gd` 98L `SkirmishAnimationLod` · `animation/skirmish_animation_readers.gd` 143L `SkirmishAnimationReaders`
+  `animation/skirmish_worker_animation_sync.gd` 56L — · `animation/tree_felling_fx_controller.gd` 694L `TreeFellingFxController`
+  `animation/unit_gait_rules.gd` 319L `UnitGaitRules` · `animation/vfx_constants.gd` 127L `VfxConstants` · `animation/vfx_entity_readers.gd` 296L `VfxEntityReaders`
+  `animation/vfx_math.gd` 18L `VfxMath` · `animation/vfx_mesh_material_cache.gd` 144L `VfxMeshMaterialCache` · `animation/vfx_records.gd` 77L `VfxRecords`
+  `animation/vfx_spawner.gd` 294L `VfxSpawner` · `animation/weapon_stance_poses.gd` 194L `WeaponStancePoses` · `animation/wild_animal_animator.gd` 726L `WildAnimalAnimator`
+  `animation/wild_animal_tracker.gd` 533L `WildAnimalTracker` · `animation/worker_tool_poses.gd` 147L `WorkerToolPoses` · `animation/worker_tool_rig.gd` 128L `WorkerToolRig`
+  `animation/worker_tool_rules.gd` 134L `WorkerToolRules` · `animation/worker_work_animator.gd` 562L `WorkerWorkAnimator`
+  `audio/ambience_context_rules.gd` 108L `AmbienceContextRules` · `audio/ambience_director.gd` 529L `AmbienceDirector` · `audio/audio_cue_catalog.gd` 356L `AudioCueCatalog`
+  `audio/audio_cue_service.gd` 985L `AudioCueService` · `audio/audio_world_bridge.gd` 428L `AudioWorldBridge` · `audio/menu_music_controller.gd` 66L `MenuMusicController`
+  `audio/music_director.gd` 688L `MusicDirector` · `audio/music_track_renderer.gd` 428L `MusicTrackRenderer` · `audio/network_audio_parity.gd` 166L `NetworkAudioParity`
   `audio/network_match_audio_controller.gd` 412L `NetworkMatchAudioController` · `audio/positional_audio_pool.gd` 228L `PositionalAudioPool`
   `audio/procedural_audio_synth.gd` 444L `ProceduralAudioSynth` · `bounds/map_edge_void.gd` 500L `MapEdgeVoid`
   `buildings/building_ambient_animator.gd` 216L `BuildingAmbientAnimator` · `buildings/building_ambient_kit.gd` 377L `BuildingAmbientKit`
@@ -453,7 +453,7 @@
 
 ## 5. Tests inventory (`tests/**`)
 
-> 94 test suites (91 unit, 3 integration, 0 other), 21,782 lines, 746 `func test_*` cases; plus 4 framework/runner scripts.
+> 95 test suites (92 unit, 3 integration, 0 other), 21,880 lines, 747 `func test_*` cases; plus 4 framework/runner scripts.
 
 ### Test suites
 
@@ -477,6 +477,7 @@
 - `tests/unit/test_ai_unneeded_work.gd` — 86 L, 2 tests
 - `tests/unit/test_ai_variety.gd` — 56 L, 4 tests
 - `tests/unit/test_ai_water_and_bridge_rules.gd` — 204 L, 7 tests
+- `tests/unit/test_animation_reconcile_slicing.gd` — 98 L, 1 tests
 - `tests/unit/test_async_job.gd` — 117 L, 4 tests
 - `tests/unit/test_async_loading_paths.gd` — 74 L, 1 tests
 - `tests/unit/test_audio_parity.gd` — 153 L, 13 tests
@@ -624,4 +625,4 @@ bench_fast_rev77.json · bench_fast_rev80.json · bench_latest.json · environme
 post_1_3_0_optimization.md · wall_upgrade_economics_report.md · webgl_report.md
 ```
 
-<!-- summary: 703 scripts/256733 lines/640 class_names; 19 scenes; 227 resources; 94 suites/98 test .gd; 34 tool files; 75 docs -->
+<!-- summary: 704 scripts/256825 lines/640 class_names; 19 scenes; 227 resources; 95 suites/99 test .gd; 34 tool files; 75 docs -->

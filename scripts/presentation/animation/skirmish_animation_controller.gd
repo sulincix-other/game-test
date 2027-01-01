@@ -21,10 +21,16 @@ const COOLDOWN_JUMP_EPSILON: float = 0.0001
 const HEALTH_DROP_EPSILON: float = 0.0001
 const SHEEP_TRACKER: GDScript = preload("res://scripts/presentation/animation/sheep_tracker.gd")
 const WORKER_SYNC: GDScript = preload("res://scripts/presentation/animation/skirmish_worker_animation_sync.gd")
+const RECONCILE_JOB: GDScript = preload("res://scripts/presentation/animation/animation_reconcile_job.gd")
 const RECONCILE_INTERVAL: float = 0.2
 const ANIMAL_REFRESH_INTERVAL: float = 1.0
 const VISIBILITY_CHECK_INTERVAL: float = 0.5
 const HIDDEN_BASELINE_INTERVAL: float = 0.25
+## Periodic world reconciliation above this tracked count is sliced across
+## frames (128 candidates/frame: ~16 frames for 2,000 entities) so the 10 s
+## mass-battle reconcile no longer spikes the main thread.
+const RECONCILE_SLICE_MIN_TRACKED: int = 64
+const RECONCILE_SLICE_ENTITIES: int = 128
 var _world: Node3D = null
 var _tracked: Dictionary = {}        # int entity_id -> SkirmishAnimRecord
 var _sheep_tracker: SHEEP_TRACKER = null
@@ -42,7 +48,7 @@ var _animal_refresh_elapsed: float = ANIMAL_REFRESH_INTERVAL
 var _clock: float = 0.0
 var _lod_phase_tick: int = 0
 var _candidate_scratch: Array = []
-var _seen_scratch: Dictionary = {}
+var _reconcile_job: Variant = null
 var _tracked_list: Array[SkirmishAnimRecord] = []
 var _tracked_list_dirty: bool = false
 var _world_get_entity_callable: Callable = Callable()
@@ -176,6 +182,7 @@ func configure(world: Node3D) -> void:
 ## Detaches every animator (restoring base VisualRoot/limb transforms),
 ## disconnects world signals and forgets the world.
 func detach_all() -> void:
+	_cancel_reconcile_job()
 	for entity_id: int in _tracked.keys():
 		var record: SkirmishAnimRecord = _tracked[entity_id] as SkirmishAnimRecord
 		if record != null and record.entity != null and is_instance_valid(record.entity):
@@ -369,6 +376,17 @@ func _ambient_sync_model(entity: Node3D, entity_id: int) -> void:
 ## entries that vanished from the world without a signal. Safe when the world
 ## was freed (drops everything).
 func refresh_from_world() -> void:
+	_cancel_reconcile_job()
+	_refresh_from_world_now()
+
+func has_active_reconcile_job() -> bool: return _reconcile_job != null
+
+func _cancel_reconcile_job() -> void:
+	if _reconcile_job != null:
+		_reconcile_job.call("cancel")
+		_reconcile_job = null
+
+func _refresh_from_world_now() -> void:
 	if _world == null or not is_instance_valid(_world):
 		if _world != null:
 			_world = null
@@ -376,36 +394,48 @@ func refresh_from_world() -> void:
 		return
 	if not _world.has_method("get_selectables"):
 		return
-	var selectables: Variant = _world.call("get_selectables")
-	if not (selectables is Array):
+	var raw: Variant = _world.call("get_selectables")
+	if not (raw is Array):
 		return
-	var seen: Dictionary = _seen_scratch
-	seen.clear()
-	for candidate: Variant in selectables as Array:
-		if not (candidate is Node3D) or not is_instance_valid(candidate as Node3D):
-			continue
-		var entity: Node3D = candidate as Node3D
-		var entity_id: int = SkirmishAnimationReaders._read_entity_id(entity)
-		if entity_id == 0:
-			continue
-		seen[entity_id] = true
-		_ensure_tracked(entity)
-	for entity_id: int in _tracked.keys():
-		if not seen.has(entity_id):
-			_retire(entity_id)
+	var selectables: Array = raw as Array
+	var job: Variant = RECONCILE_JOB.new(self, selectables)
+	while job.call("step", 0) == null:
+		pass
+	_refresh_animal_trackers(selectables)
+
+func _refresh_animal_trackers(selectables: Array) -> void:
 	if _tracked.size() > 64 and _animal_refresh_elapsed < ANIMAL_REFRESH_INTERVAL:
 		return
 	_animal_refresh_elapsed = 0.0
 	var nodes_list: Array = []
-	if _world.has_method("get_resource_nodes"):
+	if _world != null and is_instance_valid(_world) and _world.has_method("get_resource_nodes"):
 		var nodes_value: Variant = _world.call("get_resource_nodes")
 		if nodes_value is Array:
 			nodes_list = nodes_value as Array
 			_get_fish_tracker().refresh(nodes_list)
-	_candidate_scratch.assign(selectables as Array)
+	_candidate_scratch.assign(selectables)
 	_candidate_scratch.append_array(nodes_list)
 	_get_sheep_tracker().refresh(_candidate_scratch)
 	_get_wild_tracker().refresh(_candidate_scratch)
+
+func _begin_sliced_reconcile() -> void:
+	if _world == null or not is_instance_valid(_world) or not _world.has_method("get_selectables"):
+		_refresh_from_world_now()
+		return
+	var raw: Variant = _world.call("get_selectables")
+	if not (raw is Array): return
+	_reconcile_job = RECONCILE_JOB.new(self, (raw as Array).duplicate())
+
+func _step_sliced_reconcile() -> void:
+	if _reconcile_job == null: return
+	if _world == null or not is_instance_valid(_world):
+		_cancel_reconcile_job()
+		_refresh_from_world_now()
+		return
+	var done: Variant = _reconcile_job.call("step", RECONCILE_SLICE_ENTITIES)
+	if done == null: return
+	_reconcile_job = null
+	_refresh_animal_trackers(done as Array)
 
 func _drop_all_records() -> void:
 	for entity_id: int in _tracked.keys():
@@ -608,9 +638,14 @@ func advance(delta: float) -> void:
 		10.0 if _signal_reconcile and _tracked.size() > 64
 		else (1.0 if _signal_reconcile else RECONCILE_INTERVAL)
 	)
-	if _reconcile_elapsed >= reconcile_interval:
+	if _reconcile_job != null:
+		_step_sliced_reconcile()
+	elif _reconcile_elapsed >= reconcile_interval:
 		_reconcile_elapsed = 0.0
-		refresh_from_world()
+		if _tracked.size() > RECONCILE_SLICE_MIN_TRACKED:
+			_begin_sliced_reconcile()
+		else:
+			_refresh_from_world_now()
 	var has_provider: bool = _visibility_provider.is_valid()
 	var camera: Camera3D = SkirmishAnimationLod.resolve_camera(_camera_provider)
 	var cam_x: float = 0.0

@@ -1,5 +1,13 @@
 # Wars of Zurna — Project Readiness Scorecard (40-category detailed rubric)
 
+## Revision 123 — Animation reconcile time-slicing + desktop Forward+ renderer (2027-01-01)
+
+- **No score change: snapshot 96.9 / 100 (weighted 96.91, 40 categories); #37 stays 99 while 1000v1000 60 FPS is open.** Post-1.5.7 performance wave on `3233b13`; no version bump/release tag. Server authority, deterministic `RoutePlanner`, 5 AI profiles/`AiRuntimeConfig`, fixed manual graphics quality, 28/44/56 m animation LOD and full 3D/limb animation preserved; no 2D impostor/billboard, no `NavigationAgent3D/RVO`.
+- **Periodic animation reconcile slicing:** new `scripts/presentation/animation/animation_reconcile_job.gd` (preloaded by `SkirmishAnimationController`) snapshots selectables once and scans at most **128 candidates/frame** (~16 frames for 2,000 entities); `advance` steps one slice per frame and `RECONCILE_SLICE_MIN_TRACKED=64` keeps small battles synchronous. Entries that existed at job start and were not seen are retired on completion; entities spawned while the job runs are preserved; `refresh_from_world()` stays a full synchronous refresh for configure/probes/tests. Controller extracted back to **999 lines** (≤1000 budget). Sync `animation_refresh` probe stays ~6.59 ms by design; production 10 s reconcile spike is spread across frames. New `tests/unit/test_animation_reconcile_slicing.gd` (1 test: 160 entities → 2 slices, one selectable query, vanished entry retired, late spawn survives).
+- **Desktop Forward+ renderer:** `project.godot` `rendering/renderer/rendering_method="forward_plus"`, with explicit `rendering_method.mobile="gl_compatibility"` and `rendering_method.web="gl_compatibility"` overrides; `AtmosphereDirector` already gates SSAO/SSIL/volumetric fog per active renderer and keeps manual graphics presets fixed. Wayland 1000v1000 A/B (20 warmup/20 frames + CPU probes, RX 7900 XT): Forward+ **37.087 ms / 28.230 FPS** (p50 36.668, p95 48.759, render_cpu 0.830) vs OpenGL Compatibility **35.475 ms / 29.470 FPS** (p50 34.807, p95 47.154, render_cpu 1.911); earlier warm pair (30/20) measured Forward+ 36.437 ms / 29.245 FPS vs OpenGL 49.681 ms / 20.948 FPS — host/world variance is material, render_cpu is consistently lower on Forward+, and rendered shots (`/tmp/opencode/bench_1000v1000_rev123_fp.png` / `_gl.png`) inspected with matching 3D units/HUD/minimap. X11/Windows Forward+ runtime smoke and lighting-parity sign-off remain open.
+- **Evidence/validation:** targeted 8 suites **54 tests / 54 passed / 0 failed / 0 SCRIPT ERROR** (`/tmp/opencode/rev123_targeted_final.log`: animation_reconcile_slicing 1, presentation_event_driven 11, procedural_animation_continuity 12, visual_batch_regressions 7, graphics_settings_low_end 8, frame_pipeline_optimizations 6, environment_render_optimization 6, local_skirmish_match_wiring 3); validator **227 `.tres` 0 errors / 0 warnings**; hygiene **4/4**; full suite not rerun in this wave (inherited Rev 121 **94/743/743/0**); `git diff --check` clean; `CODEBASE_MAP` refreshed (`3233b13-rev123`, 824 `.gd`, `--check` clean).
+- **Hosted/latest:** release remains **v1.5.7**; Rev 121–123 unreleased pending next patch bump. Next AI/work wave: limb vertex shader (`INSTANCE_CUSTOM`), `resolve_unit_spacing`/`tick_attack_tasks` spatial-hash/SoA or surgical GDExtension, health-bar/culling flat-pass, and Forward+ X11/Windows verification.
+
 ## Revision 122 — AI-recommended frame wave: MultiMesh local-fast nested pivots + minimap slicing (2027-01-01)
 
 - **No score change: snapshot 96.9 / 100 (weighted 96.91, 40 categories); #37 stays 99 while 1000v1000 60 FPS is open.** Post-1.5.7 performance wave on `585cbdc`; no version bump/release tag. Server authority, deterministic `RoutePlanner`, 5 AI profiles/`AiRuntimeConfig`, fixed manual graphics quality, 28/44/56 m animation LOD and full 3D/limb animation preserved; no 2D impostor/billboard, no `NavigationAgent3D/RVO`.
@@ -678,9 +686,9 @@
   server `free()->queue_free()` fix, AGENTS.md test-efficiency rule `0a13e1e`.
 - **Scale:** 0–100 per category; weighted total uses weights summing to 100. A category is
   100 only when every listed criterion is implemented, verified and documented with no
-  material known limitation. Current total: **96.9 / 100** (Rev 122; 40 categories; weighted 96.91).
+  material known limitation. Current total: **96.9 / 100** (Rev 123; 40 categories; weighted 96.91).
 
-## Score at Rev 122 — 40 categories (weighted total 96.91; snapshot 96.9; scores unchanged from Rev 94)
+## Score at Rev 123 — 40 categories (weighted total 96.91; snapshot 96.9; scores unchanged from Rev 94)
 
 | # | Category | Weight | Score | Wtd | Detailed analysis (evidence → gaps to 100) |
 |---:|---|---:|---:|---:|---|

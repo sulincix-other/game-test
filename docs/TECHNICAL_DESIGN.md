@@ -14,7 +14,7 @@ Describes the current architecture and the rules that keep it testable, server-a
 |---|---|
 | Engine | Godot `4.8.stable.official.6b1d9928d` (verified Linux binary: `/home/a/test/Godot_v4.8-stable_linux.x86_64`) |
 | Language | Typed GDScript |
-| Renderer | GL Compatibility (`gl_compatibility`) |
+| Renderer | Forward+ desktop (`forward_plus`, Vulkan); mobile/Web override (`gl_compatibility`) |
 | Base viewport | 1600×900, stretch mode `canvas_items`, aspect `expand` |
 | Physics tick rate | 30 ticks/s |
 | Main scene | `res://scenes/menus/main_menu.tscn` |
