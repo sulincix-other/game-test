@@ -1108,6 +1108,13 @@ func _run_cpu_probes(match_scene: Node, world: Node, active: Array[int]) -> void
 		_time_callable("minimap_refresh", heavy, func() -> void:
 			minimap.call("refresh")
 		)
+	if minimap != null and minimap.has_method("request_refresh"):
+		_time_callable("minimap_request_refresh", 1, func() -> void:
+			minimap.call("request_refresh")
+		)
+		_time_callable("minimap_slice_advance", 12, func() -> void:
+			minimap.call("advance", 0.016)
+		)
 	for env_node: Node in match_scene.find_children("*", "WorldEnvironment", true, false):
 		if env_node.has_method("_process"):
 			_time_callable("atmosphere_process", heavy, func() -> void:

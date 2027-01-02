@@ -1,5 +1,11 @@
 # Post-1.3.0 large-battle optimization (Rev 90, 2026-12-29; latest wave Rev 139)
 
+## Rev 140 — Minimap runtime refresh slicing + physics-free entity nodes (2027-01-02, base `2d5f6d9`)
+
+- **Minimap:** runtime `_refresh_minimap()` (selection/relic/territory/HUD events) now calls `SkirmishMinimap.request_refresh()` instead of synchronous `refresh()`; large battles start sliced `MinimapBlipJob` (192 entities/frame), requests during an active job coalesce into one follow-up job; removed duplicate startup refresh. Rendered `/tmp/opencode/rev140_final.log`: sync `minimap_refresh` 8.93 ms → `minimap_request_refresh` 1.30 ms + `minimap_slice_advance` p95 0.56 ms/max 0.56 ms; `state_hash=1567378135`, parity 0/45, 0 errors.
+- **Entities:** `SkirmishUnitEntity`/`BuildingEntity` switched from `CharacterBody3D`/`StaticBody3D` to `Node3D`; no colliders or physics calls existed, so 2,000+ unused PhysicsServer bodies are gone (movement/picking/spacing already geometric/deterministic).
+- **Validation:** full suite 110/825/824 pass (only pre-existing `test_ai_ferries_a_whole_squad_to_the_enemy_island`); validator 227 `.tres` 0/0; new minimap slicing/coalescing test; bench probes `minimap_request_refresh`/`minimap_slice_advance`.
+
 ## Rev 139 — SKILLS.md Slice 1: hover cache correctness, broadphase, motion handling & telemetry (2027-01-02, base `96e54be`)
 
 Presentation-only wave following the saved `/SKILLS.md` playbook. Server authority, determinism, fixed manual graphics and full 3D/limb animation preserved.

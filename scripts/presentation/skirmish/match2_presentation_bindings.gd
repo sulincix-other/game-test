@@ -306,7 +306,6 @@ func configure_minimap() -> void:
 		minimap.feedback.connect(feedback_callback)
 	if minimap.has_method("set_immediate_event_refresh"):
 		minimap.set_immediate_event_refresh(false)
-	minimap.refresh()
 
 
 func refresh_minimap() -> void:
@@ -314,7 +313,11 @@ func refresh_minimap() -> void:
 		return
 	var hud: SkirmishHud = _match._hud as SkirmishHud
 	var minimap: SkirmishMinimap = hud.get_minimap() if hud != null else null
-	if minimap != null and is_instance_valid(minimap):
+	if minimap == null or not is_instance_valid(minimap):
+		return
+	if minimap.has_method("request_refresh"):
+		minimap.request_refresh()
+	else:
 		minimap.refresh()
 
 

@@ -1,11 +1,13 @@
 class_name SkirmishUnitEntity
-extends CharacterBody3D
+extends Node3D
 ## Runtime skirmish unit: health state, current task, worker carrying and movement.
 ##
 ## The entity stores task data and performs small deterministic movement steps;
 ## SkirmishWorld owns all rules (gathering, construction, combat, deaths).
 ## Movement is direct XZ steering without physics so the simulation runs the
-## same headless and rendered; the world re-snaps Y to terrain height.
+## same headless and rendered; the world re-snaps Y to terrain height. Extends
+## Node3D (not CharacterBody3D) so 2,000 units create no unused PhysicsServer
+## bodies/shapes.
 
 const UnitModelBatch = preload("res://scripts/presentation/performance/unit_model_batcher.gd")
 

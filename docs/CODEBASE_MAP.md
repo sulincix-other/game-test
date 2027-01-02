@@ -1,7 +1,7 @@
 # Wars of Zurna — Codebase Map (variables, scripts, scenes, data)
 
 > Auto-generated from the live filesystem by `tools/generate_codebase_map.py`; do not edit by hand. Regenerate after structural changes.
-> Generated: 2027-01-02 | Revision: `0d29edb-cleanup` | Scope: live tree scan (867 `.gd`, 19 `.tscn`, 227 `.tres`).
+> Generated: 2027-01-02 | Revision: `2d5f6d9-rev140` | Scope: live tree scan (867 `.gd`, 19 `.tscn`, 227 `.tres`).
 > Structural inventory only; runtime wiring, rules and limitations live in `docs/TECHNICAL_DESIGN.md`, `docs/GAME_DESIGN.md`, `docs/integration/*.md` and `docs/KNOWN_LIMITATIONS.md`.
 > Reproducible refresh: `python3 tools/generate_codebase_map.py --date YYYY-MM-DD --revision REV`; verify with `--check`.
 
@@ -16,12 +16,12 @@
 | `.github/` | 3 | 0 | 0 | 0 | 0 | 0 |
 | `assets/` | 87 | 0 | 0 | 0 | 0 | 0 |
 | `data/` | 229 | 0 | 0 | 227 | 0 | 0 |
-| `docs/` | 63 | 0 | 0 | 0 | 0 | 0 |
+| `docs/` | 48 | 0 | 0 | 0 | 0 | 0 |
 | `scenes/` | 19 | 0 | 19 | 0 | 0 | 0 |
-| `scripts/` | 739 | 732 | 0 | 0 | 0 | 266,405 |
-| `tests/` | 114 | 114 | 0 | 0 | 110 | 25,379 |
-| `tools/` | 34 | 21 | 0 | 0 | 0 | 9,443 |
-| **Total** | 1,296 | 867 | 19 | 227 | 110 | 301,227 |
+| `scripts/` | 739 | 732 | 0 | 0 | 0 | 266,443 |
+| `tests/` | 114 | 114 | 0 | 0 | 110 | 25,416 |
+| `tools/` | 34 | 21 | 0 | 0 | 0 | 9,450 |
+| **Total** | 1,281 | 867 | 19 | 227 | 110 | 301,309 |
 
 ## 2. Scenes (`.tscn`) inventory
 
@@ -49,7 +49,7 @@
 
 ## 3. Scripts by layer (line counts, `class_name`)
 
-> 732 scripts in `scripts/`, 266,405 lines, 658 with `class_name` (`—` = none). Paths are relative to each layer directory and sorted by feature folder.
+> 732 scripts in `scripts/`, 266,443 lines, 658 with `class_name` (`—` = none). Paths are relative to each layer directory and sorted by feature folder.
 
 ### `scripts/ai/` — 49 scripts, 20,664 lines
 - `ai2_action_memory.gd` 172L `AiActionMemory` · `ai2_asset_maintenance.gd` 194L — · `ai2_controller_state.gd` 558L — · `ai2_cost_rules.gd` 72L —
@@ -157,11 +157,11 @@
   `world/route_planner_pockets.gd` 240L `RoutePlannerPockets` · `world/terrain_effects.gd` 234L `TerrainEffects` · `world/terrain_height_cache.gd` 187L —
   `world/trade_network.gd` 411L `TradeNetwork` · `world/unit_spacing_rules.gd` 126L `UnitSpacingRules` · `world/weather_cycle.gd` 361L `WeatherCycle`
 
-### `scripts/entities/` — 10 scripts, 5,077 lines
-- `skirmish/animal_behavior_bridge.gd` 144L `AnimalBehaviorBridge` · `skirmish/building_entity.gd` 859L `BuildingEntity` · `skirmish/ditch_rules.gd` 185L `DitchRules`
+### `scripts/entities/` — 10 scripts, 5,080 lines
+- `skirmish/animal_behavior_bridge.gd` 144L `AnimalBehaviorBridge` · `skirmish/building_entity.gd` 860L `BuildingEntity` · `skirmish/ditch_rules.gd` 185L `DitchRules`
   `skirmish/harvest_state.gd` 251L `HarvestState` · `skirmish/resource_node_entity.gd` 999L `ResourceNodeEntity`
   `skirmish/resource_node_visual_sync.gd` 179L `ResourceNodeVisualSync` · `skirmish/skirmish_selection_indicator.gd` 413L `SkirmishSelectionIndicator`
-  `skirmish/skirmish_unit_entity.gd` 949L `SkirmishUnitEntity` · `skirmish/skirmish_unit_gear_builder.gd` 99L `SkirmishUnitGearBuilder` · `test_valley_map.gd` 999L `TestValleyMap`
+  `skirmish/skirmish_unit_entity.gd` 951L `SkirmishUnitEntity` · `skirmish/skirmish_unit_gear_builder.gd` 99L `SkirmishUnitGearBuilder` · `test_valley_map.gd` 999L `TestValleyMap`
 
 ### `scripts/infrastructure/` — 11 scripts, 3,187 lines
 - `accessibility_palette.gd` 339L `AccessibilityPalette` · `async_job.gd` 173L `AsyncJob` · `audio_settings_applier.gd` 82L `AudioSettingsApplier`
@@ -187,7 +187,7 @@
   `skirmish/skirmish_view_sync.gd` 328L `SkirmishViewSync` · `skirmish/skirmish_wire.gd` 947L `SkirmishWire` · `skirmish/skirmish_wire_decode.gd` 838L `SkirmishWireDecode`
   `skirmish/skirmish_wire_details.gd` 584L `SkirmishWireDetails` · `skirmish/skirmish_wire_relics.gd` 160L `SkirmishWireRelics`
 
-### `scripts/presentation/` — 418 scripts, 147,250 lines
+### `scripts/presentation/` — 418 scripts, 147,285 lines
 - `animation/animation_animal_sync.gd` 47L — · `animation/animation_reconcile_job.gd` 57L — · `animation/battlefield_vfx_controller.gd` 978L `BattlefieldVfxController`
   `animation/combat_animation_feedback.gd` 67L `CombatAnimationFeedback` · `animation/fish_shoal_animator.gd` 286L `FishShoalAnimator`
   `animation/fish_shoal_tracker.gd` 272L `FishShoalTracker` · `animation/procedural_animation_binder.gd` 515L `ProceduralAnimationBinder`
@@ -314,7 +314,7 @@
   `skirmish/hud_theme_motion.gd` 108L `HudThemeMotion` · `skirmish/hud_theme_runtime.gd` 261L `HudThemeRuntime` · `skirmish/hud_theme_tokens.gd` 182L `HudThemeTokens`
   `skirmish/hud_upgrade_state.gd` 317L — · `skirmish/hud_worker_actions_view.gd` 235L — · `skirmish/hud_world_event_banner.gd` 194L `HudWorldEventBanner`
   `skirmish/income_aura_visual_layer.gd` 572L `IncomeAuraVisualLayer` · `skirmish/match2_hud_sync.gd` 399L — · `skirmish/match2_menu_flow.gd` 346L —
-  `skirmish/match2_presentation_bindings.gd` 481L — · `skirmish/match2_scene_setup.gd` 449L — · `skirmish/match2_tutorial.gd` 279L — · `skirmish/match2_ui_intents.gd` 486L —
+  `skirmish/match2_presentation_bindings.gd` 484L — · `skirmish/match2_scene_setup.gd` 449L — · `skirmish/match2_tutorial.gd` 279L — · `skirmish/match2_ui_intents.gd` 486L —
   `skirmish/match2_world_signals.gd` 538L — · `skirmish/match3_lifecycle.gd` 341L — · `skirmish/match3_presentation_proxies.gd` 118L —
   `skirmish/match_order_presenter.gd` 215L `MatchOrderPresenter` · `skirmish/match_presentation_queries.gd` 47L `MatchPresentationQueries`
   `skirmish/match_progression_presenter.gd` 334L `MatchProgressionPresenter` · `skirmish/match_result_model.gd` 411L `MatchResultModel`
@@ -337,7 +337,7 @@
   `skirmish/skirmish_hud_format.gd` 754L `SkirmishHudFormat` · `skirmish/skirmish_hud_icons.gd` 54L `SkirmishHudIcons`
   `skirmish/skirmish_input_controller.gd` 996L `SkirmishInputController` · `skirmish/skirmish_inspect_live_fields.gd` 215L `SkirmishInspectLiveFields`
   `skirmish/skirmish_livestock_input.gd` 87L `SkirmishLivestockInput` · `skirmish/skirmish_match.gd` 995L `SkirmishMatch`
-  `skirmish/skirmish_match_result_adapter.gd` 124L `SkirmishMatchResultAdapter` · `skirmish/skirmish_minimap.gd` 921L `SkirmishMinimap`
+  `skirmish/skirmish_match_result_adapter.gd` 124L `SkirmishMatchResultAdapter` · `skirmish/skirmish_minimap.gd` 953L `SkirmishMinimap`
   `skirmish/skirmish_order_requests.gd` 264L `SkirmishOrderRequests` · `skirmish/skirmish_order_router.gd` 87L `SkirmishOrderRouter` · `skirmish/skirmish_pick_broadphase.gd` 148L —
   `skirmish/skirmish_pick_event_bridge.gd` 58L `SkirmishPickEventBridge` · `skirmish/skirmish_picking.gd` 596L `SkirmishPicking`
   `skirmish/skirmish_rally_marker.gd` 140L `SkirmishRallyMarker` · `skirmish/skirmish_selection.gd` 354L `SkirmishSelection` · `skirmish/skirmish_selection_box_rules.gd` 87L —
@@ -463,7 +463,7 @@
 
 ## 5. Tests inventory (`tests/**`)
 
-> 110 test suites (107 unit, 3 integration, 0 other), 24,974 lines, 824 `func test_*` cases; plus 4 framework/runner scripts.
+> 110 test suites (107 unit, 3 integration, 0 other), 25,011 lines, 825 `func test_*` cases; plus 4 framework/runner scripts.
 
 ### Test suites
 
@@ -533,7 +533,7 @@
 - `tests/unit/test_map_strategic_distinctness.gd` — 379 L, 4 tests
 - `tests/unit/test_map_variety_determinism.gd` — 400 L, 15 tests
 - `tests/unit/test_match_countdown_and_rematch.gd` — 178 L, 12 tests
-- `tests/unit/test_minimap_refresh_cadence.gd` — 110 L, 3 tests
+- `tests/unit/test_minimap_refresh_cadence.gd` — 147 L, 4 tests
 - `tests/unit/test_morale_ai_awareness.gd` — 168 L, 29 tests
 - `tests/unit/test_multi_building_hud.gd` — 502 L, 7 tests
 - `tests/unit/test_network_protocol.gd` — 58 L, 3 tests
@@ -590,7 +590,7 @@
 
 > 34 files (21 `.gd`, 2 `.py`, 11 `.sh`).
 
-- `tools/balance_match_simulator.gd` — 966 L, `BalanceMatchSimulator` · `tools/balance_simulator.gd` — 622 L, `BalanceSimulator` · `tools/bench_1000v1000_x11.gd` — 1458 L
+- `tools/balance_match_simulator.gd` — 966 L, `BalanceMatchSimulator` · `tools/balance_simulator.gd` — 622 L, `BalanceSimulator` · `tools/bench_1000v1000_x11.gd` — 1465 L
   `tools/bench_100v100_x11.gd` — 562 L · `tools/bench_500v500_x11.gd` — 623 L · `tools/bench_8p_ai_x11.gd` — 607 L · `tools/bench_ai_decisions.gd` — 507 L
   `tools/bench_ai_quality.gd` — 202 L · `tools/bench_lib.gd` — 350 L · `tools/building_scene_benchmark.gd` — 188 L · `tools/capture_screenshots.gd` — 133 L
   `tools/check_perf_regression.gd` — 45 L · `tools/content_validator.gd` — 977 L, `ContentValidator` · `tools/export_all.sh` — 87 L · `tools/export_android.sh` — 162 L
@@ -602,24 +602,22 @@
 
 ## 7. Docs inventory (`docs/**`)
 
-> 63 files in 5 folders.
+> 48 files in 5 folders.
 
 | Folder | Files | Extensions |
 |---|---:|---|
-| `docs/` | 35 | `.json` 1, `.md` 34 |
+| `docs/` | 20 | `.json` 1, `.md` 19 |
 | `docs/adr/` | 6 | `.md` 6 |
 | `docs/images/readme/` | 9 | `(none)` 1, `.webp` 8 |
 | `docs/integration/` | 7 | `.md` 7 |
 | `docs/performance/` | 6 | `.json` 2, `.md` 4 |
 
-### `docs/` (35 files)
+### `docs/` (20 files)
 
 ```text
 ASSET_CREDITS.md · ASYNC_AND_THREADING.md · CHANGELOG.md · CODEBASE_MAP.md · CONTRIBUTING.md · DEDICATED_SERVER.md · GAME_DESIGN.md · HANDOFF.md · KNOWN_LIMITATIONS.md
-NETWORKING.md · NEXT_TODO.md · PROJECT_SCORECARD.md · RELEASE.md · RELEASE_ARTIFACTS.md · RELEASE_CHECKLIST.md · RELEASE_NOTES_1.0.0.md · RELEASE_NOTES_1.1.0.md
-RELEASE_NOTES_1.2.0.md · RELEASE_NOTES_1.2.1.md · RELEASE_NOTES_1.2.2.md · RELEASE_NOTES_1.3.0.md · RELEASE_NOTES_1.4.0.md · RELEASE_NOTES_1.5.0.md · RELEASE_NOTES_1.5.1.md
-RELEASE_NOTES_1.5.2.md · RELEASE_NOTES_1.5.3.md · RELEASE_NOTES_1.5.4.md · RELEASE_NOTES_1.5.5.md · RELEASE_NOTES_1.5.6.md · RELEASE_NOTES_1.5.7.md · RELEASE_NOTES_1.5.8.md
-STANCE_MORALE_SYSTEM.md · TECHNICAL_DESIGN.md · TESTING.md · balance_loop_latest.json
+NETWORKING.md · NEXT_TODO.md · PROJECT_SCORECARD.md · RELEASE.md · RELEASE_ARTIFACTS.md · RELEASE_CHECKLIST.md · RELEASE_NOTES_1.5.8.md · STANCE_MORALE_SYSTEM.md
+TECHNICAL_DESIGN.md · TESTING.md · balance_loop_latest.json
 ```
 
 ### `docs/adr/` (6 files)
@@ -647,4 +645,4 @@ LEAD_CHECKLIST.md · ai_tactics_difficulty.md · github_release_pages.md · hero
 ai_strength_report.md · bench_fast_rev77.json · bench_latest.json · forest_perlin_poisson.md · post_1_3_0_optimization.md · webgl_report.md
 ```
 
-<!-- summary: 732 scripts/266405 lines/658 class_names; 19 scenes; 227 resources; 110 suites/114 test .gd; 34 tool files; 63 docs -->
+<!-- summary: 732 scripts/266443 lines/658 class_names; 19 scenes; 227 resources; 110 suites/114 test .gd; 34 tool files; 48 docs -->

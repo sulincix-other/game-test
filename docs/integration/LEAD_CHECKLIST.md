@@ -2,6 +2,11 @@
 
 Open wiring tasks and current verification state. Completed history lives in `docs/HANDOFF.md`, `docs/PROJECT_SCORECARD.md` and git history.
 
+## Rev 140 — Minimap runtime slicing + physics-free entity nodes (2027-01-02)
+
+- [x] `request_refresh()` sliced minimap path + coalescing + runtime `refresh_minimap()` routing + duplicate startup refresh removal; physics-free `Node3D` unit/building bases; tests + full suite + rendered probe + bench probes.
+- [ ] Remaining: ferry landing timing, Slice 2 churn, draw calls, multimesh/animation, world tick, route/flow, AI tail, 8p soak, GPU capture, Windows smoke, 60 FPS.
+
 ## Rev 139 — SKILLS.md playbook + Slice 1 hover cache correctness, broadphase & telemetry (2027-01-02)
 
 - [x] Consulted Google AI Mode + ChatGPT with Rev 138 project brief; saved canonical `SKILLS.md` (1,031 lines) verbatim at repo root.

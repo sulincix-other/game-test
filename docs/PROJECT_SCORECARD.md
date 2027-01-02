@@ -1,5 +1,12 @@
 # Wars of Zurna — Project Readiness Scorecard (40-category rubric)
 
+## Revision 140 — Minimap runtime refresh slicing + physics-free entity nodes (2027-01-02, on `2d5f6d9`)
+
+- **Snapshot 96.9 / 100 (weighted 96.91, 40 categories) unchanged.** Server authority, deterministic simulation, fixed manual graphics quality, full 3D/procedural animation preserved.
+- **Applied:** `SkirmishMinimap.request_refresh()` routes runtime selection/relic/territory/HUD refreshes through sliced `MinimapBlipJob` with in-flight coalescing; duplicate startup refresh removed; `SkirmishUnitEntity`/`BuildingEntity` now extend `Node3D` (no per-unit/building PhysicsServer bodies).
+- **Evidence:** full suite 110/825/824 pass (only pre-existing ferry timing fail); validator 227 `.tres` 0/0; rendered `/tmp/opencode/rev140_final.log`: minimap sync 8.93 ms → request 1.30 ms + slice p95 0.56 ms, state_hash `1567378135`, pick parity 0/45, 0 errors.
+- **Remaining:** ferry landing timing, Slice 2 health-bar churn, draw calls, multimesh/animation, world tick, route/flow fields, AI tail/8p soak, GPU capture, Windows smoke, 1000v1000 60 FPS.
+
 ## Revision 139 — SKILLS.md playbook + Slice 1 hover cache correctness, broadphase & telemetry (2027-01-02, on `96e54be`)
 
 - **Snapshot 96.9 / 100 (weighted 96.91, 40 categories) unchanged.** Server authority, deterministic simulation/RoutePlanner, fixed manual graphics quality, full 3D models + procedural limb animation preserved; no NavigationAgent3D/RVO, 2D impostors, animation disabling or dynamic quality drops.
@@ -8,7 +15,7 @@
 - **Evidence:** rendered Wayland Forward+ 1000v1000 (`/tmp/opencode/rev139_final2.log`): state_hash `1567378135` unchanged, 0 errors; `SkirmishCursor` manual avg 3.658→0.024 ms, cursor process probe 2.310→0.025 ms, `input_pick_entity` avg 1.381→0.029 ms (p95 5.517→0.108); moving-cursor p95 0.364 ms (20 broadphase repicks, 0 full, hit rate 0.0); stationary edge-pan p95 0.081 ms (1 repick, 5 camera revalidations, 14 suppressed, 0 full); parity 45 positions/18 non-null/0 mismatches. Targeted 10 suites 71 tests/0 failed; validator 227 `.tres` 0/0; hygiene 4/4; `CODEBASE_MAP` `96e54be-rev139` clean.
 - **Remaining:** SKILLS.md slices 2–12 (health-bar churn, minimap spike, draw-call inventory, multimesh/animation, world/physics tick, route/flow fields, AI scheduler tail, 8-faction soak, GPU/present capture, full suite + ferry test, Windows smoke); 1000v1000 60 FPS open; 8p liveness not rerun after presentation-only wave.
 
-## Score at Rev 139 — 40 categories (weighted 96.91 / snapshot 96.9)
+## Score at Rev 140 — 40 categories (weighted 96.91 / snapshot 96.9)
 
 | # | Category | Weight | Score | Weighted | Current state / gap |
 |---:|---|---:|---:|---:|---|

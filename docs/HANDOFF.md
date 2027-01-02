@@ -1,5 +1,12 @@
 # AGENTS.md Devir Teslim — Sonraki Ajan İçin Görev Listesi (Rev 139, SKILLS.md + hover-pick broadphase/correctness; base `96e54be`)
 
+## Rev 140 — Minimap runtime refresh slicing + physics-free entity nodes (2027-01-02, on `2d5f6d9`)
+
+- **Minimap runtime hitch fixed:** `SkirmishMinimap.request_refresh()` now starts the existing sliced `MinimapBlipJob` instead of a synchronous `refresh()`; requests during an active job coalesce into one follow-up job; runtime `_refresh_minimap()` calls (selection/relic/territory/HUD) route through it. Removed duplicate startup `minimap.refresh()` in `configure_minimap()`.
+- **Unnecessary physics bodies removed:** `SkirmishUnitEntity` and `BuildingEntity` now extend `Node3D` instead of `CharacterBody3D`/`StaticBody3D` (no colliders or physics calls existed), eliminating ~2,000+ unused PhysicsServer bodies.
+- **Evidence:** full suite **110 suites / 825 tests / 824 passed / 1 failed** (only pre-existing `test_ai_ferries_a_whole_squad_to_the_enemy_island`); validator 227 `.tres` 0/0; rendered `/tmp/opencode/rev140_final.log`: minimap sync refresh 8.93 ms → `request_refresh` 1.30 ms + slice advance p95 0.56 ms/max 0.56 ms, state_hash `1567378135`, pick parity 0/45 mismatches, 0 errors. Bench probe added: `minimap_request_refresh` / `minimap_slice_advance`. Branch: `auto/perpetual-dev` (perpetual-engine skill).
+- **Remaining:** ferry landing-together timing (3 land at 11.7 s, rest ~96.7 s), Slice 2 health-bar churn, draw-call inventory, multimesh/animation, world tick attribution, route/flow fields, AI tail/8p soak, GPU capture, Windows smoke, 1000v1000 60 FPS.
+
 ## Rev 139 — SKILLS.md playbook + Slice 1 hover cache correctness, broadphase & hit-rate telemetry (2027-01-02, uncommitted on `96e54be`)
 
 - **Consult / saved playbook:** project details were sent to Google AI Mode and ChatGPT; canonical **`SKILLS.md`** (Wars of Zurna Engineering Playbook, 1,031 lines / 63,638 bytes) was downloaded from ChatGPT and saved verbatim at repo root. Saved playbook is the canonical engineering guide; follow its prioritized slices. Implementation follows SKILLS.md **Slice 1 — Cursor hover cache correctness and hit-rate proof**.

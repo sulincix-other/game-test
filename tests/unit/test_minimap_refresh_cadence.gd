@@ -74,6 +74,43 @@ func test_large_periodic_refresh_slices_across_frames() -> void:
 	await get_scene_tree().process_frame
 
 
+func test_request_refresh_slices_coalesces_and_commits() -> void:
+	var world := FakeMinimapSliceWorld.new()
+	for index: int in range(300):
+		var unit := FakeMinimapSliceUnit.new()
+		unit.position = Vector3(float(index % 30), 0.0, float(index / 30))
+		world.add_child(unit)
+		world.selectables.append(unit)
+	add_root_node(world)
+	var minimap := SkirmishMinimap.new()
+	add_root_node(minimap)
+	minimap.configure(world, null, null, null)
+	assert_eq(minimap.get_last_blips().size(), 300, "initial blips")
+	var queries_after_initial: int = world.selectable_queries
+	minimap.request_refresh()
+	assert_true(minimap.has_active_refresh_job(), "runtime request starts sliced job")
+	assert_eq(world.selectable_queries, queries_after_initial + 1, "job snapshots selectables once")
+	minimap.request_refresh()
+	assert_eq(
+		world.selectable_queries, queries_after_initial + 1,
+		"request during active job coalesces without restarting"
+	)
+	var steps: int = 0
+	while minimap.has_active_refresh_job() and steps < 20:
+		minimap.advance(0.016)
+		steps += 1
+	assert_false(minimap.has_active_refresh_job(), "coalesced refresh finishes")
+	assert_eq(
+		world.selectable_queries, queries_after_initial + 2,
+		"one follow-up job snapshots the latest state"
+	)
+	assert_eq(minimap.get_last_blips().size(), 300, "all blips committed")
+	assert_false(minimap.is_processing(), "returns to idle after coalesced refresh")
+	assert_true(minimap.is_idle_waiting(), "idle timer rearmed")
+	minimap.queue_free()
+	await get_scene_tree().process_frame
+
+
 func test_refresh_interval_scales_with_unit_count() -> void:
 	assert_almost_eq(
 		SkirmishMinimap.refresh_interval_for_unit_count(0), MIN_SECONDS, 0.000001,

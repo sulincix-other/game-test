@@ -96,6 +96,8 @@ var _blip_has_position_vis: bool = false
 var _blips_dirty: bool = true
 var _blip_job: Variant = null
 var _blip_job_include_threats: bool = false
+var _refresh_requested: bool = false
+var _request_include_threats: bool = true
 var _event_bridge: MINIMAP_EVENT_BRIDGE = MINIMAP_EVENT_BRIDGE.new()
 
 func _ready() -> void:
@@ -141,6 +143,8 @@ func configure(
 	_has_refreshed = false
 	_baked_map_definition = null
 	_blips_dirty = true
+	_refresh_requested = false
+	_blip_job = null
 	_event_bridge.bind(self, _world, _selection)
 	if _static_bake != null:
 		_static_bake.invalidate()
@@ -351,8 +355,31 @@ func advance(delta: float) -> void:
 
 func refresh() -> void:
 	_blips_dirty = false
+	_refresh_requested = false
 	_blip_job = null
 	_refresh_state(true)
+
+
+## Runtime event refresh: large battles spread the blip rebuild across frames
+## via the sliced job instead of blocking on one synchronous full rebuild.
+## Requests during an active job coalesce into one follow-up job.
+func request_refresh(include_threats: bool = true) -> void:
+	_blips_dirty = true
+	_request_include_threats = include_threats
+	if not is_inside_tree():
+		return
+	if _blip_job != null:
+		_refresh_requested = true
+		_event_bridge.sync(self)
+		return
+	if _world_unit_count >= REFRESH_SLICE_MIN_ENTITIES:
+		_refresh_requested = false
+		_blips_dirty = false
+		_refresh_accumulator = 0.0
+		_start_sliced_refresh(include_threats)
+		_event_bridge.sync(self)
+	else:
+		refresh()
 
 func has_active_refresh_job() -> bool:
 	return _blip_job != null
@@ -382,6 +409,11 @@ func _finish_sliced_refresh() -> void:
 	_world_unit_count = int(job.get("unit_count"))
 	_refresh_accumulator = 0.0
 	_refresh_state_with_blips(_blip_job_include_threats, blips)
+	if _refresh_requested and is_inside_tree():
+		_refresh_requested = false
+		_blips_dirty = false
+		_start_sliced_refresh(_request_include_threats)
+		_event_bridge.sync(self)
 
 func _refresh_state(include_threats: bool) -> void:
 	_refresh_state_with_blips(include_threats, _collect_blips())

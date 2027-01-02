@@ -1,11 +1,12 @@
 class_name BuildingEntity
-extends StaticBody3D
+extends Node3D
 ## Runtime skirmish building. Holds health, construction progress and visuals.
 ##
 ## Gameplay authority lives in SkirmishWorld; this entity only exposes state and
 ## small mutation helpers ([method advance_construction], its [UnitState]).
-## No physics collider is added on purpose so ground picking raycasts are not
-## intercepted by building volumes.
+## Extends Node3D (not StaticBody3D) and adds no physics collider so ground
+## picking raycasts are not intercepted by building volumes and no unused
+## PhysicsServer body is created per building.
 
 signal construction_completed()
 
