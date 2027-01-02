@@ -15,6 +15,7 @@ const BOX_FILL_COLOR := Color(0.847, 0.722, 0.451, 0.16)
 const BOX_BORDER_COLOR := Color(0.847, 0.722, 0.451, 0.95)
 const SELECTION_BOX = preload("res://scripts/presentation/skirmish/skirmish_selection_box_rules.gd")
 const BUILD_ROTATE_INPUT = preload("res://scripts/presentation/skirmish/skirmish_build_rotate_input.gd")
+const PICK_BROADPHASE = preload("res://scripts/presentation/skirmish/skirmish_pick_broadphase.gd")
 
 var _world: Node3D = null
 var _camera: Camera3D = null
@@ -35,6 +36,7 @@ var _selection_box: Control = null
 var _last_click_entity: Variant = null
 var _last_click_time_ms: int = -100000
 var _hover_pick_cache: SkirmishHoverPickCache = SkirmishHoverPickCache.new()
+var _pick_broadphase: PICK_BROADPHASE = PICK_BROADPHASE.new()
 var _pick_event_bridge: SkirmishPickEventBridge = SkirmishPickEventBridge.new()
 var _hotkeys: SkirmishSelectionHotkeys = SkirmishSelectionHotkeys.new()
 var _command_input: SkirmishCommandInput = SkirmishCommandInput.new()
@@ -57,6 +59,7 @@ func configure(
 	_build_placer = build_placer
 	_local_player_id = local_player_id
 	_pick_event_bridge.bind(_hover_pick_cache, _world)
+	_pick_broadphase.configure(_world, _picker)
 	if _selection != null and _selection.has_method("set_visibility_context"):
 		_selection.call("set_visibility_context", _world, _local_player_id)
 	if _selection != null:
@@ -874,7 +877,14 @@ func get_entity_screen_point(entity: Variant) -> Vector2:
 func pick_entity(screen_position: Vector2, fresh: bool = false) -> Variant:
 	if fresh:
 		return SkirmishPicking.pick_entity(_camera, screen_position, _get_selectables(), _is_entity_visible)
-	return _hover_pick_cache.pick(_camera, screen_position, _get_selectables, _is_entity_visible)
+	return _hover_pick_cache.pick(
+		_camera, screen_position, _get_selectables, _is_entity_visible,
+		_pick_broadphase.provider(), _pick_broadphase.state_version()
+	)
+
+
+func get_hover_pick_stats() -> Dictionary:
+	return _hover_pick_cache.get_stats()
 
 
 # --- Order helpers -----------------------------------------------------------

@@ -1,4 +1,20 @@
-# Post-1.3.0 large-battle optimization (Rev 90, 2026-12-29; latest wave Rev 138)
+# Post-1.3.0 large-battle optimization (Rev 90, 2026-12-29; latest wave Rev 139)
+
+## Rev 139 — SKILLS.md Slice 1: hover cache correctness, broadphase, motion handling & telemetry (2027-01-02, base `96e54be`)
+
+Presentation-only wave following the saved `/SKILLS.md` playbook (ChatGPT canonical file; Google raw in `docs/SKILLS_GOOGLE_RAW.md`). Server authority, determinism, fixed manual graphics and full 3D/limb animation preserved.
+
+### Changes
+
+- **Projection-cache correctness:** `SkirmishPicking.pick_entity` no longer permanently skips cached entries marked `usable=false` when entity position/radius still match (old behavior returned stale null/other targets after cursor moves; dense sweep 20/45 mismatches → 0/45). Entries cache computed screen projection immediately with lazy exact radius threshold; typed `get_selection_radius` fast paths and cached radius reuse for immutable unit definitions; deterministic tie-break (score, camera distance, lower stable entity id).
+- **Spatial broadphase:** new `skirmish_pick_broadphase.gd`; `SkirmishWorld.get_pick_state_version()` + `collect_pick_candidates_in_rect()` query resolved land-unit spacing grid + all buildings + resource spatial index (live-unit scan fallback when naval/non-grid). Hover broadphase rect uses centre + four corner ground rays (16 px probe margin, 1.5 m world pad), conservative fallback rect when a corner misses, and ray-plane fallback when cursor points past terrain edge (avoids full scan during edge-pan at map bounds).
+- **Cache motion/hit handling & telemetry:** `SkirmishHoverPickCache` adds `state_version` key, camera-only target revalidation (single projection), 120 ms background-repick throttle while camera pans over empty ground, immediate repick when camera stops, and `get_stats()`/`reset_stats()` counters (polls, hits, hit rate, repicks, broadphase/full/suppressed repicks, camera revalidations, cursor-move polls, candidates, pick/repick timings, invalidation reasons, world/visibility event counts). Input controller passes provider/state version and exposes `get_hover_pick_stats()` (996 lines).
+- **Benchmark probes:** `tools/bench_1000v1000_x11.gd` resets camera focus to clash centre before cursor probes, measures `cursor_moving_update_now` and `cursor_edge_pan_update_now` (20 iterations), prints `X11_BENCH_CURSOR_MOVING_STATS` / `X11_BENCH_CURSOR_EDGE_PAN_STATS`, and optional `BENCH_PICK_PARITY=1` compares hover vs fresh full picks over 45 screen positions.
+
+### Evidence & validation
+
+- Tests: new `test_hover_projection_cache_matches_uncached_dense_cursor_sweep`, `test_hover_cache_broadphase_camera_revalidation_and_stats`, `test_hover_cache_camera_motion_suppresses_repeats_until_camera_stops`, `test_pick_entity_tie_break_is_candidate_order_independent`, `test_skirmish_pick_broadphase_rect_covers_cursor_ground`; targeted 10 suites **71 tests / 0 failed** (`/tmp/opencode/rev139_tests.log`); validator 227 `.tres` 0/0; hygiene 4/4; `CODEBASE_MAP` `96e54be-rev139`.
+- Rendered Wayland Forward+ 1000v1000 RX 7900 XT 1280x720 baseline `/tmp/opencode/rev138_final.log` → `/tmp/opencode/rev139_final2.log` (20+8 frames, manual/node/breakdown/CPU probes, parity): state_hash `1567378135` identical, 2008 units, 0 script errors. `SkirmishCursor` manual avg **3.658→0.024 ms** (max 11.207→0.153); `cursor_controller_process` probe **2.310→0.025 ms** (p95 9.182→0.046); `input_pick_entity` **1.381→0.029 ms** (p95 5.517→0.108). Moving cursor 20 polls: **p95 0.364 ms** (max 0.374, avg 55.8 candidates, 20 broadphase repicks, 0 full, hit rate 0.0). Stationary edge-pan 20 polls: p95 **0.081 ms** (1 broadphase repick, 5 camera revalidations, 14 suppressed, 0 full, hit rate 0.25). Parity sweep **45 checked / 18 non-null / 0 mismatches**. Host frame average noisy; no FPS claim.
 
 ## Rev 138 — 1000v1000 VFX phase slices + health-bar mass observe/priority precompute (2027-01-02, base `dc488ee`)
 

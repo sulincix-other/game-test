@@ -67,6 +67,7 @@ var _probe_iters: int = DEFAULT_PROBE_ITERS
 var _frame_breakdown: bool = false
 var _process_start_usec: int = 0
 var _process_end_usec: int = 0
+var _clash_focus: Vector3 = Vector3.ZERO
 
 
 ## Records Time.get_ticks_usec() into the benchmark script's shared timestamp
@@ -173,7 +174,8 @@ func _run() -> void:
 	var center: Vector2 = bounds.position + bounds.size * 0.5
 	var ground_y: float = float(map.call("get_ground_height", Vector3(center.x, 0.0, center.y)))
 	rig.call("configure_bounds", bounds)
-	rig.call("set_focus_immediate", Vector3(center.x, ground_y, center.y))
+	_clash_focus = Vector3(center.x, ground_y, center.y)
+	rig.call("set_focus_immediate", _clash_focus)
 	if not is_zero_approx(_zoom_steps):
 		rig.call("zoom_by", _zoom_steps)
 		var target_distance: Variant = rig.get("_distance_target")
@@ -830,6 +832,98 @@ func _run_cpu_probes(match_scene: Node, world: Node, active: Array[int]) -> void
 				motion.position = center_screen
 				input_controller.call("_unhandled_input", motion)
 			)
+	if cursor != null and input_controller != null and cursor.has_method("set_mouse_position_override") \
+			and cursor.has_method("update_now"):
+		var hover_cache: Variant = input_controller.get("_hover_pick_cache")
+		var cursor_iters: int = maxi(iters, 20)
+		if rig != null and rig.has_method("set_focus_immediate"):
+			rig.call("set_focus_immediate", _clash_focus)
+		if hover_cache != null and hover_cache.has_method("reset_stats"):
+			hover_cache.call("reset_stats")
+		var moving_index: Array[int] = [0]
+		_time_callable("cursor_moving_update_now", cursor_iters, func() -> void:
+			moving_index[0] += 1
+			cursor.call("set_mouse_position_override", center_screen + Vector2(
+				float(moving_index[0] % 13) * 11.0 - 66.0,
+				float(moving_index[0] % 7) * 9.0 - 27.0
+			))
+			cursor.call("update_now")
+		)
+		if hover_cache != null and hover_cache.has_method("get_stats"):
+			var moving_stats: Dictionary = hover_cache.call("get_stats") as Dictionary
+			print("X11_BENCH_CURSOR_MOVING_STATS %s" % _format_dict({
+				"polls": int(moving_stats.get("polls", 0)),
+				"hits": int(moving_stats.get("hits", 0)),
+				"hit_rate": float(moving_stats.get("hit_rate", 0.0)),
+				"repicks": int(moving_stats.get("repicks", 0)),
+				"broadphase_repicks": int(moving_stats.get("broadphase_repicks", 0)),
+				"full_repicks": int(moving_stats.get("full_repicks", 0)),
+				"avg_candidates": float(moving_stats.get("avg_candidate_count", 0.0)),
+				"last_candidates": int(moving_stats.get("last_candidate_count", 0)),
+				"avg_pick_ms": float(moving_stats.get("avg_pick_usec", 0)) / 1000.0,
+				"max_pick_ms": float(moving_stats.get("max_pick_usec", 0)) / 1000.0,
+				"avg_repick_ms": float(moving_stats.get("avg_repick_usec", 0)) / 1000.0,
+				"max_repick_ms": float(moving_stats.get("max_repick_usec", 0)) / 1000.0,
+			}))
+		if rig != null and rig.has_method("set_focus_immediate") and rig.has_method("get_focus_point"):
+			if hover_cache != null and hover_cache.has_method("reset_stats"):
+				hover_cache.call("reset_stats")
+			rig.call("set_focus_immediate", _clash_focus)
+			cursor.call("set_mouse_position_override", center_screen)
+			var focus_base: Vector3 = _clash_focus
+			var pan_index: Array[int] = [0]
+			_time_callable("cursor_edge_pan_update_now", cursor_iters, func() -> void:
+				pan_index[0] += 1
+				var direction: float = -1.0 if pan_index[0] % 2 == 0 else 1.0
+				rig.call("set_focus_immediate", focus_base + Vector3(direction * float(pan_index[0]) * 0.2, 0.0, 0.0))
+				cursor.call("update_now")
+			)
+			if hover_cache != null and hover_cache.has_method("get_stats"):
+				var pan_stats: Dictionary = hover_cache.call("get_stats") as Dictionary
+				print("X11_BENCH_CURSOR_EDGE_PAN_STATS %s" % _format_dict({
+					"polls": int(pan_stats.get("polls", 0)),
+					"hits": int(pan_stats.get("hits", 0)),
+					"hit_rate": float(pan_stats.get("hit_rate", 0.0)),
+					"repicks": int(pan_stats.get("repicks", 0)),
+					"broadphase_repicks": int(pan_stats.get("broadphase_repicks", 0)),
+					"full_repicks": int(pan_stats.get("full_repicks", 0)),
+					"camera_revalidations": int(pan_stats.get("camera_revalidations", 0)),
+					"suppressed_repicks": int(pan_stats.get("suppressed_repicks", 0)),
+					"last_candidates": int(pan_stats.get("last_candidate_count", 0)),
+					"avg_pick_ms": float(pan_stats.get("avg_pick_usec", 0)) / 1000.0,
+					"max_pick_ms": float(pan_stats.get("max_pick_usec", 0)) / 1000.0,
+					"avg_repick_ms": float(pan_stats.get("avg_repick_usec", 0)) / 1000.0,
+					"max_repick_ms": float(pan_stats.get("max_repick_usec", 0)) / 1000.0,
+				}))
+	if OS.get_environment("BENCH_PICK_PARITY").strip_edges() == "1" and input_controller != null \
+			and input_controller.has_method("pick_entity"):
+		var hover_cache: Variant = input_controller.get("_hover_pick_cache")
+		if hover_cache != null and hover_cache.has_method("clear"):
+			hover_cache.call("clear")
+		var checked: int = 0
+		var non_null: int = 0
+		var mismatches: int = 0
+		var viewport_rect: Vector2 = root.get_visible_rect().size
+		for row: int in range(-2, 3):
+			for col: int in range(-4, 5):
+				var probe_pos: Vector2 = viewport_rect * 0.5 + Vector2(
+					float(col) * viewport_rect.x * 0.09,
+					float(row) * viewport_rect.y * 0.11
+				)
+				var cached_pick: Variant = input_controller.call("pick_entity", probe_pos)
+				var full_pick: Variant = input_controller.call("pick_entity", probe_pos, true)
+				checked += 1
+				if full_pick != null:
+					non_null += 1
+				if cached_pick != full_pick:
+					mismatches += 1
+					if mismatches <= 5:
+						var cached_pos: Variant = (cached_pick as Node3D).global_position if cached_pick is Node3D else Vector3.ZERO
+						var full_pos: Variant = (full_pick as Node3D).global_position if full_pick is Node3D else Vector3.ZERO
+						print("X11_BENCH_PICK_PARITY_MISMATCH pos=%s cached=%s@%s full=%s@%s" % [
+							str(probe_pos), str(cached_pick), str(cached_pos), str(full_pick), str(full_pos)
+						])
+		print("X11_BENCH_PICK_PARITY checked=%d non_null=%d mismatches=%d" % [checked, non_null, mismatches])
 	var picker: Node = match_scene.call("get_world_picker") as Node if match_scene.has_method("get_world_picker") else null
 	if picker != null and picker.has_method("pick_ground"):
 		var pick_index: int = 0

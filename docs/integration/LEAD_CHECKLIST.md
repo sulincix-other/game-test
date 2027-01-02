@@ -4,7 +4,15 @@ Pending wiring tasks collected from agent reports; do them when the owning files
 
 ## Core / presentation hooks
 
-## Rev 138 — 1000v1000 VFX phase slices + health-bar mass observe/priority precompute (2027-01-02, uncommitted on `dc488ee`)
+## Rev 139 — SKILLS.md playbook + Slice 1 hover cache correctness, broadphase & telemetry (2027-01-02, uncommitted on `96e54be`)
+
+- [x] Consulted Google AI Mode + ChatGPT with Rev 138 project brief; saved canonical `SKILLS.md` verbatim from ChatGPT (root) and Google raw response (`docs/SKILLS_GOOGLE_RAW.md`).
+- [x] Followed SKILLS.md Slice 1: fixed projection-cache permanent-skip correctness bug (dense sweep 20/45 → 0/45 mismatches), lazy exact threshold + typed radius cache reuse, deterministic entity-id tie-break; new `SkirmishPickBroadphase` (corner ground rays + edge-pan plane fallback) and `SkirmishWorld.collect_pick_candidates_in_rect`/`get_pick_state_version`; hover cache camera-only revalidation + 120 ms motion throttle + camera-stop repick + full telemetry stats; input controller wiring (996 lines).
+- [x] Bench probes: clash-center focus reset, moving cursor, edge-pan, `BENCH_PICK_PARITY=1` 45-point full-vs-hover parity sweep.
+- [x] Validation: targeted 10 suites **71 tests / 0 failed** (`/tmp/opencode/rev139_tests.log`); validator 227 `.tres` 0/0; hygiene 4/4; rendered `/tmp/opencode/rev139_final2.log` state_hash `1567378135`, 0 errors (`SkirmishCursor` manual 3.658→0.024 ms, moving p95 0.364 ms, edge-pan p95 0.081 ms, 0 full repicks, parity 0/45 mismatches); CODEBASE_MAP `96e54be-rev139` clean; diff check clean.
+- [ ] Remaining: SKILLS.md slices 2–12; full suite + pre-existing ferry test; 8p liveness not rerun (presentation-only); commit/push.
+
+## Rev 138 — 1000v1000 VFX phase slices + health-bar mass observe/priority precompute (2027-01-02, committed `96e54be` on `dc488ee`)
 
 - [x] `BattlefieldVfxController` pre-sorted phase slices (masks 7/3/1/0, non-unit records preserved per slice at sorted order) + calm typed-unit fast path; exact parity/order test added.
 - [x] Health bars: merged calm/mass observe pass, inline exact priority with `Observation.priority_ready`, rank consume/clear flags, generic observe resets; 2 ranking tests added; removed duplicate `try_skip_calm_unit`.

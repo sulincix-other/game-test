@@ -572,6 +572,8 @@ var _passive_income_version: int = 0
 var _resource_node_revision: int = 0
 ## Bumped whenever the building layout (member/count/footprint/yaw) changes.
 var _building_layout_revision: int = 0
+## Reusable scratch for hover-pick broadphase resource queries.
+var _pick_resource_scratch: Array[ResourceNodeEntity] = []
 ## Bounds-check cache: static resource nodes are validated once on registration
 ## while only living animals are rechecked each simulation tick.
 var _bounds_new_resource_nodes: Array[ResourceNodeEntity] = []
@@ -3140,6 +3142,41 @@ func get_actor_entities() -> Array[Node3D]:
 		if is_instance_valid(building) and building.is_alive() and not building.is_natural_feature():
 			result.append(building)
 	return result
+
+
+## Revisions that change which non-unit selectable entities exist or can be
+## picked (visibility/fog revisions are tracked separately by the pick cache).
+func get_pick_state_version() -> int:
+	return _building_layout_revision * 73856093 ^ _resource_node_revision * 19349663
+
+
+## Presentation-only hover-pick broadphase: appends selectable entities near
+## [param rect] (XZ world rectangle) into [param out_nodes]. Uses the resolved
+## unit spacing grid, scans all buildings (few, large pick radii) and the shared
+## resource spatial index; callers still run the exact geometric picker on the
+## returned candidates. Returns false when no broadphase can be provided.
+func collect_pick_candidates_in_rect(rect: Rect2, out_nodes: Array) -> bool:
+	if _unit_spacing != null and _unit_spacing.can_query_land_rect() \
+			and not _unit_spacing.has_naval_units():
+		for unit: SkirmishUnitEntity in _unit_spacing.collect_land_units_in_rect(rect):
+			if is_instance_valid(unit) and unit._state != null and unit._state._is_alive:
+				out_nodes.append(unit)
+	else:
+		for unit: SkirmishUnitEntity in _unit_entities:
+			if not is_instance_valid(unit) or unit._state == null or not unit._state._is_alive:
+				continue
+			var unit_pos: Vector3 = unit.position
+			if rect.has_point(Vector2(unit_pos.x, unit_pos.z)):
+				out_nodes.append(unit)
+	for building: BuildingEntity in _building_entities:
+		if is_instance_valid(building) and building.is_alive() and not building.is_natural_feature():
+			out_nodes.append(building)
+	_pick_resource_scratch.clear()
+	_world3_entity_hooks.collect_resource_nodes_in_rect(rect, _pick_resource_scratch, true)
+	for node: ResourceNodeEntity in _pick_resource_scratch:
+		if is_instance_valid(node) and node.is_alive() and not node.is_carried():
+			out_nodes.append(node)
+	return true
 
 
 ## Selectable entities eligible for right-click/attack target picking.
