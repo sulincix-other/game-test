@@ -607,12 +607,6 @@ func _collect_observations(
 				and HEALTH_BAR_CANDIDATES.is_offscreen_calm_unit(entry, entity, self):
 			entry.seen_token = token
 			continue
-		if mass and entry.kind == HealthBarRules.KIND_UNIT \
-				and entry.static_cached and not entry.is_worker and not entry.is_hero \
-				and not entry.needed and entry.alpha <= 0.0 and entry.hostile_owner != -2:
-			if HEALTH_BAR_CANDIDATES.try_skip_calm_unit(entry, entity, _clock):
-				entry.seen_token = token
-				continue
 		if mass and entry.unit_entity != null and entry.static_cached \
 				and not entry.is_worker and not entry.is_hero:
 			if HEALTH_BAR_CANDIDATES.observe_mass_unit(self, entry, observations, token):
@@ -715,6 +709,8 @@ func _observe_into(
 		else:
 			max_health = _call_float(entity, &"get_max_health", 0.0)
 	var ratio: float = clampf(health / max_health, 0.0, 1.0) if max_health > 0.0 else 0.0
+	obs.priority = -1.0
+	obs.priority_ready = false
 	obs.entity_id = entity_id
 	obs.kind = kind
 	obs.owner_player_id = unit.owner_player_id if unit != null else _read_owner_id(entity)

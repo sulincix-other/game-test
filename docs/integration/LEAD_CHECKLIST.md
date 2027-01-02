@@ -4,7 +4,15 @@ Pending wiring tasks collected from agent reports; do them when the owning files
 
 ## Core / presentation hooks
 
-## Rev 137 — Hover pick projection cache (next MCP loop, 2027-01-02, uncommitted on `e6b76f3`)
+## Rev 138 — 1000v1000 VFX phase slices + health-bar mass observe/priority precompute (2027-01-02, uncommitted on `dc488ee`)
+
+- [x] `BattlefieldVfxController` pre-sorted phase slices (masks 7/3/1/0, non-unit records preserved per slice at sorted order) + calm typed-unit fast path; exact parity/order test added.
+- [x] Health bars: merged calm/mass observe pass, inline exact priority with `Observation.priority_ready`, rank consume/clear flags, generic observe resets; 2 ranking tests added; removed duplicate `try_skip_calm_unit`.
+- [x] Bench tool `batch_root_only` lookup guard removes manual-profile script error.
+- [x] Validation: targeted 14 suites **83 tests / 0 failed** (`/tmp/opencode/rev138_tests.log`); hygiene 4/4; validator 227 `.tres` 0/0; rendered Wayland probe `/tmp/opencode/rev138_final.log` state_hash `1567378135` unchanged, 0 errors (`BattlefieldVfx` 2.059→0.873 ms, `health_rank_only` 1.540→0.137 ms, `health_observe_step` 4.761→4.295 ms); CODEBASE_MAP `dc488ee-rev138` clean; diff check clean.
+- [ ] Remaining: cursor pan repick, animations/multimesh, health observe entry churn, moving-cursor probe, full suite, Windows runtime smoke, 60 FPS, pre-existing ferry test, commit/push.
+
+## Rev 137 — Hover pick projection cache (next MCP loop, 2027-01-02, committed `dc488ee` on `e6b76f3`)
 
 - [x] Both MCPs chose D2 cursor hover-pick broadphase/cache.
 - [x] Applied optional `projection_cache`/`PickProjection` in `SkirmishPicking.pick_entity`; `SkirmishHoverPickCache` owns cache, clears on camera state changes; exact selection/visibility/tie checks; new cached-vs-uncached invalidation test.

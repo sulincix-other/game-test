@@ -1,4 +1,20 @@
-# Post-1.3.0 large-battle optimization (Rev 90, 2026-12-29; latest wave Rev 119)
+# Post-1.3.0 large-battle optimization (Rev 90, 2026-12-29; latest wave Rev 138)
+
+## Rev 138 — 1000v1000 VFX phase slices + health-bar mass observe/priority precompute (2027-01-02, base `dc488ee`)
+
+Presentation-only wave continuing the 2,000-unit 60 FPS target; server authority, deterministic simulation/RoutePlanner, fixed manual graphics quality, full 3D models/limb animation preserved.
+
+### Changes
+
+- **VFX phase slices:** `BattlefieldVfxController._ensure_sorted_records` now builds pre-sorted `_scan_phase_lists` (mask 7 for >1024 tracked, 3 for >512, 1 for >64, 0/small single list). Non-unit records are copied into every slice at their sorted position so the previous entity-id sorted iteration order and spawn order are preserved exactly. `_tick_tracked` visits only the current `(-_scan_frame) & mask` slice instead of scanning ~2,000 records and skipping 7/8 every frame.
+- **VFX calm fast path:** typed `SkirmishUnitEntity` records that are visible, alive, non-worker/non-healer, with no health drop and no ranged cooldown activity update `last_pos` and skip visibility query/timers/property writes for that scan. Active/edge cases (health drop, ranged attack/cooldown, worker/healer, dead, hidden/stale visibility) keep the original path.
+- **Health bars:** merged the separate calm-skip and mass-observe helpers into one `observe_mass_unit` pass that reads health/max/ratio/task/selected/cooldown once per candidate; computes the exact `HealthBarRules.priority()` unit score inline while locals are live and sets `Observation.priority_ready`; `rank_observations` honors precomputed priority and clears the flag after each rank; generic `_observe_into` resets `priority`/`priority_ready`. Removed the duplicate `try_skip_calm_unit` helper/path.
+- **Tooling:** `tools/bench_1000v1000_x11.gd` guards the removed `batch_root_only` property lookup so manual-profile probes run without a script error.
+
+### Evidence & validation
+
+- Rendered Wayland Forward+ 1000v1000 (RX 7900 XT, 1280x720, `BENCH_FRAMES=20 BENCH_WARMUP=8 BENCH_MANUAL_PROFILE=1 BENCH_NODE_PROFILE=1 BENCH_FRAME_BREAKDOWN=1 BENCH_CPU_PROBES=1 BENCH_PROBE_ITERS=5`), baseline `/tmp/opencode/rev138_base.log` → final `/tmp/opencode/rev138_final.log`: state_hash `1567378135` identical, 2008 units, 786 draws unchanged, screenshot ok, 0 script errors. `BattlefieldVfx` manual avg **2.059→0.873 ms** (max 5.642→2.404); `vfx_tick_tracked` **0.731→0.253 ms**; `vfx_advance` avg 2.153→1.612 ms (intermediate run 0.868; p50 final 0.443; host noise). `health_rank_only` **1.540→0.137 ms**; `health_observe_step` avg **4.761→4.295 ms** (p50 4.107→3.391, max 7.575→6.793); `health_bars_advance` **2.471→1.929 ms**; `WorldHealthBars` manual avg **0.881→0.757 ms** (max 9.550→5.184). Frame avg 55.716→46.769 ms but host process-span noise (15.976 vs 28.471 ms) makes FPS comparison inconclusive; no FPS claim.
+- New tests: `test_cannon_models_vfx.gd::test_phase_sliced_vfx_scan_matches_entity_parity_order`; `test_hud_visual_anchors.gd::test_rank_observations_precomputed_priority_matches_rules` + `test_rank_observations_precomputed_flag_is_recomputed_next_call`. Targeted 14 suites **83 tests / 0 failed** (`/tmp/opencode/rev138_tests.log`); hygiene 4/4; validator 227 `.tres` 0/0; `CODEBASE_MAP.md` regenerated (`dc488ee-rev138`); `git diff --check` clean.
 
 ## Rev 119 — Visual batching/construction fixes + optional behind-building marker removal (2026-12-31, base `831d2ad`)
 

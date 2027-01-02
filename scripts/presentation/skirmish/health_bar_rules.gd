@@ -150,6 +150,8 @@ class Observation:
 	var hero_mounted: bool = false
 	## Cached priority score for ranking (set by WorldHealthBarLayer each observe).
 	var priority: float = -1.0
+	## True when the mass observer already computed [member priority] this cycle.
+	var priority_ready: bool = false
 
 	func duplicate_observation() -> Observation:
 		var copy: Observation = Observation.new()

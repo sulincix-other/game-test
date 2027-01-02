@@ -1301,7 +1301,8 @@ func _run_manual_frame_profile(match_scene: Node, world: Node) -> void:
 				idle_record_count += 1
 			if bool((raw_rec as Object).get("was_hidden")):
 				hidden_record_count += 1
-			if bool((raw_rec as Object).get("batch_root_only")):
+			var root_only_raw: Variant = (raw_rec as Object).get("batch_root_only")
+			if root_only_raw is bool and bool(root_only_raw as bool):
 				root_only_count += 1
 		print("X11_BENCH_MANUAL_ANIM_STATE tracked=%d idle_lod=%d hidden=%d root_only=%d" % [
 			tracked_map.size(), idle_record_count, hidden_record_count, root_only_count

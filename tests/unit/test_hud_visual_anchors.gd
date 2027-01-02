@@ -2,6 +2,8 @@ extends "res://tests/framework/test_case.gd"
 ## Pure unit tests for HUD visual anchors after the unit/building/ship scale
 ## pass: world health-bar anchor heights and unit selection/picking radii.
 
+const HealthBarCandidates = preload("res://scripts/presentation/skirmish/health_bar_candidates.gd")
+
 func _obs(radius: float, naval: bool, hero: bool) -> HealthBarRules.Observation:
 	var observation := HealthBarRules.Observation.new()
 	observation.selection_radius = radius
@@ -420,3 +422,83 @@ func test_observation_duplicate_copies_anchor_fields() -> void:
 	assert_true(copy.hero_mounted)
 	assert_eq(copy.selection_radius, 2.1)
 	assert_true(copy.is_naval)
+
+
+func _candidate_obs(
+	entity_id: int, ratio: float, selected: bool, attack: bool,
+	elapsed_combat: float, elapsed_damage: float
+) -> HealthBarRules.Observation:
+	var obs := HealthBarRules.Observation.new()
+	obs.entity_id = entity_id
+	obs.kind = HealthBarRules.KIND_UNIT
+	obs.health = 100.0 * ratio
+	obs.max_health = 100.0
+	obs.health_ratio = ratio
+	obs.selected = selected
+	obs.in_attack_task = attack
+	obs.elapsed_since_combat = elapsed_combat
+	obs.elapsed_since_damage = elapsed_damage
+	return obs
+
+
+func test_rank_observations_precomputed_priority_matches_rules() -> void:
+	var specs: Array = [
+		[101, 1.0, true, false, 999.0, 999.0],
+		[102, 0.5, false, true, 0.0, 0.0],
+		[103, 0.9, false, false, 1.0, 0.5],
+		[104, 1.0, false, false, 3.9, 999.0],
+		[105, 0.2, false, false, 999.0, 999.0],
+	]
+	var for_rules: Array[HealthBarRules.Observation] = []
+	var for_candidates: Array[HealthBarRules.Observation] = []
+	for spec: Array in specs:
+		for_rules.append(_candidate_obs(
+			int(spec[0]), float(spec[1]), bool(spec[2]), bool(spec[3]),
+			float(spec[4]), float(spec[5])
+		))
+		for_candidates.append(_candidate_obs(
+			int(spec[0]), float(spec[1]), bool(spec[2]), bool(spec[3]),
+			float(spec[4]), float(spec[5])
+		))
+	var expected: Array[HealthBarRules.Observation] = HealthBarRules.rank_observations(for_rules)
+	for obs: HealthBarRules.Observation in for_candidates:
+		obs.priority = HealthBarRules.priority(obs)
+		obs.priority_ready = true
+	var ranked: Array[HealthBarRules.Observation] = HealthBarCandidates.rank_observations(for_candidates)
+	assert_eq(ranked.size(), expected.size(), "ranked count matches rules")
+	for index: int in range(mini(ranked.size(), expected.size())):
+		assert_eq(ranked[index].entity_id, expected[index].entity_id, "rank %d id parity" % index)
+		assert_almost_eq(
+			ranked[index].priority, HealthBarRules.priority(expected[index]), 0.0001,
+			"priority parity"
+		)
+	for obs: HealthBarRules.Observation in for_candidates:
+		assert_false(obs.priority_ready, "rank consumes the precomputed priority flag")
+
+
+func test_rank_observations_precomputed_flag_is_recomputed_next_call() -> void:
+	var observations: Array[HealthBarRules.Observation] = []
+	for index: int in range(70):
+		observations.append(_candidate_obs(
+			200 + index, 0.6 if index % 2 == 0 else 0.9, index == 5, false, 999.0,
+			-1000000.0 if index % 2 == 0 else 999.0
+		))
+	for obs: HealthBarRules.Observation in observations:
+		assert_true(HealthBarRules.is_bar_needed(obs), "fixture observation needs a bar")
+		obs.priority = 123.0 if obs.entity_id == 200 else 1.0
+		obs.priority_ready = true
+	var ranked: Array[HealthBarRules.Observation] = HealthBarCandidates.rank_observations(observations)
+	assert_eq(ranked.size(), HealthBarRules.MAX_VISIBLE_BARS, "top-K capped")
+	assert_eq(ranked[0].entity_id, 200, "honors precomputed priority")
+	for index: int in range(1, ranked.size()):
+		var previous: HealthBarRules.Observation = ranked[index - 1]
+		var current: HealthBarRules.Observation = ranked[index]
+		assert_true(
+			previous.priority > current.priority
+			or (is_equal_approx(previous.priority, current.priority) and previous.entity_id < current.entity_id),
+			"deterministic priority/id order"
+		)
+	# Flags were consumed; a second call recomputes real priorities from state.
+	var second_ranked: Array[HealthBarRules.Observation] = HealthBarCandidates.rank_observations(observations)
+	for obs: HealthBarRules.Observation in second_ranked:
+		assert_true(is_equal_approx(obs.priority, HealthBarRules.priority(obs)), "recomputed priority")

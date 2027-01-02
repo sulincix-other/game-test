@@ -61,7 +61,8 @@ var _world: Node3D = null
 var _tracked: Dictionary = {}          # int entity_id -> VfxRecords.TrackedEntity
 var _tracked_order_dirty: bool = true
 var _tracked_ids: Array[int] = []
-var _sorted_records: Array[VfxRecords.TrackedEntity] = []
+var _scan_phase_mask: int = 0
+var _scan_phase_lists: Array[Array] = []
 var _building_records: Array[VfxRecords.TrackedEntity] = []
 var _world_connections: Array = []     # [Signal, Callable]
 var _effects: Array[VfxRecords.EffectRecord] = []
@@ -160,7 +161,8 @@ func detach() -> void:
 	_tracked.clear()
 	_tracked_order_dirty = true
 	_tracked_ids.clear()
-	_sorted_records.clear()
+	_scan_phase_mask = 0
+	_scan_phase_lists.clear()
 	_building_records.clear()
 	clear_effects()
 	_spawned_counts.clear()
@@ -242,7 +244,8 @@ func _reconcile_world() -> void:
 		_world_connections.clear()
 		_tracked.clear()
 		_tracked_order_dirty = true
-		_sorted_records.clear()
+		_scan_phase_mask = 0
+		_scan_phase_lists.clear()
 		_building_records.clear()
 		return
 	if _world == null:
@@ -318,19 +321,34 @@ func _sorted_tracked_ids() -> Array[int]:
 	return _tracked_ids
 
 
+## Rebuilds deterministic scan slices (already sorted by entity id) so the mass
+## tick only visits its 1/8, 1/4 or 1/2 unit phase instead of scanning and
+## skipping every tracked entity each frame. Non-unit records appear in every
+## slice at their sorted position, preserving exact spawn ordering.
 func _ensure_sorted_records() -> void:
 	if not _tracked_order_dirty:
 		return
 	_sorted_tracked_ids()
-	_sorted_records.clear()
 	_building_records.clear()
+	var tracked_now: int = _tracked.size()
+	_scan_phase_mask = 7 if tracked_now > 1024 else (3 if tracked_now > 512 else (1 if tracked_now > 64 else 0))
+	var list_count: int = _scan_phase_mask + 1 if _scan_phase_mask > 0 else 1
+	_scan_phase_lists.clear()
+	for _list_index: int in range(list_count):
+		var records: Array = []
+		_scan_phase_lists.append(records)
 	for entity_id: int in _tracked_ids:
 		var record: VfxRecords.TrackedEntity = _tracked.get(entity_id) as VfxRecords.TrackedEntity
 		if record == null:
 			continue
-		_sorted_records.append(record)
 		if record.kind == &"building":
 			_building_records.append(record)
+		if record.kind == &"unit" and _scan_phase_mask > 0:
+			var bucket: Array = _scan_phase_lists[entity_id & _scan_phase_mask]
+			bucket.append(record)
+		else:
+			for slice: Array in _scan_phase_lists:
+				slice.append(record)
 
 
 func _track_entity(entity: Node3D, entity_id: int) -> void:
@@ -445,17 +463,14 @@ func _tick_tracked(step: float) -> void:
 				tower_count += 1
 	if _tower_scratch.size() > tower_count:
 		_tower_scratch.resize(tower_count)
-	var stagger_units: bool = _tracked.size() > 64
-	# Massive battles spread the presentation-only state scan over more phases
-	# (8 phases above 1,024 tracked); small/medium battles keep the 2-phase
-	# cadence and VFX timing tests unchanged.
-	var tracked_now: int = _tracked.size()
-	var stagger_mask: int = 7 if tracked_now > 1024 else (3 if tracked_now > 512 else 1)
-	for record: VfxRecords.TrackedEntity in _sorted_records:
+	# Massive battles visit one pre-sorted phase slice per frame (8 phases above
+	# 1,024 tracked, matching the previous stagger mask); small/medium battles
+	# keep their existing cadence and VFX timing tests unchanged.
+	var scan_records: Array = _scan_phase_lists[
+		(-_scan_frame) & _scan_phase_mask if _scan_phase_mask > 0 else 0
+	]
+	for record: VfxRecords.TrackedEntity in scan_records:
 		if record == null:
-			continue
-		if stagger_units and record.kind == &"unit" \
-				and ((record.entity_id + _scan_frame) & stagger_mask) != 0:
 			continue
 		var entity: Node3D = record.entity
 		if not is_instance_valid(entity):
@@ -470,6 +485,22 @@ func _tick_tracked(step: float) -> void:
 			_tick_entity(record, step, _tower_scratch)
 			continue
 		var pos: Vector3 = unit.position
+		# Calm visible combat units (alive, no health drop, no ranged cooldown
+		# activity) need no visibility query, timers or state writes this scan.
+		var fast_state: UnitState = unit._state
+		if fast_state != null and fast_state._is_alive and record.visible_cached \
+				and not record.was_hidden and not record.is_worker and not record.is_healer:
+			var calm: bool = true
+			if record.has_health \
+					and fast_state._current_health < record.last_health - HEALTH_DROP_EPSILON:
+				calm = false
+			elif record.has_cooldown:
+				var fast_task: StringName = unit._task
+				if fast_task == &"attack" or record.last_cooldown > 0.0:
+					calm = false
+			if calm:
+				record.last_pos = pos
+				continue
 		if _has_visibility_provider:
 			var vis_ok: bool = record.visible_cached
 			if not record.visibility_checked or _clock >= record.next_visibility_check:

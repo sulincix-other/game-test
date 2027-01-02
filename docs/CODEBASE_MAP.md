@@ -1,7 +1,7 @@
 # Wars of Zurna — Codebase Map (variables, scripts, scenes, data)
 
 > Auto-generated from the live filesystem by `tools/generate_codebase_map.py`; do not edit by hand. Regenerate after structural changes.
-> Generated: 2027-01-02 | Revision: `e6b76f3-rev137` | Scope: live tree scan (866 `.gd`, 19 `.tscn`, 227 `.tres`).
+> Generated: 2027-01-02 | Revision: `dc488ee-rev138` | Scope: live tree scan (866 `.gd`, 19 `.tscn`, 227 `.tres`).
 > Structural inventory only; runtime wiring, rules and limitations live in `docs/TECHNICAL_DESIGN.md`, `docs/GAME_DESIGN.md`, `docs/integration/*.md` and `docs/KNOWN_LIMITATIONS.md`.
 > Reproducible refresh: `python3 tools/generate_codebase_map.py --date YYYY-MM-DD --revision REV`; verify with `--check`.
 
@@ -17,10 +17,10 @@
 | `data/` | 229 | 0 | 0 | 227 | 0 | 0 |
 | `docs/` | 76 | 0 | 0 | 0 | 0 | 0 |
 | `scenes/` | 19 | 0 | 19 | 0 | 0 | 0 |
-| `scripts/` | 738 | 731 | 0 | 0 | 0 | 265,877 |
-| `tests/` | 114 | 114 | 0 | 0 | 110 | 25,107 |
-| `tools/` | 34 | 21 | 0 | 0 | 0 | 9,348 |
-| **Total** | 1,305 | 866 | 19 | 227 | 110 | 300,332 |
+| `scripts/` | 738 | 731 | 0 | 0 | 0 | 265,895 |
+| `tests/` | 114 | 114 | 0 | 0 | 110 | 25,235 |
+| `tools/` | 34 | 21 | 0 | 0 | 0 | 9,349 |
+| **Total** | 1,305 | 866 | 19 | 227 | 110 | 300,479 |
 
 ## 2. Scenes (`.tscn`) inventory
 
@@ -48,7 +48,7 @@
 
 ## 3. Scripts by layer (line counts, `class_name`)
 
-> 731 scripts in `scripts/`, 265,877 lines, 658 with `class_name` (`—` = none). Paths are relative to each layer directory and sorted by feature folder.
+> 731 scripts in `scripts/`, 265,895 lines, 658 with `class_name` (`—` = none). Paths are relative to each layer directory and sorted by feature folder.
 
 ### `scripts/ai/` — 49 scripts, 20,664 lines
 - `ai2_action_memory.gd` 172L `AiActionMemory` · `ai2_asset_maintenance.gd` 194L — · `ai2_controller_state.gd` 558L — · `ai2_cost_rules.gd` 72L —
@@ -186,8 +186,8 @@
   `skirmish/skirmish_view_sync.gd` 328L `SkirmishViewSync` · `skirmish/skirmish_wire.gd` 947L `SkirmishWire` · `skirmish/skirmish_wire_decode.gd` 838L `SkirmishWireDecode`
   `skirmish/skirmish_wire_details.gd` 584L `SkirmishWireDetails` · `skirmish/skirmish_wire_relics.gd` 160L `SkirmishWireRelics`
 
-### `scripts/presentation/` — 417 scripts, 146,759 lines
-- `animation/animation_animal_sync.gd` 47L — · `animation/animation_reconcile_job.gd` 57L — · `animation/battlefield_vfx_controller.gd` 947L `BattlefieldVfxController`
+### `scripts/presentation/` — 417 scripts, 146,777 lines
+- `animation/animation_animal_sync.gd` 47L — · `animation/animation_reconcile_job.gd` 57L — · `animation/battlefield_vfx_controller.gd` 978L `BattlefieldVfxController`
   `animation/combat_animation_feedback.gd` 67L `CombatAnimationFeedback` · `animation/fish_shoal_animator.gd` 286L `FishShoalAnimator`
   `animation/fish_shoal_tracker.gd` 272L `FishShoalTracker` · `animation/procedural_animation_binder.gd` 515L `ProceduralAnimationBinder`
   `animation/procedural_animator.gd` 980L `ProceduralAnimator` · `animation/procedural_animator_poses.gd` 308L `ProceduralAnimatorPoses`
@@ -294,8 +294,8 @@
   `performance/visibility_culling_queries.gd` 121L — · `performance/visibility_culling_ranges.gd` 33L `VisibilityCullingRanges`
   `performance/webgl_debug_probe.gd` 61L `WebglDebugProbe` · `rendering/occlusion_culling.gd` 119L `OcclusionCulling` · `selection/world_picker.gd` 115L `WorldPicker`
   `skirmish/garrison_alarm_input.gd` 69L `GarrisonAlarmInput` · `skirmish/garrison_aura_visual_layer.gd` 383L `GarrisonAuraVisualLayer`
-  `skirmish/guided_tutorial_panel.gd` 540L `GuidedTutorialPanel` · `skirmish/health_bar_candidates.gd` 379L — · `skirmish/health_bar_painter.gd` 200L —
-  `skirmish/health_bar_rules.gd` 485L `HealthBarRules` · `skirmish/health_bar_scheduling.gd` 213L — · `skirmish/hero_camera_occlusion_math.gd` 43L `HeroCameraOcclusionMath`
+  `skirmish/guided_tutorial_panel.gd` 540L `GuidedTutorialPanel` · `skirmish/health_bar_candidates.gd` 368L — · `skirmish/health_bar_painter.gd` 200L —
+  `skirmish/health_bar_rules.gd` 487L `HealthBarRules` · `skirmish/health_bar_scheduling.gd` 213L — · `skirmish/hero_camera_occlusion_math.gd` 43L `HeroCameraOcclusionMath`
   `skirmish/hero_mode_overlay.gd` 977L `HeroModeOverlay` · `skirmish/hero_third_person_controller.gd` 999L `HeroThirdPersonController` · `skirmish/hud3_commands.gd` 360L —
   `skirmish/hud3_input.gd` 146L — · `skirmish/hud3_layout.gd` 157L — · `skirmish/hud3_queries.gd` 71L — · `skirmish/hud3_setup.gd` 147L — · `skirmish/hud3_state_updates.gd` 253L —
   `skirmish/hud3_visibility.gd` 201L — · `skirmish/hud_chat_panel.gd` 296L — · `skirmish/hud_command_layer.gd` 167L — · `skirmish/hud_definition_glue.gd` 255L —
@@ -345,7 +345,7 @@
   `skirmish/territory_hud_model.gd` 392L `TerritoryHudModel` · `skirmish/territory_hud_panel.gd` 667L `TerritoryHudPanel`
   `skirmish/territory_site_visual.gd` 159L `TerritorySiteVisual` · `skirmish/territory_site_visual_layer.gd` 218L `TerritorySiteVisualLayer`
   `skirmish/unit_selection_radius_rules.gd` 70L `UnitSelectionRadiusRules` · `skirmish/wall_chain_ghost_preview.gd` 920L `WallChainGhostPreview`
-  `skirmish/world_health_bar_layer.gd` 975L `WorldHealthBarLayer` · `ui/controller_hint_bar.gd` 246L `ControllerHintBar` · `ui/guided_tutorial_state.gd` 108L `GuidedTutorialState`
+  `skirmish/world_health_bar_layer.gd` 971L `WorldHealthBarLayer` · `ui/controller_hint_bar.gd` 246L `ControllerHintBar` · `ui/guided_tutorial_state.gd` 108L `GuidedTutorialState`
   `ui/help_content_builder.gd` 921L `HelpContentBuilder` · `ui/help_content_sections.gd` 528L `HelpContentSections` · `ui/help_overlay.gd` 662L `HelpOverlay`
   `ui/inspect_building_tier_info.gd` 198L `InspectBuildingTierInfo` · `ui/inspect_character_guide.gd` 974L `InspectCharacterGuide`
   `ui/inspect_content_builder.gd` 996L `InspectContentBuilder` · `ui/inspect_content_format.gd` 519L `InspectContentFormat` · `ui/inspect_guide_format.gd` 550L `InspectGuideFormat`
@@ -462,7 +462,7 @@
 
 ## 5. Tests inventory (`tests/**`)
 
-> 110 test suites (107 unit, 3 integration, 0 other), 24,702 lines, 816 `func test_*` cases; plus 4 framework/runner scripts.
+> 110 test suites (107 unit, 3 integration, 0 other), 24,830 lines, 819 `func test_*` cases; plus 4 framework/runner scripts.
 
 ### Test suites
 
@@ -499,7 +499,7 @@
 - `tests/unit/test_building_unit_pushout.gd` — 346 L, 8 tests
 - `tests/unit/test_building_upgrade_paths.gd` — 251 L, 7 tests
 - `tests/unit/test_cannon_models.gd` — 131 L, 3 tests
-- `tests/unit/test_cannon_models_vfx.gd` — 281 L, 6 tests
+- `tests/unit/test_cannon_models_vfx.gd` — 327 L, 7 tests
 - `tests/unit/test_castle_auto_fire_rules.gd` — 192 L, 33 tests
 - `tests/unit/test_castle_rules.gd` — 332 L, 5 tests
 - `tests/unit/test_code_hygiene.gd` — 172 L, 4 tests
@@ -519,7 +519,7 @@
 - `tests/unit/test_hero_damage_modifiers.gd` — 136 L, 26 tests
 - `tests/unit/test_hero_selection.gd` — 275 L, 4 tests
 - `tests/unit/test_hud_perf_optimizations.gd` — 228 L, 6 tests
-- `tests/unit/test_hud_visual_anchors.gd` — 422 L, 8 tests
+- `tests/unit/test_hud_visual_anchors.gd` — 504 L, 10 tests
 - `tests/unit/test_input_picking_performance.gd` — 336 L, 7 tests
 - `tests/unit/test_input_rebinding_persistence.gd` — 120 L, 7 tests
 - `tests/unit/test_kinematic_and_networking.gd` — 73 L, 6 tests
@@ -589,7 +589,7 @@
 
 > 34 files (21 `.gd`, 2 `.py`, 11 `.sh`).
 
-- `tools/balance_match_simulator.gd` — 966 L, `BalanceMatchSimulator` · `tools/balance_simulator.gd` — 622 L, `BalanceSimulator` · `tools/bench_1000v1000_x11.gd` — 1363 L
+- `tools/balance_match_simulator.gd` — 966 L, `BalanceMatchSimulator` · `tools/balance_simulator.gd` — 622 L, `BalanceSimulator` · `tools/bench_1000v1000_x11.gd` — 1364 L
   `tools/bench_100v100_x11.gd` — 562 L · `tools/bench_500v500_x11.gd` — 623 L · `tools/bench_8p_ai_x11.gd` — 607 L · `tools/bench_ai_decisions.gd` — 507 L
   `tools/bench_ai_quality.gd` — 202 L · `tools/bench_lib.gd` — 350 L · `tools/building_scene_benchmark.gd` — 188 L · `tools/capture_screenshots.gd` — 133 L
   `tools/check_perf_regression.gd` — 45 L · `tools/content_validator.gd` — 977 L, `ContentValidator` · `tools/export_all.sh` — 87 L · `tools/export_android.sh` — 162 L
@@ -649,4 +649,4 @@ bench_fast_rev77.json · bench_fast_rev80.json · bench_latest.json · environme
 post_1_3_0_optimization.md · wall_upgrade_economics_report.md · webgl_report.md
 ```
 
-<!-- summary: 731 scripts/265877 lines/658 class_names; 19 scenes; 227 resources; 110 suites/114 test .gd; 34 tool files; 76 docs -->
+<!-- summary: 731 scripts/265895 lines/658 class_names; 19 scenes; 227 resources; 110 suites/114 test .gd; 34 tool files; 76 docs -->

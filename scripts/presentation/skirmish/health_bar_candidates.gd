@@ -98,64 +98,6 @@ static func is_offscreen_calm_unit(
 	return camera.global_position.distance_squared_to(unit_pos) > max_draw * max_draw
 
 
-static func try_skip_calm_unit(entry: WorldHealthBarLayer.Entry, entity: Node3D, clock: float) -> bool:
-	# Typed direct-field fast path for mass skirmish armies (avoids 4 Callable
-	# dispatches per candidate per quarter-pass); callable fallback for others.
-	var unit: SkirmishUnitEntity = entry.unit_entity
-	var h_now: float = entry.last_health
-	var max_hp: float = entry.last_max_health
-	var ratio_now: float = 0.0
-	var task_now: StringName = &""
-	var selected: bool = false
-	var cooldown_active: bool = false
-	if unit != null:
-		var ustate: UnitState = unit._state
-		if ustate == null:
-			return false
-		h_now = ustate._current_health
-		max_hp = ustate.max_health if ustate.max_health > 0.0 else max_hp
-		ratio_now = clampf(h_now / max_hp, 0.0, 1.0) if max_hp > 0.0 else 0.0
-		task_now = unit._task
-		selected = unit._selected
-		cooldown_active = unit._attack_cooldown > HealthBarRules.ATTACK_COOLDOWN_EPSILON
-	else:
-		if entry.health_callable.is_valid():
-			var raw_health: Variant = entry.health_callable.call()
-			if raw_health is float or raw_health is int:
-				h_now = float(raw_health)
-		ratio_now = clampf(h_now / max_hp, 0.0, 1.0) if max_hp > 0.0 else 0.0
-		if entry.task_callable.is_valid():
-			var raw_task: Variant = entry.task_callable.call()
-			if raw_task is StringName:
-				task_now = raw_task as StringName
-			elif raw_task is String:
-				task_now = StringName(raw_task)
-		if entry.selected_callable.is_valid() and bool(entry.selected_callable.call()):
-			selected = true
-		if entry.cooldown_callable.is_valid():
-			var raw_cd: Variant = entry.cooldown_callable.call()
-			if (raw_cd is float or raw_cd is int) and float(raw_cd) > HealthBarRules.ATTACK_COOLDOWN_EPSILON:
-				cooldown_active = true
-	if ratio_now < 1.0 - HealthBarRules.DAMAGED_EPSILON:
-		return false
-	if task_now == HealthBarRules.ATTACK_TASK_ID:
-		return false
-	if selected:
-		return false
-	if (
-		clock - entry.last_damage_time <= HealthBarRules.UNIT_COMBAT_LINGER + 0.0001
-		or clock - entry.last_combat_time <= HealthBarRules.UNIT_COMBAT_LINGER + 0.0001
-	):
-		return false
-	if cooldown_active:
-		return false
-	entry.last_ratio = ratio_now
-	entry.last_health = h_now
-	entry.last_max_health = max_hp
-	entry.needed = false
-	return true
-
-
 static func _entity_id(entity: Node3D) -> int:
 	var raw: Variant = entity.get("entity_id")
 	if raw is int or raw is float:
@@ -246,7 +188,10 @@ static func rank_observations(
 	if limit == 0:
 		return [] as Array[HealthBarRules.Observation]
 	for obs_item: HealthBarRules.Observation in observations:
-		obs_item.priority = HealthBarRules.priority(obs_item) if obs_item != null else -1.0
+		if obs_item == null:
+			continue
+		if not obs_item.priority_ready:
+			obs_item.priority = HealthBarRules.priority(obs_item)
 	if observations.size() > limit:
 		# Exact top-K selection before sorting: avoids a full O(n log n)
 		# custom-comparator sort of all 2,000 observations every cycle.
@@ -306,6 +251,7 @@ static func rank_observations(
 				return a.priority > b.priority
 			return a.entity_id < b.entity_id
 		)
+		_clear_priority_ready(observations)
 		return selected
 	observations.sort_custom(func(a: HealthBarRules.Observation, b: HealthBarRules.Observation) -> bool:
 		if not is_equal_approx(a.priority, b.priority):
@@ -314,11 +260,19 @@ static func rank_observations(
 	)
 	var kept: Array[HealthBarRules.Observation] = []
 	kept.assign(observations)
+	_clear_priority_ready(observations)
 	return kept
 
+
+static func _clear_priority_ready(observations: Array[HealthBarRules.Observation]) -> void:
+	for obs_item: HealthBarRules.Observation in observations:
+		if obs_item != null:
+			obs_item.priority_ready = false
+
 ## Mass-battle observation fast path for existing non-hero, non-worker military
-## unit entries: skips generic duck-typed branches and static-field rewrites,
-## updating only dynamic health/combat/timer state with direct typed fields.
+## unit entries: merges the calm-unit skip with direct-field observation so each
+## candidate reads its health/task/cooldown once, and computes the exact unit
+## priority score while the values are already in locals.
 static func observe_mass_unit(
 	layer: WorldHealthBarLayer, entry: WorldHealthBarLayer.Entry,
 	observations: Array[HealthBarRules.Observation], token: int
@@ -329,10 +283,28 @@ static func observe_mass_unit(
 	var ustate: UnitState = unit._state
 	if ustate == null:
 		return false
-	var obs: HealthBarRules.Observation = entry.observation
 	var health: float = ustate._current_health
 	var max_health: float = ustate.max_health
 	var ratio: float = clampf(health / max_health, 0.0, 1.0) if max_health > 0.0 else 0.0
+	var task: StringName = unit._task
+	var selected: bool = false if layer._selection_empty else unit._selected
+	var cooldown_active: bool = unit._attack_cooldown > HealthBarRules.ATTACK_COOLDOWN_EPSILON
+	var clock: float = layer._clock
+	var combat_recent: bool = (
+		clock - entry.last_damage_time <= HealthBarRules.UNIT_COMBAT_LINGER + 0.0001
+		or clock - entry.last_combat_time <= HealthBarRules.UNIT_COMBAT_LINGER + 0.0001
+	)
+	if not entry.needed and entry.alpha <= 0.0 \
+			and ratio >= 1.0 - HealthBarRules.DAMAGED_EPSILON \
+			and task != HealthBarRules.ATTACK_TASK_ID and not selected \
+			and not cooldown_active and not combat_recent:
+		entry.last_ratio = ratio
+		entry.last_health = health
+		entry.last_max_health = max_health
+		entry.needed = false
+		entry.seen_token = token
+		return true
+	var obs: HealthBarRules.Observation = entry.observation
 	var owner_id: int = unit.owner_player_id
 	if entry.hostile_owner != owner_id:
 		entry.hostile_owner = owner_id
@@ -344,16 +316,15 @@ static func observe_mass_unit(
 	obs.health = health
 	obs.max_health = max_health
 	obs.health_ratio = ratio
-	obs.selected = false if layer._selection_empty else unit._selected
+	obs.selected = selected
 	obs.hero_mode_active = layer._hero_mode_active
-	obs.in_attack_task = unit._task == HealthBarRules.ATTACK_TASK_ID
-	obs.attack_cooldown_active = unit._attack_cooldown > HealthBarRules.ATTACK_COOLDOWN_EPSILON
+	obs.in_attack_task = task == HealthBarRules.ATTACK_TASK_ID
+	obs.attack_cooldown_active = cooldown_active
 	entry.seen_token = token
-	var clock: float = layer._clock
 	if ratio < entry.last_ratio - HealthBarRules.HEALTH_DROP_EPSILON:
 		entry.last_damage_time = clock
 		entry.last_combat_time = clock
-	if obs.in_attack_task or obs.attack_cooldown_active:
+	if obs.in_attack_task or cooldown_active:
 		entry.last_combat_time = clock
 	entry.last_ratio = ratio
 	entry.last_health = health
@@ -368,12 +339,30 @@ static func observe_mass_unit(
 	obs.elapsed_since_damage = elapsed_damage
 	obs.elapsed_since_combat = elapsed_combat
 	var needed: bool = (
-		obs.selected or obs.in_attack_task or obs.attack_cooldown_active
+		selected or obs.in_attack_task or cooldown_active
 		or elapsed_combat <= HealthBarRules.UNIT_COMBAT_LINGER + 0.0001
 		or elapsed_damage <= HealthBarRules.UNIT_COMBAT_LINGER + 0.0001
 		or ratio < 1.0 - HealthBarRules.DAMAGED_EPSILON
 	)
 	entry.needed = needed
-	if needed:
-		observations.append(obs)
+	if not needed:
+		obs.priority_ready = false
+		return true
+	# Exact HealthBarRules.priority() unit score (non-hero mass combat units).
+	var linger: float = HealthBarRules.UNIT_COMBAT_LINGER
+	var damage: float = clampf(1.0 - ratio, 0.0, 1.0)
+	var score: float = 0.0
+	if selected:
+		score += 25.0
+	if obs.in_attack_task or cooldown_active:
+		score += 30.0
+	if damage > 0.0:
+		score += 12.0 + damage * 28.0
+	if elapsed_combat <= linger + 0.0001:
+		score += 6.0 * clampf(1.0 - elapsed_combat / linger, 0.0, 1.0)
+	if elapsed_damage <= linger + 0.0001:
+		score += 4.0 * clampf(1.0 - elapsed_damage / linger, 0.0, 1.0)
+	obs.priority = score
+	obs.priority_ready = true
+	observations.append(obs)
 	return true

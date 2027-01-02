@@ -252,6 +252,52 @@ func test_melee_units_spawn_no_projectile_vfx() -> void:
 		assert_eq(_part_nodes(controller).size(), 0, "%s no stray projectile mesh" % String(key))
 
 
+func test_phase_sliced_vfx_scan_matches_entity_parity_order() -> void:
+	var holder := Node3D.new()
+	add_root_node(holder)
+	var world := StubWorld.new()
+	holder.add_child(world)
+	var target := StubTarget.new()
+	target.position = Vector3(8.0, 0.0, 0.0)
+	world.add_child(target)
+	world.target = target
+	var units: Array[Node3D] = []
+	for index: int in range(130):
+		var unit := StubUnit.new()
+		unit.definition = _unit_definition(&"unit.bombard")
+		unit.entity_id = index + 1
+		unit.position = Vector3(0.0, 0.0, float(index) * 0.1)
+		unit.target_id = StubWorld.TARGET_ID
+		world.add_child(unit)
+		units.append(unit)
+	world.units = units
+	var controller := BattlefieldVfxController.new()
+	holder.add_child(controller)
+	controller.set_auto_process(false)
+	controller.configure(world)
+	for unit_node: Node3D in units:
+		(unit_node as StubUnit).task = &"attack"
+		(unit_node as StubUnit).cooldown = 0.0
+	controller.advance(0.05)
+	for unit_node: Node3D in units:
+		(unit_node as StubUnit).cooldown = 3.4
+	var next_frame: int = int(controller._scan_frame) + 1
+	var expected_first: int = 0
+	for unit_node: Node3D in units:
+		if ((unit_node as StubUnit).entity_id + next_frame) & 1 == 0:
+			expected_first += 1
+	controller.advance(0.05)
+	assert_eq(
+		controller.get_total_spawned(VfxConstants.KIND_PROJECTILE), expected_first,
+		"only the matching entity-id parity phase fires on the first scan"
+	)
+	controller.advance(0.05)
+	assert_eq(
+		controller.get_total_spawned(VfxConstants.KIND_PROJECTILE), units.size(),
+		"the next frame processes the remaining parity without duplicate shots"
+	)
+
+
 func test_projectile_part_pooled_and_reused_after_flight() -> void:
 	var fixture: Dictionary = _make_fixture(&"unit.bombard")
 	var controller: BattlefieldVfxController = fixture["controller"] as BattlefieldVfxController
