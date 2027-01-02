@@ -1,5 +1,13 @@
 # Wars of Zurna — Project Readiness Scorecard (40-category detailed rubric)
 
+## Revision 137 — Hover pick projection cache (next MCP loop, ChatGPT + Gemini Task D2, 2027-01-02, uncommitted on `e6b76f3`)
+
+- **Snapshot 96.9 / 100 (weighted 96.91, 40 categories) unchanged.** Server authority, deterministic simulation/RoutePlanner, fixed manual graphics quality, full 3D models + procedural limb animation preserved; no NavigationAgent3D/RVO, no 2D impostors/billboards, no animation disabling/dynamic quality drops.
+- **MCP consult:** ChatGPT and Gemini both chose D2 — cursor hover-pick broadphase/cache — as the next isolated client-side bottleneck.
+- **Applied:** `scripts/presentation/skirmish/skirmish_picking.gd` adds optional `projection_cache: Variant = null` to `pick_entity` with nested `PickProjection` records storing screen position, final threshold, combined intermediate/final max pixel limit, camera distance and usable flag; cache entries are validated against entity `global_position` and selection radius, cached hits skip frustum/unprojection/radius-pixel projection and run the same selection/visibility/tie checks; failed/frustum-out entries store `usable=false`. `scripts/presentation/skirmish/skirmish_hover_pick_cache.gd` owns the dictionary and clears it on camera id/transform/viewport/fov/near/far/projection/keep-aspect/world changes (bounded 16384). New test `test_input_picking_performance.gd::test_hover_projection_cache_matches_uncached_and_invalidates` verifies cached == uncached across multiple screen positions, moved target, moved camera and fov change.
+- **Validation:** 24 targeted suites **159 tests / 0 failed** (`/tmp/opencode/rev137_tests_all.log`); hygiene **4/4**; validator **227 `.tres` 0 errors / 0 warnings**; 8s simulation determinism `state_hash=23764893` unchanged; `CODEBASE_MAP.md` regenerated (`e6b76f3-rev137`, `--check` clean); `git diff --check` clean. Rendered Wayland probe (`/tmp/opencode/rev137_rendered.log`): frame avg 47.863 ms / 21.995 FPS (host noise), world advance 10.007 ms, `input_pick_entity` avg 0.743 ms / p95 4.077 / max 7.407 (probe does one cache fill then cached hover calls; moving-cursor reuse evidence still pending). Presentation-only change; 8p liveness not rerun.
+- **Remaining:** rendered presentation hotspots (health bars, animations, multimesh, VFX), moving-cursor Wayland probe for hit-rate evidence, full suite, Windows runtime smoke, 60 FPS open, pre-existing naval ferry test.
+
 ## Revision 136 — Attack/rally hot-path + shelter precheck (next MCP loop, 2027-01-02, uncommitted on `4ecf3d1`)
 
 - **Snapshot 96.9 / 100 (weighted 96.91, 40 categories) unchanged.** Server authority, deterministic simulation/RoutePlanner, fixed manual graphics quality, full 3D models + procedural limb animation preserved; no NavigationAgent3D/RVO, no 2D impostors/billboards, no animation disabling/dynamic quality drops.
@@ -802,9 +810,9 @@
   server `free()->queue_free()` fix, AGENTS.md test-efficiency rule `0a13e1e`.
 - **Scale:** 0–100 per category; weighted total uses weights summing to 100. A category is
   100 only when every listed criterion is implemented, verified and documented with no
-  material known limitation. Current total: **96.9 / 100** (Rev 136; 40 categories; weighted 96.91).
+  material known limitation. Current total: **96.9 / 100** (Rev 137; 40 categories; weighted 96.91).
 
-## Score at Rev 136 — 40 categories (weighted total 96.91; snapshot 96.9; scores unchanged from Rev 136/135/134/133/132/94/123)
+## Score at Rev 137 — 40 categories (weighted total 96.91; snapshot 96.9; scores unchanged from Rev 137/136/135/134/133/132/94/123)
 
 | # | Category | Weight | Score | Wtd | Detailed analysis (evidence → gaps to 100) |
 |---:|---|---:|---:|---:|---|

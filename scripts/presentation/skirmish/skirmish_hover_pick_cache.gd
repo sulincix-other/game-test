@@ -33,6 +33,19 @@ var _event_driven: bool = false
 var _visibility_dirty: bool = false
 var _world_dirty: bool = false
 var _world_recheck_msec: int = 0
+## Per-entity cached projection values (screen position/threshold/camera
+## distance) under one camera state; validated per entity against position and
+## selection radius, cleared whenever camera/viewport/projection state changes.
+var _projection_cache: Dictionary = {}
+var _proj_camera_id: int = 0
+var _proj_camera_xform: Transform3D = Transform3D()
+var _proj_viewport_size: Vector2 = Vector2.ZERO
+var _proj_fov: float = -1.0
+var _proj_near: float = -1.0
+var _proj_far: float = -1.0
+var _proj_projection: int = -1
+var _proj_keep_aspect: int = -1
+var _proj_world_id: int = 0
 
 
 
@@ -94,8 +107,12 @@ func pick(
 		var raw: Variant = selectables_provider.call()
 		if raw is Array:
 			selectables = raw as Array
+	_prepare_projection_cache(
+		camera_id, camera_xform, viewport_size, camera.fov, camera.near, camera.far,
+		int(camera.projection), int(camera.keep_aspect), world_id
+	)
 	var picked: Variant = SkirmishPicking.pick_entity(
-		camera, screen_position, selectables, visible_check
+		camera, screen_position, selectables, visible_check, true, _projection_cache
 	)
 	_has_result = true
 	_result = picked
@@ -113,6 +130,34 @@ func pick(
 	_visibility_dirty = false
 	_world_dirty = false
 	return picked
+
+
+func _prepare_projection_cache(
+	camera_id: int, camera_xform: Transform3D, viewport_size: Vector2,
+	fov: float, near_plane: float, far_plane: float, projection: int,
+	keep_aspect: int, world_id: int
+) -> void:
+	if (
+		_proj_camera_id == camera_id
+		and _proj_camera_xform == camera_xform
+		and _proj_viewport_size == viewport_size
+		and _proj_fov == fov and _proj_near == near_plane and _proj_far == far_plane
+		and _proj_projection == projection and _proj_keep_aspect == keep_aspect
+		and _proj_world_id == world_id
+	):
+		if _projection_cache.size() > 16384:
+			_projection_cache.clear()
+		return
+	_projection_cache.clear()
+	_proj_camera_id = camera_id
+	_proj_camera_xform = camera_xform
+	_proj_viewport_size = viewport_size
+	_proj_fov = fov
+	_proj_near = near_plane
+	_proj_far = far_plane
+	_proj_projection = projection
+	_proj_keep_aspect = keep_aspect
+	_proj_world_id = world_id
 
 
 ## Marks the cached target for lightweight visibility revalidation on the next

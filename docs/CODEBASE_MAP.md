@@ -1,7 +1,7 @@
 # Wars of Zurna — Codebase Map (variables, scripts, scenes, data)
 
 > Auto-generated from the live filesystem by `tools/generate_codebase_map.py`; do not edit by hand. Regenerate after structural changes.
-> Generated: 2027-01-02 | Revision: `4ecf3d1-rev136` | Scope: live tree scan (866 `.gd`, 19 `.tscn`, 227 `.tres`).
+> Generated: 2027-01-02 | Revision: `e6b76f3-rev137` | Scope: live tree scan (866 `.gd`, 19 `.tscn`, 227 `.tres`).
 > Structural inventory only; runtime wiring, rules and limitations live in `docs/TECHNICAL_DESIGN.md`, `docs/GAME_DESIGN.md`, `docs/integration/*.md` and `docs/KNOWN_LIMITATIONS.md`.
 > Reproducible refresh: `python3 tools/generate_codebase_map.py --date YYYY-MM-DD --revision REV`; verify with `--check`.
 
@@ -17,10 +17,10 @@
 | `data/` | 229 | 0 | 0 | 227 | 0 | 0 |
 | `docs/` | 76 | 0 | 0 | 0 | 0 | 0 |
 | `scenes/` | 19 | 0 | 19 | 0 | 0 | 0 |
-| `scripts/` | 738 | 731 | 0 | 0 | 0 | 265,760 |
-| `tests/` | 114 | 114 | 0 | 0 | 110 | 25,065 |
+| `scripts/` | 738 | 731 | 0 | 0 | 0 | 265,877 |
+| `tests/` | 114 | 114 | 0 | 0 | 110 | 25,107 |
 | `tools/` | 34 | 21 | 0 | 0 | 0 | 9,348 |
-| **Total** | 1,305 | 866 | 19 | 227 | 110 | 300,173 |
+| **Total** | 1,305 | 866 | 19 | 227 | 110 | 300,332 |
 
 ## 2. Scenes (`.tscn`) inventory
 
@@ -48,7 +48,7 @@
 
 ## 3. Scripts by layer (line counts, `class_name`)
 
-> 731 scripts in `scripts/`, 265,760 lines, 658 with `class_name` (`—` = none). Paths are relative to each layer directory and sorted by feature folder.
+> 731 scripts in `scripts/`, 265,877 lines, 658 with `class_name` (`—` = none). Paths are relative to each layer directory and sorted by feature folder.
 
 ### `scripts/ai/` — 49 scripts, 20,664 lines
 - `ai2_action_memory.gd` 172L `AiActionMemory` · `ai2_asset_maintenance.gd` 194L — · `ai2_controller_state.gd` 558L — · `ai2_cost_rules.gd` 72L —
@@ -186,7 +186,7 @@
   `skirmish/skirmish_view_sync.gd` 328L `SkirmishViewSync` · `skirmish/skirmish_wire.gd` 947L `SkirmishWire` · `skirmish/skirmish_wire_decode.gd` 838L `SkirmishWireDecode`
   `skirmish/skirmish_wire_details.gd` 584L `SkirmishWireDetails` · `skirmish/skirmish_wire_relics.gd` 160L `SkirmishWireRelics`
 
-### `scripts/presentation/` — 417 scripts, 146,642 lines
+### `scripts/presentation/` — 417 scripts, 146,759 lines
 - `animation/animation_animal_sync.gd` 47L — · `animation/animation_reconcile_job.gd` 57L — · `animation/battlefield_vfx_controller.gd` 947L `BattlefieldVfxController`
   `animation/combat_animation_feedback.gd` 67L `CombatAnimationFeedback` · `animation/fish_shoal_animator.gd` 286L `FishShoalAnimator`
   `animation/fish_shoal_tracker.gd` 272L `FishShoalTracker` · `animation/procedural_animation_binder.gd` 515L `ProceduralAnimationBinder`
@@ -332,13 +332,13 @@
   `skirmish/skirmish_command_menu_cost_strip.gd` 192L `SkirmishCommandMenuCostStrip` · `skirmish/skirmish_command_menu_styles.gd` 119L `SkirmishCommandMenuStyles`
   `skirmish/skirmish_command_menu_tiles.gd` 785L `SkirmishCommandMenuTiles` · `skirmish/skirmish_command_section.gd` 562L `SkirmishCommandSectionPanel`
   `skirmish/skirmish_cursor_controller.gd` 657L `SkirmishCursorController` · `skirmish/skirmish_cursor_rules.gd` 323L `SkirmishCursorRules`
-  `skirmish/skirmish_hover_pick_cache.gd` 155L `SkirmishHoverPickCache` · `skirmish/skirmish_hud.gd` 1234L `SkirmishHud` · `skirmish/skirmish_hud_decor.gd` 279L `SkirmishHudDecor`
+  `skirmish/skirmish_hover_pick_cache.gd` 200L `SkirmishHoverPickCache` · `skirmish/skirmish_hud.gd` 1234L `SkirmishHud` · `skirmish/skirmish_hud_decor.gd` 279L `SkirmishHudDecor`
   `skirmish/skirmish_hud_format.gd` 754L `SkirmishHudFormat` · `skirmish/skirmish_hud_icons.gd` 54L `SkirmishHudIcons`
   `skirmish/skirmish_input_controller.gd` 986L `SkirmishInputController` · `skirmish/skirmish_inspect_live_fields.gd` 215L `SkirmishInspectLiveFields`
   `skirmish/skirmish_livestock_input.gd` 87L `SkirmishLivestockInput` · `skirmish/skirmish_match.gd` 995L `SkirmishMatch`
   `skirmish/skirmish_match_result_adapter.gd` 124L `SkirmishMatchResultAdapter` · `skirmish/skirmish_minimap.gd` 921L `SkirmishMinimap`
   `skirmish/skirmish_order_requests.gd` 264L `SkirmishOrderRequests` · `skirmish/skirmish_order_router.gd` 87L `SkirmishOrderRouter`
-  `skirmish/skirmish_pick_event_bridge.gd` 58L `SkirmishPickEventBridge` · `skirmish/skirmish_picking.gd` 458L `SkirmishPicking`
+  `skirmish/skirmish_pick_event_bridge.gd` 58L `SkirmishPickEventBridge` · `skirmish/skirmish_picking.gd` 530L `SkirmishPicking`
   `skirmish/skirmish_rally_marker.gd` 140L `SkirmishRallyMarker` · `skirmish/skirmish_selection.gd` 354L `SkirmishSelection` · `skirmish/skirmish_selection_box_rules.gd` 87L —
   `skirmish/skirmish_selection_hotkeys.gd` 357L `SkirmishSelectionHotkeys` · `skirmish/skirmish_stance_ui.gd` 100L `SkirmishStanceUi`
   `skirmish/skirmish_transport_input.gd` 339L `SkirmishTransportInput` · `skirmish/skirmish_tutorial_adapter.gd` 261L `SkirmishTutorialAdapter`
@@ -462,7 +462,7 @@
 
 ## 5. Tests inventory (`tests/**`)
 
-> 110 test suites (107 unit, 3 integration, 0 other), 24,660 lines, 815 `func test_*` cases; plus 4 framework/runner scripts.
+> 110 test suites (107 unit, 3 integration, 0 other), 24,702 lines, 816 `func test_*` cases; plus 4 framework/runner scripts.
 
 ### Test suites
 
@@ -520,7 +520,7 @@
 - `tests/unit/test_hero_selection.gd` — 275 L, 4 tests
 - `tests/unit/test_hud_perf_optimizations.gd` — 228 L, 6 tests
 - `tests/unit/test_hud_visual_anchors.gd` — 422 L, 8 tests
-- `tests/unit/test_input_picking_performance.gd` — 294 L, 6 tests
+- `tests/unit/test_input_picking_performance.gd` — 336 L, 7 tests
 - `tests/unit/test_input_rebinding_persistence.gd` — 120 L, 7 tests
 - `tests/unit/test_kinematic_and_networking.gd` — 73 L, 6 tests
 - `tests/unit/test_live_unit_cache.gd` — 74 L, 1 tests
@@ -649,4 +649,4 @@ bench_fast_rev77.json · bench_fast_rev80.json · bench_latest.json · environme
 post_1_3_0_optimization.md · wall_upgrade_economics_report.md · webgl_report.md
 ```
 
-<!-- summary: 731 scripts/265760 lines/658 class_names; 19 scenes; 227 resources; 110 suites/114 test .gd; 34 tool files; 76 docs -->
+<!-- summary: 731 scripts/265877 lines/658 class_names; 19 scenes; 227 resources; 110 suites/114 test .gd; 34 tool files; 76 docs -->

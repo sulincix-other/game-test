@@ -4,6 +4,13 @@ Pending wiring tasks collected from agent reports; do them when the owning files
 
 ## Core / presentation hooks
 
+## Rev 137 — Hover pick projection cache (next MCP loop, 2027-01-02, uncommitted on `e6b76f3`)
+
+- [x] Both MCPs chose D2 cursor hover-pick broadphase/cache.
+- [x] Applied optional `projection_cache`/`PickProjection` in `SkirmishPicking.pick_entity`; `SkirmishHoverPickCache` owns cache, clears on camera state changes; exact selection/visibility/tie checks; new cached-vs-uncached invalidation test.
+- [x] Validation: 24 targeted suites **159 tests / 0 failed**; hygiene 4/4; validator 227 0/0; 8s simulation hash `23764893` unchanged; CODEBASE_MAP `e6b76f3-rev137` clean; diff check clean. Rendered probe `rev137_rendered.log`: frame 47.863 ms/21.995 FPS, world advance 10.007 ms, input_pick_entity avg 0.743/max 7.407 (one fill; moving-cursor reuse pending).
+- [ ] Remaining: rendered presentation hotspots (health bars/animations/multimesh/VFX), moving-cursor probe, full suite, Windows runtime smoke, 60 FPS, pre-existing ferry test, commit/push.
+
 ## Rev 136 — Attack/rally hot-path + shelter precheck (next MCP loop, 2027-01-02, uncommitted on `4ecf3d1`)
 
 - [x] Next-loop MCP consult: ChatGPT D2 cursor hover-scan, Gemini C attack/rally cache; selected C (stage.attack max 11.47ms).

@@ -236,6 +236,48 @@ func test_hover_pick_cache_throttles_identical_polls_and_fresh_bypasses() -> voi
 	assert_true(first == null or first is FakeEntity, "cache returns entity or null")
 
 
+func test_hover_projection_cache_matches_uncached_and_invalidates() -> void:
+	var scene: Dictionary = await _setup_pick_scene(160)
+	var world: FakeWorld = scene["world"] as FakeWorld
+	var target: FakeEntity = scene["target"] as FakeEntity
+	var camera: Camera3D = scene["camera"] as Camera3D
+	var screen: Vector2 = scene["screen"] as Vector2
+	var raw_entities: Array = world.entities
+	var visible := func(_entity: Variant) -> bool: return true
+	var provider := func() -> Array: return raw_entities
+	var cache := SkirmishHoverPickCache.new()
+	var positions: Array[Vector2] = [
+		screen, screen + Vector2(90.0, -50.0), screen + Vector2(-140.0, 110.0), Vector2(5.0, 5.0),
+	]
+	for position: Vector2 in positions:
+		var expected: Variant = SkirmishPicking.pick_entity(camera, position, raw_entities, visible)
+		var actual: Variant = cache.pick(camera, position, provider, visible)
+		assert_eq(actual, expected, "cached hover matches uncached at %s" % str(position))
+	target.position = Vector3(3.0, 0.0, -2.0)
+	var moved_screen: Vector2 = SkirmishPicking.entity_screen_point(camera, target)
+	assert_eq(
+		cache.pick(camera, moved_screen, provider, visible),
+		SkirmishPicking.pick_entity(camera, moved_screen, raw_entities, visible),
+		"moved entity invalidates projection cache and matches uncached"
+	)
+	camera.position = camera.position + Vector3(3.0, 0.0, 1.0)
+	await get_scene_tree().process_frame
+	var camera_screen: Vector2 = SkirmishPicking.entity_screen_point(camera, target)
+	assert_eq(
+		cache.pick(camera, camera_screen, provider, visible),
+		SkirmishPicking.pick_entity(camera, camera_screen, raw_entities, visible),
+		"camera move clears projection cache and matches uncached"
+	)
+	camera.fov = 60.0
+	await get_scene_tree().process_frame
+	var fov_screen: Vector2 = SkirmishPicking.entity_screen_point(camera, target)
+	assert_eq(
+		cache.pick(camera, fov_screen, provider, visible),
+		SkirmishPicking.pick_entity(camera, fov_screen, raw_entities, visible),
+		"fov change clears projection cache and matches uncached"
+	)
+
+
 func test_world_picker_ground_cache_and_invalidation() -> void:
 	var rig := _make_rig()
 	var camera: Camera3D = rig.get_camera()

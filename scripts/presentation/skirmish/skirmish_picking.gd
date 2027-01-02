@@ -15,6 +15,20 @@ const DEFAULT_PICK_RADIUS: float = 0.6
 const PICK_HEIGHT_RADIUS_RATIO: float = 0.65
 
 
+## Reusable projection record for hover picking: exact screen position, radius
+## threshold and camera distance for one entity under one camera state. Cached
+## per entity instance id and validated against position + selection radius.
+class PickProjection:
+	extends RefCounted
+	var position: Vector3 = Vector3.ZERO
+	var radius: float = -1.0
+	var usable: bool = false
+	var screen: Vector2 = Vector2.ZERO
+	var threshold: float = 0.0
+	var max_pixel: float = 0.0
+	var camera_distance_sq: float = 0.0
+
+
 ## World-space point used to project an entity to the screen.
 static func pick_point(entity: Variant) -> Vector3:
 	if not _is_valid_object(entity):
@@ -93,10 +107,12 @@ static func _pick_center_with_radius(entity: Variant, radius: float) -> Vector3:
 ## receives an entity and returns false when fog of war hides it.
 static func pick_entity(
 	camera: Camera3D, screen_position: Vector2, selectables: Array, visible_check: Callable,
-	require_selectable: bool = true
+	require_selectable: bool = true, projection_cache: Variant = null
 ) -> Variant:
 	if camera == null or not is_instance_valid(camera) or not camera.is_inside_tree():
 		return null
+	var has_cache: bool = projection_cache is Dictionary
+	var cache: Dictionary = projection_cache as Dictionary if has_cache else {}
 	var best: Variant = null
 	var best_score: float = INF
 	var best_camera_distance: float = INF
@@ -118,26 +134,71 @@ static func pick_entity(
 	for entity: Variant in selectables:
 		if not _is_valid_object(entity):
 			continue
-		# Off-frustum entities are never clickable: reject them before the
-		# selection-radius lookup or any screen unprojection.
 		var base_pos: Vector3 = (
 			(entity as Node3D).global_position if entity is Node3D
 			else entity.global_position
 		)
+		var radius: float = 0.0
+		var cache_key: int = 0
+		var cache_entry: PickProjection = null
+		var pixel_distance: float = INF
+		var threshold: float = 1.0
+		var max_pixel: float = INF
+		var camera_distance: float = INF
+		if has_cache:
+			radius = _selection_radius(entity)
+			cache_key = (entity as Object).get_instance_id()
+			var raw_entry: Variant = cache.get(cache_key)
+			if raw_entry is PickProjection:
+				cache_entry = raw_entry as PickProjection
+			if cache_entry != null and cache_entry.position == base_pos \
+					and cache_entry.radius == radius:
+				if not cache_entry.usable:
+					continue
+				pixel_distance = cache_entry.screen.distance_to(screen_position)
+				if pixel_distance > cache_entry.max_pixel:
+					continue
+				threshold = cache_entry.threshold
+				camera_distance = cache_entry.camera_distance_sq
+				if require_selectable:
+					if not entity.has_method("is_selectable") \
+							or not bool(entity.call("is_selectable")):
+						continue
+				elif not is_attack_targetable_entity(entity):
+					continue
+				if visible_check.is_valid() and not bool(visible_check.call(entity)):
+					continue
+				var cached_score: float = pixel_distance / threshold
+				if cached_score < best_score - 0.0005 or (
+					absf(cached_score - best_score) <= 0.0005
+					and camera_distance < best_camera_distance
+				):
+					best = entity
+					best_score = cached_score
+					best_camera_distance = camera_distance
+				continue
+			if cache_entry == null:
+				cache_entry = PickProjection.new()
+				cache[cache_key] = cache_entry
+			cache_entry.position = base_pos
+			cache_entry.radius = radius
+			cache_entry.usable = false
+		# Off-frustum entities are never clickable: reject them before any
+		# screen unprojection.
 		if not camera.is_position_in_frustum(base_pos) \
 				and not camera.is_position_in_frustum(base_pos + Vector3(0.0, PICK_MAX_HEIGHT_OFFSET, 0.0)):
 			continue
 		# Geometric broadphase runs before the expensive readability/selection/
 		# fog callbacks: at 1,000+ units only entities near the cursor pay them.
 		# Coordinates use the same pick point/radius formulas as pick_point().
-		var radius: float = _selection_radius(entity)
+		if not has_cache:
+			radius = _selection_radius(entity)
 		var center: Vector3 = _pick_center_with_radius(entity, radius)
 		if not camera.is_position_in_frustum(center):
 			continue
 		var screen: Vector2 = camera.unproject_position(center)
-		var pixel_distance: float = screen.distance_to(screen_position)
+		pixel_distance = screen.distance_to(screen_position)
 		var pixel_radius: float
-		var threshold: float
 		if use_radius_broadphase:
 			var depth: float = (center - camera_origin).dot(camera_forward)
 			var radius_pixels_est: float = 0.0
@@ -147,12 +208,16 @@ static func pick_entity(
 				radius_pixels_est = maxf(radius, 0.1) * perspective_pixels / depth
 			# Reject far candidates with a slightly expanded estimate; anything
 			# near the cursor (rare) uses the exact second unprojection below.
-			if pixel_distance > maxf(PICK_MIN_PIXEL_RADIUS, radius_pixels_est + PICK_PADDING_PIXELS) + 0.25:
+			var intermediate_limit: float = maxf(
+				PICK_MIN_PIXEL_RADIUS, radius_pixels_est + PICK_PADDING_PIXELS
+			) + 0.25
+			if pixel_distance > intermediate_limit:
 				continue
 			pixel_radius = _project_radius_pixels_with_right(
 				camera, center, screen, radius, camera_right
 			)
 			threshold = maxf(PICK_MIN_PIXEL_RADIUS, pixel_radius + PICK_PADDING_PIXELS)
+			max_pixel = minf(intermediate_limit, threshold)
 			if pixel_distance > threshold:
 				continue
 		else:
@@ -160,8 +225,16 @@ static func pick_entity(
 				camera, center, screen, radius, camera_right
 			)
 			threshold = maxf(PICK_MIN_PIXEL_RADIUS, pixel_radius + PICK_PADDING_PIXELS)
+			max_pixel = threshold
 			if pixel_distance > threshold:
 				continue
+		camera_distance = camera_origin.distance_squared_to(center)
+		if has_cache and cache_entry != null:
+			cache_entry.usable = true
+			cache_entry.screen = screen
+			cache_entry.threshold = threshold
+			cache_entry.max_pixel = max_pixel
+			cache_entry.camera_distance_sq = camera_distance
 		if require_selectable:
 			if not entity.has_method("is_selectable") or not bool(entity.call("is_selectable")):
 				continue
@@ -172,7 +245,6 @@ static func pick_entity(
 		# Smallest normalized hit wins (cursor nearest a small entity's centre);
 		# ties go to the entity closer to the camera.
 		var score: float = pixel_distance / threshold
-		var camera_distance: float = camera_origin.distance_squared_to(center)
 		if score < best_score - 0.0005 or (
 			absf(score - best_score) <= 0.0005 and camera_distance < best_camera_distance
 		):
