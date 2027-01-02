@@ -2,7 +2,7 @@
 
 ## Rev 139 — SKILLS.md Slice 1: hover cache correctness, broadphase, motion handling & telemetry (2027-01-02, base `96e54be`)
 
-Presentation-only wave following the saved `/SKILLS.md` playbook (ChatGPT canonical file; Google raw in `docs/SKILLS_GOOGLE_RAW.md`). Server authority, determinism, fixed manual graphics and full 3D/limb animation preserved.
+Presentation-only wave following the saved `/SKILLS.md` playbook. Server authority, determinism, fixed manual graphics and full 3D/limb animation preserved.
 
 ### Changes
 

@@ -1,7 +1,7 @@
 # Wars of Zurna — Codebase Map (variables, scripts, scenes, data)
 
 > Auto-generated from the live filesystem by `tools/generate_codebase_map.py`; do not edit by hand. Regenerate after structural changes.
-> Generated: 2027-01-02 | Revision: `96e54be-rev139` | Scope: live tree scan (867 `.gd`, 19 `.tscn`, 227 `.tres`).
+> Generated: 2027-01-02 | Revision: `0d29edb-cleanup` | Scope: live tree scan (867 `.gd`, 19 `.tscn`, 227 `.tres`).
 > Structural inventory only; runtime wiring, rules and limitations live in `docs/TECHNICAL_DESIGN.md`, `docs/GAME_DESIGN.md`, `docs/integration/*.md` and `docs/KNOWN_LIMITATIONS.md`.
 > Reproducible refresh: `python3 tools/generate_codebase_map.py --date YYYY-MM-DD --revision REV`; verify with `--check`.
 
@@ -12,15 +12,16 @@
 | Folder | Files | `.gd` | `.tscn` | `.tres` | Tests | `.gd` lines |
 |---|---:|---:|---:|---:|---:|---:|
 | `(root files)` | 6 | 0 | 0 | 0 | 0 | 0 |
+| `.agents/` | 2 | 0 | 0 | 0 | 0 | 0 |
 | `.github/` | 3 | 0 | 0 | 0 | 0 | 0 |
 | `assets/` | 87 | 0 | 0 | 0 | 0 | 0 |
 | `data/` | 229 | 0 | 0 | 227 | 0 | 0 |
-| `docs/` | 77 | 0 | 0 | 0 | 0 | 0 |
+| `docs/` | 63 | 0 | 0 | 0 | 0 | 0 |
 | `scenes/` | 19 | 0 | 19 | 0 | 0 | 0 |
 | `scripts/` | 739 | 732 | 0 | 0 | 0 | 266,405 |
 | `tests/` | 114 | 114 | 0 | 0 | 110 | 25,379 |
 | `tools/` | 34 | 21 | 0 | 0 | 0 | 9,443 |
-| **Total** | 1,308 | 867 | 19 | 227 | 110 | 301,227 |
+| **Total** | 1,296 | 867 | 19 | 227 | 110 | 301,227 |
 
 ## 2. Scenes (`.tscn`) inventory
 
@@ -601,25 +602,24 @@
 
 ## 7. Docs inventory (`docs/**`)
 
-> 77 files in 5 folders.
+> 63 files in 5 folders.
 
 | Folder | Files | Extensions |
 |---|---:|---|
-| `docs/` | 39 | `.json` 1, `.md` 38 |
+| `docs/` | 35 | `.json` 1, `.md` 34 |
 | `docs/adr/` | 6 | `.md` 6 |
 | `docs/images/readme/` | 9 | `(none)` 1, `.webp` 8 |
-| `docs/integration/` | 8 | `.md` 8 |
-| `docs/performance/` | 15 | `.json` 4, `.md` 11 |
+| `docs/integration/` | 7 | `.md` 7 |
+| `docs/performance/` | 6 | `.json` 2, `.md` 4 |
 
-### `docs/` (39 files)
+### `docs/` (35 files)
 
 ```text
-ASSET_CREDITS.md · ASYNC_AND_THREADING.md · CATEGORY_8_COMBAT_MODIFIERS_FINAL.md · CHANGELOG.md · CODEBASE_MAP.md · CONTRIBUTING.md · DEDICATED_SERVER.md · GAME_DESIGN.md
-HANDOFF.md · KNOWN_LIMITATIONS.md · NETWORKING.md · NEXT_TODO.md · PROJECT_SCORECARD.md · RELEASE.md · RELEASE_ARTIFACTS.md · RELEASE_CHECKLIST.md · RELEASE_NOTES_1.0.0.md
-RELEASE_NOTES_1.1.0.md · RELEASE_NOTES_1.2.0.md · RELEASE_NOTES_1.2.1.md · RELEASE_NOTES_1.2.2.md · RELEASE_NOTES_1.3.0.md · RELEASE_NOTES_1.4.0.md · RELEASE_NOTES_1.5.0.md
-RELEASE_NOTES_1.5.1.md · RELEASE_NOTES_1.5.2.md · RELEASE_NOTES_1.5.3.md · RELEASE_NOTES_1.5.4.md · RELEASE_NOTES_1.5.5.md · RELEASE_NOTES_1.5.6.md · RELEASE_NOTES_1.5.7.md
-RELEASE_NOTES_1.5.8.md · SCREENSHOT_EVALUATION_2026.md · SKILLS_GOOGLE_RAW.md · STANCE_MORALE_SYSTEM.md · TECHNICAL_DESIGN.md · TESTING.md · balance_loop_latest.json
-economy_improvements_rev86.md
+ASSET_CREDITS.md · ASYNC_AND_THREADING.md · CHANGELOG.md · CODEBASE_MAP.md · CONTRIBUTING.md · DEDICATED_SERVER.md · GAME_DESIGN.md · HANDOFF.md · KNOWN_LIMITATIONS.md
+NETWORKING.md · NEXT_TODO.md · PROJECT_SCORECARD.md · RELEASE.md · RELEASE_ARTIFACTS.md · RELEASE_CHECKLIST.md · RELEASE_NOTES_1.0.0.md · RELEASE_NOTES_1.1.0.md
+RELEASE_NOTES_1.2.0.md · RELEASE_NOTES_1.2.1.md · RELEASE_NOTES_1.2.2.md · RELEASE_NOTES_1.3.0.md · RELEASE_NOTES_1.4.0.md · RELEASE_NOTES_1.5.0.md · RELEASE_NOTES_1.5.1.md
+RELEASE_NOTES_1.5.2.md · RELEASE_NOTES_1.5.3.md · RELEASE_NOTES_1.5.4.md · RELEASE_NOTES_1.5.5.md · RELEASE_NOTES_1.5.6.md · RELEASE_NOTES_1.5.7.md · RELEASE_NOTES_1.5.8.md
+STANCE_MORALE_SYSTEM.md · TECHNICAL_DESIGN.md · TESTING.md · balance_loop_latest.json
 ```
 
 ### `docs/adr/` (6 files)
@@ -635,19 +635,16 @@ economy_improvements_rev86.md
 .gdignore · battle_economy.webp · command_army.webp · hero_camera_hud.webp · hero_relics.webp · inspect_hero.webp · main_menu.webp · map_select.webp · multiplayer_lobby.webp
 ```
 
-### `docs/integration/` (8 files)
+### `docs/integration/` (7 files)
 
 ```text
-LEAD_CHECKLIST.md · ai_tactics_difficulty.md · github_release_pages.md · hero_camera_hud_polish.md · main_menu_multiplayer.md · mobile_touch_controls.md · release_export.md
-web_android_crossplay.md
+LEAD_CHECKLIST.md · ai_tactics_difficulty.md · github_release_pages.md · hero_camera_hud_polish.md · mobile_touch_controls.md · release_export.md · web_android_crossplay.md
 ```
 
-### `docs/performance/` (15 files)
+### `docs/performance/` (6 files)
 
 ```text
-ai_strength_report.md · animation_continuity_polish.md · audio_enhancements_rev86.md · audio_listening_pass.md · audio_network_parity.md · bench_100v100_baseline_fast.json
-bench_fast_rev77.json · bench_fast_rev80.json · bench_latest.json · environment_render_optimization.md · forest_perlin_poisson.md · hud_tile_sprite_cache.md
-post_1_3_0_optimization.md · wall_upgrade_economics_report.md · webgl_report.md
+ai_strength_report.md · bench_fast_rev77.json · bench_latest.json · forest_perlin_poisson.md · post_1_3_0_optimization.md · webgl_report.md
 ```
 
-<!-- summary: 732 scripts/266405 lines/658 class_names; 19 scenes; 227 resources; 110 suites/114 test .gd; 34 tool files; 77 docs -->
+<!-- summary: 732 scripts/266405 lines/658 class_names; 19 scenes; 227 resources; 110 suites/114 test .gd; 34 tool files; 63 docs -->
