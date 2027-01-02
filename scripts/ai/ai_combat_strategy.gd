@@ -368,9 +368,11 @@ func _run_attack_step() -> void:
 		t = prof.lap(&"attack.ships", t)
 	if not attacked_this_step:
 		_try_contest_capture_site(fighters, home_position, threat_level)
+		if prof != null:
+			t = prof.lap(&"attack.contest_site", t)
 		_ai._army_rally.gather_fighters(fighters)
 		if prof != null:
-			prof.lap(&"attack.contest_site", t)
+			prof.lap(&"attack.rally", t)
 
 
 ## True when the tracked attack target was removed/destroyed and the squad is
@@ -710,15 +712,6 @@ func _try_contest_capture_site(
 	var squad_size: int = AiTacticsRules.site_squad_size(fighter_ids.size(), _ai.SITE_CONTEST_MAX_SQUAD)
 	if squad_size <= 0:
 		return
-	var sorted_ids: Array[int] = fighter_ids.duplicate()
-	sorted_ids.sort_custom(func(a: int, b: int) -> bool:
-		var unit_a: SkirmishUnitEntity = _ai._world.get_unit_by_id(a)
-		var unit_b: SkirmishUnitEntity = _ai._world.get_unit_by_id(b)
-		var da: float = _ai._planar_distance(unit_a.position, position) if unit_a != null else INF
-		var db: float = _ai._planar_distance(unit_b.position, position) if unit_b != null else INF
-		if absf(da - db) > 0.0001:
-			return da < db
-		return a < b)
 	var capture_radius: float = 4.5
 	var raw_snapshot: Variant = _ai._world.call("get_capture_site", site_id)
 	if raw_snapshot is Dictionary:
@@ -738,18 +731,13 @@ func _try_contest_capture_site(
 			_ai._hostile_player_ids(), position, false, false, engage_radius
 		)
 	var target_id: int = int(near_target.get("entity_id")) if near_target != null else 0
-	var squad: Array[int] = []
-	for index: int in range(mini(squad_size, sorted_ids.size())):
-		var entity_id: int = sorted_ids[index]
+	var squad: Array[int] = _tactics_actions.select_site_squad(
+		fighter_ids, position, squad_size
+	)
+	for entity_id: int in squad:
 		var unit: SkirmishUnitEntity = _ai._world.get_unit_by_id(entity_id)
 		if unit == null or not unit.is_alive():
 			continue
-		if (
-			unit.definition != null and unit.definition.can_convert
-			and _ai._world.is_priest_channeling(entity_id)
-		):
-			continue
-		squad.append(entity_id)
 		if _ai._planar_distance(unit.position, position) <= hold_radius:
 			# Re-anchor a stale move order (e.g. a cleared home-defense move)
 			# instead of letting the guard keep walking away from the site.

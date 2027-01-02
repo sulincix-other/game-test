@@ -6,9 +6,11 @@ extends RefCounted
 
 const ProfilerScript = preload("res://scripts/ai/ai_decision_profiler.gd")
 const ThreatScanScript = preload("res://scripts/ai/ai_threat_scan.gd")
+const PlannerStateScript = preload("res://scripts/ai/ai2_planner_state.gd")
 
 var _ai: SkirmishAiController = null
 var _threat_scan: ThreatScanScript = null
+var _planner_state_builder: PlannerStateScript = null
 ## Planner snapshot built on the previous live tick, empty when none is due.
 var _pending_planner_state: Dictionary = {}
 ## Simulation time when the current sustained hopeless window started (-1 = none).
@@ -17,6 +19,7 @@ var _concession_hopeless_since: float = -1.0
 
 func _init(ai: SkirmishAiController) -> void:
 	_ai = ai
+	_planner_state_builder = PlannerStateScript.new(ai)
 
 
 func _ensure_threat_assessor() -> ThreatAssessor:
@@ -119,262 +122,10 @@ func step_threat_scan() -> bool:
 	return true
 
 
-## Builds the deterministic StrategicPlanner state snapshot from public world
-## queries. Enemy entries fed to counter-production are restricted to observed
-## (fog-visible) hostile units; own army includes resolved morale/health.
+## Builds the deterministic StrategicPlanner state snapshot via the extracted
+## planner-state helper (keeps the director facade under its size budget).
 func _build_planner_state(include_available_units: bool = true) -> Dictionary:
-	# get_player_resources returns a fresh snapshot dictionary we may extend.
-	var resources: Dictionary = _ai._world.get_player_resources(_ai._player_id)
-	if _ai._world.has_method("get_player_extended_resources"):
-		var extended: Dictionary = _ai._world.get_player_extended_resources(_ai._player_id)
-		for raw_kind: Variant in extended.keys():
-			resources[raw_kind] = extended[raw_kind]
-	var morale_enabled: bool = _ai._world.is_combat_morale_enabled()
-	var resolver: SkirmishCombatResolver = _ai._world.get_combat_resolver()
-	var own_army: Array = []
-	var own_value: float = 0.0
-	var own_worker_count: int = 0
-	var summary_health_sum: float = 0.0
-	var summary_morale_sum: float = 0.0
-	var summary_routed: int = 0
-	var cell_size: float = _ai.RETREAT_CONTACT_RADIUS
-	var battle_grid: Dictionary = {}
-	var centered_count: int = 0
-	var own_centroid := Vector3.ZERO
-	var own_min_x: float = INF
-	var own_max_x: float = -INF
-	var own_min_z: float = INF
-	var own_max_z: float = -INF
-	var contact_sq: float = cell_size * cell_size
-	for unit: SkirmishUnitEntity in _ai._own_units():
-		if unit == null:
-			continue
-		var unit_state: UnitState = unit._state
-		if unit_state == null or not unit_state._is_alive:
-			continue
-		if unit._is_worker_cached:
-			if not unit._is_naval_cached:
-				own_worker_count += 1
-			continue
-		if unit._is_naval_cached:
-			continue
-		var definition: UnitDefinition = unit.definition
-		var unit_id: StringName = definition.unit_id if definition != null else &""
-		var morale_value: float = 100.0
-		var morale_state: StringName = MoraleRules.STATE_STEADY
-		if morale_enabled and resolver != null:
-			morale_value = resolver.get_morale(unit.entity_id)
-			morale_state = resolver.get_morale_state(unit.entity_id)
-		var unit_value: float = _definition_value(definition)
-		var health_ratio: float = unit_state._current_health / maxf(unit_state.max_health, 1.0)
-		var entry: Dictionary = {
-			"unit_id": unit_id,
-			"role": definition.role if definition != null else &"",
-			"value": unit_value,
-			"health_ratio": health_ratio,
-			"morale": morale_value, "state": morale_state,
-			"position": unit.position,
-			"is_siege": definition != null and definition.role == &"siege",
-		}
-		own_army.append(entry)
-		own_value += unit_value
-		var unit_position: Vector3 = entry["position"] as Vector3
-		own_centroid += unit_position
-		centered_count += 1
-		if unit_position.x < own_min_x:
-			own_min_x = unit_position.x
-		if unit_position.x > own_max_x:
-			own_max_x = unit_position.x
-		if unit_position.z < own_min_z:
-			own_min_z = unit_position.z
-		if unit_position.z > own_max_z:
-			own_max_z = unit_position.z
-		var grid_x: int = int(floor(unit_position.x / cell_size))
-		var grid_z: int = int(floor(unit_position.z / cell_size))
-		var grid_key: int = (grid_x & 0xffff) | ((grid_z & 0xffff) << 16)
-		var grid_bucket: Variant = battle_grid.get(grid_key)
-		if grid_bucket == null:
-			grid_bucket = [] as Array[Vector3]
-			battle_grid[grid_key] = grid_bucket
-		(grid_bucket as Array[Vector3]).append(unit_position)
-		summary_health_sum += clampf(health_ratio, 0.0, 1.0)
-		if morale_enabled:
-			var clamped_morale: float = clampf(morale_value, 0.0, 100.0)
-			summary_morale_sum += clamped_morale
-			if morale_state == MoraleRules.STATE_ROUTED \
-					or clamped_morale <= MoraleRules.ROUT_THRESHOLD:
-				summary_routed += 1
-		else:
-			summary_morale_sum += 100.0
-	_ai._army_peak_value = maxf(_ai._army_peak_value, own_value)
-	var summary_count: int = own_army.size()
-	if summary_count <= 0:
-		_ai._last_morale_summary = {
-			"unit_count": 0, "average_morale": 100.0, "health_ratio": 1.0,
-			"routed_count": 0, "routed_ratio": 0.0, "morale_enabled": morale_enabled,
-		}
-	else:
-		_ai._last_morale_summary = {
-			"unit_count": summary_count,
-			"average_morale": summary_morale_sum / float(summary_count),
-			"health_ratio": summary_health_sum / float(summary_count),
-			"routed_count": summary_routed,
-			"routed_ratio": float(summary_routed) / float(summary_count),
-			"morale_enabled": morale_enabled,
-		}
-	var enemy_units: Array = []
-	var enemy_buildings: Array = []
-	var enemy_engaged: bool = false
-	var enemy_near_value: float = 0.0
-	var hostiles: Array[int] = _ai._hostile_player_ids()
-	for hostile_id: int in hostiles:
-		var hostile_team_id: int = _ai._world.get_player_team(hostile_id)
-		for unit: SkirmishUnitEntity in _ai._hostile_units(hostile_id):
-			if unit == null:
-				continue
-			var unit_state: UnitState = unit._state
-			if unit_state == null or not unit_state._is_alive:
-				continue
-			if unit._is_worker_cached or unit._is_naval_cached:
-				continue
-			# AI seats never have fog grids; every living hostile is observed.
-			var definition: UnitDefinition = unit.definition
-			var value: float = _definition_value(definition)
-			var enemy_position: Vector3 = unit.position
-			var enemy_health_ratio: float = (
-				unit_state._current_health / maxf(unit_state.max_health, 1.0)
-			)
-			# CounterProduction / AiThreatVectorRules read tags + armor from
-			# `definition` when omitted; avoid copying the tag array per enemy
-			# on every planner refresh.
-			var entry: Dictionary = {
-				"entity_id": unit.entity_id,
-				"team_id": hostile_team_id,
-				"owner_player_id": hostile_id,
-				"unit_id": definition.unit_id if definition != null else &"",
-				"definition": definition,
-				"position": enemy_position,
-				"value": value,
-				"is_siege": definition != null and definition.role == &"siege",
-				"health_ratio": enemy_health_ratio,
-			}
-			enemy_units.append(entry)
-			if (
-				centered_count > 0
-				and enemy_position.x >= own_min_x - cell_size
-				and enemy_position.x <= own_max_x + cell_size
-				and enemy_position.z >= own_min_z - cell_size
-				and enemy_position.z <= own_max_z + cell_size
-			):
-				var enemy_cell_x: int = int(floor(enemy_position.x / cell_size))
-				var enemy_cell_z: int = int(floor(enemy_position.z / cell_size))
-				var enemy_close: bool = false
-				for dz: int in range(-1, 2):
-					var row_key: int = ((enemy_cell_z + dz) & 0xffff) << 16
-					for dx: int in range(-1, 2):
-						var bucket: Variant = battle_grid.get(
-							row_key | ((enemy_cell_x + dx) & 0xffff)
-						)
-						if bucket == null:
-							continue
-						for own_pos: Vector3 in bucket as Array[Vector3]:
-							var ox: float = own_pos.x - enemy_position.x
-							var oz: float = own_pos.z - enemy_position.z
-							if ox * ox + oz * oz <= contact_sq:
-								enemy_close = true
-								break
-						if enemy_close:
-							break
-					if enemy_close:
-						break
-				if enemy_close:
-					enemy_engaged = true
-					enemy_near_value += value
-		for building: BuildingEntity in _ai._hostile_buildings(hostile_id):
-			if building == null or building.definition == null:
-				continue
-			var building_state: UnitState = building._state
-			if building_state == null or not building_state._is_alive:
-				continue
-			enemy_buildings.append({
-				"building_id": building.definition.building_id,
-				"position": building.position,
-				"is_fortification": _is_fortification_definition(building.definition),
-			})
-	# Read-only snapshot shared with CounterProduction; the planner never mutates it.
-	_ai._observed_enemy_entries = enemy_units
-	_ai._threat_vector_memory = AiThreatVectorRules.update_memory(
-		_ai._threat_vector_memory, enemy_units, _ai._elapsed
-	)
-	_ai._threat_vector_ratios = AiThreatVectorRules.compute_ratios(
-		_ai._threat_vector_memory, _ai._elapsed
-	)
-	var available_units: Array = []
-	if include_available_units:
-		for building: BuildingEntity in _ai._own_buildings():
-			if not building.is_constructed() or building.definition == null or building.is_upgrading():
-				continue
-			for unit_id: StringName in building.definition.trains:
-				if available_units.has(unit_id) or unit_id == _ai.PRIEST_UNIT_ID:
-					continue
-				if _ai._world.is_unit_unlocked(_ai._player_id, unit_id):
-					available_units.append(unit_id)
-	var next_age: AgeDefinition = _ai._world.get_next_age_definition(_ai._player_id)
-	var required_buildings: Array = []
-	if next_age != null:
-		for required_id: StringName in next_age.required_buildings:
-			required_buildings.append(required_id)
-	var town_center: BuildingEntity = _ai._get_own_town_center()
-	var base_position: Vector3 = Vector3.INF
-	if town_center != null:
-		base_position = town_center.position
-	elif not own_army.is_empty():
-		base_position = own_army[0]["position"] as Vector3
-	var field_army: bool = (
-		base_position.is_finite() and centered_count > 0
-		and _ai._planar_distance(own_centroid / float(centered_count), base_position)
-			> _ai.RETREAT_FIELD_MIN_DISTANCE
-	)
-	_update_site_crisis_state()
-	var usable_resources: Dictionary = {}
-	for kind: StringName in AiProfileDefinition.RESOURCE_KINDS:
-		usable_resources[kind] = float(resources.get(kind, resources.get(String(kind), 0)))
-	return {
-		"time": _ai._elapsed,
-		"age_order": _own_age_order(),
-		"resources": usable_resources,
-		"can_advance_age": bool(_ai._world.can_advance_age(_ai._player_id).get("ok", false)),
-		"advancing_age": _ai._world.is_advancing_age(_ai._player_id),
-		"own_army": own_army,
-		"enemy_units": enemy_units,
-		"enemy_buildings": enemy_buildings,
-		"available_units": available_units,
-		"available_buildings": (
-			_ai._world.get_buildable_building_ids_for_player(_ai._player_id)
-			if include_available_units else [] as Array[StringName]
-		),
-		"age_required_buildings": required_buildings,
-		"has_water": _ai._has_meaningful_naval_water(),
-		"naval_priority_multiplier": _ai._colony_planner.naval_priority_multiplier(),
-		"threat": {
-			"threat_level": float(_ai._last_threat_evaluation.get("threat_level", 0.0)),
-			"threats": _ai._last_threat_evaluation.get("hotspots", []) as Array,
-		},
-		"own_base_position": _ai._get_own_town_center_position(),
-		"worker_count": own_worker_count,
-		"army_start_value": _ai._army_peak_value,
-		"enemy_fortifications": 0,
-		"in_battle": enemy_engaged,
-		"field_army": field_army,
-		"enemy_near_value": enemy_near_value,
-		"threat_vector": _ai._threat_vector_ratios.duplicate(),
-	}
-
-
-func _definition_value(definition: UnitDefinition) -> float:
-	if _ai._threat_assessor != null:
-		return _ai._threat_assessor._cached_definition_value(definition)
-	return ThreatAssessor.estimate_definition_value(definition)
+	return _planner_state_builder.build(include_available_units)
 
 
 ## True when own and enemy armies are in contact and when the army fights away
@@ -880,6 +631,19 @@ func _own_age_order() -> int:
 ## passed the 8:00 mark.
 func _try_concede_if_hopeless() -> void:
 	if _ai._world == null or _ai._world.is_match_over():
+		_concession_hopeless_since = -1.0
+		return
+	# Cheap prechecks before the full snapshot: the concession rule needs the
+	# match past 8:00, no Town Center, zero workers and at most one fighter.
+	# Skipping the 1000v1000 army-power scan while any of these fails avoids a
+	# multi-millisecond scan on every upkeep stage (~0.7 s cadence per AI).
+	if (
+		_ai._elapsed < AiConcessionRules.MIN_MATCH_SECONDS
+		or _ai._get_own_town_center() != null
+		or _ai._own_workers().size() + _ai._query_cache._own_colonists().size()
+			> AiConcessionRules.MAX_WORKERS
+		or _ai._count_fighters() > AiConcessionRules.MAX_FIGHTERS
+	):
 		_concession_hopeless_since = -1.0
 		return
 	var snapshot: Dictionary = _concession_snapshot()

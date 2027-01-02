@@ -120,6 +120,40 @@ func test_threat_vector_memory_window_and_weighted_ratios() -> void:
 	assert_true(pruned.is_empty(), "update_memory prunes stale records")
 
 
+func test_threat_sync_memory_matches_update_memory() -> void:
+	var first: Array[Dictionary] = [
+		{"entity_id": 1, "role": &"cavalry", "value": 60.0, "health_ratio": 0.5},
+		{"entity_id": 2, "role": &"ranged", "value": 50.0, "health_ratio": 1.0},
+		{"entity_id": 3, "role": &"infantry", "weight": 4.0},
+		{"entity_id": 4, "role": &"infantry"},
+	]
+	var expected: Dictionary = AiThreatVectorRules.update_memory({}, first, 10.0)
+	var actual: Dictionary = {}
+	AiThreatVectorRules.sync_memory(actual, first, 10.0)
+	assert_eq(actual, expected, "fresh sync matches fresh update")
+	var second: Array[Dictionary] = [
+		{"entity_id": 2, "role": &"ranged", "value": 70.0, "health_ratio": 0.8},
+		{"entity_id": 5, "armor_type": &"heavy", "weight": 3.0},
+	]
+	expected = AiThreatVectorRules.update_memory(expected, second, 20.0)
+	AiThreatVectorRules.sync_memory(actual, second, 20.0)
+	assert_eq(actual, expected, "refresh updates records in place")
+	var third: Array[Dictionary] = [
+		{"entity_id": 6, "role": &"siege", "weight": 2.0},
+	]
+	expected = AiThreatVectorRules.update_memory(expected, third, 45.0)
+	AiThreatVectorRules.sync_memory(actual, third, 45.0)
+	assert_eq(actual, expected, "stale records pruned with window")
+	var expected_ratios: Dictionary = AiThreatVectorRules.compute_ratios(expected, 45.0)
+	var actual_ratios: Dictionary = AiThreatVectorRules.compute_ratios(actual, 45.0)
+	assert_almost_eq(
+		float(actual_ratios[&"enemy_siege"]),
+		float(expected_ratios[&"enemy_siege"]),
+		0.0001,
+		"ratios match after in-place sync"
+	)
+
+
 func test_counter_production_threat_vector_score_formula() -> void:
 	var spearman: Dictionary = {&"unit_id": &"unit.spearman", &"role": &"infantry"}
 	var archer: Dictionary = {&"unit_id": &"unit.archer", &"role": &"ranged"}
@@ -281,3 +315,43 @@ func test_threat_vector_drives_anti_cavalry_production_share() -> void:
 		if unit_id2 == &"unit.spearman" or unit_id2 == &"unit.pikeman" or unit_id2 == &"unit.halberdier":
 			anti_cavalry += 1
 	assert_greater(anti_cavalry, 2.0, "at least 3 of first 5 productions answer cavalry")
+
+
+func test_battle_contact_matches_brute_force() -> void:
+	var radius: float = 18.0
+	var contact_sq: float = radius * radius
+	var cell_size: float = radius * 0.7
+	var grid: Dictionary = {}
+	var blocks: Dictionary = {}
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 424242
+	var own_points: Array[Vector3] = []
+	for index: int in range(260):
+		var cluster: Vector3 = Vector3(-40.0, 0.0, 25.0)
+		if index > 160:
+			cluster = Vector3(15.0, 0.0, -30.0)
+		elif index > 80:
+			cluster = Vector3(0.0, 0.0, 0.0)
+		var point: Vector3 = cluster + Vector3(
+			rng.randf_range(-26.0, 26.0), 0.0, rng.randf_range(-26.0, 26.0)
+		)
+		own_points.append(point)
+		AiTacticsRules.add_battle_position(grid, blocks, point, cell_size)
+	var checked: int = 0
+	for index: int in range(320):
+		var sample: Vector3 = Vector3(
+			rng.randf_range(-70.0, 45.0), 0.0, rng.randf_range(-60.0, 55.0)
+		)
+		var expected: bool = false
+		for own_point: Vector3 in own_points:
+			var ox: float = own_point.x - sample.x
+			var oz: float = own_point.z - sample.z
+			if ox * ox + oz * oz <= contact_sq:
+				expected = true
+				break
+		var actual: bool = AiTacticsRules.battle_contact(
+			grid, blocks, sample, cell_size, contact_sq
+		)
+		assert_eq(actual, expected, "contact matches brute force at %s" % str(sample))
+		checked += 1
+	assert_eq(checked, 320, "all samples checked")

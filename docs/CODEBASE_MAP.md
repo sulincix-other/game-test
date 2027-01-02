@@ -1,7 +1,7 @@
 # Wars of Zurna — Codebase Map (variables, scripts, scenes, data)
 
 > Auto-generated from the live filesystem by `tools/generate_codebase_map.py`; do not edit by hand. Regenerate after structural changes.
-> Generated: 2027-01-02 | Revision: `1482a59-rev132` | Scope: live tree scan (865 `.gd`, 19 `.tscn`, 227 `.tres`).
+> Generated: 2027-01-02 | Revision: `489ce4c-rev133` | Scope: live tree scan (866 `.gd`, 19 `.tscn`, 227 `.tres`).
 > Structural inventory only; runtime wiring, rules and limitations live in `docs/TECHNICAL_DESIGN.md`, `docs/GAME_DESIGN.md`, `docs/integration/*.md` and `docs/KNOWN_LIMITATIONS.md`.
 > Reproducible refresh: `python3 tools/generate_codebase_map.py --date YYYY-MM-DD --revision REV`; verify with `--check`.
 
@@ -17,10 +17,10 @@
 | `data/` | 229 | 0 | 0 | 227 | 0 | 0 |
 | `docs/` | 76 | 0 | 0 | 0 | 0 | 0 |
 | `scenes/` | 19 | 0 | 19 | 0 | 0 | 0 |
-| `scripts/` | 737 | 730 | 0 | 0 | 0 | 264,994 |
-| `tests/` | 114 | 114 | 0 | 0 | 110 | 24,856 |
+| `scripts/` | 738 | 731 | 0 | 0 | 0 | 265,360 |
+| `tests/` | 114 | 114 | 0 | 0 | 110 | 24,965 |
 | `tools/` | 34 | 21 | 0 | 0 | 0 | 9,348 |
-| **Total** | 1,304 | 865 | 19 | 227 | 110 | 299,198 |
+| **Total** | 1,305 | 866 | 19 | 227 | 110 | 299,673 |
 
 ## 2. Scenes (`.tscn`) inventory
 
@@ -48,23 +48,23 @@
 
 ## 3. Scripts by layer (line counts, `class_name`)
 
-> 730 scripts in `scripts/`, 264,994 lines, 658 with `class_name` (`—` = none). Paths are relative to each layer directory and sorted by feature folder.
+> 731 scripts in `scripts/`, 265,360 lines, 658 with `class_name` (`—` = none). Paths are relative to each layer directory and sorted by feature folder.
 
-### `scripts/ai/` — 48 scripts, 19,900 lines
-- `ai2_action_memory.gd` 172L `AiActionMemory` · `ai2_asset_maintenance.gd` 174L — · `ai2_controller_state.gd` 558L — · `ai2_cost_rules.gd` 72L —
-  `ai2_decision_scheduler.gd` 418L — · `ai2_progression_rules.gd` 300L `AiProgressionRules` · `ai2_query_cache.gd` 283L — · `ai2_strategy_director.gd` 947L —
-  `ai_anti_stall_rules.gd` 97L `AiAntiStallRules` · `ai_army_composition.gd` 357L — · `ai_army_rally.gd` 306L `AiArmyRally` · `ai_bridge_planner.gd` 432L `AiBridgePlanner`
-  `ai_colony_planner.gd` 539L `AiColonyPlanner` · `ai_combat_strategy.gd` 986L `AiCombatStrategy` · `ai_combat_tactics_actions.gd` 321L `AiCombatTacticsActions`
-  `ai_combat_targeting_base.gd` 143L — · `ai_concession_rules.gd` 58L `AiConcessionRules` · `ai_construction_planner.gd` 998L `AiConstructionPlanner`
-  `ai_crossing_combat.gd` 199L `AiCrossingCombat` · `ai_decision_profiler.gd` 57L — · `ai_difficulty_rules.gd` 53L `AiDifficultyRules`
-  `ai_doctrine_rules.gd` 284L `AiDoctrineRules` · `ai_economy_planner.gd` 998L `AiEconomyPlanner` · `ai_forward_base_planner.gd` 816L —
-  `ai_hero_behavior.gd` 461L `AiHeroBehavior` · `ai_manager.gd` 122L `SkirmishAiManager` · `ai_naval_boarding.gd` 149L `AiNavalBoarding`
+### `scripts/ai/` — 49 scripts, 20,264 lines
+- `ai2_action_memory.gd` 172L `AiActionMemory` · `ai2_asset_maintenance.gd` 194L — · `ai2_controller_state.gd` 558L — · `ai2_cost_rules.gd` 72L —
+  `ai2_decision_scheduler.gd` 423L — · `ai2_planner_state.gd` 287L — · `ai2_progression_rules.gd` 300L `AiProgressionRules` · `ai2_query_cache.gd` 283L —
+  `ai2_strategy_director.gd` 711L — · `ai_anti_stall_rules.gd` 97L `AiAntiStallRules` · `ai_army_composition.gd` 357L — · `ai_army_rally.gd` 389L `AiArmyRally`
+  `ai_bridge_planner.gd` 432L `AiBridgePlanner` · `ai_colony_planner.gd` 539L `AiColonyPlanner` · `ai_combat_strategy.gd` 974L `AiCombatStrategy`
+  `ai_combat_tactics_actions.gd` 352L `AiCombatTacticsActions` · `ai_combat_targeting_base.gd` 143L — · `ai_concession_rules.gd` 58L `AiConcessionRules`
+  `ai_construction_planner.gd` 998L `AiConstructionPlanner` · `ai_crossing_combat.gd` 199L `AiCrossingCombat` · `ai_decision_profiler.gd` 57L —
+  `ai_difficulty_rules.gd` 53L `AiDifficultyRules` · `ai_doctrine_rules.gd` 284L `AiDoctrineRules` · `ai_economy_planner.gd` 998L `AiEconomyPlanner`
+  `ai_forward_base_planner.gd` 816L — · `ai_hero_behavior.gd` 461L `AiHeroBehavior` · `ai_manager.gd` 122L `SkirmishAiManager` · `ai_naval_boarding.gd` 149L `AiNavalBoarding`
   `ai_naval_crossing.gd` 998L `AiNavalCrossing` · `ai_naval_priority_rules.gd` 99L `AiNavalPriorityRules` · `ai_naval_shore_base.gd` 298L — · `ai_nearest_point_index.gd` 200L —
   `ai_order_gate.gd` 445L — · `ai_placement_planner.gd` 638L `AiPlacementPlanner` · `ai_production_planner.gd` 827L `AiProductionPlanner`
   `ai_profile_catalog.gd` 114L `AiProfileCatalog` · `ai_resource_selection.gd` 306L `AiResourceSelection` · `ai_scan_gate.gd` 69L —
-  `ai_site_crisis_rules.gd` 163L `AiSiteCrisisRules` · `ai_spatial_grid.gd` 147L `AiSpatialGrid` · `ai_tactics_rules.gd` 753L `AiTacticsRules` · `ai_threat_scan.gd` 156L —
-  `ai_threat_vector_rules.gd` 223L `AiThreatVectorRules` · `ai_variety.gd` 98L `AiVariety` · `ai_wall_planner.gd` 434L — · `counter_production.gd` 879L `CounterProduction`
-  `skirmish_ai_controller.gd` 999L `SkirmishAiController` · `strategic_planner.gd` 858L `StrategicPlanner` · `threat_assessor.gd` 896L `ThreatAssessor`
+  `ai_site_crisis_rules.gd` 163L `AiSiteCrisisRules` · `ai_spatial_grid.gd` 147L `AiSpatialGrid` · `ai_tactics_rules.gd` 859L `AiTacticsRules` · `ai_threat_scan.gd` 156L —
+  `ai_threat_vector_rules.gd` 267L `AiThreatVectorRules` · `ai_variety.gd` 98L `AiVariety` · `ai_wall_planner.gd` 434L — · `counter_production.gd` 879L `CounterProduction`
+  `skirmish_ai_controller.gd` 999L `SkirmishAiController` · `strategic_planner.gd` 894L `StrategicPlanner` · `threat_assessor.gd` 896L `ThreatAssessor`
 
 ### `scripts/application/` — 60 scripts, 35,035 lines
 - `services/ability_service.gd` 900L `AbilityService` · `services/age_service.gd` 381L `AgeService` · `services/conversion_service.gd` 360L `ConversionService`
@@ -100,14 +100,14 @@
 ### `scripts/core/` — 2 scripts, 148 lines
 - `collision_layers.gd` 15L `CollisionLayers` · `event_bus.gd` 133L `EventBus`
 
-### `scripts/domain/` — 147 scripts, 40,413 lines
+### `scripts/domain/` — 147 scripts, 40,415 lines
 - `chat/chat_history.gd` 159L `ChatHistory` · `chat/chat_policy.gd` 287L `ChatPolicy` · `chat/chat_rate_limiter.gd` 132L `ChatRateLimiter`
   `combat/ability_status_effect_rules.gd` 162L `AbilityStatusEffectRules` · `combat/amphibious_rules.gd` 277L `AmphibiousRules`
   `combat/auto_attack_rules.gd` 119L `AutoAttackRules` · `combat/castle_auto_fire_rules.gd` 196L `CastleAutoFireRules` · `combat/collapse_rules.gd` 34L `CollapseRules`
   `combat/combat_rules.gd` 12L `CombatRules` · `combat/combat_stance.gd` 62L `CombatStance` · `combat/combat_stance_rules.gd` 158L `CombatStanceRules`
   `combat/conversion_rules.gd` 100L `ConversionRules` · `combat/counter_rules.gd` 227L `CounterRules` · `combat/damage_matrix.gd` 191L `DamageMatrix`
   `combat/formation_debug_overlay.gd` 60L `FormationDebugOverlay` · `combat/formation_effects_rules.gd` 130L `FormationEffectsRules`
-  `combat/formation_rules.gd` 260L `FormationRules` · `combat/hero_damage_modifier_rules.gd` 83L `HeroDamageModifierRules`
+  `combat/formation_rules.gd` 262L `FormationRules` · `combat/hero_damage_modifier_rules.gd` 83L `HeroDamageModifierRules`
   `combat/large_match_closure_rules.gd` 38L `LargeMatchClosureRules` · `combat/morale_ai_awareness_rules.gd` 102L `MoraleAiAwarenessRules`
   `combat/morale_rules.gd` 173L `MoraleRules` · `combat/pure_combat_reveal_rules.gd` 20L `PureCombatRevealRules` · `combat/siege_rules.gd` 219L `SiegeRules`
   `combat/tactical_analysis_rules.gd` 123L `TacticalAnalysisRules` · `combat/transport_rules.gd` 217L `TransportRules`
@@ -462,7 +462,7 @@
 
 ## 5. Tests inventory (`tests/**`)
 
-> 110 test suites (107 unit, 3 integration, 0 other), 24,451 lines, 810 `func test_*` cases; plus 4 framework/runner scripts.
+> 110 test suites (107 unit, 3 integration, 0 other), 24,560 lines, 813 `func test_*` cases; plus 4 framework/runner scripts.
 
 ### Test suites
 
@@ -470,7 +470,7 @@
 - `tests/integration/test_map_generator_integration.gd` — 121 L, 8 tests
 - `tests/integration/test_map_json_loader.gd` — 351 L, 23 tests
 - `tests/unit/test_ability_status_effects.gd` — 177 L, 39 tests
-- `tests/unit/test_ai_anti_stall_rules.gd` — 145 L, 3 tests
+- `tests/unit/test_ai_anti_stall_rules.gd` — 180 L, 4 tests
 - `tests/unit/test_ai_archetype_counter_composition.gd` — 342 L, 17 tests
 - `tests/unit/test_ai_army_rally.gd` — 103 L, 2 tests
 - `tests/unit/test_ai_attack_retarget.gd` — 215 L, 3 tests
@@ -486,7 +486,7 @@
 - `tests/unit/test_ai_scan_cooldown.gd` — 197 L, 6 tests
 - `tests/unit/test_ai_site_hold.gd` — 293 L, 4 tests
 - `tests/unit/test_ai_strength_rules.gd` — 188 L, 9 tests
-- `tests/unit/test_ai_tur2_tactics.gd` — 283 L, 9 tests
+- `tests/unit/test_ai_tur2_tactics.gd` — 357 L, 11 tests
 - `tests/unit/test_ai_unneeded_work.gd` — 86 L, 2 tests
 - `tests/unit/test_ai_variety.gd` — 56 L, 4 tests
 - `tests/unit/test_ai_water_and_bridge_rules.gd` — 204 L, 7 tests
@@ -649,4 +649,4 @@ bench_fast_rev77.json · bench_fast_rev80.json · bench_latest.json · environme
 post_1_3_0_optimization.md · wall_upgrade_economics_report.md · webgl_report.md
 ```
 
-<!-- summary: 730 scripts/264994 lines/658 class_names; 19 scenes; 227 resources; 110 suites/114 test .gd; 34 tool files; 76 docs -->
+<!-- summary: 731 scripts/265360 lines/658 class_names; 19 scenes; 227 resources; 110 suites/114 test .gd; 34 tool files; 76 docs -->

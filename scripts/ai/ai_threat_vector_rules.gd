@@ -126,10 +126,12 @@ static func _entry_weight(entry: Dictionary) -> float:
 	return maxf(weight, 0.0001)
 
 
-static func _entry_key(entry: Dictionary) -> String:
+static func _entry_key(entry: Dictionary) -> Variant:
 	var entity_id: int = int(entry.get("entity_id", 0))
 	if entity_id > 0:
-		return "e:%d" % entity_id
+		# Integer keys avoid allocating/formatting a String for every observed
+		# enemy on every planner refresh in 1000v1000 battles.
+		return entity_id
 	var unit_id: String = String(entry.get("unit_id", &""))
 	var position := Vector3.ZERO
 	var raw_pos: Variant = entry.get("position", null)
@@ -167,6 +169,46 @@ static func update_memory(
 	return next
 
 
+## In-place variant of [method update_memory] for the live controller: prunes
+## expired records and updates existing record dictionaries instead of
+## allocating a new map + record per observed enemy on every planner refresh.
+## Produces the same records in the same key insertion order.
+static func sync_memory(
+	memory: Dictionary, entries: Array, now: float, memory_seconds: float = MEMORY_SECONDS
+) -> void:
+	var stale: Array = []
+	for raw_key: Variant in memory.keys():
+		var stored: Variant = memory[raw_key]
+		if not (stored is Dictionary):
+			stale.append(raw_key)
+			continue
+		var record: Dictionary = stored as Dictionary
+		if now - float(record.get("last_seen", -INF)) > memory_seconds:
+			stale.append(raw_key)
+	for raw_key: Variant in stale:
+		memory.erase(raw_key)
+	for raw_entry: Variant in entries:
+		if not (raw_entry is Dictionary):
+			continue
+		var entry: Dictionary = raw_entry as Dictionary
+		var categories: Array[StringName] = categories_for_entry(entry)
+		if categories.is_empty():
+			continue
+		var key: Variant = _entry_key(entry)
+		var stored: Variant = memory.get(key)
+		if stored is Dictionary:
+			var record: Dictionary = stored as Dictionary
+			record["categories"] = categories
+			record["weight"] = _entry_weight(entry)
+			record["last_seen"] = now
+		else:
+			memory[key] = {
+				"categories": categories,
+				"weight": _entry_weight(entry),
+				"last_seen": now,
+			}
+
+
 ## Weighted category shares (0..1) over records observed within the memory window.
 static func compute_ratios(
 	memory: Dictionary, now: float, memory_seconds: float = MEMORY_SECONDS
@@ -175,6 +217,7 @@ static func compute_ratios(
 	for category: StringName in CATEGORY_ORDER:
 		sums[category] = 0.0
 	var total_weight: float = 0.0
+	var observed_count: int = 0
 	for raw_key: Variant in memory.keys():
 		var stored: Variant = memory[raw_key]
 		if not (stored is Dictionary):
@@ -182,26 +225,27 @@ static func compute_ratios(
 		var record: Dictionary = stored as Dictionary
 		if now - float(record.get("last_seen", -INF)) > memory_seconds:
 			continue
+		observed_count += 1
 		var weight: float = maxf(float(record.get("weight", 1.0)), 0.0)
 		if weight <= 0.0:
 			continue
 		total_weight += weight
 		for raw_category: Variant in record.get("categories", []) as Array:
-			var category: StringName = StringName(String(raw_category))
+			var category: StringName = &""
+			if raw_category is StringName:
+				category = raw_category
+			elif raw_category is String:
+				category = StringName(raw_category)
 			if sums.has(category):
 				sums[category] = float(sums[category]) + weight
 	var result: Dictionary = {
 		"enemy_total_weight": total_weight,
-		"observed_count": 0,
+		"observed_count": observed_count,
 	}
 	for category: StringName in CATEGORY_ORDER:
 		result[category] = (
 			clampf(float(sums[category]) / total_weight, 0.0, 1.0) if total_weight > 0.0 else 0.0
 		)
-	for raw_key: Variant in memory.keys():
-		var stored2: Variant = memory[raw_key]
-		if stored2 is Dictionary and now - float((stored2 as Dictionary).get("last_seen", -INF)) <= memory_seconds:
-			result["observed_count"] = int(result["observed_count"]) + 1
 	return result
 
 

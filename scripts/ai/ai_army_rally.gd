@@ -14,6 +14,12 @@ const RALLY_MIN_TC_GAP: float = 3.0
 const SLOT_ARRIVE_DISTANCE: float = 1.8
 const SLOT_MOVE_SAME_DISTANCE: float = 1.2
 const GATHER_EXCLUSION_SITE: float = 11.0
+## Massive-battle scalability guard: normal armies are far below this cap;
+## 1000v1000 stress fields would otherwise resolve/queue hundreds of rally
+## geometry slots every attack step. Keeps deterministic id-order selection.
+const MAX_GATHER_FIGHTERS: int = 96
+const USED_SPOT_CELL: float = 0.85
+const USED_SPOT_CELL_SQ: float = USED_SPOT_CELL * USED_SPOT_CELL
 const RALLY_FACING: Vector3 = Vector3.FORWARD
 
 var _ai: SkirmishAiController = null
@@ -98,6 +104,10 @@ func gather_fighters(fighter_ids: Array[int]) -> int:
 			):
 				continue
 		eligible.append(entity_id)
+		if eligible.size() >= MAX_GATHER_FIGHTERS:
+			# The cap keeps the first MAX_GATHER_FIGHTERS eligible ids in
+			# fighter_ids order; stop scanning the rest of a 1000-army.
+			break
 	if eligible.is_empty():
 		return 0
 	eligible.sort()
@@ -105,14 +115,15 @@ func gather_fighters(fighter_ids: Array[int]) -> int:
 		eligible, point, RALLY_FACING, FormationRules.LOOSE
 	)
 	var issued: int = 0
-	var used_targets: Array[Vector3] = []
+	var used_grid: Dictionary = {}
+	var rally_rings: Array[Vector3] = _build_rally_rings(point)
+	var rally_state: Dictionary = {"next": 0, "fallback_used": false}
 	for entity_id: int in eligible:
 		var unit: SkirmishUnitEntity = _ai._world.get_unit_by_id(entity_id)
 		if unit == null or not unit.is_alive():
 			continue
 		var target: Vector3 = slots.get(entity_id, point) as Vector3
-		target = _resolve_gather_spot(target, point, used_targets)
-		used_targets.append(target)
+		target = _resolve_gather_spot(target, point, used_grid, rally_rings, rally_state)
 		if _ai._planar_distance(unit.position, target) <= SLOT_ARRIVE_DISTANCE:
 			continue
 		if (
@@ -126,41 +137,113 @@ func gather_fighters(fighter_ids: Array[int]) -> int:
 
 
 func _resolve_gather_spot(
-	preferred: Vector3, rally_point: Vector3, used_targets: Array[Vector3]
+	preferred: Vector3, rally_point: Vector3, used_grid: Dictionary,
+	rally_rings: Array[Vector3], rally_state: Dictionary
 ) -> Vector3:
 	var base: Vector3 = preferred if preferred.is_finite() else rally_point
-	var candidates: Array[Vector3] = [base]
-	var ring_radii: Array[float] = [0.9, 1.6, 2.2]
-	var ring_steps: int = 6
-	for radius: float in ring_radii:
-		for step: int in range(ring_steps):
-			var angle: float = TAU * float(step) / float(ring_steps)
-			candidates.append(base + Vector3(cos(angle) * radius, 0.0, sin(angle) * radius))
-	for radius2: float in ring_radii:
-		for step2: int in range(ring_steps):
-			var angle2: float = TAU * float(step2) / float(ring_steps)
-			candidates.append(rally_point + Vector3(cos(angle2) * radius2, 0.0, sin(angle2) * radius2))
 	var bounds: Rect2 = _ai._world.get_bounds()
-	for candidate: Vector3 in candidates:
-		if not bounds.has_point(Vector2(candidate.x, candidate.z)):
-			continue
-		if _ai._world.is_position_blocked_for_unit(
-			candidate.x, candidate.z, SkirmishWorld.UNIT_BODY_RADIUS, &"land"
-		):
-			continue
-		var too_close: bool = false
-		for used: Vector3 in used_targets:
-			if _ai._planar_distance(candidate, used) < 0.85:
-				too_close = true
-				break
-		if too_close:
-			continue
-		return Vector3(
-			candidate.x, _ai._world.get_land_ground_y(candidate.x, candidate.z), candidate.z
-		)
-	return Vector3(
-		rally_point.x, _ai._world.get_land_ground_y(rally_point.x, rally_point.z), rally_point.z
+	var ring_bounds: Rect2 = bounds.grow(2.2)
+	var next_index: int = int(rally_state.get("next", 0))
+	if not ring_bounds.has_point(Vector2(base.x, base.z)) and next_index >= rally_rings.size():
+		if not bool(rally_state.get("fallback_used", false)):
+			if not _spot_used(rally_point, used_grid):
+				_mark_used_spot(used_grid, rally_point)
+			rally_state["fallback_used"] = true
+		return rally_point
+	# request_move -> _order_unit_move_with_route recomputes the authoritative
+	# landing Y from x/z, so gather slots reuse the already-resolved rally
+	# height instead of sampling terrain once per candidate slot. This avoids
+	# ~100 get_land_ground_y calls per 96-fighter gather in large battles.
+	if _candidate_ready(base, bounds, used_grid):
+		_mark_used_spot(used_grid, base)
+		return base
+	if ring_bounds.has_point(Vector2(base.x, base.z)):
+		var ring_radii: Array[float] = [0.9, 1.6, 2.2]
+		var ring_steps: int = 6
+		for radius: float in ring_radii:
+			for step: int in range(ring_steps):
+				var angle: float = TAU * float(step) / float(ring_steps)
+				var candidate: Vector3 = base + Vector3(cos(angle) * radius, 0.0, sin(angle) * radius)
+				if _candidate_ready(candidate, bounds, used_grid):
+					_mark_used_spot(used_grid, candidate)
+					return candidate
+	while next_index < rally_rings.size():
+		var rally_candidate: Vector3 = rally_rings[next_index]
+		next_index += 1
+		rally_state["next"] = next_index
+		if not _spot_used(rally_candidate, used_grid):
+			_mark_used_spot(used_grid, rally_candidate)
+			return rally_candidate
+	rally_state["next"] = next_index
+	if not bool(rally_state.get("fallback_used", false)):
+		if not _spot_used(rally_point, used_grid):
+			_mark_used_spot(used_grid, rally_point)
+		rally_state["fallback_used"] = true
+	return rally_point
+
+
+func _build_rally_rings(rally_point: Vector3) -> Array[Vector3]:
+	var result: Array[Vector3] = []
+	var bounds: Rect2 = _ai._world.get_bounds()
+	var ring_radii: Array[float] = [0.9, 1.6, 2.2]
+	for radius: float in ring_radii:
+		for step: int in range(6):
+			var angle: float = TAU * float(step) / 6.0
+			var candidate: Vector3 = rally_point + Vector3(
+				cos(angle) * radius, 0.0, sin(angle) * radius
+			)
+			if not bounds.has_point(Vector2(candidate.x, candidate.z)):
+				continue
+			if _ai._world.is_position_blocked_for_unit(
+				candidate.x, candidate.z, SkirmishWorld.UNIT_BODY_RADIUS, &"land"
+			):
+				continue
+			result.append(candidate)
+	return result
+
+
+func _candidate_ready(candidate: Vector3, bounds: Rect2, used_grid: Dictionary) -> bool:
+	if not bounds.has_point(Vector2(candidate.x, candidate.z)):
+		return false
+	if _spot_used(candidate, used_grid):
+		return false
+	return not _ai._world.is_position_blocked_for_unit(
+		candidate.x, candidate.z, SkirmishWorld.UNIT_BODY_RADIUS, &"land"
 	)
+
+
+func _spot_key(x: float, z: float) -> int:
+	var cx: int = int(floor(x / USED_SPOT_CELL))
+	var cz: int = int(floor(z / USED_SPOT_CELL))
+	return (cx & 0xffff) | ((cz & 0xffff) << 16)
+
+
+func _spot_used(candidate: Vector3, used_grid: Dictionary) -> bool:
+	if used_grid.is_empty():
+		return false
+	var cx: int = int(floor(candidate.x / USED_SPOT_CELL))
+	var cz: int = int(floor(candidate.z / USED_SPOT_CELL))
+	for dz: int in range(-1, 2):
+		var row: int = ((cz + dz) & 0xffff) << 16
+		for dx: int in range(-1, 2):
+			var bucket: Variant = used_grid.get(row | ((cx + dx) & 0xffff))
+			if not (bucket is Array):
+				continue
+			for point: Vector3 in bucket as Array:
+				var ddx: float = candidate.x - point.x
+				var ddz: float = candidate.z - point.z
+				if ddx * ddx + ddz * ddz < USED_SPOT_CELL_SQ:
+					return true
+	return false
+
+
+func _mark_used_spot(used_grid: Dictionary, point: Vector3) -> void:
+	var key: int = _spot_key(point.x, point.z)
+	var bucket: Variant = used_grid.get(key)
+	if not (bucket is Array):
+		bucket = [] as Array[Vector3]
+		used_grid[key] = bucket
+	(bucket as Array).append(point)
 
 
 func _ensure_rally_point() -> Vector3:

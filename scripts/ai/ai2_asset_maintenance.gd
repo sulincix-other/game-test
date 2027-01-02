@@ -140,12 +140,32 @@ func _try_cancel_unsafe_assets() -> void:
 		"cancel_assets_scan", _ai._elapsed, CANCEL_SCAN_COOLDOWN_SECONDS
 	):
 		return
-	var hostile_units: Array[SkirmishUnitEntity] = _ai._visible_hostile_military_units()
-	if hostile_units.is_empty():
-		return
+	var candidates: Array[BuildingEntity] = []
+	var can_cancel_production: bool = _ai._world.has_method("request_cancel_production")
 	for building: BuildingEntity in _ai._own_buildings():
 		if building == null or not building.is_alive() or building.definition == null:
 			continue
+		var max_health: float = building.get_max_health()
+		if max_health <= 0.0:
+			continue
+		var health_ratio: float = building.get_health() / max_health
+		if not building.is_constructed():
+			if health_ratio <= AiTacticsRules.CANCEL_CONSTRUCTION_HEALTH_RATIO:
+				candidates.append(building)
+			continue
+		if not can_cancel_production:
+			continue
+		if health_ratio > AiTacticsRules.CANCEL_PRODUCTION_HEALTH_RATIO:
+			continue
+		if _ai._world.get_production_queue(building.entity_id).is_empty():
+			continue
+		candidates.append(building)
+	if candidates.is_empty():
+		return
+	var hostile_units: Array[SkirmishUnitEntity] = _ai._visible_hostile_military_units()
+	if hostile_units.is_empty():
+		return
+	for building: BuildingEntity in candidates:
 		var max_health: float = building.get_max_health()
 		var health_ratio: float = building.get_health() / max_health if max_health > 0.0 else 0.0
 		var near: int = _ai._count_enemy_military_near_in(

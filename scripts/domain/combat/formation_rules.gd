@@ -237,8 +237,10 @@ static func plan_slots(
 	if not origin.is_finite():
 		return slots
 	var ids: Array[int] = []
+	var seen: Dictionary = {}
 	for unit_id: int in unit_ids:
-		if unit_id > 0 and not ids.has(unit_id):
+		if unit_id > 0 and not seen.has(unit_id):
+			seen[unit_id] = true
 			ids.append(unit_id)
 	ids.sort()
 	if ids.is_empty():

@@ -229,8 +229,13 @@ func _advance_impl(
 	# target dies. Re-run the attack step on the same tick so the squad acquires
 	# and orders the next target instead of idling until the 4 s attack timer.
 	var t2: int = prof.mark() if prof != null else 0
-	if _has_stage_budget() and _ai._should_retarget_after_target_lost():
-		_consume_stage_budget()
+	if (
+		_stage_budget < 0 or _can_afford_stage(STAGE_ATTACK)
+	) and _ai._should_retarget_after_target_lost():
+		# Retarget re-runs the full attack stage, so charge its medium stage
+		# cost instead of a light 1-unit action; otherwise a heavy stage (3)
+		# plus retarget (1) could stack two full attack/plan steps in one tick.
+		_consume_stage_budget_units(stage_cost(STAGE_ATTACK))
 		_ai._run_attack_step()
 		if prof != null:
 			t2 = prof.lap(&"retarget_attack", t2)

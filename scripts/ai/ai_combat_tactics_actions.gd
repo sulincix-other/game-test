@@ -167,6 +167,48 @@ func evaluate_site_crisis(home_position: Vector3) -> Dictionary:
 	return info
 
 
+## Selects up to [param limit] nearest living, non-channeling land fighters to
+## [param position] in deterministic (distance, entity_id) order. O(N * K) for
+## small squads instead of sorting hundreds of IDs every attack step.
+func select_site_squad(
+	fighter_ids: Array[int], position: Vector3, limit: int
+) -> Array[int]:
+	var selected: Array[int] = []
+	var distances: Array[float] = []
+	var cap: int = maxi(limit, 0)
+	if cap <= 0 or _ai == null or _ai._world == null or not position.is_finite():
+		return selected
+	for entity_id: int in fighter_ids:
+		var unit: SkirmishUnitEntity = _ai._world.get_unit_by_id(entity_id)
+		if unit == null or not unit.is_alive():
+			continue
+		if (
+			unit.definition != null and unit.definition.can_convert
+			and _ai._world.is_priest_channeling(entity_id)
+		):
+			continue
+		var distance: float = _ai._planar_distance(unit.position, position)
+		var insert_at: int = selected.size()
+		for index: int in range(selected.size()):
+			if (
+				distance < distances[index] - 0.0001
+				or (
+					absf(distance - distances[index]) <= 0.0001
+					and entity_id < selected[index]
+				)
+			):
+				insert_at = index
+				break
+		if insert_at >= cap:
+			continue
+		selected.insert(insert_at, entity_id)
+		distances.insert(insert_at, distance)
+		if selected.size() > cap:
+			selected.pop_back()
+			distances.pop_back()
+	return selected
+
+
 ## Crisis response: send 60% of active fighters to the nearest non-owned site
 ## (hostile-owned preferred) and re-anchor existing site target bookkeeping.
 func execute_site_crisis(attack_group: Array[int], crisis: Dictionary) -> void:
@@ -176,28 +218,12 @@ func execute_site_crisis(attack_group: Array[int], crisis: Dictionary) -> void:
 	var site_id: StringName = StringName(String(crisis.get("site_id", &"")))
 	_ai._site_target_site_id = site_id
 	_ai._site_target_position = site_position
-	var sorted_ids: Array[int] = attack_group.duplicate()
-	sorted_ids.sort_custom(func(a: int, b: int) -> bool:
-		var unit_a: SkirmishUnitEntity = _ai._world.get_unit_by_id(a)
-		var unit_b: SkirmishUnitEntity = _ai._world.get_unit_by_id(b)
-		var da: float = _ai._planar_distance(unit_a.position, site_position) if unit_a != null else INF
-		var db: float = _ai._planar_distance(unit_b.position, site_position) if unit_b != null else INF
-		if absf(da - db) > 0.0001:
-			return da < db
-		return a < b)
-	var squad_size: int = AiSiteCrisisRules.crisis_squad_size(sorted_ids.size())
-	var squad: Array[int] = []
-	for index: int in range(mini(squad_size, sorted_ids.size())):
-		var entity_id: int = sorted_ids[index]
+	var squad_size: int = AiSiteCrisisRules.crisis_squad_size(attack_group.size())
+	var squad: Array[int] = select_site_squad(attack_group, site_position, squad_size)
+	for entity_id: int in squad:
 		var unit: SkirmishUnitEntity = _ai._world.get_unit_by_id(entity_id)
 		if unit == null or not unit.is_alive():
 			continue
-		if (
-			unit.definition != null and unit.definition.can_convert
-			and _ai._world.is_priest_channeling(entity_id)
-		):
-			continue
-		squad.append(entity_id)
 		if (
 			unit.get_task() == SkirmishUnitEntity.TASK_MOVE
 			and _ai._planar_distance(unit.get_move_target(), site_position) <= 1.5
@@ -225,6 +251,8 @@ func force_idle_fighters(fighter_ids: Array[int]) -> int:
 		return 0
 	var forced: int = 0
 	var seen: Dictionary = {}
+	var primary_target: Node3D = null
+	var primary_resolved: bool = false
 	for entity_id: int in fighter_ids:
 		var unit: SkirmishUnitEntity = _ai._world.get_unit_by_id(entity_id)
 		if unit == null or not unit.is_alive():
@@ -250,7 +278,10 @@ func force_idle_fighters(fighter_ids: Array[int]) -> int:
 			_ai._elapsed, idle_since, _ai._home_defending, _ai._retreating
 		):
 			continue
-		var target: Node3D = _strategy._pick_attack_target()
+		if not primary_resolved:
+			primary_resolved = true
+			primary_target = _strategy._pick_attack_target()
+		var target: Node3D = primary_target
 		if target == null:
 			target = _strategy._nearest_hostile_building(
 				hostiles, unit.position, false, true

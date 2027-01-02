@@ -469,6 +469,112 @@ static func should_cancel_production(
 	return clampf(health_ratio, 0.0, 1.0) <= CANCEL_PRODUCTION_HEALTH_RATIO
 
 
+const BATTLE_BLOCK_SPAN: int = 3
+
+
+## Registers an own position in the fine spatial grid and the coarse 3x3 block
+## occupancy mask used by [method battle_contact] to reject empty regions fast.
+static func add_battle_position(
+	battle_grid: Dictionary,
+	battle_blocks: Dictionary,
+	point: Vector3,
+	cell_size: float,
+) -> void:
+	var cell_x: int = int(floor(point.x / cell_size))
+	var cell_z: int = int(floor(point.z / cell_size))
+	var cell_key: int = (cell_x & 0xffff) | ((cell_z & 0xffff) << 16)
+	var bucket: Variant = battle_grid.get(cell_key)
+	if bucket == null:
+		bucket = [] as Array[Vector3]
+		battle_grid[cell_key] = bucket
+	(bucket as Array[Vector3]).append(point)
+	var local_x: int = posmod(cell_x, BATTLE_BLOCK_SPAN)
+	var local_z: int = posmod(cell_z, BATTLE_BLOCK_SPAN)
+	var block_x: int = (cell_x - local_x) / BATTLE_BLOCK_SPAN
+	var block_z: int = (cell_z - local_z) / BATTLE_BLOCK_SPAN
+	var block_key: int = (block_x & 0xffff) | ((block_z & 0xffff) << 16)
+	var bit: int = 1 << (local_x + BATTLE_BLOCK_SPAN * local_z)
+	var existing: int = int(battle_blocks.get(block_key, 0))
+	if (existing & bit) == 0:
+		battle_blocks[block_key] = existing | bit
+
+
+## True when any own position stored in [param battle_grid] lies within
+## [param contact_sq] of [param point]. Callers choose cell_size <= radius/sqrt(2)
+## so a non-empty same-cell bucket is guaranteed inside the contact radius.
+## Misses consult a coarse block mask (blocks span 3 cells, > 2*radius for that
+## cell size) so at most 4 block lookups reject empty regions before any fine
+## cell bucket is touched.
+static func battle_contact(
+	battle_grid: Dictionary,
+	battle_blocks: Dictionary,
+	point: Vector3,
+	cell_size: float,
+	contact_sq: float,
+) -> bool:
+	if battle_grid.is_empty() or cell_size <= 0.0:
+		return false
+	var cell_x: int = int(floor(point.x / cell_size))
+	var cell_z: int = int(floor(point.z / cell_size))
+	var same_key: int = (cell_x & 0xffff) | ((cell_z & 0xffff) << 16)
+	if battle_grid.has(same_key):
+		return true
+	var radius: float = sqrt(contact_sq)
+	var fx_min: int = int(floor((point.x - radius) / cell_size))
+	var fx_max: int = int(floor((point.x + radius) / cell_size))
+	var fz_min: int = int(floor((point.z - radius) / cell_size))
+	var fz_max: int = int(floor((point.z + radius) / cell_size))
+	var bx_min: int = floori(float(fx_min) / float(BATTLE_BLOCK_SPAN))
+	var bx_max: int = floori(float(fx_max) / float(BATTLE_BLOCK_SPAN))
+	var bz_min: int = floori(float(fz_min) / float(BATTLE_BLOCK_SPAN))
+	var bz_max: int = floori(float(fz_max) / float(BATTLE_BLOCK_SPAN))
+	for bz: int in range(bz_min, bz_max + 1):
+		var block_base_z: int = bz * BATTLE_BLOCK_SPAN
+		var iz_start: int = maxi(fz_min, block_base_z)
+		var iz_end: int = mini(fz_max, block_base_z + BATTLE_BLOCK_SPAN - 1)
+		for bx: int in range(bx_min, bx_max + 1):
+			var block_key: int = (bx & 0xffff) | ((bz & 0xffff) << 16)
+			var mask: int = int(battle_blocks.get(block_key, 0))
+			if mask == 0:
+				continue
+			var block_base_x: int = bx * BATTLE_BLOCK_SPAN
+			var ix_start: int = maxi(fx_min, block_base_x)
+			var ix_end: int = mini(fx_max, block_base_x + BATTLE_BLOCK_SPAN - 1)
+			for iz: int in range(iz_start, iz_end + 1):
+				var min_z: float = float(iz) * cell_size
+				var rect_dz: float = 0.0
+				if point.z < min_z:
+					rect_dz = min_z - point.z
+				elif point.z > min_z + cell_size:
+					rect_dz = point.z - (min_z + cell_size)
+				var dz_sq: float = rect_dz * rect_dz
+				if dz_sq > contact_sq:
+					continue
+				var bit_z: int = BATTLE_BLOCK_SPAN * posmod(iz, BATTLE_BLOCK_SPAN)
+				var row_key: int = (iz & 0xffff) << 16
+				for ix: int in range(ix_start, ix_end + 1):
+					var bit: int = 1 << (posmod(ix, BATTLE_BLOCK_SPAN) + bit_z)
+					if (mask & bit) == 0:
+						continue
+					var bucket: Variant = battle_grid.get(row_key | (ix & 0xffff))
+					if bucket == null:
+						continue
+					var min_x: float = float(ix) * cell_size
+					var rect_dx: float = 0.0
+					if point.x < min_x:
+						rect_dx = min_x - point.x
+					elif point.x > min_x + cell_size:
+						rect_dx = point.x - (min_x + cell_size)
+					if rect_dx * rect_dx + dz_sq > contact_sq:
+						continue
+					for own_pos: Vector3 in bucket as Array[Vector3]:
+						var ox: float = own_pos.x - point.x
+						var oz: float = own_pos.z - point.z
+						if ox * ox + oz * oz <= contact_sq:
+							return true
+	return false
+
+
 ## Home defense point: the hotspot itself when it lies within the defend leash
 ## of home, otherwise the home position.
 static func pick_defend_point(

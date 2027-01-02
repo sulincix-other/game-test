@@ -119,6 +119,41 @@ func _spawn_fighters(world: SkirmishWorld, count: int) -> Array[int]:
 	return ids
 
 
+func test_select_site_squad_caps_nearest_deterministic() -> void:
+	var world: SkirmishWorld = await _make_world()
+	if world == null:
+		return
+	var controller: SkirmishAiController = world.get_ai_controller(2)
+	controller.set_enabled(true)
+	var ids: Array[int] = _spawn_fighters(world, 6)
+	assert_eq(ids.size(), 6, "spawned six fighters")
+	var actions: AiCombatTacticsActions = controller._combat_strategy._tactics_actions
+	var target: Vector3 = controller._get_own_town_center_position() + Vector3(3.0, 0.0, 2.0)
+	var expected: Array[Dictionary] = []
+	for entity_id: int in ids:
+		var unit: SkirmishUnitEntity = world.get_unit_by_id(entity_id)
+		expected.append({
+			"id": entity_id,
+			"distance": controller._planar_distance(unit.position, target),
+		})
+	expected.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var da: float = float(a["distance"])
+		var db: float = float(b["distance"])
+		if absf(da - db) > 0.0001:
+			return da < db
+		return int(a["id"]) < int(b["id"]))
+	var picked: Array[int] = actions.select_site_squad(ids, target, 3)
+	assert_eq(picked.size(), 3, "site squad capped to requested size")
+	for index: int in range(3):
+		assert_eq(picked[index], int(expected[index]["id"]), "nearest deterministic pick")
+	var reversed_ids: Array[int] = ids.duplicate()
+	reversed_ids.reverse()
+	assert_eq(
+		actions.select_site_squad(reversed_ids, target, 3), picked,
+		"input order does not affect deterministic top-K selection"
+	)
+
+
 func test_idle_fighters_forced_to_attack_after_nine_minutes() -> void:
 	var world: SkirmishWorld = await _make_world()
 	if world == null:
