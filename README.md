@@ -40,7 +40,7 @@ Current gallery (v1.2.2 captures; not recaptured for 1.3.0) covers main menu, sk
 
 ## Quick start
 
-Requirements: **Godot 4.8 stable** (verified with `4.8.stable.official.6b1d9928d`), GL Compatibility renderer. Desktop builds: Linux x86_64 primary, Windows x86_64 portable export. Web and Android need the matching 4.8 export templates; Android also needs JDK 17 + Android SDK (see [`docs/RELEASE.md`](docs/RELEASE.md)).
+Requirements: **Godot 4.8 stable** (verified with `4.8.stable.official.6b1d9928d`), desktop Forward+ renderer (GL Compatibility for mobile/Web). Desktop builds: Linux x86_64 primary, Windows x86_64 portable export. Web and Android need the matching 4.8 export templates; Android also needs JDK 17 + Android SDK (see [`docs/RELEASE.md`](docs/RELEASE.md)).
 
 ```bash
 GODOT="${GODOT_BIN:-/home/a/test/Godot_v4.8-stable_linux.x86_64}"
@@ -81,22 +81,23 @@ All bindings are rebindable in Settings. See [`docs/GAME_DESIGN.md`](docs/GAME_D
 
 ## Release status & known limitations
 
-**Wars of Zurna 1.5.7 (`release`, menu stamp `RELEASE  ·  v1.5.7`)** is a Skirmish-only product: local Skirmish + **Watch AI vs AI** spectator (2–8 seat local lobby with teams, nations, seeds, rules and AI profiles) plus 2–8 seat dedicated-server skirmish rooms. The legacy 1v1 duel mode and its code/tests are removed. 1.5.7 is a **visual-fix and optional-cost removal patch** on top of 1.5.6 packaging the Rev 119 wave: removed the expensive optional behind-building ghost marker layer (local/network occlusion silhouette pass), fixed construction stage template packing (second+ sites show full scaffolds), sheep carcass placement, idle limb detachment, nested animated pivot batching and cached unit template rig references. 1.5.6 performance waves (shared resource index, route/clear-cache/OBB cuts, event-driven HUD, human-only fog grids/AI-only HUD off, AI hot-path cuts, 8p all-AI 90 s world tick **8.209→4.068 ms**, clean X11 8p **16.97→15.99 ms**, 1000v1000 **39.70/39.94 ms**) remain included. No gameplay/content/protocol changes; full 3D models and limb/pose animations are preserved — no 2D/impostor/animation-disabling shortcuts.
+**Wars of Zurna 1.5.8 (`release`, menu stamp `RELEASE  ·  v1.5.8`)** is a Skirmish-only product: local Skirmish + **Watch AI vs AI** spectator (2–8 seat local lobby with teams, nations, seeds, rules and AI profiles) plus 2–8 seat dedicated-server skirmish rooms. The legacy 1v1 duel mode and its code/tests are removed. 1.5.8 is a **gameplay, AI, pacing and performance patch** on top of 1.5.7 packaging the Rev 121–131 waves: AI doctrine/forward bases/walls, naval task forces and island landings, bridge crossings/army rally, natural CollapseRules finish (removed timed no-TC surrender), territory anti-snowball/site crisis, formation stat identity/resource age locks, weighted stage budget 4/tick + chunked route caches/budgets + live placement deferral, 5+ late closure and pure-combat reveal, Forward+ desktop renderer, sliced animation reconcile/minimap blips and HUD/hero recall/relic/weather parity. 1.5.7 visual fixes and 1.5.6 performance waves remain included; full 3D models and limb/pose animations are preserved — no 2D/impostor/animation-disabling shortcuts.
 
-Verified for 1.5.7: full suite **92 suites / 733 tests / 733 passed / 0 failed / 24,041 assertions**, content validator **PASSED (227 `.tres`, 9 registry maps/182 entries, 0 errors/0 warnings)**, hygiene **4/4**; hosted `v1.5.7` release run **52999741818 success** (all 4 jobs incl. advisory Windows smoke), CI **52999741714** success, Pages **52999741866** success. 60 FPS is **not yet reached** (1000v1000 X11 ~26 FPS on the noisy shared host); optimization continues under the strict 3D/animation rule. Release notes: [`docs/RELEASE_NOTES_1.5.7.md`](docs/RELEASE_NOTES_1.5.7.md).
+Verified for 1.5.8: final targeted gate **17 suites / 100 tests / 0 failed** (`/tmp/opencode/t41_targeted_tests.log`), last full suite Rev 128 **107 suites / 793 tests / 792 passed / 1 failed** fixed + filtered rerun **1/1 PASS** (not rerun after Rev 129–131), content validator **PASSED (227 `.tres`, 9 registry maps/182 entries, 0 errors/0 warnings)**, hygiene **4/4**; final 8p seed 4242 ends **717.4 s** with 8p seeds 4242/7/42 = **717.6/731.0/740.7 s** and 4p QA seeds **659–687 s** all collapse. Rendered 8p GPU/Vulkan smoke remains blocked (no display); 1000v1000 60 FPS target remains open and was not rerun in Rev 124–131. Release notes: [`docs/RELEASE_NOTES_1.5.8.md`](docs/RELEASE_NOTES_1.5.8.md).
 
 **Known limitations** (authoritative list: [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md)):
 
 - 1000v1000 X11 GUI runs ~23–25 FPS (~42–44 ms) on RX 7900 XT OpenGL Compatibility (not the 60 FPS target); worst-hardware/software-renderer optimization continues. WebGL numbers remain SwiftShader software-only.
 - Enemy health-bar combat-only filtering, network per-seat hero selection, network exact demolition percent/ETA, heavy map generation speed (`black_forest`/`riverlands`/`badlands` 4p), online lobby/server-browser icon pass, screen-reader/virtual-keyboard and 1280 physical legibility audit remain open.
-- Android is a **debug-signed test APK** (arm64-v8a + x86_64, version 1.5.7 / code 15) verified only on an x86_64 emulator — no physical device test, no release signing/AAB/Play Store upload.
+- Android is a **debug-signed test APK** (arm64-v8a + x86_64, version 1.5.8 / code 16) verified only on an x86_64 emulator — no physical device test, no release signing/AAB/Play Store upload.
 - Web was tested locally over `http://` + `ws://`; browser click-through room join E2E and `https://`/`wss://` reverse-proxy hosting are not automated/verified. WebSocket server load/soak is not profiled.
 - Desktop release artifacts are unsigned portable builds; Windows interactive runtime, physical mobile touch feel and in-match gamepad commands remain unverified or unimplemented.
 - Architecture residuals: two grandfathered facades (world 6,547 / HUD 1,197), manual gate control, unit repair, weather/event VFX wiring, mounted model mesh swap, multi-relic network ownership and full network parity edge cases remain on the roadmap.
 
 ## Documentation
 
-- [`docs/RELEASE_NOTES_1.5.7.md`](docs/RELEASE_NOTES_1.5.7.md) — 1.5.7 summary (current)
+- [`docs/RELEASE_NOTES_1.5.8.md`](docs/RELEASE_NOTES_1.5.8.md) — 1.5.8 summary (current)
+- [`docs/RELEASE_NOTES_1.5.7.md`](docs/RELEASE_NOTES_1.5.7.md) — 1.5.7 historical summary
 - [`docs/RELEASE_NOTES_1.5.6.md`](docs/RELEASE_NOTES_1.5.6.md) — 1.5.6 historical summary
 - [`docs/RELEASE_NOTES_1.5.5.md`](docs/RELEASE_NOTES_1.5.5.md) — 1.5.5 historical summary
 - [`docs/RELEASE_NOTES_1.5.4.md`](docs/RELEASE_NOTES_1.5.4.md) — 1.5.4 summary

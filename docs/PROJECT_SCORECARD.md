@@ -1,5 +1,12 @@
 # Wars of Zurna — Project Readiness Scorecard (40-category detailed rubric)
 
+## Revision 132 — 1.5.8 release packaging (2027-01-02)
+
+- **Snapshot 96.9 / 100 (weighted 96.91, 40 categories) unchanged.** 1.5.8 is release metadata/packaging for the verified Rev 121–131 waves on top of `1482a59` (Rev 121–123 already committed; Rev 124–131 landed in `1482a59`): AI doctrine/forward bases/walls, naval task forces/island landings, natural CollapseRules finish, territory anti-snowball/site crisis, formation stat identity/resource age locks, weighted stage budget 4/tick + chunked route caches/budgets + live placement deferral, 5+ closure/pure-combat reveal, Forward+ desktop renderer, sliced reconcile/minimap presentation and recall/relic/weather HUD parity. Server authority, deterministic `RoutePlanner`, 5 AI profiles/`AiRuntimeConfig`, fixed manual graphics quality and full 3D/limb animation remain intact; no 2D impostor/billboard, no `NavigationAgent3D/RVO`.
+- **Release metadata:** `project.godot` `config/version="1.5.8"`, Windows preset `file_version`/`product_version="1.5.8.0"`, Android `version/code=16` / `version/name="1.5.8"`, main menu fallback `RELEASE  ·  v1.5.8`, `BuildInfo` examples 1.5.8; new `docs/RELEASE_NOTES_1.5.8.md`; CHANGELOG `[1.5.8]`; README/RELEASE/RELEASE_ARTIFACTS/RELEASE_CHECKLIST/KNOWN_LIMITATIONS/GAME_DESIGN/PROJECT_SCORECARD Rev 132/HANDOFF/NEXT_TODO/LEAD_CHECKLIST/github_release_pages synced; `CODEBASE_MAP` refreshed (`1482a59-rev132`, `--check` clean).
+- **Validation:** final targeted gate **17 suites / 100 tests / 0 failed** (`/tmp/opencode/t41_targeted_tests.log`); validator **227 `.tres` 0 errors / 0 warnings**; hygiene **4/4**; `git diff --check` clean. Final 8p headless seed 4242 ends tick 21522 (**717.4 s**), tick avg **4.488 ms** / p95 **7.701** / p99 **9.410** / max **16.860**, decision avg **0.654** / p95 **3.349** / p99 **3.968** / max **8.466**, burst avg **1.108** / p95 **3.930** / p99 **5.016** / max **10.284** / over-8 ms **4**, fingerprint `state_hash=1925662339`; 8p probes seeds 4242/7/42 = **717.6 / 731.0 / 740.7 s**; 4p QA territory seeds 1/7/42 = **675.9 / 686.9 / 682.0 s**, pure = **663.4 / 659.2 / 671.0 s**, all collapse. Last full suite was Rev 128 **107 suites / 793 tests / 792 passed / 1 failed**, fixed + filtered rerun **1/1 PASS**; full suite not rerun after Rev 129–131. Hosted `v1.5.8` release/CI/Pages result recorded in `docs/integration/github_release_pages.md` and `docs/RELEASE_CHECKLIST.md` after push.
+- **Remaining:** rendered 8p GPU/Vulkan visual/frame smoke blocked (no display); optional 1000v1000 stress not run; 60 FPS open; pure-combat 8p multi-seed sweep not run.
+
 ## Revision 131 — Tur 11 weighted cost budget + route/world hot-path + 5+ anti-stall closure (uncommitted on `e3bbc72`, 2027-01-02)
 
 - **Snapshot 96.9 / 100 (weighted 96.91, 40 categories) unchanged; no commit/push per user rule.** Server authority, deterministic simulation/RoutePlanner, fixed manual graphics quality, full 3D + procedural limb animation preserved.
@@ -755,9 +762,9 @@
   server `free()->queue_free()` fix, AGENTS.md test-efficiency rule `0a13e1e`.
 - **Scale:** 0–100 per category; weighted total uses weights summing to 100. A category is
   100 only when every listed criterion is implemented, verified and documented with no
-  material known limitation. Current total: **96.9 / 100** (Rev 123; 40 categories; weighted 96.91).
+  material known limitation. Current total: **96.9 / 100** (Rev 132; 40 categories; weighted 96.91).
 
-## Score at Rev 125 — 40 categories (weighted total 96.91; snapshot 96.9; scores unchanged from Rev 94/123)
+## Score at Rev 132 — 40 categories (weighted total 96.91; snapshot 96.9; scores unchanged from Rev 94/123)
 
 | # | Category | Weight | Score | Wtd | Detailed analysis (evidence → gaps to 100) |
 |---:|---|---:|---:|---:|---|

@@ -1,10 +1,22 @@
 # Changelog — Wars of Zurna
 
-All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the Semantic Versioning policy in `docs/RELEASE.md` §2. Latest product release: **[1.5.7]** (build label `release`, tag `v1.5.7`; prior releases [1.5.6], [1.5.5], [1.5.4], [1.5.3], [1.5.2], [1.5.1], [1.5.0], [1.4.0], [1.3.0], [1.2.2], [1.2.1], [1.2.0], [1.1.0] and [1.0.0] historical). Entries summarize verified wave commits; exact per-file details are in `git log` and `docs/integration/*.md`. Release docs are synced at scorecard Rev 123 — snapshot **96.9/100** (weighted 96.91); 1.5.7 packages the Rev 119 visual batching/construction fixes (`9ff896d`; release metadata Rev 120) on top of 1.5.6's Rev 112/114/115/116/117 performance waves. Post-1.5.7 Rev 121 AI and Rev 122/123 performance improvements are tracked in the Unreleased sections above. Historical pre-1.0.0 wave sections are kept below as an audit trail.
+All notable changes to Wars of Zurna. Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the Semantic Versioning policy in `docs/RELEASE.md` §2. Latest product release: **[1.5.8]** (build label `release`, tag `v1.5.8`; prior releases [1.5.7], [1.5.6], [1.5.5], [1.5.4], [1.5.3], [1.5.2], [1.5.1], [1.5.0], [1.4.0], [1.3.0], [1.2.2], [1.2.1], [1.2.0], [1.1.0] and [1.0.0] historical). Entries summarize verified wave commits; exact per-file details are in `git log` and `docs/integration/*.md`. Release docs are synced at scorecard Rev 132 — snapshot **96.9/100** (weighted 96.91); 1.5.8 packages the Rev 121–131 gameplay/AI/pacing/performance waves (`1482a59`; release metadata Rev 132) on top of 1.5.7's Rev 119 visual fixes and 1.5.6's performance waves. Historical pre-1.0.0 wave sections are kept below as an audit trail.
 
-## [Unreleased] — Animation reconcile slicing + desktop Forward+ renderer (Rev 123)
+## [1.5.8] — 2027-01-02 (build label `release`; tag `v1.5.8`)
 
-No gameplay/content/protocol change; server authority, deterministic `RoutePlanner`, 5 AI profiles/`AiRuntimeConfig`, fixed manual graphics quality, 28/44/56 m animation LOD and full 3D/limb animation preserved. Hosted/latest release remains 1.5.7.
+**1.5.8 gameplay, AI, pacing and performance patch** packages Rev 121–131 on top of 1.5.7; same Skirmish-only modes, content counts, saves/settings and 38-action network allowlist; no breaking protocol/data-format change. Server authority, deterministic `RoutePlanner`, 5 AI profiles/`AiRuntimeConfig`, fixed manual graphics quality, full 3D/limb animation and human fog/HUD remain intact. Release notes: `docs/RELEASE_NOTES_1.5.8.md`.
+
+### Rev 131–124 — AI, pacing, naval, hero/UI/weather and hot-path waves
+
+- **Rev 124–125:** AI concession/FFA resign policy, formation stat identity, resource age locks + 12 m retarget; muster gate, cohesive advances, two-layer assault slots, threat-vector counter production, local retreat/hero emergency/difficulty axes, territory anti-snowball + site crisis + Castle 17 s pacing; naval task forces + 8p sea/island landings, bridge/rally; hero recall formula/delayed cast, 15 s relic ping, HUD parity, 3 s weather banner.
+- **Rev 126–127:** natural finish without timed no-TC surrender (`CollapseRules` last-TC expose + 10 s realm collapse, siege +25% vs buildings, TC 1300 HP), island8 8/8 landings, organic coast/dock bias, warmup/route fixes; `PureCombatRevealRules` 780 s reveal + ×8 closure (territory-disabled), sea8 7/8 landing regression.
+- **Rev 128–129:** full suite found/fixed `test_ambient_fx_worker_cache_event_driven`; daily QA automation; dual-mode 4p sweep; `AiDoctrineRules`, `AiForwardBasePlanner`, `AiWallPlanner`; decoupled stage/route lanes, group chunk 4 route reuse, stale TTL, removal-only route-cache preserve, 8p caps.
+- **Rev 130–131:** `AiAntiStallRules`, priority TTLs, forced idle-fighter attacks, late FFA TC scoring; weighted stage-cost budget 4/tick + live `plan_tick_live`, compressed enemy entries/caches; 5+ late push 510 s, expansion freeze 540 s, `LargeMatchClosureRules` ×2/×4/×8 at 540/600/660 s; 16 m chunk caches, bounded route budgets/partial-route cache/coarse/heap/spatial optimizations, live wall/bridge/forward-camp placement deferral, resource-index broadphase and 64+ cadences.
+- **Validation:** final targeted gate **17 suites / 100 tests / 0 failed** (`/tmp/opencode/t41_targeted_tests.log`); content validator **227 `.tres` 0/0**; hygiene **4/4**; `CODEBASE_MAP` `1482a59-rev132`; `git diff --check` clean. Final 8p seed 4242 ends **717.4 s** (tick avg 4.488 ms/p95 7.701/p99 9.410/max 16.860; decision avg 0.654/p95 3.349/p99 3.968/max 8.466; burst avg 1.108/p95 3.930/p99 5.016/max 10.284/over8 4; `state_hash=1925662339`); 8p probes seeds 4242/7/42 = **717.6/731.0/740.7 s**; 4p QA territory seeds 1/7/42 = **675.9/686.9/682.0 s**, pure = **663.4/659.2/671.0 s**, all `ended=true reason=collapse`. Last full suite was Rev 128 **107 suites / 793 tests / 792 passed / 1 failed**, fixed + filtered rerun **1/1 PASS**; not rerun after Rev 129–131. Rendered 8p GPU/Vulkan smoke blocked (no display); optional 1000v1000 not run.
+
+### Rev 123 — Animation reconcile slicing + desktop Forward+ renderer
+
+No gameplay/content/protocol change; server authority, deterministic `RoutePlanner`, 5 AI profiles/`AiRuntimeConfig`, fixed manual graphics quality, 28/44/56 m animation LOD and full 3D/limb animation preserved. Packaged in 1.5.8.
 
 ### Changed
 
@@ -12,9 +24,9 @@ No gameplay/content/protocol change; server authority, deterministic `RoutePlann
 - **Desktop Forward+ renderer:** `project.godot` default `rendering_method="forward_plus"` with `rendering_method.mobile="gl_compatibility"` and `rendering_method.web="gl_compatibility"`; `AtmosphereDirector` renderer capability gating unchanged. Wayland 1000v1000 A/B Forward+ 37.087 ms / 28.230 FPS (render_cpu 0.830) vs OpenGL 35.475 ms / 29.470 FPS (render_cpu 1.911), earlier warm pair 36.437/29.245 vs 49.681/20.948 (host variance; both screenshots inspected).
 - **Validation:** targeted 8 suites **54 tests / 54 passed / 0 failed / 0 SCRIPT ERROR** (`/tmp/opencode/rev123_targeted_final.log`); validator **227 `.tres` 0/0**; hygiene **4/4**; full suite not rerun (inherited Rev 121 **94/743/743/0**); `CODEBASE_MAP` refreshed (`3233b13-rev123`).
 
-## [Unreleased] — AI-recommended MultiMesh local-fast pivots & minimap slicing (Rev 122)
+### Rev 122 — AI-recommended MultiMesh local-fast pivots & minimap slicing
 
-No gameplay/content/protocol change; server authority, deterministic `RoutePlanner`, 5 AI profiles/`AiRuntimeConfig`, fixed manual graphics quality, 28/44/56 m animation LOD and full 3D/limb animation preserved. Hosted/latest release remains 1.5.7.
+No gameplay/content/protocol change; server authority, deterministic `RoutePlanner`, 5 AI profiles/`AiRuntimeConfig`, fixed manual graphics quality, 28/44/56 m animation LOD and full 3D/limb animation preserved. Packaged in 1.5.8.
 
 ### Changed
 
@@ -22,9 +34,9 @@ No gameplay/content/protocol change; server authority, deterministic `RoutePlann
 - **Minimap slicing:** new `scripts/presentation/skirmish/minimap_blip_job.gd` snapshots selectables once and collects blips in 192-entity slices; periodic `advance` steps one slice per frame while `MinimapEventBridge.sync` keeps processing active until commit, then re-arms the idle timer; synchronous `refresh()`/event wake unchanged. 2008-entity probe `minimap_advance_due` avg **7.775→0.743 ms**; sync `minimap_refresh` unchanged.
 - **Validation:** `test_visual_batch_regressions.gd` 5→7 tests + `test_minimap_refresh_cadence.gd` 2→3 tests; targeted 7 suites **38 tests / 38 passed / 0 failed / 0 SCRIPT ERROR** (`/tmp/opencode/rev122_targeted_final.log`); validator **227 `.tres` 0/0**; hygiene **4/4**; full suite not rerun (inherited Rev 121 **94/743/743/0**); `CODEBASE_MAP` refreshed (`585cbdc-rev122`). Forward+ Vulkan warm CLI A/B Wayland 36.437 ms / 29.245 FPS vs OpenGL 49.681 ms / 20.948 FPS (host variance; no project change).
 
-## [Unreleased] — AI naval water gate, spread boarding, bridge crossings & army rally (Rev 121)
+### Rev 121 — AI naval water gate, spread boarding, bridge crossings & army rally
 
-No gameplay/content/protocol change; server authority, deterministic `RoutePlanner`, 5 AI profiles/`AiRuntimeConfig`, fixed manual graphics quality and full 3D/limb animation preserved. Hosted/latest release remains 1.5.7.
+No gameplay/content/protocol change; server authority, deterministic `RoutePlanner`, 5 AI profiles/`AiRuntimeConfig`, fixed manual graphics quality and full 3D/limb animation preserved. Packaged in 1.5.8.
 
 ### Changed
 

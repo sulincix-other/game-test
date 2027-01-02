@@ -4,6 +4,13 @@ Pending wiring tasks collected from agent reports; do them when the owning files
 
 ## Core / presentation hooks
 
+## Rev 132 — 1.5.8 release packaging (2027-01-02, source commit `1482a59`)
+
+- [x] SemVer patch version bump: `project.godot` `config/version="1.5.8"`, Windows preset `application/file_version`/`application/product_version="1.5.8.0"`, Android `version/code=16` / `version/name="1.5.8"`, main menu fallback `RELEASE  ·  v1.5.8`, `BuildInfo` examples 1.5.8; new `docs/RELEASE_NOTES_1.5.8.md`; CHANGELOG `[1.5.8]`; README/RELEASE/RELEASE_ARTIFACTS/RELEASE_CHECKLIST/KNOWN_LIMITATIONS/GAME_DESIGN/PROJECT_SCORECARD Rev 132/HANDOFF/NEXT_TODO/github_release_pages synced; `CODEBASE_MAP` refreshed (`1482a59-rev132`, `--check` clean).
+- [x] Local gate inherited from Rev 131: targeted **17 suites / 100 tests / 0 failed** (`/tmp/opencode/t41_targeted_tests.log`); validator **227 `.tres` 0 errors / 0 warnings**; hygiene **4/4**; final 8p seed 4242 ends 717.4 s, 8p probes 717.6/731.0/740.7 s, 4p QA 659–687 s all collapse; full suite last run Rev 128 107/793/792 + 1 fail fixed (filtered 1/1 PASS), not rerun after Rev 129–131.
+- [ ] Hosted `release.yml` auto-tag/release `v1.5.8` + CI + Pages + advisory Windows smoke result recorded in `docs/integration/github_release_pages.md`, `docs/RELEASE_CHECKLIST.md` and `docs/RELEASE_NOTES_1.5.8.md` after push.
+- [ ] Remaining: rendered 8p GPU/Vulkan visual/frame smoke blocked (no display); optional 1000v1000 not run; 60 FPS open; pure-combat 8p multi-seed sweep.
+
 ## Rev 131 — Tur 11 weighted cost budget + route/world hot-path + 5+ closure (2027-01-02, uncommitted on `e3bbc72`)
 
 - [x] Weighted stage-cost budget 4/tick (heavy plan_state/workers/place/build/train=3, medium plan/research/attack=2, light=1; action cap 3), live `plan_tick_live`, threat definition cache, enemy entry compression/team cache, train affordability precheck, upgrade footprint spatial prefilter, forward placement 4 checks/3 anchors; docs config table updated.

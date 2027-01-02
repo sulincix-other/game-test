@@ -13,7 +13,7 @@ Repository: `sulincix-other/game-test` · default branch `master` · Pages targe
 ### Automatic tag/release decision (`prepare-release`)
 
 - **Tag push `v*`:** always builds and publishes/updates the release for that tag (`--latest` for non-prerelease tags; tags containing `-` are marked prerelease).
-- **Push to `master`:** reads `config/version` from `project.godot` (currently `1.5.7`), derives `v1.5.7`, and checks `git ls-remote --tags origin refs/tags/v1.5.7`. If the tag does not exist, the same run builds all platforms and runs `gh release create v1.5.7 ... --latest --target <sha>` (which creates the tag and marks the release latest). If the tag already exists, the heavy export is skipped so ordinary pushes do not republish the same version.
+- **Push to `master`:** reads `config/version` from `project.godot` (currently `1.5.8`), derives `v1.5.8`, and checks `git ls-remote --tags origin refs/tags/v1.5.8`. If the tag does not exist, the same run builds all platforms and runs `gh release create v1.5.8 ... --latest --target <sha>` (which creates the tag and marks the release latest). If the tag already exists, the heavy export is skipped so ordinary pushes do not republish the same version.
 - **Manual dispatch:** optional `tag` input (empty = `v<project version>`), `publish_release` (default true) and `run_windows_smoke` (default true).
 
 ### Published Release assets
@@ -158,3 +158,9 @@ The WebGL build is single-threaded (`variant/thread_support=false`), uses relati
 - **Assets (8):** `WarsOfZurna.x86_64` 88,196,056 B, `WarsOfZurnaServer.x86_64` 88,196,120 B, `WarsOfZurna.exe` 116,912,856 B, `WarsOfZurna-web.zip` 20,494,694 B, `WarsOfZurna-debug.apk` 66,427,629 B (test-signed, version code 15 / name 1.5.7), `SHA256SUMS` 440 B, `RELEASE_ASSETS_SHA256SUMS` 432 B, `BUILD_INFO.txt` 788 B (`version: 1.5.7`, `build_label: release`).
 - **CI:** run [52999741714](https://github.com/sulincix-other/game-test/actions/runs/52999741714) completed **success** on `0b5f64e`; **Pages (WebGL):** run [52999741866](https://github.com/sulincix-other/game-test/actions/runs/52999741866) completed **success** on `0b5f64e`; `pages build and deployment` run [52999887172](https://github.com/sulincix-other/game-test/actions/runs/52999887172) completed **success**; Pages URL HTTP 200.
 - **Local release gate (Rev 119 `9ff896d` + 1.5.7 metadata):** full suite **92 suites / 733 tests / 733 passed / 0 failed / 24,041 assertions PASS**; validator **227 `.tres` 0 errors / 0 warnings**; hygiene **4/4**; version-string greps + `git diff --check` + `CODEBASE_MAP` `9ff896d-rev120` `--check` clean.
+
+## Pending hosted verification (2027-01-02, v1.5.8)
+
+- **Release v1.5.8:** version-bump commit pushed to `master` after source commit `1482a59` (Rev 121–131); `release.yml` auto-tag/release, CI and Pages outcomes to be recorded here after verification.
+- **Local release gate (Rev 131 `1482a59` + 1.5.8 metadata):** final targeted **17 suites / 100 tests / 0 failed** (`/tmp/opencode/t41_targeted_tests.log`); validator **227 `.tres` 0 errors / 0 warnings**; hygiene **4/4**; final 8p seed 4242 ends 717.4 s (tick avg 4.488/p95 7.701/p99 9.410/max 16.860; decision avg 0.654/p95 3.349/p99 3.968/max 8.466; burst avg 1.108/p95 3.930/p99 5.016/max 10.284/over8 4); 8p probes seeds 4242/7/42 = 717.6/731.0/740.7 s; 4p QA territory 1/7/42 = 675.9/686.9/682.0 s, pure = 663.4/659.2/671.0 s all collapse; last full suite Rev 128 107/793/792 + 1 fail fixed (filtered rerun 1/1 PASS), not rerun after Rev 129–131; `CODEBASE_MAP` `1482a59-rev132` check clean; `git diff --check` clean.
+- **Not run / blocked:** rendered 8p GPU/Vulkan visual/frame smoke blocked (no display); optional 1000v1000 stress not run; 60 FPS target open; pure-combat 8p multi-seed sweep not run.

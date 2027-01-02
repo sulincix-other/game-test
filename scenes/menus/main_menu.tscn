@@ -249,7 +249,7 @@ size_flags_vertical = 4
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.78, 0.71, 0.56, 0.9)
 theme_override_font_sizes/font_size = 12
-text = "RELEASE  ·  v1.5.7"
+text = "RELEASE  ·  v1.5.8"
 
 [node name="TopSpacer" type="Control" parent="PageMargin/Page/TopBar"]
 layout_mode = 2
