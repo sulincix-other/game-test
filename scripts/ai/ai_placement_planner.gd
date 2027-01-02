@@ -11,7 +11,9 @@ var _ai: SkirmishAiController = null
 var _resource_query_buffer: Array[ResourceNodeEntity] = []
 ## building_id/scan key -> simulated time before which a failed search is not
 ## retried.
-const FAILED_RETRY_SECONDS: float = 5.0
+const FAILED_RETRY_SECONDS: float = 2.5
+## Maximum placement candidates evaluated per scan/tick (bounds live AI spike).
+const MAX_CANDIDATES_PER_SCAN: int = 28
 ## Minimum simulated seconds between repeated placement scan requests for the
 ## same key (guards same-decision/catch-up duplicates; failures use the longer
 ## FAILED_RETRY_SECONDS backoff).
@@ -20,6 +22,10 @@ const SCAN_COOLDOWN_SECONDS: float = 0.5
 ## cached spot is trusted and the final request_build still validates fully.
 const VALIDATE_COOLDOWN_SECONDS: float = 2.0
 var _failed_until: Dictionary = {}
+## Per-building scan starting cursor so a failed 28-candidate scan resumes at
+## the next ring/angle on the following attempt instead of retrying the same
+## blocked candidates forever.
+var _scan_cursor: Dictionary = {}
 
 
 func _init(ai: SkirmishAiController) -> void:
@@ -47,7 +53,9 @@ func _find_placement(building_id: StringName) -> Vector3:
 	var prof: ProfilerScript = _ai._profiler as ProfilerScript
 	var t: int = prof.mark() if prof != null else 0
 	var found: Vector3 = _find_placement_uncached(building_id)
-	if not is_finite(found.x):
+	if not is_finite(found.x) and not _scan_cursor.has(building_id):
+		# A partial 28-candidate scan resumes on the next decision without
+		# paying the full failure cooldown; only an exhausted cycle backs off.
 		_failed_until[failed_key] = _ai._elapsed + FAILED_RETRY_SECONDS
 	if prof != null:
 		prof.lap(&"placement.found" if is_finite(found.x) else &"placement.failed", t)
@@ -227,28 +235,48 @@ func _find_placement_uncached(building_id: StringName) -> Vector3:
 	var start_step: int = (
 		int(_ai._placement_rotation.get(building_id, 0)) + _ai._placement_angle_offset
 	) % _ai.PLACEMENT_ANGLE_STEPS
-	for ring_extra: float in _ai.PLACEMENT_RADII:
-		var radius: float = center_radius + definition.get_footprint_radius() + ring_extra
-		for offset: int in range(_ai.PLACEMENT_ANGLE_STEPS):
-			var step: int = AiProgressionRules.rotated_angle_step(
-				start_step, offset, _ai.PLACEMENT_ANGLE_STEPS
-			)
-			var angle: float = TAU * float(step) / float(_ai.PLACEMENT_ANGLE_STEPS)
-			var candidate := Vector3(center.x + cos(angle) * radius, 0.0, center.z + sin(angle) * radius)
-			if not bounds.has_point(Vector2(candidate.x, candidate.z)):
-				continue
-			if _placement_is_rejected(building_id, candidate, definition):
-				continue
-			if _candidate_blocked_by_resources(definition, candidate):
-				continue
-			if not _ai_placement_has_spacing(building_id, candidate, definition, spacing_obbs):
-				continue
-			var check: Dictionary = _ai._world.can_place_building(
-				_ai._player_id, building_id, candidate, false, 0.0, true
-			)
-			if not bool(check.get("ok", false)):
-				continue
-			return candidate
+	var ring_count: int = _ai.PLACEMENT_RADII.size()
+	var angle_steps: int = _ai.PLACEMENT_ANGLE_STEPS
+	var total_candidates: int = ring_count * angle_steps
+	var cursor_key: String = String(building_id)
+	var cursor: int = int(_scan_cursor.get(cursor_key, 0)) % maxi(total_candidates, 1)
+	var evaluated: int = 0
+	# Ring-major order (all angles on the nearest ring first) finds a legal
+	# nearby spot inside the 28-candidate budget; failed scans resume from the
+	# next candidate on the following attempt.
+	for offset_index: int in range(total_candidates):
+		var current_index: int = cursor + offset_index
+		if current_index >= total_candidates:
+			current_index -= total_candidates
+		if evaluated >= MAX_CANDIDATES_PER_SCAN:
+			_scan_cursor[cursor_key] = current_index % maxi(total_candidates, 1)
+			return Vector3(INF, 0.0, 0.0)
+		var ring_index: int = current_index / angle_steps
+		var angle_offset: int = current_index % angle_steps
+		var ring_extra2: float = _ai.PLACEMENT_RADII[ring_index]
+		var radius2: float = center_radius + definition.get_footprint_radius() + ring_extra2
+		var step: int = AiProgressionRules.rotated_angle_step(
+			start_step, angle_offset, angle_steps
+		)
+		var angle2: float = TAU * float(step) / float(angle_steps)
+		var candidate2 := Vector3(center.x + cos(angle2) * radius2, 0.0, center.z + sin(angle2) * radius2)
+		if not bounds.has_point(Vector2(candidate2.x, candidate2.z)):
+			continue
+		evaluated += 1
+		if _placement_is_rejected(building_id, candidate2, definition):
+			continue
+		if not _ai_placement_has_spacing(building_id, candidate2, definition, spacing_obbs):
+			continue
+		if _candidate_blocked_by_resources(definition, candidate2):
+			continue
+		var check: Dictionary = _ai._world.can_place_building(
+			_ai._player_id, building_id, candidate2, false, 0.0, true
+		)
+		if not bool(check.get("ok", false)):
+			continue
+		_scan_cursor.erase(cursor_key)
+		return candidate2
+	_scan_cursor[cursor_key] = 0
 	return Vector3(INF, 0.0, 0.0)
 
 
@@ -268,9 +296,14 @@ func _own_building_spacing_obbs() -> Array[Dictionary]:
 			continue
 		if other.definition == null:
 			continue
-		result.append(FootprintCollision.make_building_obb(
+		var obb: Dictionary = FootprintCollision.make_building_obb(
 			other.position, other.definition.footprint, other.get_yaw()
-		))
+		)
+		var half: Vector2 = obb["half"] as Vector2
+		var c: float = absf(float(obb["cos"]))
+		var s: float = absf(float(obb["sin"]))
+		obb["aabb_extent"] = Vector2(half.x * c + half.y * s, half.x * s + half.y * c)
+		result.append(obb)
 	return result
 
 
@@ -286,8 +319,20 @@ func _ai_placement_has_spacing(
 	var candidate_obb: Dictionary = FootprintCollision.make_obb(
 		Vector2(snapped.x, snapped.z), definition.footprint, 0.0
 	)
+	var cand_half: Vector2 = candidate_obb["half"] as Vector2
+	var cand_center: Vector2 = candidate_obb["center"] as Vector2
+	var gap: float = _ai.AI_BUILDING_SPACING_GAP
+	# World-axis AABB rejection with a 1.5x gap margin is a conservative
+	# broadphase for the SAT gap test (no false rejections, no dict allocs).
+	var margin: float = gap * 1.5
 	for other_obb: Dictionary in other_obbs:
-		if FootprintCollision.obb_overlap(candidate_obb, other_obb, _ai.AI_BUILDING_SPACING_GAP):
+		var other_center: Vector2 = other_obb["center"] as Vector2
+		var other_extent: Vector2 = other_obb["aabb_extent"] as Vector2
+		if absf(cand_center.x - other_center.x) >= cand_half.x + other_extent.x + margin:
+			continue
+		if absf(cand_center.y - other_center.y) >= cand_half.y + other_extent.y + margin:
+			continue
+		if FootprintCollision.obb_overlap(candidate_obb, other_obb, gap):
 			# Logging is unnecessary; deterministic rejection lets the ring search
 			# try the next angle/radius.
 			return false
@@ -324,10 +369,22 @@ func _find_placement_in_aura(anchor: Vector3, definition: BuildingDefinition, au
 	var start_step: int = (
 		int(_ai._placement_rotation.get(definition.building_id, 0)) + _ai._placement_angle_offset
 	) % _ai.PLACEMENT_ANGLE_STEPS
-	for ring_distance: float in [2.5, 3.2, 3.9, 4.6, 5.3, 6.0, 6.7]:
+	var aura_rings: Array[float] = [2.5, 3.2, 3.9, 4.6, 5.3, 6.0, 6.7]
+	var total_aura: int = aura_rings.size() * _ai.PLACEMENT_ANGLE_STEPS
+	var aura_cursor: int = int(_scan_cursor.get(scan_key, 0)) % maxi(total_aura, 1)
+	var evaluated: int = 0
+	var aura_index: int = 0
+	for ring_distance: float in aura_rings:
 		if ring_distance > max_distance:
 			continue
 		for offset: int in range(_ai.PLACEMENT_ANGLE_STEPS):
+			var current_aura: int = aura_index
+			aura_index += 1
+			if current_aura < aura_cursor:
+				continue
+			if evaluated >= MAX_CANDIDATES_PER_SCAN:
+				_scan_cursor[scan_key] = current_aura % maxi(total_aura, 1)
+				return Vector3(INF, 0.0, 0.0)
 			var step: int = AiProgressionRules.rotated_angle_step(
 				start_step, offset, _ai.PLACEMENT_ANGLE_STEPS
 			)
@@ -337,11 +394,12 @@ func _find_placement_in_aura(anchor: Vector3, definition: BuildingDefinition, au
 			)
 			if not bounds.has_point(Vector2(candidate.x, candidate.z)):
 				continue
+			evaluated += 1
 			if _placement_is_rejected(definition.building_id, candidate, definition):
 				continue
-			if _candidate_blocked_by_resources(definition, candidate):
-				continue
 			if not _ai_placement_has_spacing(definition.building_id, candidate, definition, spacing_obbs):
+				continue
+			if _candidate_blocked_by_resources(definition, candidate):
 				continue
 			var check: Dictionary = _ai._world.can_place_building(
 				_ai._player_id, definition.building_id, candidate, false, 0.0, true
@@ -351,8 +409,82 @@ func _find_placement_in_aura(anchor: Vector3, definition: BuildingDefinition, au
 			var snapped: Vector3 = check.get("position", candidate) as Vector3
 			if Vector2(snapped.x - anchor.x, snapped.z - anchor.z).length() > aura_radius - 0.1:
 				continue
+			_scan_cursor.erase(scan_key)
 			return candidate
+	_scan_cursor[scan_key] = 0
 	_failed_until[scan_key] = _ai._elapsed + FAILED_RETRY_SECONDS
+	return Vector3(INF, 0.0, 0.0)
+
+
+## Finds a legal placement around an explicit world [param anchor] instead of
+## the home Town Center (used by forward bases and detached expansion camps).
+## Cost is bounded by [param max_checks] authoritative placement probes.
+func find_placement_near(
+	building_id: StringName,
+	anchor: Vector3,
+	rings: Array[float],
+	angle_steps: int = 16,
+	max_checks: int = 28,
+	start_rotation: int = 0
+) -> Vector3:
+	if (
+		_ai == null or _ai._world == null or building_id == &""
+		or not anchor.is_finite() or rings.is_empty()
+	):
+		return Vector3(INF, 0.0, 0.0)
+	var definition: BuildingDefinition = _ai._world.get_building_definition(building_id)
+	if definition == null:
+		return Vector3(INF, 0.0, 0.0)
+	var capability: Dictionary = _ai._world.can_build_building(_ai._player_id, building_id, false)
+	if not bool(capability.get("ok", false)):
+		return Vector3(INF, 0.0, 0.0)
+	var bounds: Rect2 = _ai._world.get_bounds().grow(-2.0)
+	var spacing_obbs: Array[Dictionary] = _own_building_spacing_obbs()
+	var steps: int = maxi(angle_steps, 1)
+	var valid_ring_count: int = 0
+	for ring: float in rings:
+		if is_finite(ring) and ring > 0.0:
+			valid_ring_count += 1
+	if valid_ring_count <= 0:
+		return Vector3(INF, 0.0, 0.0)
+	var total_candidates: int = valid_ring_count * steps
+	var cursor: int = posmod(
+		int(_ai._placement_rotation.get(building_id, 0))
+		+ _ai._placement_angle_offset + start_rotation, total_candidates
+	)
+	var checked: int = 0
+	var offset_index: int = 0
+	while checked < max_checks and offset_index < total_candidates:
+		var candidate_index: int = (cursor + offset_index) % total_candidates
+		offset_index += 1
+		var ring_index: int = candidate_index / steps
+		var angle_index: int = candidate_index % steps
+		var ring: float = 0.0
+		var valid_index: int = 0
+		for raw_ring: float in rings:
+			if not is_finite(raw_ring) or raw_ring <= 0.0:
+				continue
+			if valid_index == ring_index:
+				ring = raw_ring
+				break
+			valid_index += 1
+		var angle: float = TAU * float(angle_index) / float(steps)
+		var x: float = anchor.x + cos(angle) * ring
+		var z: float = anchor.z + sin(angle) * ring
+		if not bounds.has_point(Vector2(x, z)):
+			continue
+		checked += 1
+		var candidate := Vector3(x, _ai._world.get_land_ground_y(x, z), z)
+		if _placement_is_rejected(building_id, candidate, definition):
+			continue
+		if not _ai_placement_has_spacing(building_id, candidate, definition, spacing_obbs):
+			continue
+		var check: Dictionary = _ai._world.can_place_building(
+			_ai._player_id, building_id, candidate, false, 0.0, true
+		)
+		if not bool(check.get("ok", false)):
+			continue
+		return check.get("position", candidate) as Vector3
 	return Vector3(INF, 0.0, 0.0)
 
 
@@ -369,17 +501,59 @@ func _find_dock_placement(definition: BuildingDefinition) -> Vector3:
 	var candidates: Array[Vector2] = _dock_shore_candidates(map_definition)
 	if candidates.is_empty():
 		return Vector3(INF, 0.0, 0.0)
-	candidates.sort_custom(func(a: Vector2, b: Vector2) -> bool:
+	var bounds: Rect2 = _ai._world.get_bounds()
+	var map_center: Vector2 = bounds.position + bounds.size * 0.5
+	var inward_targets: Array[Vector2] = [map_center]
+	var hostile_islands: Dictionary = _ai._naval_crossing._hostile_islands()
+	for raw_value: Variant in hostile_islands.values():
+		var hostile_pos: Vector3 = raw_value as Vector3
+		if hostile_pos.is_finite():
+			inward_targets.append(Vector2(hostile_pos.x, hostile_pos.z))
+	var task_island: int = _ai._naval_crossing._pick_task_force_island() \
+		if _ai._naval_crossing.is_task_force_pending() else -1
+	if task_island >= 0 and task_island < map_definition.land_centers.size():
+		inward_targets.append(map_definition.land_centers[task_island])
+	var scan_radius: float = AiNavalPriorityRules.dock_scan_radius()
+	var near_limit_sq: float = scan_radius * scan_radius
+	var near: Array[Vector2] = []
+	var far: Array[Vector2] = []
+	for candidate_vec: Vector2 in candidates:
+		if candidate_vec.distance_squared_to(anchor) <= near_limit_sq:
+			near.append(candidate_vec)
+		else:
+			far.append(candidate_vec)
+	var sort_by_score: Callable = func(a: Vector2, b: Vector2) -> bool:
+		var sa: float = _dock_candidate_score(a, anchor, map_definition, inward_targets)
+		var sb: float = _dock_candidate_score(b, anchor, map_definition, inward_targets)
+		if not is_equal_approx(sa, sb):
+			return sa < sb
+		return a.x < b.x if not is_equal_approx(a.x, b.x) else a.y < b.y
+	near.sort_custom(sort_by_score)
+	var sort_far_by_distance: Callable = func(a: Vector2, b: Vector2) -> bool:
 		var da: float = a.distance_squared_to(anchor)
 		var db: float = b.distance_squared_to(anchor)
 		if not is_equal_approx(da, db):
 			return da < db
-		return a.x < b.x if not is_equal_approx(a.x, b.x) else a.y < b.y)
-	var bounds: Rect2 = _ai._world.get_bounds()
+		return a.x < b.x if not is_equal_approx(a.x, b.x) else a.y < b.y
+	far.sort_custom(sort_far_by_distance)
+	candidates = near
+	candidates.append_array(far)
 	var spacing_obbs: Array[Dictionary] = _own_building_spacing_obbs()
+	var dock_key: String = String(definition.building_id)
+	var dock_cursor: int = int(_scan_cursor.get(dock_key, 0)) % maxi(candidates.size(), 1)
+	var evaluated_dock: int = 0
+	var dock_index: int = 0
 	for candidate_vec: Vector2 in candidates:
+		var current_dock: int = dock_index
+		dock_index += 1
+		if current_dock < dock_cursor:
+			continue
+		if evaluated_dock >= MAX_CANDIDATES_PER_SCAN:
+			_scan_cursor[dock_key] = current_dock % maxi(candidates.size(), 1)
+			return Vector3(INF, 0.0, 0.0)
 		if not bounds.has_point(candidate_vec):
 			continue
+		evaluated_dock += 1
 		var candidate := Vector3(candidate_vec.x, 0.0, candidate_vec.y)
 		var check: Dictionary = _ai._world.can_place_building(
 			_ai._player_id, definition.building_id, candidate, false, 0.0, true
@@ -388,12 +562,48 @@ func _find_dock_placement(definition: BuildingDefinition) -> Vector3:
 			continue
 		if not _ai_placement_has_spacing(definition.building_id, candidate, definition, spacing_obbs):
 			continue
+		_scan_cursor.erase(dock_key)
 		return candidate
+	_scan_cursor.erase(dock_key)
 	return Vector3(INF, 0.0, 0.0)
+
+
+## Tur 5 inward-facing shore bias: candidates whose coast normal points at the
+## map centre or nearest enemy/target island get up to a +40 placement bonus,
+## avoiding cramped outward bays where transports cannot sail cleanly.
+func _dock_candidate_score(
+	candidate: Vector2,
+	anchor: Vector2,
+	map_definition: MapDefinition,
+	targets: Array[Vector2]
+) -> float:
+	var score: float = candidate.distance_to(anchor)
+	if map_definition == null or map_definition.land_centers.is_empty():
+		return score
+	var island_index: int = AiTacticsRules.nearest_island_index(
+		map_definition, Vector3(candidate.x, 0.0, candidate.y)
+	)
+	if island_index < 0 or island_index >= map_definition.land_centers.size():
+		return score
+	var island_center: Vector2 = map_definition.land_centers[island_index]
+	var normal: Vector2 = candidate - island_center
+	if normal.length_squared() <= 0.01:
+		return score
+	normal = normal.normalized()
+	var best_alignment: float = 0.0
+	for target: Vector2 in targets:
+		var desired: Vector2 = target - island_center
+		if desired.length_squared() <= 0.01:
+			continue
+		best_alignment = maxf(best_alignment, normal.dot(desired.normalized()))
+	return score - 40.0 * maxf(best_alignment, 0.0)
 
 
 func _dock_shore_candidates(map_definition: MapDefinition) -> Array[Vector2]:
 	var candidates: Array[Vector2] = []
+	var coast_steps: int = _ai.DOCK_SHORE_ANGLE_STEPS
+	if map_definition.has_ocean():
+		coast_steps = maxi(coast_steps, 32)
 	for offset: float in _ai.DOCK_SHORE_RING_OFFSETS:
 		if map_definition.water_radius > 0.0:
 			for step: int in range(_ai.DOCK_SHORE_ANGLE_STEPS):
@@ -415,8 +625,8 @@ func _dock_shore_candidates(map_definition: MapDefinition) -> Array[Vector2]:
 					)
 		if map_definition.has_ocean():
 			for land_index: int in range(map_definition.land_centers.size()):
-				for step: int in range(_ai.DOCK_SHORE_ANGLE_STEPS):
-					var angle: float = TAU * float(step) / float(_ai.DOCK_SHORE_ANGLE_STEPS)
+				for step: int in range(coast_steps):
+					var angle: float = TAU * float(step) / float(coast_steps)
 					var coast: float = TerrainShape.land_edge_radius(map_definition, land_index, angle)
 					var radius: float = coast - offset
 					if radius <= 0.0:

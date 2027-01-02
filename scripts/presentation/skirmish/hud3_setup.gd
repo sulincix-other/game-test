@@ -15,6 +15,8 @@ func _init(host: Variant) -> void:
 func ready() -> void:
 	_host._root.theme = WarsOfZurnaTheme.get_theme()
 	WarsOfZurnaTheme.bind_text_size_refresh(_host._root)
+	_host._world_event_banner = HudWorldEventBanner.new()
+	_host._world_event_banner.bind(_host, _host._root)
 	_host._toast_normal_style = _host._feedback_toast.get_theme_stylebox("panel")
 	_host._toast_error_style = make_toast_style()
 	_host._feedback_toast.visible = false

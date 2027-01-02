@@ -10,6 +10,8 @@ var _assignable_cache: Dictionary = {}
 ## NationDefinition instance_id -> cached get_modifiers() payload (read-only).
 var _modifier_cache: Dictionary = {}
 var _neutral_modifiers: Dictionary = {}
+## NationDefinition instance_id -> {gathered_kind -> gather multiplier}.
+var _gather_multiplier_cache: Dictionary = {}
 
 
 func configure(world: SkirmishWorld) -> void:
@@ -17,6 +19,7 @@ func configure(world: SkirmishWorld) -> void:
 	_assignable_cache.clear()
 	_modifier_cache.clear()
 	_neutral_modifiers.clear()
+	_gather_multiplier_cache.clear()
 
 
 func set_player_nation(player_id: int, nation_id: StringName) -> bool:
@@ -108,12 +111,26 @@ func get_nation_gather_multiplier(player_id: int, gathered_kind: StringName) -> 
 	var definition: NationDefinition = get_player_nation(player_id) if _world._nations_active else null
 	if definition == null:
 		return 1.0
+	var cache_key: int = definition.get_instance_id()
+	var cached_variant: Variant = _gather_multiplier_cache.get(cache_key)
+	var per_nation: Dictionary
+	if cached_variant is Dictionary:
+		per_nation = cached_variant as Dictionary
+	else:
+		per_nation = {}
+		_gather_multiplier_cache[cache_key] = per_nation
+	var cached: Variant = per_nation.get(gathered_kind)
+	if cached != null:
+		return float(cached)
 	# Food-yield nodes report raw kinds (berry/sheep/deer/boar/fish); normalize
 	# them (plus "meat") to the food axis so food_gather_multiplier applies.
 	var normalized: StringName = StringName(HarvestState.get_deposit_kind(gathered_kind))
 	if gathered_kind == &"meat":
 		normalized = &"food"
-	return definition.get_gather_multiplier(normalized)
+	var multiplier: float = definition.get_gather_multiplier(normalized)
+	per_nation[gathered_kind] = multiplier
+	per_nation[normalized] = multiplier
+	return multiplier
 
 
 func get_nation_gold_income_multiplier(player_id: int) -> float:

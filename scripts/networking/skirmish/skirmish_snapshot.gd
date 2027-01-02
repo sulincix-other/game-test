@@ -37,7 +37,8 @@ const EVENT_TYPES: Array[StringName] = [
 	&"building_upgraded", &"worker_specialized", &"hero_spawned", &"hero_died",
 	&"hero_skill_used", &"hero_mount_changed", &"wall_breached", &"tree_felled",
 	&"animal_killed", &"livestock_owner_changed", &"site_captured", &"unit_converted",
-	&"hero_leveled_up", &"relic_picked_up", &"relic_dropped", &"under_attack_alert",
+	&"hero_leveled_up", &"relic_picked_up", &"relic_dropped", &"relic_drop_ping",
+	&"under_attack_alert",
 ]
 const EVENT_MAX_KEYS: int = 10
 const MAX_RELIC_PICKUPS: int = 16
@@ -406,6 +407,23 @@ static func sanitize_event(raw: Variant) -> Dictionary:
 				return {}
 			out["owner"] = relic_owner
 			out["relic_id"] = relic_id_text
+		&"relic_drop_ping":
+			if not _only_keys(source, ["seq", "tick", "type", "owner", "relic_id", "x", "y", "z"]):
+				return {}
+			var ping_owner: int = _read_int(source.get("owner", 0), 1, MAX_PLAYERS)
+			var ping_relic: StringName = _read_id(source.get("relic_id", &""))
+			if ping_owner <= 0 or String(ping_relic).is_empty():
+				return {}
+			var ping_x: float = _read_float(source.get("x", NAN), -MAX_COORD, MAX_COORD)
+			var ping_y: float = _read_float(source.get("y", NAN), -MAX_COORD, MAX_COORD)
+			var ping_z: float = _read_float(source.get("z", NAN), -MAX_COORD, MAX_COORD)
+			if is_nan(ping_x) or is_nan(ping_y) or is_nan(ping_z):
+				return {}
+			out["owner"] = ping_owner
+			out["relic_id"] = ping_relic
+			out["x"] = quantize_position(ping_x)
+			out["y"] = quantize_position(ping_y)
+			out["z"] = quantize_position(ping_z)
 		&"under_attack_alert":
 			if not _only_keys(source, ["seq", "tick", "type", "owner", "entity_id", "def_id", "severity", "x", "y", "z"]):
 				return {}

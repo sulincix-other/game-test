@@ -50,6 +50,8 @@ const PICKUP_MIN_SPACING: float = 5.0
 const AI_RELIC_SEEK_RADIUS: float = 5.0
 ## Offset radius of dropped relics when a hero dies holding several relics.
 const DROP_RING_RADIUS: float = 1.1
+## Seconds after a relic drop before all minimaps receive its location ping.
+const DROP_PING_DELAY_SECONDS: float = 15.0
 const CHANNEL_EPSILON: float = 0.0001
 
 # --- Relic effect keys / formatting ------------------------------------------

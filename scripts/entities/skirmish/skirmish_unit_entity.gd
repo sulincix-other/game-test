@@ -90,6 +90,7 @@ var _formation_move_multiplier: float = 1.0
 var _formation_range_multiplier: float = 1.0
 var _formation_damage_multiplier: float = 1.0
 var _formation_armor_multiplier: float = 1.0
+var _formation_id: StringName = &"line"
 ## Cached base attack range * formation range multiplier for hot attack ticks.
 var _scaled_attack_range: float = 0.0
 ## World-owned target resolution cache for attack tasks (validated each use).
@@ -113,6 +114,7 @@ func setup(
 	_resolved_stats = _sanitize_resolved_stats(p_stats)
 	_refresh_cached_stats()
 	var preferred: StringName = definition.preferred_formation if definition != null else &"line"
+	_formation_id = FormationRules.normalize(preferred)
 	set_formation_multipliers(Vector4(
 		FormationRules.get_move_speed_multiplier(preferred),
 		FormationRules.get_range_multiplier(preferred),
@@ -800,6 +802,14 @@ func set_movement_blocker(check: Callable) -> void:
 	_movement_blocker_nav = null
 	_step_blocked = false
 	_movement_blocked = false
+
+func get_formation_id() -> StringName:
+	return _formation_id
+
+
+func set_formation_id(formation: StringName) -> void:
+	_formation_id = FormationRules.normalize(formation)
+
 
 func set_formation_multipliers(multipliers: Vector4) -> void:
 	_formation_move_multiplier = multipliers.x if is_finite(multipliers.x) and multipliers.x > 0.0 else 1.0

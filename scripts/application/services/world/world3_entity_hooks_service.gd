@@ -9,6 +9,8 @@ var _boar_melee_buffer: Array[SkirmishUnitEntity] = []
 
 var _world: SkirmishWorld = null
 var _resource_index: World3ResourceIndex = World3ResourceIndex.new()
+## Deterministic parity counter for staggered ambient wildlife updates.
+var _resource_ambient_parity: int = 0
 
 
 func configure(world: SkirmishWorld) -> void:
@@ -152,54 +154,62 @@ func _tick_resource_nodes(delta: float) -> void:
 	var unit_bounds: Rect2 = (
 		_world._unit_spacing.get_all_bounds() if has_unit_bounds else Rect2()
 	)
-	_world._startle_deer_herds(animal_nodes, units, unit_bounds, has_unit_bounds)
-	var boar_reach: float = AnimalBehaviorBridge.boar_prefilter_reach(delta) if has_calm_boar else 0.0
+	_resource_ambient_parity ^= 1
+	var ambient_parity: int = _resource_ambient_parity
+	# Ambient wildlife is presentation-light and deterministic: each group
+	# updates every second fixed tick with doubled delta, halving per-tick CPU
+	# while preserving real-time speeds and deterministic outcomes per tick.
+	var ambient_delta: float = delta * 2.0
 	for node: ResourceNodeEntity in sapling_nodes:
 		if is_instance_valid(node) and node.advance_sapling_growth(delta):
 			_mature_sapling_node(node)
-	for node: ResourceNodeEntity in sheep_nodes:
-		if not is_instance_valid(node):
-			continue
-		node.advance_behavior(
-			delta, units if has_distressed_sheep else _empty_unit_list,
-			map_context, false
-		)
-		if node._kill_event_pending:
-			handle_game_killed(node, false, 0)
-	for node: ResourceNodeEntity in deer_nodes:
-		if not is_instance_valid(node):
-			continue
-		node.advance_behavior(delta, _empty_unit_list, map_context, true)
-		if node._kill_event_pending:
-			handle_game_killed(node, false, 0)
-	for node: ResourceNodeEntity in boar_nodes:
-		if not is_instance_valid(node):
-			continue
-		var boar_units: Array = _empty_unit_list
-		if node.is_boar_enraged():
-			boar_units = units
-		elif has_calm_boar:
-			var boar_pos: Vector3 = node.position
-			var boar_candidates: Array[SkirmishUnitEntity] = _boar_candidate_buffer
-			SkirmishSpacingRectQuery.collect(
-				_world._unit_spacing,
-				Rect2(
-					boar_pos.x - boar_reach, boar_pos.z - boar_reach,
-					boar_reach * 2.0, boar_reach * 2.0
-				),
-				boar_candidates
+	if ambient_parity == 0:
+		_world._startle_deer_herds(animal_nodes, units, unit_bounds, has_unit_bounds)
+		for node: ResourceNodeEntity in sheep_nodes:
+			if not is_instance_valid(node):
+				continue
+			node.advance_behavior(
+				ambient_delta, units if has_distressed_sheep else _empty_unit_list,
+				map_context, false
 			)
-			if boar_candidates.size() > 1:
-				_sort_units_by_entity_id(boar_candidates)
-			boar_units = boar_candidates
-		node.advance_behavior(delta, boar_units, map_context, false)
-		if node._kill_event_pending:
-			handle_game_killed(node, false, 0)
+			if node._kill_event_pending:
+				handle_game_killed(node, false, 0)
+	else:
+		for node: ResourceNodeEntity in deer_nodes:
+			if not is_instance_valid(node):
+				continue
+			node.advance_behavior(ambient_delta, _empty_unit_list, map_context, true)
+			if node._kill_event_pending:
+				handle_game_killed(node, false, 0)
+		var boar_reach: float = AnimalBehaviorBridge.boar_prefilter_reach(ambient_delta) if has_calm_boar else 0.0
+		for node: ResourceNodeEntity in boar_nodes:
+			if not is_instance_valid(node):
+				continue
+			var boar_units: Array = _empty_unit_list
+			if node.is_boar_enraged():
+				boar_units = units
+			elif has_calm_boar:
+				var boar_pos: Vector3 = node.position
+				var boar_candidates: Array[SkirmishUnitEntity] = _boar_candidate_buffer
+				SkirmishSpacingRectQuery.collect(
+					_world._unit_spacing,
+					Rect2(
+						boar_pos.x - boar_reach, boar_pos.z - boar_reach,
+						boar_reach * 2.0, boar_reach * 2.0
+					),
+					boar_candidates
+				)
+				if boar_candidates.size() > 1:
+					_sort_units_by_entity_id(boar_candidates)
+				boar_units = boar_candidates
+			node.advance_behavior(ambient_delta, boar_units, map_context, false)
+			if node._kill_event_pending:
+				handle_game_killed(node, false, 0)
 	for node: ResourceNodeEntity in berry_nodes:
 		if not is_instance_valid(node):
 			continue
 		if node.get_stage() == ResourceNodeEntity.STAGE_REGROWING:
-			node.advance_behavior(delta, _empty_unit_list, map_context)
+			node.advance_behavior(ambient_delta if ambient_parity == 0 else 0.0, _empty_unit_list, map_context)
 		if node.consume_regrow_event():
 			_on_berry_bush_regrown(node)
 	_world._tick_livestock(delta, sheep_nodes, units)
@@ -338,13 +348,13 @@ func handle_tree_felled(node: ResourceNodeEntity) -> ResourceNodeEntity:
 				continue
 			if unit.get_task_target_id() == tree_id:
 				unit.retarget_gather_node(log_pile.entity_id)
-	EventBus.publish(&"tree_felled", {
-		"node_id": tree_id,
-		"variant": variant,
-		"position": ground_pos,
-		"log_pile_id": log_pile.entity_id if log_pile != null else 0,
-		"wood_amount": wood_amount,
-	})
+		EventBus.publish(&"tree_felled", {
+			"node_id": tree_id,
+			"variant": variant,
+			"position": ground_pos,
+			"log_pile_id": log_pile.entity_id if log_pile != null else 0,
+			"wood_amount": wood_amount,
+		})
 	return log_pile
 
 
@@ -431,7 +441,13 @@ func _ground_position(position: Vector3) -> Vector3:
 func handle_building_completed(building: BuildingEntity) -> void:
 	if building == null or not is_instance_valid(building) or not building.is_alive():
 		return
-	_world._invalidate_routes()
+	# Ordinary/wall sites already blocked their footprint from placement; only
+	# bridges, ditches and gates change the route topology on completion.
+	if building.definition != null and (
+		building.definition.is_bridge or building.definition.is_ditch
+		or building.definition.is_gate
+	):
+		_world._invalidate_routes()
 	_world._visibility.mark_dirty()
 	var completion_owner: int = building.owner_player_id
 	var chain_builders: Array[SkirmishUnitEntity] = _world._collect_builders_of(building.entity_id)
@@ -523,7 +539,13 @@ func _on_building_died(building: BuildingEntity) -> void:
 		return
 	var building_owner_id: int = building.owner_player_id
 	var building_position: Vector3 = building.position
-	_world._invalidate_routes()
+	if (
+		building.definition != null
+		and (building.definition.is_bridge or building.definition.is_ditch)
+	):
+		_world._invalidate_routes()
+	else:
+		_world._invalidate_routes_preserve_cache()
 	if (
 		building.definition != null and building.definition.is_bridge
 		and building.is_constructed()
@@ -561,11 +583,37 @@ func _on_building_died(building: BuildingEntity) -> void:
 	var owner_id: int = building.owner_player_id
 	building.queue_free()
 	_world._wall_gate_upgrade.handle_entity_removed(building.entity_id)
+	if was_town_center and owner_id > 0 and not _world._exposed_players.has(owner_id):
+		var has_other_town_center: bool = false
+		for other: BuildingEntity in _world.get_buildings(owner_id):
+			if (
+				other != null and other.is_alive() and other.definition != null
+				and other.definition.building_id == &"building.town_center"
+			):
+				has_other_town_center = true
+				break
+		if not has_other_town_center:
+			_world._exposed_players[owner_id] = true
+			_world._collapse_deadlines[owner_id] = CollapseRules.collapse_deadline(
+				_world._world_sim_time
+			)
+			_world.player_exposed.emit(owner_id)
+			EventBus.publish(&"player_exposed", {"player_id": owner_id})
+			_world._emit_feedback(
+				owner_id, "Town Center lost — realm collapses in %ds!" % int(CollapseRules.COLLAPSE_SECONDS), true
+			)
+			for hostile_id: int in _world.get_hostile_player_ids(owner_id):
+				_world._emit_feedback(
+					hostile_id, "Enemy Town Center destroyed — their buildings are exposed!", false
+				)
 	_world._refresh_eliminations_and_victory()
 	# Legacy no-roster 2-player matches keep the original town-center-destruction
 	# victory rule so existing 2p behavior stays identical. Roster/team worlds
 	# use strict last-team-with-entities elimination above.
-	if was_town_center and _world._roster == null and _world._is_match_live():
+	if (
+		was_town_center and _world._roster == null and _world._is_match_live()
+		and not _world._resign_elimination_in_progress
+	):
 		var legacy_winner: int = _world.get_opposing_player_id(owner_id)
 		if legacy_winner > 0:
 			_world._end_match(legacy_winner)

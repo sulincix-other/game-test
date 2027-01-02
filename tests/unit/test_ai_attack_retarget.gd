@@ -160,3 +160,56 @@ func test_ai_retargets_immediately_after_building_destroyed() -> void:
 			unit.get_move_target().z - second_building.global_position.z
 		).length()
 		assert_less_equal(to_next, 4.0, "move target is next building")
+
+
+func test_non_siege_attackers_do_not_treat_stone_walls_as_attackable_block_line() -> void:
+	var world: SkirmishWorld = await _make_world()
+	if world == null:
+		return
+	var hostile_tc: BuildingEntity = null
+	for building: BuildingEntity in world.get_buildings(1):
+		if building != null and building.definition != null \
+				and building.definition.building_id == &"building.town_center":
+			hostile_tc = building
+			break
+	assert_not_null(hostile_tc, "player 1 town center exists")
+	if hostile_tc == null:
+		return
+	var center: Vector3 = hostile_tc.position
+	var unit_x: float = center.x + 9.0
+	var unit_pos := Vector3(unit_x, world.get_land_ground_y(unit_x, center.z), center.z)
+	var wall_pos := Vector3(
+		center.x + 4.5, world.get_land_ground_y(center.x + 4.5, center.z), center.z
+	)
+	var militia: SkirmishUnitEntity = world._spawn_unit(2, &"unit.militia", unit_pos)
+	var catapult: SkirmishUnitEntity = world._spawn_unit(
+		2, &"unit.catapult", Vector3(unit_x, world.get_land_ground_y(unit_x, center.z + 2.0), center.z + 2.0)
+	)
+	assert_not_null(militia, "militia spawned")
+	assert_not_null(catapult, "catapult spawned")
+	if militia == null or catapult == null:
+		return
+	var stone_wall: BuildingEntity = world._spawn_building(1, &"building.stone_wall", wall_pos, true)
+	assert_not_null(stone_wall, "stone wall spawned")
+	if stone_wall == null:
+		return
+	world._wall_attack_blockers.clear()
+	world._wall_attack_blockers.append(stone_wall)
+	assert_false(
+		world._enemy_wall_blocks_attack_line(militia, hostile_tc),
+		"non-siege militia routes around stone wall instead of pushing into it"
+	)
+	assert_true(
+		world._enemy_wall_blocks_attack_line(catapult, hostile_tc),
+		"siege catapult still engages blocking stone wall"
+	)
+	var wooden_wall: BuildingEntity = world._spawn_building(1, &"building.wooden_wall", wall_pos, true)
+	assert_not_null(wooden_wall, "wooden wall spawned")
+	if wooden_wall == null:
+		return
+	world._wall_attack_blockers.clear()
+	world._wall_attack_blockers.append(wooden_wall)
+	assert_true(
+		world._enemy_wall_blocks_attack_line(militia, hostile_tc),
+		"non-siege militia can still attack blocking wooden palisade"
+	)

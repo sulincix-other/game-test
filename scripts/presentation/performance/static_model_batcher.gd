@@ -662,28 +662,17 @@ static func _domain_signature(domain: _Domain, bucket_count: int) -> int:
 		var xf: Transform3D = entry.transform
 		var mesh: Mesh = entry.node.mesh if entry.node != null else null
 		var surface_count: int = mesh.get_surface_count() if mesh != null else 0
-		var vertex_count: int = 0
-		var index_count: int = 0
-		if mesh != null and surface_count > 0:
-			var arrays: Array = mesh.surface_get_arrays(0)
-			if arrays.size() > Mesh.ARRAY_VERTEX:
-				var verts: Variant = arrays[Mesh.ARRAY_VERTEX]
-				if verts is PackedVector3Array:
-					vertex_count = (verts as PackedVector3Array).size()
-				var idx: Variant = arrays[Mesh.ARRAY_INDEX]
-				if idx is PackedInt32Array:
-					index_count = (idx as PackedInt32Array).size()
-		var box: AABB = mesh.get_aabb() if mesh != null else AABB()
+		# Shared template/palette mesh resources make the instance id a cheap,
+		# stable geometry identity; reading vertex arrays/AABB here dominated
+		# cache-hit merge cost on 140-part buildings.
+		var mesh_identity: int = mesh.get_instance_id() if mesh != null else 0
 		value = hash([
 			value, entry_index, canonical_material_key(entry.material_key), entry.surface_index,
 			xf.origin.x, xf.origin.y, xf.origin.z,
 			xf.basis.x.x, xf.basis.x.y, xf.basis.x.z,
 			xf.basis.y.x, xf.basis.y.y, xf.basis.y.z,
 			xf.basis.z.x, xf.basis.z.y, xf.basis.z.z,
-			mesh.get_class() if mesh != null else "",
-			box.position.x, box.position.y, box.position.z,
-			box.size.x, box.size.y, box.size.z,
-			surface_count, vertex_count, index_count,
+			mesh_identity, surface_count,
 		])
 		entry_index += 1
 	return value

@@ -24,7 +24,13 @@ func _init(ai: SkirmishAiController) -> void:
 
 
 func _assign_worker_specializations() -> void:
-	var workers: Array[SkirmishUnitEntity] = _ai._own_workers()
+	var workers: Array[SkirmishUnitEntity] = []
+	for worker: SkirmishUnitEntity in _ai._own_workers():
+		if worker == null or not worker.is_alive():
+			continue
+		if _ai._forward_base_planner.is_locked_worker(worker.entity_id):
+			continue
+		workers.append(worker)
 	if workers.size() < _ai.MIN_WORKERS_FOR_SPECIALIZATION:
 		return
 	var miner_count: int = 0
@@ -162,7 +168,13 @@ func _assign_idle_workers() -> void:
 	_boar_positions_time = -1.0
 	_boar_positions_cache.clear()
 	_boar_grid.clear()
-	var workers: Array[SkirmishUnitEntity] = _ai._own_workers()
+	var workers: Array[SkirmishUnitEntity] = []
+	for candidate: SkirmishUnitEntity in _ai._own_workers():
+		if candidate == null or not candidate.is_alive():
+			continue
+		if _ai._forward_base_planner.is_locked_worker(candidate.entity_id):
+			continue
+		workers.append(candidate)
 	if workers.is_empty():
 		return
 	var nodes: Array[ResourceNodeEntity] = _ai._resource_nodes()
@@ -227,7 +239,16 @@ func _assign_idle_workers() -> void:
 	t = prof.lap(&"workers.scan", t) if prof != null else t
 	var field_slots: Dictionary = {}
 	var field_slots_loaded: bool = false
+	var config: AiRuntimeConfig = _ai.get_runtime_config() if _ai.has_method("get_runtime_config") else null
+	var balance_efficiency: float = AiDifficultyRules.worker_balance_efficiency(_ai._profile, config)
+	var idle_budget: int = maxi(
+		1, int(ceil(float(idle_workers.size()) * clampf(balance_efficiency, 0.0, 1.0)))
+	)
+	var idle_assigned: int = 0
 	for worker: SkirmishUnitEntity in idle_workers:
+		if idle_assigned >= idle_budget:
+			break
+		idle_assigned += 1
 		var kind: StringName = _pick_needed_kind(worker, assigned, desired, nodes)
 		if kind != &"":
 			var node: ResourceNodeEntity = _pick_safe_node_of_kind(
@@ -376,6 +397,8 @@ func _rebalance_gatherer(
 	occupied: Dictionary = {}, boar_positions: Array[Vector3] = []
 ) -> bool:
 	for worker: SkirmishUnitEntity in _ai._own_workers():
+		if _ai._forward_base_planner.is_locked_worker(worker.entity_id):
+			continue
 		var task: StringName = worker.get_worker_task()
 		if task != SkirmishUnitEntity.TASK_GATHER and task != SkirmishUnitEntity.TASK_DELIVER:
 			continue
@@ -394,6 +417,8 @@ func _rebalance_gatherer(
 			spec_def != null and not spec_def.bonus_resources.is_empty()
 			and not _specialty_supports_kind(spec_def, kind)
 			and not _specialty_saturated(spec_def)
+			and not _task_force_active()
+			and not _naval_opening_active()
 		):
 			continue
 		var target_node: ResourceNodeEntity = _pick_safe_node_of_kind(
@@ -533,9 +558,15 @@ func _desired_worker_distribution(worker_count: int) -> Dictionary:
 	# next age, stone for upgrades). Wood always keeps at least one gatherer
 	# because every structure and expansion needs it.
 	var resources: Dictionary = _ai._world.get_player_resources(_ai._player_id)
+	if _task_force_active():
+		return _task_force_worker_distribution(worker_count, resources)
+	if _naval_opening_active():
+		return _naval_opening_worker_distribution(worker_count, resources)
 	var wants_food: bool = int(resources.get("food", 0)) < _food_stock_goal()
 	var miner_count: int = 0
 	for worker: SkirmishUnitEntity in _ai._own_workers():
+		if _ai._forward_base_planner.is_locked_worker(worker.entity_id):
+			continue
 		if worker.get_specialization() == _ai.SPECIALIZATION_MINER:
 			miner_count += 1
 	miner_count = mini(miner_count, worker_count)
@@ -618,6 +649,110 @@ func _desired_worker_distribution(worker_count: int) -> Dictionary:
 					desired[&"gold"] = 1
 					break
 	return _prioritize_worker_cost_gatherer(desired, worker_count, resources)
+
+
+## True while the mandatory amphibious task force (Dock/Barracks/Transport +
+## 4 soldiers + worker) is still pending on an island map.
+func _task_force_active() -> bool:
+	return (
+		_ai != null
+		and _ai._colony_planner.is_island_map()
+		and _ai._naval_crossing.is_task_force_pending()
+	)
+
+
+## Pre-Feudal opening on naval maps: 4 Workers go 2 wood / 2 food so the first
+## Barracks (80 wood) is already standing before Feudal and the 250-food age
+## bank still completes on time; once the age advance starts all gather wood.
+func _naval_opening_active() -> bool:
+	if _ai == null or not _ai._colony_planner.is_island_map():
+		return false
+	if _task_force_active():
+		return false
+	return _ai._own_age_order() < 2 and not _ai._naval_crossing.is_task_force_launched()
+
+
+func _naval_opening_worker_distribution(worker_count: int, resources: Dictionary) -> Dictionary:
+	var desired: Dictionary = {&"wood": 0, &"stone": 0, &"gold": 0, &"food": 0}
+	if worker_count <= 0:
+		return desired
+	var food_stock: int = int(resources.get("food", 0))
+	var advancing: bool = _ai._world.is_advancing_age(_ai._player_id)
+	if worker_count == 1:
+		desired[&"wood"] = 1
+	elif worker_count == 2:
+		desired[&"wood"] = 1
+		desired[&"food"] = 1
+	elif worker_count == 3:
+		if advancing:
+			desired[&"wood"] = 3
+		else:
+			desired[&"wood"] = 1
+			desired[&"food"] = 2
+	else:
+		if advancing:
+			desired[&"wood"] = worker_count
+		else:
+			desired[&"wood"] = 2
+			desired[&"food"] = worker_count - 2
+	return desired
+
+
+## Worker split while the naval task force is assembling: wood buys Dock (100),
+## Barracks (if missing, 80) and Transport (55), so wood must outrank Castle
+## food banking; keep one food worker only while food is short of 4 soldiers
+## (160) and one gold worker while gold is short of ~80, then send everyone
+## else to wood. Stone is not needed for the task force.
+func _task_force_worker_distribution(worker_count: int, resources: Dictionary) -> Dictionary:
+	var desired: Dictionary = {&"wood": 0, &"stone": 0, &"gold": 0, &"food": 0}
+	if worker_count <= 0:
+		return desired
+	var wood_stock: int = int(resources.get("wood", 0))
+	var food_stock: int = int(resources.get("food", 0))
+	var gold_stock: int = int(resources.get("gold", 0))
+	var missing_fighters: int = _ai._naval_crossing.task_force_remaining_fighters()
+	var wood_deficit: int = maxi(
+		_ai._naval_crossing.task_force_missing_wood_cost() - wood_stock, 0
+	)
+	var food_deficit: int = maxi(missing_fighters * 40 - food_stock, 0)
+	var transport_gold: int = (
+		0 if _ai._naval_crossing.has_transport_or_queued() else 20
+	)
+	var gold_deficit: int = maxi(
+		missing_fighters * 15 + transport_gold - gold_stock, 0
+	)
+	if worker_count == 1:
+		if wood_deficit > 0:
+			desired[&"wood"] = 1
+		elif food_deficit > 0:
+			desired[&"food"] = 1
+		elif gold_deficit > 0:
+			desired[&"gold"] = 1
+		else:
+			desired[&"wood"] = 1
+		return desired
+	# Reserve at most 2 wood workers when wood is short (Dock/Barracks/Transport),
+	# 1 gold worker when gold is short, then send every remaining slot to food
+	# while soldiers are still missing so the 4-soldier quota finishes fast;
+	# once the quotas are met the freed slots return to wood.
+	var wood_slots: int = 0
+	if wood_deficit > 0:
+		wood_slots = 2 if worker_count >= 4 and (wood_deficit > 30 or worker_count == 4) else 1
+	var gold_slots: int = 1 if gold_deficit > 0 and worker_count >= 3 else 0
+	if wood_slots + gold_slots > worker_count:
+		gold_slots = maxi(worker_count - wood_slots, 0)
+	var open_slots: int = worker_count - wood_slots - gold_slots
+	var food_slots: int = 0
+	if food_deficit > 0 and open_slots > 0:
+		food_slots = open_slots
+		open_slots = 0
+	desired[&"wood"] = wood_slots + open_slots
+	desired[&"food"] = food_slots
+	desired[&"gold"] = gold_slots
+	if worker_count == 2 and wood_slots == 2 and food_deficit > 0 and gold_deficit <= 0:
+		desired[&"wood"] = 1
+		desired[&"food"] = 1
+	return desired
 
 
 func _core_economy_building_pending_unaffordable() -> bool:

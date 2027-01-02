@@ -71,6 +71,25 @@ static func stage_for_progress(progress: float, constructed: bool = false) -> in
 	return STAGE_SHELL_SCAFFOLD
 
 
+## Pre-builds the three stage PackedScene templates for [param definition] so
+## first-time scaffold/shell construction during a match only instantiates a
+## cached template instead of duplicating/hiding the full building model.
+static func prewarm_templates(definition: BuildingDefinition) -> void:
+	if definition == null or definition.is_ditch or definition.is_bridge:
+		return
+	var model: Node3D = PlaceholderModelFactory.build_model(definition.model_key)
+	if model == null:
+		return
+	var template_visual := BuildingConstructionVisual.new()
+	template_visual.configure(model, definition)
+	template_visual._init_stages_root()
+	template_visual._build_stage(STAGE_PAD_SCAFFOLD)
+	template_visual._build_stage(STAGE_WALLS_SCAFFOLD)
+	template_visual._build_stage(STAGE_SHELL_SCAFFOLD)
+	template_visual.free()
+	model.free()
+
+
 ## Binds the finished model + definition. Safe to call again after a rebuild.
 func configure(finished_model: Node3D, definition: BuildingDefinition) -> void:
 	if _finished_model == finished_model and _definition == definition and _stage_index >= 0:

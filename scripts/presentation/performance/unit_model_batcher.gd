@@ -87,6 +87,48 @@ static func build_unit_visual(model_key: StringName, cache_key: String = "") -> 
 	return model
 
 
+## Builds and caches the shared-resource batched PackedScene template without
+## instantiating/registering a live unit. Match loading prewarms this so the
+## first production spawn of a unit type does not merge geometry on a sim tick.
+static func prewarm_visual_template(model_key: StringName, cache_key: String = "") -> bool:
+	if not enabled or not StaticModelBatcher.enabled:
+		return false
+	var domain_key: String = cache_key.strip_edges()
+	if domain_key.is_empty():
+		domain_key = String(model_key)
+	var use_multimesh: bool = multimesh_enabled and UnitMultiMeshBatch.enabled
+	var template_key: String = "%s|%s" % [domain_key, "mt" if use_multimesh else "std"]
+	if _visual_template_cache.has(template_key):
+		return true
+	var model: Node3D = PlaceholderModelFactory.build_model(model_key)
+	if model == null:
+		return false
+	var before: int = StaticModelBatcher.count_mesh_instances(model)
+	if before < 2:
+		model.free()
+		return false
+	var prepared: Dictionary = _prepare_batched_model(model, domain_key, use_multimesh)
+	var pivots_count: int = int(prepared.get("pivots", 0))
+	var scene_new := PackedScene.new()
+	var has_rig_info: bool = model.has_meta(HandAttachmentRig.META_RIG_INFO)
+	var saved_rig_info: Variant = null
+	if has_rig_info:
+		saved_rig_info = model.get_meta(HandAttachmentRig.META_RIG_INFO)
+		HandAttachmentRig.store_template_paths(model)
+		model.remove_meta(HandAttachmentRig.META_RIG_INFO)
+	var owners_set: bool = _set_owners_recursive(model, model)
+	var packed_ok: bool = owners_set and scene_new.pack(model) == OK
+	if has_rig_info:
+		model.set_meta(HandAttachmentRig.META_RIG_INFO, saved_rig_info)
+		model.remove_meta(HandAttachmentRig.META_RIG_TEMPLATE_PATHS)
+	if packed_ok:
+		_visual_template_cache[template_key] = {
+			"scene": scene_new, "before": before, "pivots": pivots_count,
+		}
+	model.free()
+	return packed_ok
+
+
 static func _set_owners_recursive(node: Node, owner: Node) -> bool:
 	for child: Node in node.get_children():
 		child.owner = owner

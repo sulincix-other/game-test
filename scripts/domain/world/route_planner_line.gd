@@ -19,6 +19,7 @@ static func line_clear(planner: Variant, from: Vector2, to: Vector2) -> bool:
 	var usable: bool = true
 	var inv_cell: float = 1.0 / float(planner._cell_size)
 	var callback: Callable = planner._is_blocked
+	var fast_mask: RouteBlockMask = planner._fast_mask as RouteBlockMask
 	var evals: int = int(planner.callback_evaluations)
 	var origin_x: float = float(planner._origin.x)
 	var origin_y: float = float(planner._origin.y)
@@ -56,7 +57,14 @@ static func line_clear(planner: Variant, from: Vector2, to: Vector2) -> bool:
 					for k: int in range(k0, k1 + 1):
 						var t: float = float(k) * inv_steps
 						evals += 1
-						if bool(callback.call(from.x + delta.x * t, from.y + delta.y * t)):
+						var sample_x: float = from.x + delta.x * t
+						var sample_y: float = from.y + delta.y * t
+						var blocked_now: bool = (
+							fast_mask.is_point_blocked(sample_x, sample_y)
+							if fast_mask != null
+							else bool(callback.call(sample_x, sample_y))
+						)
+						if blocked_now:
 							usable = false
 							break
 					if not usable:
@@ -79,7 +87,12 @@ static func line_clear(planner: Variant, from: Vector2, to: Vector2) -> bool:
 	var step_py: float = delta.y * inv_steps
 	for _step: int in range(steps + 1):
 		evals += 1
-		if bool(callback.call(point_x, point_y)):
+		var blocked_now: bool = (
+			fast_mask.is_point_blocked(point_x, point_y)
+			if fast_mask != null
+			else bool(callback.call(point_x, point_y))
+		)
+		if blocked_now:
 			usable = false
 			break
 		point_x += step_px

@@ -14,6 +14,8 @@ signal hero_xp_changed(player_id: int, progression: Dictionary)
 signal hero_leveled_up(player_id: int, level: int, unlocked_abilities: Array[StringName])
 signal relic_picked_up(player_id: int, relic_id: StringName, entity_id: int)
 signal relic_dropped(player_id: int, relic_id: StringName, entity_id: int, position: Vector3)
+## Emitted once 15 s after a dropped relic remains unclaimed (minimap ping).
+signal relic_drop_ping(player_id: int, relic_id: StringName, position: Vector3)
 ## Emitted whenever a player's equipped relic set changes (starting relics too).
 signal relic_effects_changed(player_id: int)
 
@@ -454,11 +456,13 @@ func drop_hero_relics(player_id: int, death_position: Vector3) -> Array[Dictiona
 	return dropped
 
 
-## Advances passive relic mana income and pickup channeling for all players.
+## Advances passive relic mana income, dropped-relic ping timers and pickup
+## channeling for all players.
 func tick(delta: float) -> void:
 	if not is_finite(delta) or delta <= 0.0 or not _is_match_live() or not _is_heroes_enabled():
 		return
 	_advance_mana_income(delta)
+	_advance_drop_pings(delta)
 	for player_id: int in _sorted_player_ids():
 		if not _is_player_usable(player_id):
 			_channels.erase(player_id)
@@ -510,6 +514,29 @@ func _advance_mana_income(delta: float) -> void:
 			state.mana_fraction = maxf(state.mana_fraction - float(whole), 0.0)
 			if _world != null and is_instance_valid(_world) and _world.has_method("deposit_gathered_resource"):
 				_world.call("deposit_gathered_resource", player_id, &"mana", whole)
+
+
+func _advance_drop_pings(delta: float) -> void:
+	var ids: Array[int] = []
+	for raw_id: Variant in _pickups.keys():
+		ids.append(int(raw_id))
+	ids.sort()
+	for entity_id: int in ids:
+		if not _pickups.has(entity_id):
+			continue
+		var pickup: Dictionary = _pickups[entity_id] as Dictionary
+		if not bool(pickup.get("dropped", false)) or bool(pickup.get("drop_ping_sent", false)):
+			continue
+		var elapsed: float = float(pickup.get("drop_ping_elapsed", 0.0)) + delta
+		pickup["drop_ping_elapsed"] = elapsed
+		if elapsed + 0.0001 < HeroRpgRules.DROP_PING_DELAY_SECONDS:
+			continue
+		pickup["drop_ping_sent"] = true
+		relic_drop_ping.emit(
+			int(pickup.get("dropped_by_player_id", 0)),
+			pickup.get("relic_id", &"") as StringName,
+			pickup.get("position", Vector3.ZERO) as Vector3
+		)
 
 
 func _collect_pickup(
@@ -571,6 +598,8 @@ func _create_pickup(
 		"z": position.z,
 		"dropped": dropped,
 		"dropped_by_player_id": dropped_by_player_id,
+		"drop_ping_elapsed": 0.0,
+		"drop_ping_sent": not dropped,
 	}
 	_pickups[entity_id] = record
 	return entity_id

@@ -5,6 +5,12 @@ extends RefCounted
 ## do not rescan buildings or obstacles.
 
 const RouteBlockMask = preload("res://scripts/domain/world/route_block_mask.gd")
+const NavigationCacheIndex = preload("res://scripts/application/services/world/skirmish_navigation_cache_index.gd")
+## Deterministic A* expansion budget for worker gather/deliver/build legs.
+## Long forest detours return a bounded partial path (the worker walks the
+## best frontier leg then replans from there) so one search cannot burn 40 ms
+## of a simulation tick; other move/attack orders keep the full planner budget.
+const WORKER_ROUTE_EXPANSION_LIMIT: int = 256
 const WallPassageRules = preload("res://scripts/application/services/world/skirmish_wall_passage_rules.gd")
 
 var _world: SkirmishWorld = null
@@ -14,7 +20,20 @@ var _ditch: SkirmishDitchNavigation = SkirmishDitchNavigation.new()
 ## the dynamic blocker version changes.
 var _land_route_cache: Dictionary = {}
 var _naval_route_cache: Dictionary = {}
+## 16 m chunk indexes for generic path caches (chunk -> {cache_key: true})
+## plus per-key chunk lists, so localized blocker changes evict in O(chunk
+## routes) instead of scanning up to 1024 cached paths on every felled tree.
+var _land_route_chunks: Dictionary = {}
+var _land_route_key_chunks: Dictionary = {}
+var _naval_route_chunks: Dictionary = {}
+var _naval_route_key_chunks: Dictionary = {}
 var _move_route_cache: SkirmishMoveRouteCache = SkirmishMoveRouteCache.new()
+## Quantised (desired xz, radius, domain) -> resolved reachable Vector3.
+## Cleared with every blocker-version change so crowded/blocked AI destinations
+## are not re-scanned 288 times per unit chunk.
+var _reachable_destination_cache: Dictionary = {}
+var _reachable_cache_chunks: Dictionary = {}
+var _reachable_key_chunks: Dictionary = {}
 ## RoutePlanner per "domain:radius" key; grids rebuild lazily on version bump.
 var _route_planners: Dictionary = {}
 ## Last blocker version each cached generic planner grid was refreshed for, so
@@ -111,9 +130,16 @@ func reset_for_configure() -> void:
 	_route_block_masks.clear()
 	_route_planners.clear()
 	_route_planner_versions.clear()
-	_land_route_cache.clear()
-	_naval_route_cache.clear()
+	NavigationCacheIndex.clear_generic_route_cache(
+		_land_route_cache, _land_route_chunks, _land_route_key_chunks
+	)
+	NavigationCacheIndex.clear_generic_route_cache(
+		_naval_route_cache, _naval_route_chunks, _naval_route_key_chunks
+	)
 	_move_route_cache.clear()
+	NavigationCacheIndex.clear_reachable_cache(
+		_reachable_destination_cache, _reachable_cache_chunks, _reachable_key_chunks
+	)
 	_default_land_route_planner = null
 	_default_land_route_mask = null
 	_default_land_route_version = -1
@@ -146,19 +172,51 @@ func blocker_version() -> int: return _route_blocker_version
 ## Bumps the dynamic route-blocker version and clears cached land/naval paths.
 func invalidate_routes() -> void:
 	_route_blocker_version += 1
-	_land_route_cache.clear()
-	_naval_route_cache.clear()
+	NavigationCacheIndex.clear_generic_route_cache(
+		_land_route_cache, _land_route_chunks, _land_route_key_chunks
+	)
+	NavigationCacheIndex.clear_generic_route_cache(
+		_naval_route_cache, _naval_route_chunks, _naval_route_key_chunks
+	)
 	_move_route_cache.clear()
+	NavigationCacheIndex.clear_reachable_cache(
+		_reachable_destination_cache, _reachable_cache_chunks, _reachable_key_chunks
+	)
+
+## Removal-only topology change: planner grids refresh lazily, cached detours stay valid.
+func invalidate_routes_preserve_cache() -> void:
+	# Removal-only changes cannot turn a previously resolved passable point
+	# into a blocked one, so warm destination resolutions stay valid.
+	_route_blocker_version += 1
+
+
+## Localized blocking change: evict only cached routes crossing [param rect].
+func invalidate_routes_in_rect(rect: Rect2) -> void:
+	_route_blocker_version += 1
+	NavigationCacheIndex.filter_path_cache_rect(
+		_land_route_cache, _land_route_chunks, _land_route_key_chunks, rect
+	)
+	NavigationCacheIndex.filter_path_cache_rect(
+		_naval_route_cache, _naval_route_chunks, _naval_route_key_chunks, rect
+	)
+	_move_route_cache.invalidate_rect(rect)
+	NavigationCacheIndex.filter_reachable_cache_rect(
+		_reachable_destination_cache, _reachable_cache_chunks,
+		_reachable_key_chunks, rect
+	)
+
 
 func find_move_route_cached(
 	from: Vector2, to: Vector2, radius: float = SkirmishWorld.UNIT_BODY_RADIUS,
-	domain: StringName = &"land"
+	domain: StringName = &"land", max_expansions_override: int = 0
 ) -> Dictionary:
-	return _move_route_cache.find_cached(self, from, to, radius, domain)
+	return _move_route_cache.find_cached(
+		self, from, to, radius, domain, max_expansions_override
+	)
 
 func find_unit_route(
 	from: Vector2, to: Vector2, radius: float = SkirmishWorld.UNIT_BODY_RADIUS,
-	domain: StringName = &"land"
+	domain: StringName = &"land", max_expansions_override: int = 0
 ) -> Dictionary:
 	var planner: RoutePlanner = _get_route_planner(radius, domain)
 	if is_equal_approx(maxf(radius, 0.0), SkirmishWorld.UNIT_BODY_RADIUS):
@@ -174,88 +232,28 @@ func find_unit_route(
 				"target": Vector3(to.x, 0.0, to.y),
 				"waypoints": [] as Array[Vector3],
 			}
-	var route: Dictionary = planner.find_path(from, to)
+	var route: Dictionary = planner.find_path(from, to, max_expansions_override)
 	last_route_expansions = planner.last_expansions
-	if domain == &"land" and bool(route.get("no_path", false)) and not _wall_portals.is_empty():
+	if (
+		domain == &"land" and bool(route.get("no_path", false))
+		and not _wall_portals.is_empty() and max_expansions_override <= 0
+	):
 		var via: Dictionary = WallPassageRules.find_stitched_route(planner, _wall_portals, from, to, radius)
 		if not via.is_empty():
 			route = via
-	if domain == &"land" and not _all_blocker_obbs.is_empty():
+	if (
+		domain == &"land" and not _all_blocker_obbs.is_empty()
+		and max_expansions_override <= 0
+	):
 		route = SkirmishLandRouteRelaxation.relax_route_waypoints(route, _all_blocker_obbs, radius, Callable(self, "is_position_blocked_for_unit").bind(radius, &"land"), from)
 	return route
 
-## Exact positive certificate for RoutePlanner.find_path's straight-line clear
-## fast path: walks the RouteBlockMask cells crossed by the segment with a DDA
-## and returns true only when every crossed cell has zero blocker flags (in
-## which case every sampled line_clear point is guaranteed unblocked) and the
-## endpoint/safe-rect/start-cell preconditions hold. Any cell with potential
-## blockers falls back to the authoritative RoutePlanner path search.
+## Exact positive certificate for RoutePlanner's straight-line clear path.
 func _fast_clear_route(
 	planner: RoutePlanner, block_mask: RouteBlockMask, from: Vector2, to: Vector2
 ) -> bool:
-	var safe_rect: Rect2 = planner._safe_rect
-	if safe_rect.size.x <= 0.0 or not safe_rect.has_point(from) or not safe_rect.has_point(to):
-		return false
-	if not planner.is_cell_passable(planner.world_to_cell(from)):
-		return false
-	var cols: int = block_mask._cols
-	var rows: int = block_mask._rows
-	var origin_x: float = block_mask._origin.x
-	var origin_y: float = block_mask._origin.y
-	var inv_cell: float = block_mask._inv_cell_size
-	var cx: int = floori((from.x - origin_x) * inv_cell)
-	var cz: int = floori((from.y - origin_y) * inv_cell)
-	var end_x: int = floori((to.x - origin_x) * inv_cell)
-	var end_z: int = floori((to.y - origin_y) * inv_cell)
-	if cx < 0 or cz < 0 or cx >= cols or cz >= rows:
-		return false
-	if end_x < 0 or end_z < 0 or end_x >= cols or end_z >= rows:
-		return false
-	var active: PackedByteArray = block_mask._active
-	if active[cz * cols + cx] != 0 or active[end_z * cols + end_x] != 0:
-		return false
-	if cx == end_x and cz == end_z:
-		return true
-	var dx: float = to.x - from.x
-	var dz: float = to.y - from.y
-	var step_x: int = 0 if dx == 0.0 else (1 if dx > 0.0 else -1)
-	var step_z: int = 0 if dz == 0.0 else (1 if dz > 0.0 else -1)
-	# Grid boundary spacing in world units derived from the mask's own inverse
-	# cell-size so DDA crossings line up with floori((x-origin)*inv_cell).
-	var cell_step: float = 1.0 / inv_cell
-	var t_delta_x: float = INF if step_x == 0 else absf(cell_step / dx)
-	var t_delta_z: float = INF if step_z == 0 else absf(cell_step / dz)
-	var next_x: float = origin_x + float(cx + (1 if step_x > 0 else 0)) * cell_step
-	var next_z: float = origin_y + float(cz + (1 if step_z > 0 else 0)) * cell_step
-	var t_max_x: float = INF if step_x == 0 else (next_x - from.x) / dx
-	var t_max_z: float = INF if step_z == 0 else (next_z - from.y) / dz
-	var guard: int = 0
-	while (cx != end_x or cz != end_z) and guard < 4096:
-		guard += 1
-		if t_max_x < t_max_z:
-			cx += step_x
-			t_max_x += t_delta_x
-		elif t_max_z < t_max_x:
-			cz += step_z
-			t_max_z += t_delta_z
-		else:
-			var next_cx: int = cx + step_x
-			var next_cz: int = cz + step_z
-			if next_cx >= 0 and next_cx < cols and cz >= 0 and cz < rows:
-				if active[cz * cols + next_cx] != 0:
-					return false
-			if cx >= 0 and cx < cols and next_cz >= 0 and next_cz < rows:
-				if active[next_cz * cols + cx] != 0:
-					return false
-			cx = next_cx
-			cz = next_cz
-			t_max_x += t_delta_x
-			t_max_z += t_delta_z
-		if cx < 0 or cz < 0 or cx >= cols or cz >= rows:
-			return false
-		if active[cz * cols + cx] != 0:
-			return false
-	return cx == end_x and cz == end_z
+	return SkirmishRouteFastClear.is_clear(planner, block_mask, from, to)
+
 
 ## Legacy dry-land route helper (worker service + carry orders): returns the
 ## planned waypoints from [param from] to [param to], empty when the straight
@@ -340,11 +338,18 @@ func _create_route_block_mask(radius: float, domain: StringName) -> RouteBlockMa
 func _create_route_planner(mask: RouteBlockMask, radius: float, domain: StringName) -> RoutePlanner:
 	var planner := RoutePlanner.new()
 	planner.configure(radius, domain, Callable(mask, "is_point_blocked"))
-	planner.set_coarse_search(domain == &"naval")
+	planner.set_fast_mask(mask)
+	# Coarse 4x block search keeps long routes bounded across both domains;
+	# obstacle-dense failures short-circuit at the bounded coarse expansion
+	# budget before the exact weighted A* fallback runs.
+	planner.set_coarse_search(true)
 	if domain == &"land":
 		var map: MapDefinition = _world.get_map_definition()
 		planner.set_assume_connected(map == null or map.land_centers.size() < 2)
-		planner.set_heuristic_weight(2.0)
+		planner.set_heuristic_weight(4.0)
+		# Safety cap for uncapped orders/tests: pathological cell-connected but
+		# edge-blocked terrain pockets cannot burn the full 60000 expansion cap.
+		planner.max_expansions = 768
 	return planner
 
 func _sync_route_planner(
@@ -379,11 +384,21 @@ func _ensure_route_obstacle_flat() -> void:
 	if _route_obstacle_flat_version == _natural_obstacle_version:
 		return
 	_route_obstacle_flat_version = _natural_obstacle_version
-	_route_obstacle_flat = PackedFloat32Array()
+	var count: int = _natural_obstacle_entries.size()
+	var flat := PackedFloat32Array()
+	flat.resize(count * 3)
+	var write: int = 0
 	for raw_entry: Variant in _natural_obstacle_entries.values():
 		var entry: Vector3 = raw_entry as Vector3
-		if entry.z > 0.0:
-			_route_obstacle_flat.append_array([entry.x, entry.y, entry.z])
+		if entry.z <= 0.0:
+			continue
+		flat[write] = entry.x
+		flat[write + 1] = entry.y
+		flat[write + 2] = entry.z
+		write += 3
+	if write != count * 3:
+		flat.resize(write)
+	_route_obstacle_flat = flat
 
 ## Builds static terrain masks and the initial dynamic blocker grid at match
 ## start so the first AI/order route never pays grid construction in a tick.
@@ -402,6 +417,8 @@ func _plan_cached_route(
 	if _world._map == null:
 		return result
 	var cache: Dictionary = _naval_route_cache if domain == &"naval" else _land_route_cache
+	var chunk_index: Dictionary = _naval_route_chunks if domain == &"naval" else _land_route_chunks
+	var key_chunks: Dictionary = _naval_route_key_chunks if domain == &"naval" else _land_route_key_chunks
 	var cache_key := Vector4i(
 		roundi(from.x * 4.0), roundi(from.y * 4.0),
 		roundi(to.x * 4.0), roundi(to.y * 4.0)
@@ -411,16 +428,24 @@ func _plan_cached_route(
 		for point: Variant in (cached as Array):
 			result.append(point as Vector3)
 		return result
-	var route: Dictionary = find_unit_route(
-		from, to, SkirmishWorld.UNIT_BODY_RADIUS, domain
+	# Share the move-route destination cache so repeated worker legs (return
+	# trips to the same node/drop-off) and multi-builder routes to the same
+	# stand-off point reuse a warm path from nearby start cells.
+	var route: Dictionary = _move_route_cache.find_cached(
+		self, from, to, SkirmishWorld.UNIT_BODY_RADIUS, domain,
+		WORKER_ROUTE_EXPANSION_LIMIT
 	)
 	var waypoints: Variant = route.get("waypoints", null)
 	if waypoints is Array:
 		for point: Variant in (waypoints as Array):
 			result.append(point as Vector3)
 	if cache.size() >= SkirmishWorld.LAND_ROUTE_CACHE_LIMIT:
-		cache.clear()
+		NavigationCacheIndex.clear_generic_route_cache(cache, chunk_index, key_chunks)
 	cache[cache_key] = result.duplicate()
+	NavigationCacheIndex.register_chunk_key(
+		chunk_index, key_chunks, cache_key,
+		SkirmishMoveRouteCache.path_chunks(from, to, result)
+	)
 	return result
 
 ## True when a unit body overlaps a solid wall/gate OBB (open gates pass).
@@ -750,10 +775,32 @@ func clear_natural_obstacle_grid() -> void:
 func sync_natural_obstacle_node(node: ResourceNodeEntity) -> void:
 	if node == null or not is_instance_valid(node):
 		return
-	invalidate_routes()
 	var node_id: int = node.entity_id
+	var had_old: bool = _natural_obstacle_cells.has(node_id)
+	var blocks_now: bool = node.blocks_land_movement()
+	if not had_old and not blocks_now:
+		return
 	var old_entry: Vector3 = _natural_obstacle_entries.get(node_id, Vector3.ZERO) as Vector3
-	if _natural_obstacle_cells.has(node_id):
+	var new_entry: Vector3 = Vector3.ZERO
+	var new_cell := Vector2i.ZERO
+	if blocks_now:
+		new_cell = NaturalObstacleRules.cell_for(
+			node.global_position.x, node.global_position.z
+		)
+		new_entry = Vector3(
+			node.global_position.x, node.global_position.z, node.get_blocking_radius()
+		)
+	if had_old and blocks_now:
+		var old_cell_now: Vector2i = _natural_obstacle_cells[node_id] as Vector2i
+		if old_cell_now == new_cell and old_entry == new_entry:
+			return
+	if had_old and not blocks_now:
+		invalidate_routes_preserve_cache()
+	elif blocks_now:
+		invalidate_routes_in_rect(SkirmishMoveRouteCache.obstacle_change_dirty_rect(
+			old_entry, new_entry, had_old, SkirmishWorld.UNIT_BODY_RADIUS
+		))
+	if had_old:
 		var old_cell: Vector2i = _natural_obstacle_cells[node_id] as Vector2i
 		var old_bucket: Array = _natural_obstacle_grid.get(old_cell, []) as Array
 		old_bucket.erase(node_id)
@@ -763,28 +810,25 @@ func sync_natural_obstacle_node(node: ResourceNodeEntity) -> void:
 		_natural_obstacle_entries.erase(node_id)
 		SkirmishNaturalObstacleFlat.refresh_cell(self, old_cell)
 		_natural_obstacle_version += 1
-	var new_entry: Vector3 = Vector3.ZERO
-	if node.blocks_land_movement():
-		var cell: Vector2i = NaturalObstacleRules.cell_for(
-			node.global_position.x, node.global_position.z
-		)
-		var bucket: Array = _natural_obstacle_grid.get(cell, []) as Array
-		if not _natural_obstacle_grid.has(cell):
-			_natural_obstacle_grid[cell] = bucket
+	if blocks_now:
+		var bucket: Array = _natural_obstacle_grid.get(new_cell, []) as Array
+		if not _natural_obstacle_grid.has(new_cell):
+			_natural_obstacle_grid[new_cell] = bucket
 		bucket.append(node_id)
-		_natural_obstacle_cells[node_id] = cell
-		new_entry = Vector3(node.global_position.x, node.global_position.z, node.get_blocking_radius())
+		_natural_obstacle_cells[node_id] = new_cell
 		_natural_obstacle_entries[node_id] = new_entry
-		SkirmishNaturalObstacleFlat.refresh_cell(self, cell)
+		SkirmishNaturalObstacleFlat.refresh_cell(self, new_cell)
 		_natural_obstacle_version += 1
 	_land_clear_cache.apply_natural_delta(old_entry, new_entry)
+
+
 func remove_natural_obstacle_node(node: ResourceNodeEntity) -> void:
 	if node == null:
 		return
 	var node_id: int = node.entity_id
 	if not _natural_obstacle_cells.has(node_id):
 		return
-	invalidate_routes()
+	invalidate_routes_preserve_cache()
 	var old_entry: Vector3 = _natural_obstacle_entries.get(node_id, Vector3.ZERO) as Vector3
 	var old_cell: Vector2i = _natural_obstacle_cells[node_id] as Vector2i
 	var bucket: Array = _natural_obstacle_grid.get(old_cell, []) as Array
@@ -872,35 +916,10 @@ func resolve_reachable_destination(
 	unit_radius: float = SkirmishWorld.UNIT_BODY_RADIUS,
 	domain: StringName = &"land"
 ) -> Vector3:
-	var radius: float = maxf(unit_radius, 0.0)
-	var desired: Vector2 = clamp_xz_to_bounds(
-		desired_xz, SkirmishWorld.MOVE_BOUNDS_INSET
+	return NavigationCacheIndex.resolve_reachable_destination(
+		self, from_xz, desired_xz, unit_radius, domain
 	)
-	if _is_reachable_point(desired.x, desired.y, radius, domain):
-		return Vector3(desired.x, 0.0, desired.y)
-	for ring_index: int in range(1, 25):
-		var ring_radius: float = float(ring_index) * 0.4
-		var steps: int = 12
-		for step: int in range(steps):
-			var angle: float = TAU * float(step) / float(steps)
-			var candidate := Vector2(
-				desired.x + cos(angle) * ring_radius,
-				desired.y + sin(angle) * ring_radius
-			)
-			if not _is_reachable_point(candidate.x, candidate.y, radius, domain):
-				continue
-			return Vector3(candidate.x, 0.0, candidate.y)
-	# Bounded grid fallback: nearest passable cell center to the desired point.
-	if _world.get_bounds().size.x > 0.0:
-		var planner: RoutePlanner = _get_route_planner(radius, domain)
-		var cell: Vector2i = planner.nearest_passable_cell(
-			planner.world_to_cell(desired), 48
-		)
-		if cell.x >= 0:
-			var cell_point: Vector2 = planner.cell_to_world(cell)
-			if _is_reachable_point(cell_point.x, cell_point.y, radius, domain):
-				return Vector3(cell_point.x, 0.0, cell_point.y)
-	return Vector3(desired.x, 0.0, desired.y)
+
 
 func clamp_xz_to_bounds(point: Vector2, inset: float) -> Vector2:
 	var bounds: Rect2 = _world.get_bounds()

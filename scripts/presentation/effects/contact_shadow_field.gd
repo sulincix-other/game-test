@@ -46,7 +46,11 @@ var _capacity: int = 0
 var _map_items: Array[Dictionary] = []
 var _building_items: Array[Dictionary] = []
 var _tree_items: Array[Dictionary] = []
-var _tree_order: Array[int] = []
+var _tree_slot_by_id: Dictionary = {}
+var _tree_slot_by_entity_id: Dictionary = {}
+var _tree_slot_instance_ids: Array[int] = []
+var _tree_slot_entity_ids: Array[int] = []
+var _static_write_indices: PackedInt32Array = PackedInt32Array()
 var _tree_item_cache: Dictionary = {}
 var _unit_nodes: Array[Node3D] = []
 var _unit_roots: Array[Node3D] = []
@@ -62,6 +66,11 @@ var _tree_signature: int = -1
 var _refresh_elapsed: float = 0.0
 var _static_elapsed: float = 0.0
 var _static_dirty: bool = true
+var _buildings_dirty: bool = true
+var _trees_dirty: bool = true
+var _has_static_events: bool = false
+var _known_building_ids: Dictionary = {}
+var _known_tree_ids: Dictionary = {}
 var _units_dirty: bool = true
 var _auto_process: bool = true
 var _hub: PresentationSignalHub = PresentationSignalHub.new()
@@ -87,8 +96,14 @@ func configure(world: Node3D, map: Node3D) -> void:
 	_hub.disconnect_all()
 	_world = world if world != null and is_instance_valid(world) else null
 	_map = map if map != null and is_instance_valid(map) else null
+	_has_static_events = false
 	if _world != null:
-		_hub.connect_many(_world, WORLD_SIGNALS, Callable(self, "_on_world_entities_changed"))
+		_connect_world_events()
+		_has_static_events = (
+			_world.has_signal(&"entity_spawned") and _world.has_signal(&"entity_removed")
+			and _world.has_signal(&"tree_felled") and _world.has_signal(&"sapling_planted")
+			and _world.has_signal(&"sapling_matured")
+		)
 	_definition = _map.get("definition") as MapDefinition if _map != null else null
 	_active_players = _read_active_players()
 	_get_units_callables.clear()
@@ -99,7 +114,11 @@ func configure(world: Node3D, map: Node3D) -> void:
 	_map_items.clear()
 	_building_items.clear()
 	_tree_items.clear()
-	_tree_order.clear()
+	_tree_slot_by_id.clear()
+	_tree_slot_by_entity_id.clear()
+	_tree_slot_instance_ids.clear()
+	_tree_slot_entity_ids.clear()
+	_static_write_indices.clear()
 	_tree_item_cache.clear()
 	_building_signature = -1
 	_tree_signature = -1
@@ -107,6 +126,8 @@ func configure(world: Node3D, map: Node3D) -> void:
 	_unit_slots_ready = 0
 	_refresh_elapsed = 0.0
 	_static_elapsed = 0.0
+	_known_building_ids.clear()
+	_known_tree_ids.clear()
 	_unit_nodes.clear()
 	_unit_roots.clear()
 	_unit_radii.clear()
@@ -114,6 +135,8 @@ func configure(world: Node3D, map: Node3D) -> void:
 	_unit_root_cache.clear()
 	_mmi.multimesh.visible_instance_count = 0
 	_static_dirty = true
+	_buildings_dirty = true
+	_trees_dirty = true
 	_units_dirty = true
 	_scan_map_trees()
 	_refresh_all()
@@ -208,7 +231,9 @@ func _tick(delta: float) -> void:
 	_refresh_elapsed += maxf(delta, 0.0)
 	_static_elapsed += maxf(delta, 0.0)
 	var units_due: bool = _refresh_elapsed >= REFRESH_INTERVAL
-	var static_due: bool = _static_dirty or _static_elapsed >= STATIC_REFRESH_INTERVAL
+	var static_due: bool = _static_dirty or (
+		not _has_static_events and _static_elapsed >= STATIC_REFRESH_INTERVAL
+	)
 	if not units_due and not static_due:
 		return
 	_tick_count += 1
@@ -216,7 +241,8 @@ func _tick(delta: float) -> void:
 	if static_due:
 		_static_elapsed = 0.0
 		_static_dirty = false
-		static_start = _rebuild_static_if_needed()
+		_static_write_indices.clear()
+		_rebuild_static_if_needed()
 	if units_due:
 		_refresh_elapsed = 0.0
 		if _units_dirty:
@@ -268,8 +294,138 @@ func _schedule_next_tick() -> void:
 	_timer.start(_timer.wait_time)
 
 
-func _on_world_entities_changed(_arg1: Variant = null, _arg2: Variant = null, _arg3: Variant = null, _arg4: Variant = null) -> void:
+func _connect_world_events() -> void:
+	_hub.connect_if_present(_world, &"entity_spawned", Callable(self, "_on_entity_spawned_changed"))
+	_hub.connect_if_present(_world, &"entity_removed", Callable(self, "_on_entity_removed_changed"))
+	_hub.connect_if_present(_world, &"unit_trained", Callable(self, "_on_units_changed"))
+	_hub.connect_if_present(_world, &"building_completed", Callable(self, "_on_buildings_changed"))
+	_hub.connect_if_present(_world, &"building_upgraded", Callable(self, "_on_buildings_changed"))
+	_hub.connect_if_present(_world, &"building_construction_canceled", Callable(self, "_on_buildings_changed"))
+	_hub.connect_if_present(_world, &"tree_felled", Callable(self, "_on_trees_changed"))
+	_hub.connect_if_present(_world, &"sapling_planted", Callable(self, "_on_units_changed"))
+	_hub.connect_if_present(_world, &"sapling_matured", Callable(self, "_on_sapling_matured_changed"))
+
+
+func _on_entity_spawned_changed(entity: Variant = null) -> void:
+	if entity is BuildingEntity:
+		_buildings_dirty = true
+		_static_dirty = true
+	elif entity is ResourceNodeEntity:
+		var node: ResourceNodeEntity = entity as ResourceNodeEntity
+		if node.resource_kind == &"tree":
+			_add_tree_item(node)
+			_static_dirty = true
+	_wake_shadow_pass()
+
+
+func _on_entity_removed_changed(entity_id: Variant = null) -> void:
+	var removed_id: int = int(entity_id) if (entity_id is int or entity_id is float) else 0
+	if removed_id > 0:
+		if _known_building_ids.has(removed_id):
+			_known_building_ids.erase(removed_id)
+			_buildings_dirty = true
+			_static_dirty = true
+		elif _known_tree_ids.has(removed_id):
+			_remove_tree_item_by_entity_id(removed_id)
+			_static_dirty = true
+	_wake_shadow_pass()
+
+
+func _add_tree_item(tree: Node3D) -> void:
+	if tree == null or not is_instance_valid(tree):
+		return
+	var entity_id: int = _node_entity_id(tree)
+	if _tree_slot_by_entity_id.has(entity_id):
+		return
+	var iid: int = int(tree.get_instance_id())
+	var cached: Variant = _tree_item_cache.get(iid)
+	if not (cached is Dictionary):
+		cached = _make_item(tree.global_position, TREE_RADIUS, TREE_RADIUS, ALPHA_TREE)
+		_tree_item_cache[iid] = cached
+	var slot: int = _tree_items.size()
+	_tree_items.append(cached as Dictionary)
+	_tree_slot_instance_ids.append(iid)
+	_tree_slot_entity_ids.append(entity_id)
+	_tree_slot_by_id[iid] = slot
+	_tree_slot_by_entity_id[entity_id] = slot
+	_known_tree_ids[entity_id] = true
+	_static_write_indices.append(_map_items.size() + slot)
+
+
+func _remove_tree_item_by_entity_id(entity_id: int) -> void:
+	_known_tree_ids.erase(entity_id)
+	var raw_slot: Variant = _tree_slot_by_entity_id.get(entity_id)
+	if raw_slot == null:
+		return
+	var slot: int = int(raw_slot)
+	var last: int = _tree_items.size() - 1
+	if slot < 0 or slot > last:
+		_tree_slot_by_entity_id.erase(entity_id)
+		return
+	var tree_base: int = _map_items.size()
+	if slot != last:
+		var moved_entity_id: int = _tree_slot_entity_ids[last]
+		var moved_iid: int = _tree_slot_instance_ids[last]
+		_tree_items[slot] = _tree_items[last]
+		_tree_slot_entity_ids[slot] = moved_entity_id
+		_tree_slot_instance_ids[slot] = moved_iid
+		_tree_slot_by_entity_id[moved_entity_id] = slot
+		_tree_slot_by_id[moved_iid] = slot
+		_static_write_indices.append(tree_base + slot)
+	var removed_iid: int = _tree_slot_instance_ids[last]
+	_tree_items.pop_back()
+	_tree_slot_entity_ids.pop_back()
+	_tree_slot_instance_ids.pop_back()
+	_tree_slot_by_entity_id.erase(entity_id)
+	_tree_slot_by_id.erase(removed_iid)
+	_tree_item_cache.erase(removed_iid)
+
+
+func _on_sapling_matured_changed(
+	node_id: Variant = null, _world_position: Variant = null, _variant: Variant = null
+) -> void:
+	if _world == null or not is_instance_valid(_world):
+		return
+	var entity: Variant = null
+	if _world.has_method("get_entity_by_id"):
+		entity = _world.call("get_entity_by_id", int(node_id))
+	if entity is ResourceNodeEntity and (entity as ResourceNodeEntity).resource_kind == &"tree":
+		_add_tree_item(entity as ResourceNodeEntity)
+		_static_dirty = true
+		_wake_shadow_pass()
+
+
+static func _node_entity_id(node: Node) -> int:
+	var raw: Variant = node.get("entity_id")
+	if raw is int or raw is float:
+		return int(raw)
+	return int(node.get_instance_id())
+
+
+func _on_units_changed(_a: Variant = null, _b: Variant = null, _c: Variant = null, _d: Variant = null) -> void:
+	_wake_shadow_pass()
+
+
+func _on_buildings_changed(_a: Variant = null, _b: Variant = null, _c: Variant = null) -> void:
+	_buildings_dirty = true
 	_static_dirty = true
+	_wake_shadow_pass()
+
+
+func _on_trees_changed(_a: Variant = null, _b: Variant = null, _c: Variant = null) -> void:
+	# Tree shadows are added/removed incrementally from entity signals; the
+	# removed entity event (emitted right after tree_felled) owns slot removal.
+	pass
+
+
+func _on_world_entities_changed(_arg1: Variant = null, _arg2: Variant = null, _arg3: Variant = null, _arg4: Variant = null) -> void:
+	_buildings_dirty = true
+	_trees_dirty = true
+	_static_dirty = true
+	_wake_shadow_pass()
+
+
+func _wake_shadow_pass() -> void:
 	_units_dirty = true
 	_refresh_elapsed = REFRESH_INTERVAL
 	if _timer != null and is_instance_valid(_timer) and not _timer.is_stopped():
@@ -302,6 +458,7 @@ func _refresh_all() -> void:
 	_units_dirty = false
 	_static_elapsed = 0.0
 	_refresh_elapsed = 0.0
+	_static_write_indices.clear()
 	_rebuild_static_if_needed()
 	_refresh_units()
 	_sync_static_write(0)
@@ -319,73 +476,89 @@ func _static_total_count() -> int:
 	return _map_items.size() + _building_items.size() + _tree_items.size()
 
 
-## Collects world buildings/trees once per static check (0.5 s cadence), reuses
-## cached tree items and returns the first static slot that must be rewritten
-## (-1 when the static set is unchanged).
-func _rebuild_static_if_needed() -> int:
-	var buildings: Array[Node3D] = []
-	var building_sig: int = 17
-	for player_id: int in _active_players:
-		var raw_buildings: Variant = _world.call("get_buildings", player_id)
-		if raw_buildings is Array:
-			for entry: Variant in raw_buildings as Array:
-				if not (entry is Node3D) or not is_instance_valid(entry as Node3D):
+## Collects world trees/buildings when their signal flags are dirty. Static
+## layout is map_items + tree_items + building_items (dynamic units follow), so
+## tree felling only rewrites the swapped tree slot(s) plus the small building
+## section instead of shifting/rewriting all ~1,700 tree shadow slots.
+func _rebuild_static_if_needed() -> void:
+	if _trees_dirty or not _has_static_events:
+		var trees: Array[Node3D] = []
+		var tree_sig: int = 19
+		var raw_trees: Variant = _world.call("get_tree_nodes")
+		if raw_trees is Array:
+			for entry: Variant in raw_trees as Array:
+				if not is_instance_valid(entry):
 					continue
-				var node: Node3D = entry as Node3D
-				buildings.append(node)
-				building_sig = building_sig * 31 + int(node.get_instance_id())
-	var trees: Array[Node3D] = []
-	var tree_sig: int = 19
-	var raw_trees: Variant = _world.call("get_tree_nodes")
-	if raw_trees is Array:
-		for entry: Variant in raw_trees as Array:
-			if not is_instance_valid(entry):
-				continue
-			var tree: Node3D = entry as Node3D
-			if tree == null:
-				continue
-			trees.append(tree)
-			tree_sig = tree_sig * 31 + int(tree.get_instance_id())
-	var start: int = -1
-	if building_sig != _building_signature:
-		_building_signature = building_sig
-		_building_items.clear()
-		for node: Node3D in buildings:
-			_append_building(node)
-		start = _map_items.size()
-	if tree_sig != _tree_signature:
-		_tree_signature = tree_sig
-		var first_diff: int = _rebuild_tree_items(trees)
-		var tree_start: int = _map_items.size() + _building_items.size() + first_diff
-		start = tree_start if start < 0 else mini(start, tree_start)
-	return start
+				var tree: Node3D = entry as Node3D
+				if tree == null:
+					continue
+				trees.append(tree)
+				tree_sig = tree_sig * 31 + int(tree.get_instance_id())
+		if tree_sig != _tree_signature:
+			_tree_signature = tree_sig
+			_rebuild_tree_items(trees)
+			_mark_all_building_slots_dirty()
+	if _buildings_dirty or not _has_static_events:
+		var buildings: Array[Node3D] = []
+		var building_sig: int = 17
+		for player_id: int in _active_players:
+			var raw_buildings: Variant = _world.call("get_buildings", player_id)
+			if raw_buildings is Array:
+				for entry: Variant in raw_buildings as Array:
+					if not (entry is Node3D) or not is_instance_valid(entry as Node3D):
+						continue
+					var node: Node3D = entry as Node3D
+					buildings.append(node)
+					building_sig = building_sig * 31 + int(node.get_instance_id())
+		if building_sig != _building_signature:
+			_building_signature = building_sig
+			_building_items.clear()
+			_known_building_ids.clear()
+			for node: Node3D in buildings:
+				_append_building(node)
+				_known_building_ids[_node_entity_id(node)] = true
+			_mark_all_building_slots_dirty()
+	_buildings_dirty = false
+	_trees_dirty = false
 
 
-func _rebuild_tree_items(trees: Array[Node3D]) -> int:
+func _mark_all_building_slots_dirty() -> void:
+	var building_start: int = _map_items.size() + _tree_items.size()
+	for index: int in range(_building_items.size()):
+		_static_write_indices.append(building_start + index)
+
+
+func _rebuild_tree_items(trees: Array[Node3D]) -> void:
 	_tree_items.clear()
+	_tree_slot_by_id.clear()
+	_tree_slot_by_entity_id.clear()
+	_tree_slot_instance_ids.clear()
+	_tree_slot_entity_ids.clear()
+	_known_tree_ids.clear()
 	var seen: Dictionary = {}
-	var new_order: Array[int] = []
-	var first_diff: int = _tree_order.size()
+	var tree_base: int = _map_items.size()
 	for tree: Node3D in trees:
+		if tree == null or not is_instance_valid(tree):
+			continue
+		var entity_id: int = _node_entity_id(tree)
+		_known_tree_ids[entity_id] = true
 		var iid: int = int(tree.get_instance_id())
-		var index: int = new_order.size()
-		new_order.append(iid)
-		if index < first_diff and (index >= _tree_order.size() or _tree_order[index] != iid):
-			first_diff = index
 		seen[iid] = true
 		var cached: Variant = _tree_item_cache.get(iid)
-		if cached is Dictionary:
-			_tree_items.append(cached as Dictionary)
-			continue
-		var item: Dictionary = _make_item(tree.global_position, TREE_RADIUS, TREE_RADIUS, ALPHA_TREE)
-		_tree_item_cache[iid] = item
-		_tree_items.append(item)
-	_tree_order = new_order
+		if not (cached is Dictionary):
+			cached = _make_item(tree.global_position, TREE_RADIUS, TREE_RADIUS, ALPHA_TREE)
+			_tree_item_cache[iid] = cached
+		var slot: int = _tree_items.size()
+		_tree_items.append(cached as Dictionary)
+		_tree_slot_instance_ids.append(iid)
+		_tree_slot_entity_ids.append(entity_id)
+		_tree_slot_by_id[iid] = slot
+		_tree_slot_by_entity_id[entity_id] = slot
+		_static_write_indices.append(tree_base + slot)
 	if _tree_item_cache.size() > seen.size():
 		for raw_id: Variant in _tree_item_cache.keys():
 			if not seen.has(raw_id):
 				_tree_item_cache.erase(raw_id)
-	return mini(first_diff, new_order.size())
 
 
 func _append_building(node: Node3D) -> void:
@@ -483,42 +656,50 @@ func _unit_radius(entry: Variant) -> float:
 func _sync_static_write(static_start: int) -> void:
 	var new_count: int = mini(_static_total_count(), maxi(MAX_INSTANCES - _unit_nodes.size(), 0))
 	_ensure_capacity(new_count + _unit_nodes.size())
-	var start: int = -1
 	if static_start >= 0:
-		start = mini(static_start, new_count)
+		var start: int = mini(static_start, new_count)
 		if new_count > _static_count:
 			start = mini(start, _static_count)
-	elif new_count > _static_count:
-		start = _static_count
-	if start >= 0:
-		var buf: PackedFloat32Array = _buffer
 		for index: int in range(start, new_count):
-			var item: Dictionary = _static_item_at(index)
-			var pos: Vector3 = item["pos"] as Vector3
-			var rx: float = float(item["rx"])
-			var base: int = index * STRIDE
-			buf[base] = rx
-			buf[base + 3] = pos.x
-			buf[base + 6] = 1.0
-			buf[base + 7] = pos.y
-			buf[base + 9] = -rx
-			buf[base + 11] = pos.z
-			buf[base + 12] = 1.0
-			buf[base + 13] = 1.0
-			buf[base + 14] = 1.0
-			buf[base + 15] = float(item["alpha"])
+			_write_static_slot(index)
+	elif new_count > _static_count:
+		for index: int in range(_static_count, new_count):
+			_write_static_slot(index)
+	for raw_index: Variant in _static_write_indices:
+		var index: int = int(raw_index)
+		if index >= 0 and index < new_count:
+			_write_static_slot(index)
+	_static_write_indices.clear()
 	if new_count != _static_count:
 		_unit_slots_ready = 0
 	_static_count = new_count
+
+
+func _write_static_slot(index: int) -> void:
+	var item: Dictionary = _static_item_at(index)
+	var pos: Vector3 = item["pos"] as Vector3
+	var rx: float = float(item["rx"])
+	var base: int = index * STRIDE
+	var buf: PackedFloat32Array = _buffer
+	buf[base] = rx
+	buf[base + 3] = pos.x
+	buf[base + 6] = 1.0
+	buf[base + 7] = pos.y
+	buf[base + 9] = -rx
+	buf[base + 11] = pos.z
+	buf[base + 12] = 1.0
+	buf[base + 13] = 1.0
+	buf[base + 14] = 1.0
+	buf[base + 15] = float(item["alpha"])
 
 
 func _static_item_at(index: int) -> Dictionary:
 	if index < _map_items.size():
 		return _map_items[index]
 	index -= _map_items.size()
-	if index < _building_items.size():
-		return _building_items[index]
-	return _tree_items[index - _building_items.size()]
+	if index < _tree_items.size():
+		return _tree_items[index]
+	return _building_items[index - _tree_items.size()]
 
 
 func _write_units() -> void:

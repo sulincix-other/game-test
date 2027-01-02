@@ -24,6 +24,11 @@ func request_gather(player_id: int, worker_ids: Array[int], node_entity_id: int)
 	if node == null or not node.is_alive() or node.get_remaining() <= 0 or node.is_carried():
 		_world._emit_feedback(player_id, "That resource node is no longer available.", true)
 		return false
+	if not ResourceAgeRules.is_unlocked(_world, player_id, node.get_gathered_kind()):
+		_world._emit_feedback(
+			player_id, ResourceAgeRules.locked_feedback(node.get_gathered_kind()), true
+		)
+		return false
 	if node.resource_kind == &"sheep" and node.get_stage() == ResourceNodeEntity.STAGE_ALIVE:
 		var sheep_owner: int = node.get_owner_player_id()
 		var friendly_owner: bool = sheep_owner == 0 or not _world._livestock_is_hostile(player_id, sheep_owner)

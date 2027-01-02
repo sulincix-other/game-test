@@ -386,6 +386,18 @@ func on_hero_relic_changed(_player_id: int, _relic_id: StringName, _position: Ve
 		_match._refresh_minimap()
 
 
+## 15 s dropped-relic location ping for every player's minimap.
+func on_relic_drop_ping(_player_id: int, _relic_id: StringName, position: Vector3) -> void:
+	if not _hud_active() or not position.is_finite() or bool(_match._match_over):
+		return
+	var minimap: SkirmishMinimap = _match.get_minimap()
+	if minimap != null:
+		minimap.add_ping(
+			position, SkirmishMinimap.COLOR_PING_RELIC,
+			SkirmishMinimap.PING_RELIC_DURATION, &"relic"
+		)
+
+
 func on_hero_died(player_id: int, _hero_id: StringName) -> void:
 	if not _hud_active():
 		return

@@ -9,10 +9,18 @@ var _aura_cache_tick: float = -1.0
 var _aura_cache: Dictionary = {}
 ## player_id -> resolved living hero entity (validated on every read).
 var _hero_unit_cache: Dictionary = {}
+## player_id -> active paid recall cast:
+## {remaining, total, cost, hero_id, town_center_id, spot}
+var _pending_recalls: Dictionary = {}
 
 
 func configure(world: SkirmishWorld) -> void:
 	_world = world
+
+
+func reset() -> void:
+	_pending_recalls.clear()
+	_hero_unit_cache.clear()
 
 
 func is_heroes_enabled() -> bool:
@@ -84,8 +92,42 @@ func get_hero_unit(player_id: int) -> SkirmishUnitEntity:
 	return resolved
 
 
-func get_hero_respawn_remaining(_player_id: int) -> float:
-	return 0.0
+func get_hero_respawn_remaining(player_id: int) -> float:
+	return get_hero_recall_remaining(player_id)
+
+
+func get_hero_recall_remaining(player_id: int) -> float:
+	var pending: Dictionary = _pending_recalls.get(player_id, {}) as Dictionary
+	if pending.is_empty():
+		return 0.0
+	return maxf(float(pending.get("remaining", 0.0)), 0.0)
+
+
+func is_hero_recall_pending(player_id: int) -> bool:
+	return _pending_recalls.has(player_id)
+
+
+func get_pending_hero_recall(player_id: int) -> Dictionary:
+	var pending: Dictionary = _pending_recalls.get(player_id, {}) as Dictionary
+	if pending.is_empty():
+		return {}
+	return {
+		"player_id": player_id,
+		"hero_id": pending.get("hero_id", &"") as StringName,
+		"remaining_seconds": maxf(float(pending.get("remaining", 0.0)), 0.0),
+		"total_seconds": maxf(float(pending.get("total", 0.0)), 0.0),
+		"progress": HeroRecallRules.recall_progress(
+			float(pending.get("total", 0.0)), float(pending.get("remaining", 0.0))
+		),
+		"town_center_id": int(pending.get("town_center_id", 0)),
+	}
+
+
+func get_hero_recall_level(player_id: int) -> int:
+	if _world != null and _world._hero_rpg_service != null \
+			and _world._hero_rpg_service.has_player(player_id):
+		return maxi(_world._hero_rpg_service.get_hero_level(player_id), 1)
+	return 1
 
 
 func has_fallen_hero(player_id: int) -> bool:
@@ -110,14 +152,20 @@ func get_fallen_hero_id(player_id: int) -> StringName:
 
 
 func get_hero_recall_cost(player_id: int) -> Dictionary:
-	var definition: HeroDefinition = get_player_hero_definition(player_id)
-	if definition == null:
+	if get_player_hero_definition(player_id) == null:
 		return {}
-	return definition.get_recall_cost()
+	return HeroRecallRules.recall_cost(get_hero_recall_level(player_id))
+
+
+func get_hero_recall_duration(player_id: int) -> float:
+	if get_player_hero_definition(player_id) == null:
+		return 0.0
+	return HeroRecallRules.recall_seconds(get_hero_recall_level(player_id))
 
 
 func can_recall_hero(player_id: int) -> Dictionary:
 	var definition: HeroDefinition = get_player_hero_definition(player_id)
+	var hero_level: int = get_hero_recall_level(player_id)
 	var result: Dictionary = {
 		"ok": false,
 		"reason": &"heroes_disabled",
@@ -125,6 +173,11 @@ func can_recall_hero(player_id: int) -> Dictionary:
 		"missing": {},
 		"hero_id": definition.hero_id if definition != null else &"",
 		"hero_name": definition.display_name if definition != null else "",
+		"hero_level": hero_level,
+		"recall_seconds": get_hero_recall_duration(player_id),
+		"recall_remaining": get_hero_recall_remaining(player_id),
+		"recall_progress": 0.0,
+		"pending": is_hero_recall_pending(player_id),
 		"town_center_id": 0,
 	}
 	if not is_heroes_enabled():
@@ -137,6 +190,17 @@ func can_recall_hero(player_id: int) -> Dictionary:
 		return result
 	if get_hero_unit(player_id) != null:
 		result["reason"] = &"hero_alive"
+		return result
+	if is_hero_recall_pending(player_id):
+		result["reason"] = &"recall_in_progress"
+		result["hero_id"] = get_fallen_hero_id(player_id)
+		result["town_center_id"] = int(
+			(_pending_recalls.get(player_id, {}) as Dictionary).get("town_center_id", 0)
+		)
+		result["recall_progress"] = HeroRecallRules.recall_progress(
+			float((_pending_recalls.get(player_id, {}) as Dictionary).get("total", 0.0)),
+			get_hero_recall_remaining(player_id)
+		)
 		return result
 	if definition == null or not _world._fallen_heroes.has(player_id):
 		result["reason"] = &"no_fallen_hero"
@@ -151,7 +215,7 @@ func can_recall_hero(player_id: int) -> Dictionary:
 		result["reason"] = &"town_center_required"
 		return result
 	result["town_center_id"] = town_center.entity_id
-	var cost: Dictionary = definition.get_recall_cost()
+	var cost: Dictionary = get_hero_recall_cost(player_id)
 	var missing: Dictionary = {}
 	var inventory: ResourceInventory = _world._economies.get(player_id) as ResourceInventory
 	if inventory == null:
@@ -181,6 +245,7 @@ func request_recall_hero(player_id: int) -> Dictionary:
 	var result: Dictionary = validation.duplicate(true)
 	result["entity_id"] = 0
 	result["deducted"] = {}
+	result["state"] = &"rejected"
 	if not bool(validation.get("ok", false)):
 		var reason: StringName = validation.get("reason", &"") as StringName
 		_world._emit_feedback(player_id, _world._hero_recall_error_message(reason), true)
@@ -192,6 +257,8 @@ func request_recall_hero(player_id: int) -> Dictionary:
 	if town_center == null or spot == Vector3.INF:
 		result["ok"] = false
 		result["reason"] = &"no_space"
+		result["recall_remaining"] = 0.0
+		result["pending"] = false
 		_world._emit_feedback(player_id, _world._hero_recall_error_message(&"no_space"), true)
 		return result
 	var cost: Dictionary = get_hero_recall_cost(player_id)
@@ -200,22 +267,101 @@ func request_recall_hero(player_id: int) -> Dictionary:
 		result["ok"] = false
 		result["reason"] = &"not_enough_resources"
 		result["missing"] = cost.duplicate()
+		result["recall_remaining"] = 0.0
+		result["pending"] = false
 		_world._emit_feedback(player_id, _world._hero_recall_error_message(&"not_enough_resources"), true)
 		return result
-	var hero: SkirmishUnitEntity = _world._spawn_nation_hero_at(player_id, spot)
-	if hero == null:
-		inventory.refund_cost(cost)
-		result["ok"] = false
-		result["reason"] = &"no_space"
-		_world._emit_feedback(player_id, _world._hero_recall_error_message(&"no_space"), true)
-		return result
+	var duration: float = get_hero_recall_duration(player_id)
+	var fallen_id: StringName = get_fallen_hero_id(player_id)
+	_pending_recalls[player_id] = {
+		"remaining": duration,
+		"total": duration,
+		"cost": cost.duplicate(),
+		"hero_id": fallen_id,
+		"town_center_id": town_center.entity_id,
+		"spot": spot,
+	}
 	result["ok"] = true
 	result["reason"] = &""
-	result["entity_id"] = hero.entity_id
+	result["state"] = &"recalling"
 	result["deducted"] = cost.duplicate()
 	result["town_center_id"] = town_center.entity_id
-	_world._emit_feedback(player_id, "%s recalled at the Town Center." % hero.get_display_name(), false)
+	result["recall_seconds"] = duration
+	result["recall_remaining"] = duration
+	result["recall_progress"] = 0.0
+	result["pending"] = true
+	_world._emit_feedback(
+		player_id,
+		"Recalling hero at the Town Center in %s." % HeroRecallRules.format_seconds(duration),
+		false
+	)
+	_world.hero_recall_started.emit(player_id, fallen_id, duration, spot)
 	return result
+
+
+## Advances active paid recalls and spawns the hero when the cast completes.
+## A destroyed/removed Town Center cancels the cast and refunds its cost.
+func tick(delta: float) -> void:
+	if _pending_recalls.is_empty() or not is_finite(delta) or delta <= 0.0:
+		return
+	if not _world._is_match_live():
+		return
+	var ids: Array[int] = []
+	for raw_id: Variant in _pending_recalls.keys():
+		ids.append(int(raw_id))
+	ids.sort()
+	for player_id: int in ids:
+		if not _pending_recalls.has(player_id):
+			continue
+		var pending: Dictionary = _pending_recalls[player_id] as Dictionary
+		if _world.is_player_eliminated(player_id) or not _world.is_active_player(player_id):
+			_pending_recalls.erase(player_id)
+			continue
+		if get_hero_unit(player_id) != null:
+			_pending_recalls.erase(player_id)
+			continue
+		pending["remaining"] = maxf(float(pending.get("remaining", 0.0)) - delta, 0.0)
+		if float(pending["remaining"]) > 0.0:
+			continue
+		var town_center: BuildingEntity = _world.get_building_by_id(
+			int(pending.get("town_center_id", 0))
+		) as BuildingEntity
+		if town_center == null or not town_center.is_alive() or not town_center.is_constructed() \
+				or town_center.owner_player_id != player_id:
+			_cancel_pending_recall(player_id, &"town_center_required")
+			continue
+		var spot: Vector3 = _find_hero_recall_position(town_center)
+		if spot == Vector3.INF:
+			spot = pending.get("spot", Vector3.INF) as Vector3
+		if spot == Vector3.INF or not _world._is_spawn_candidate_free(spot):
+			_cancel_pending_recall(player_id, &"no_space")
+			continue
+		_pending_recalls.erase(player_id)
+		var hero: SkirmishUnitEntity = _world._spawn_nation_hero_at(player_id, spot)
+		if hero == null:
+			_refund_recall(player_id, pending)
+			_world._emit_feedback(player_id, _world._hero_recall_error_message(&"no_space"), true)
+			continue
+		_world._emit_feedback(
+			player_id, "%s recalled at the Town Center." % hero.get_display_name(), false
+		)
+
+
+func _cancel_pending_recall(player_id: int, reason: StringName) -> void:
+	var pending: Dictionary = _pending_recalls.get(player_id, {}) as Dictionary
+	_pending_recalls.erase(player_id)
+	if not pending.is_empty():
+		_refund_recall(player_id, pending)
+	_world._emit_feedback(player_id, _world._hero_recall_error_message(reason), true)
+
+
+func _refund_recall(player_id: int, pending: Dictionary) -> void:
+	var cost_raw: Variant = pending.get("cost", {})
+	if not (cost_raw is Dictionary):
+		return
+	var inventory: ResourceInventory = _world._economies.get(player_id) as ResourceInventory
+	if inventory != null:
+		inventory.refund_cost(cost_raw as Dictionary)
 
 
 func _find_completed_town_center(player_id: int) -> BuildingEntity:
@@ -611,6 +757,16 @@ func _on_hero_rpg_relic_dropped(
 	_world._emit_feedback(player_id, "Relic dropped: %s." % relic_name, false)
 	_world._invalidate_passive_income()
 	_world.hero_relic_dropped.emit(player_id, relic_id, position)
+
+
+func _on_hero_rpg_relic_drop_ping(
+	player_id: int, relic_id: StringName, position: Vector3
+) -> void:
+	_world.relic_drop_ping.emit(player_id, relic_id, position)
+	EventBus.publish(&"relic_drop_ping", {
+		"owner": player_id, "relic_id": relic_id,
+		"x": position.x, "y": position.y, "z": position.z,
+	})
 
 
 func _on_hero_rpg_relic_effects_changed(player_id: int) -> void:

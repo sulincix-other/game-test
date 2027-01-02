@@ -1,3 +1,4 @@
+class_name RouteBlockMask
 extends RefCounted
 ## Exact precomputed blocker mask for one RoutePlanner grid + fast point queries.
 ## Static terrain is rasterised once and cached across blocker versions; dynamic
@@ -8,14 +9,14 @@ extends RefCounted
 
 const PASSABLE: int = 1
 const BLOCKED: int = 2
-const SPATIAL_CELL_SIZE: float = 4.0
+const SPATIAL_CELL_SIZE: float = 2.0
 const EPSILON: float = 0.00001
 const OBB_STRIDE: int = 8  # cx, cz, hx, hz, cos, sin, extent_x, extent_z
 ## Cells at least this many cell sizes from a wavy island edge cannot contain
 ## the edge (half diagonal x edge-function slope is below one cell).
 const CLEAR_CELL_SLACK: float = 2.0
 ## Dead obstacle slots tolerated before the obstacle layer is rebuilt.
-const MAX_DEAD_OBSTACLE_SLOTS: int = 512
+const MAX_DEAD_OBSTACLE_SLOTS: int = 4096
 ## Slack above the largest margin river queries use (they shrink by 0.25).
 const RIVER_INDEX_MARGIN: float = 0.1
 const DIFF_CHUNK: int = 64

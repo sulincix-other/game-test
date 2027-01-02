@@ -176,10 +176,11 @@ by the central `SkirmishAiManager` (`scripts/ai/ai_manager.gd`).
 
 | Inspector property | Default | Effect |
 |---|---:|---|
-| `max_ai_stages_per_tick` | 3 | Maximum AI decision stages executed across ALL AI nations on one live 30 Hz tick (deterministic round-robin; all timers still advance). Caps 8-player bursts without slowing a single AI. |
-| `max_ai_route_lanes` | 1 | How many AI controllers may plan a route on the same tick. 1 serializes route planning across rivals. |
+| `max_ai_stages_per_tick` | 3 | Maximum AI stage/action turns executed across ALL AI nations on one live 30 Hz tick (deterministic round-robin; all timers still advance). |
+| `max_ai_stage_cost_per_tick` | 4 | Shared deterministic weighted stage-cost budget per live tick: heavy stages (`plan_state`/`workers`/`place`/`build`/`train`) cost 3, medium (`plan`/`research`/`attack`) cost 2, light (`threat`/`naval`/`upkeep`/`hero`) cost 1. At most one heavy stage can run per tick; a stage that does not fit waits for the next tick. |
+| `max_ai_route_lanes` | 1 | How many AI controllers may plan a route on the same tick (independent of stage budget). 1 serializes route planning across rivals. |
 | `route_budget_per_tick` | 1 | Route-planning unit orders one AI may issue per tick before queuing overflow. |
-| `max_group_chunk` | 1 | Units per AI move chunk (group moves split into deterministic chunks). |
+| `max_group_chunk` | 4 | Units per AI move chunk (group moves split into deterministic id-ordered chunks; same destination reuses one cached route). |
 | `max_ai_units_per_frame` | 128 | Target unit slice size for the sliced threat scan (own and enemy slices); 100–150 keeps a 2,000-unit scan spread across ticks. |
 | `decision_interval_seconds` | 1.0 | Seconds between full AI decisions (seeded jitter applied on top). |
 | `attack_interval_seconds` | 4.0 | Seconds between attack/defense evaluations. |

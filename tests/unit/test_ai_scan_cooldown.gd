@@ -63,14 +63,18 @@ func test_threat_scan_reuses_cached_evaluation_inside_cooldown() -> void:
 	var assessor: ThreatAssessor = controller._ensure_threat_assessor()
 	assert_eq(assessor.get_evaluation_count(), 1, "first threat request scans")
 	assert_eq(controller._scan_gate().run_count("threat_scan"), 1)
-	controller._elapsed = 101.5
+	var interval: float = AiDifficultyRules.threat_scan_interval(
+		controller._profile, world.get_ai_runtime_config()
+	)
+	assert_almost_eq(interval, 1.5, 0.0001, "default Hard profile scans every 1.5 s")
+	controller._elapsed = 100.0 + interval - 0.1
 	controller._evaluate_home_threat()
 	assert_eq(assessor.get_evaluation_count(), 1, "request inside cooldown reuses cache")
 	assert_eq(controller._scan_gate().run_count("threat_scan"), 1)
 	# Hero defense lookup shares the same gated evaluation (no bypass scan).
 	controller._find_hero_defense_target(Vector3.ZERO)
 	assert_eq(assessor.get_evaluation_count(), 1, "hero defense scan is gated too")
-	controller._elapsed = 102.0
+	controller._elapsed = 100.0 + interval
 	controller._evaluate_home_threat()
 	assert_eq(assessor.get_evaluation_count(), 2, "scan resumes after minimum interval")
 	assert_eq(controller._scan_gate().run_count("threat_scan"), 2)

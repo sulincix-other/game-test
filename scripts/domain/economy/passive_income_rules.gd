@@ -767,21 +767,22 @@ static func format_hud_passive_lines(breakdown: Dictionary, resource_kind: Strin
 			continue
 		var row_active: bool = bool(row.get("active", false))
 		var row_reason: StringName = row.get("reason", REASON_UNKNOWN_CONDITION) as StringName
-		# HUD tooltip shows the player's own economy only: skip unowned sites and
-		# inactive relic rows (their condition is documented in inspect/help).
-		if source_kind == SOURCE_KIND_SITE and not row_active and row_reason == REASON_SITE_NOT_OWNED:
-			continue
-		if source_kind == SOURCE_KIND_RELIC and not row_active:
-			continue
 		var label: String = str(row.get("name", String(row.get("source_id", &""))))
+		var field_suffix: String = ""
+		if row.get("condition_kind", &"") == KIND_FIELD_AURA:
+			var max_slots: int = clampi(int(row.get("max_fields", DEFAULT_FIELD_MAX_FIELDS)), 1, 4)
+			var active_slots: int = 0
+			if row_active:
+				active_slots = clampi(int(row.get("counted_fields", 0)), 0, max_slots)
+			field_suffix = " [%d/%d slots, ×%s]" % [active_slots, max_slots, format_multiplier(float(row.get("multiplier", 0.0)))]
 		if row_active:
-			lines.append("%s: +%s %s/s (%s)" % [
+			lines.append("%s: +%s %s/s (%s)%s" % [
 				label, format_number(float(row.get("effective_rate", 0.0))),
-				format_resource_kind(row_kind), str(row.get("message", "Active")),
+				format_resource_kind(row_kind), str(row.get("message", "Active")), field_suffix,
 			])
 		else:
-			lines.append("%s: inactive — %s (%s)" % [
-				label, describe_reason(row_reason), str(row.get("condition_text", "")),
+			lines.append("%s: inactive — %s (%s)%s" % [
+				label, describe_reason(row_reason), str(row.get("condition_text", "")), field_suffix,
 			])
 	return lines
 

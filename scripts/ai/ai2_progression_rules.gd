@@ -22,6 +22,92 @@ const PRODUCTION_TARGETS_BY_AGE: Dictionary = {
 }
 
 
+## Castle-priority weight after reaching Feudal (age order 2): 1.25x.
+static func age_up_weight(age_order: int) -> float:
+	return 1.25 if age_order == 2 else 1.0
+
+## Age-Up Reserve Lock: from 5:30 onward a Feudal AI that already banked >=85%
+## of the Castle cost stops spending on normal soldiers and saves the last 15%
+## so it cannot loop endless unit production instead of aging up.
+const AGE_RESERVE_LOCK_SECONDS: float = 330.0
+const AGE_RESERVE_LOCK_FRACTION: float = 0.85
+
+static func should_lock_age_reserve(
+	age_order: int,
+	elapsed: float,
+	resources: Dictionary,
+	age_cost: Dictionary,
+	base_under_heavy_attack: bool = false
+) -> bool:
+	if age_order != 2 or elapsed < AGE_RESERVE_LOCK_SECONDS or base_under_heavy_attack:
+		return false
+	if age_cost.is_empty():
+		return false
+	var has_cost: bool = false
+	for raw_kind: Variant in age_cost.keys():
+		var kind: StringName = StringName(String(raw_kind))
+		var required: int = maxi(int(age_cost[raw_kind]), 0)
+		if required <= 0:
+			continue
+		has_cost = true
+		var threshold: int = ceili(float(required) * AGE_RESERVE_LOCK_FRACTION)
+		if int(resources.get(kind, 0)) < threshold:
+			return false
+	return has_cost
+
+## Castle bank sprint: from 5:00 in Feudal (while not already advancing) the AI
+## holds new army spending at a 2-soldier guard floor and pauses optional
+## techs/buildings so the 150-food / 70-gold Castle bank completes before 7:30
+## even for pressured or losing seats.
+const CASTLE_BANK_SPRINT_SECONDS: float = 300.0
+const CASTLE_BANK_GUARD_FLOOR: int = 2
+
+
+## Combat-only late-game escalation: from 10:00 siege unit production weight is
+## 1.8x and the AI resolution push commits to Town Centers so matches end in
+## the 9:30-12:00/<=13:00 band naturally.
+const LATE_SIEGE_ESCALATION_SECONDS: float = 600.0
+const LATE_SIEGE_WEIGHT_MULTIPLIER: float = 1.8
+
+static func siege_weight_multiplier(elapsed: float, combat_only: bool = true) -> float:
+	if not combat_only or elapsed < LATE_SIEGE_ESCALATION_SECONDS:
+		return 1.0
+	return LATE_SIEGE_WEIGHT_MULTIPLIER
+
+## Smooth weighted round-robin production cycle from unique ordered candidates
+## and per-id weights. Siege weights use integer tenths (10 = 1.0x, 18 = 1.8x)
+## so frequencies stay deterministic and close to the requested ratio.
+static func weighted_production_cycle(
+	candidates: Array[StringName], weights: Dictionary
+) -> Array[StringName]:
+	var cycle: Array[StringName] = []
+	if candidates.is_empty():
+		return cycle
+	var int_weights: Dictionary = {}
+	var total_weight: int = 0
+	for candidate_id: StringName in candidates:
+		var weight: int = maxi(roundi(float(weights.get(candidate_id, 1.0)) * 10.0), 1)
+		int_weights[candidate_id] = weight
+		total_weight += weight
+	if total_weight <= 0:
+		return candidates.duplicate()
+	var current: Dictionary = {}
+	for candidate_id: StringName in candidates:
+		current[candidate_id] = 0
+	for _slot: int in range(total_weight):
+		var best_id: StringName = &""
+		var best_score: int = -2147483647
+		for candidate_id: StringName in candidates:
+			var next_score: int = int(current[candidate_id]) + int(int_weights[candidate_id])
+			current[candidate_id] = next_score
+			if next_score > best_score:
+				best_score = next_score
+				best_id = candidate_id
+		cycle.append(best_id)
+		current[best_id] = int(current[best_id]) - total_weight
+	return cycle
+
+
 static func worker_goal(profile_target: int, age_order: int, elapsed: float, worker_count: int) -> int:
 	var age_goal: int = 5
 	if age_order >= 4:

@@ -90,7 +90,7 @@ func request_cancel_construction(player_id: int, building_entity_id: int) -> Dic
 func _despawn_canceled_building(building: BuildingEntity) -> void:
 	var entity_id: int = building.entity_id
 	var owner_id: int = building.owner_player_id
-	_world._invalidate_routes()
+	_world._invalidate_routes_preserve_cache()
 	_world._wall_breach_states.erase(entity_id)
 	_world._gate_states.erase(entity_id)
 	_world._gate_progress.erase(entity_id)

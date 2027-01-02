@@ -26,10 +26,18 @@ const RESOLVED_TARGET_EPSILON: float = 0.05
 ## docs/performance/post_1_3_0_optimization.md), i.e. 30 routes/s per AI.
 const ROUTE_BUDGET_PER_TICK: int = 1
 ## Group moves larger than this are split into deterministic id-ordered
-## chunks (each chunk keeps its own formation slots) issued on later ticks.
-const MAX_GROUP_CHUNK: int = 1
+## chunks; one chunk is one route batch (4 units keeps order latency low while
+## same-destination cache reuse bounds the synchronous work).
+const MAX_GROUP_CHUNK: int = 4
+## Bounded A* budget for AI-issued move intents. Pathological terrain pockets
+## (large cell-connected but edge-blocked regions) could otherwise expand up
+## to the planner's 60000 safety cap inside one decision tick; partial prefixes
+## let the unit advance and re-request from the new position next tick.
+const AI_MOVE_ROUTE_EXPANSION_LIMIT: int = 224
 ## Hard cap on queued unit orders (oldest are dropped; callers re-issue).
 const MAX_PENDING_UNITS: int = 256
+## Pending moves older than this (simulation seconds) are dropped as stale.
+const MAX_PENDING_AGE_SECONDS: float = 3.0
 ## A long search is paid back with idle ticks: one per this many A* expansions.
 const EXPANSIONS_PER_DEBT_TICK: int = 350
 const MAX_DEBT_TICKS: int = 3
@@ -58,8 +66,10 @@ var _debt_ticks: int = 0
 ## Deterministic work counters (tests/probes): routes requested this tick and
 ## the max seen since reset.
 var routes_this_tick: int = 0
+var route_batches_this_tick: int = 0
 var max_routes_per_tick: int = 0
 var deferred_total: int = 0
+var stale_dropped_total: int = 0
 
 
 func _init(ai: SkirmishAiController) -> void:
@@ -76,8 +86,10 @@ func reset() -> void:
 	_tick = 0
 	_debt_ticks = 0
 	routes_this_tick = 0
+	route_batches_this_tick = 0
 	max_routes_per_tick = 0
 	deferred_total = 0
+	stale_dropped_total = 0
 
 
 ## Called once at the start of every live AI tick: refills the route budget
@@ -93,6 +105,9 @@ func begin_tick(can_drain: bool = true) -> int:
 		if can_drain and _may_plan_this_tick() else 0
 	)
 	routes_this_tick = 0
+	route_batches_this_tick = 0
+	if not _pending.is_empty():
+		_expire_stale_pending()
 	if _pending.is_empty() or _budget_remaining <= 0:
 		return 0
 	while not _pending.is_empty() and _budget_remaining > 0:
@@ -123,6 +138,7 @@ func note_idle_tick() -> void:
 	_tick += 1
 	_budget_remaining = 0
 	routes_this_tick = 0
+	route_batches_this_tick = 0
 
 
 func _pop_next_pending() -> Dictionary:
@@ -142,10 +158,14 @@ static func _priority_for_tag(tag: String) -> int:
 	var clean: String = tag.strip_edges().to_lower()
 	if clean.begins_with("retreat") or clean.begins_with("defend") or clean.begins_with("home"):
 		return 30
-	if clean.begins_with("attack") or clean.begins_with("assault"):
+	if clean.begins_with("attack") or clean.begins_with("assault") or clean.begins_with("approach"):
 		return 20
+	if clean.begins_with("board") or clean.begins_with("embark") or clean.begins_with("ferry") or clean.begins_with("escort"):
+		return 15
 	if clean.begins_with("site") or clean.begins_with("contest") or clean.begins_with("objective"):
 		return 10
+	if clean.begins_with("rally") or clean.begins_with("muster"):
+		return 5
 	if clean.begins_with("colony") or clean.begins_with("naval") or clean.begins_with("settle"):
 		return 5
 	return 0
@@ -155,10 +175,12 @@ static func _priority_for_tag(tag: String) -> int:
 ## and an expensive search is followed by idle ticks. Counts only simulation
 ## work (ticks, expansions), never wall-clock, so matches stay deterministic.
 func _may_plan_this_tick() -> bool:
-	var rivals: int = _ai._world.get_ai_controller_count()
-	var stride: int = maxi(ceili(float(rivals) / float(_configured_route_lanes())), 1)
-	if posmod(_tick + _ai._player_id, stride) != 0:
-		return false
+	# Cross-AI route lanes are enforced by [SkirmishAiManager]'s shared stage
+	# budget: begin_tick() only runs on a budgeted turn, and a drained route
+	# charges route_plan_cost_units (3 by default) so it monopolizes that tick.
+	# Do not add an independent per-controller tick-stride gate here: the
+	# manager's rotation phase and controller ids do not align reliably, which
+	# starved queued boarding/ferry routes on 8-player matches.
 	if _debt_ticks > 0:
 		_debt_ticks -= 1
 		return false
@@ -249,9 +271,7 @@ func request_move(ids: Array[int], destination: Vector3, tag: String = "") -> bo
 	while index < issue.size():
 		var chunk: Array[int] = issue.slice(index, index + chunk_size)
 		index += chunk_size
-		if not queueing and (
-			_budget_remaining >= chunk.size()
-		):
+		if not queueing and _budget_remaining >= 1:
 			result = _issue_move(chunk, destination, tag) and result
 		else:
 			queueing = true
@@ -307,7 +327,7 @@ func _enqueue(ids: Array[int], destination: Vector3, tag: String) -> void:
 		_pending_dest[entity_id] = destination
 	_pending.append({
 		"ids": queued, "dest": destination, "tag": tag, "serial": _serial,
-		"priority": _priority_for_tag(tag),
+		"priority": _priority_for_tag(tag), "created": _ai._elapsed,
 	})
 	deferred_total += queued.size()
 	while _pending_units.size() > MAX_PENDING_UNITS and not _pending.is_empty():
@@ -336,13 +356,55 @@ func _is_queued_same_move(entity_id: int, destination: Vector3) -> bool:
 	return dx * dx + dz * dz <= SAME_DESTINATION_TOLERANCE * SAME_DESTINATION_TOLERANCE
 
 
+static func _ttl_for_entry(entry: Dictionary) -> float:
+	var priority: int = int(entry.get("priority", 0))
+	if priority >= 20:
+		return 6.0
+	var tag: String = String(entry.get("tag", "")).strip_edges().to_lower()
+	if priority >= 10 or tag.begins_with("rally") or tag.begins_with("muster"):
+		return 4.5
+	return MAX_PENDING_AGE_SECONDS
+
+
+func _expire_stale_pending() -> void:
+	if _pending.is_empty():
+		return
+	var kept: Array[Dictionary] = []
+	for entry: Dictionary in _pending:
+		var serial: int = int(entry.get("serial", 0))
+		var age: float = _ai._elapsed - float(entry.get("created", _ai._elapsed))
+		var live_ids: Array[int] = []
+		for raw_id: Variant in entry.get("ids", []) as Array:
+			var entity_id: int = int(raw_id)
+			if int(_pending_units.get(entity_id, -1)) == serial:
+				live_ids.append(entity_id)
+		# Drop superseded/orphan entries immediately plus priority-based TTL.
+		if live_ids.is_empty() or age > _ttl_for_entry(entry):
+			for entity_id: int in live_ids:
+				_pending_units.erase(entity_id)
+				_pending_dest.erase(entity_id)
+				stale_dropped_total += 1
+			continue
+		kept.append(entry)
+	_pending = kept
+
+
 func _issue_move(ids: Array[int], destination: Vector3, tag: String) -> bool:
-	_budget_remaining -= ids.size()
+	_budget_remaining -= 1
+	route_batches_this_tick += 1
 	routes_this_tick += ids.size()
 	max_routes_per_tick = maxi(max_routes_per_tick, routes_this_tick)
 	var prof: ProfilerScript = _ai._profiler as ProfilerScript
 	var t: int = prof.mark() if prof != null else 0
-	var ok: bool = _ai._world.request_move(_ai._player_id, ids, destination)
+	var ok: bool = true
+	# Issue unit-by-unit with the same destination so the world's exact-goal
+	# route cache reuses one A* result for the whole chunk.
+	for entity_id: int in ids:
+		if not _ai._world.request_move(
+			_ai._player_id, [entity_id] as Array[int], destination,
+			&"", false, AI_MOVE_ROUTE_EXPANSION_LIMIT
+		):
+			ok = false
 	if prof != null:
 		var ms: float = float(Time.get_ticks_usec() - t) / 1000.0
 		prof.record(&"world.request_move", ms)

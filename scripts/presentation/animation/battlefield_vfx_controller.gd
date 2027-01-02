@@ -247,13 +247,22 @@ func _reconcile_world() -> void:
 		return
 	if _world == null:
 		return
+	if _world.has_method("get_actor_entities"):
+		var actors: Variant = _world.call("get_actor_entities")
+		if actors is Array:
+			_reconcile_from_candidates(actors as Array)
+			return
 	if not _world.has_method("get_selectables"):
 		return
 	var raw: Variant = _world.call("get_selectables")
 	if not (raw is Array):
 		return
+	_reconcile_from_candidates(raw as Array)
+
+
+func _reconcile_from_candidates(candidates: Array) -> void:
 	_reconcile_seen.clear()
-	for candidate: Variant in raw as Array:
+	for candidate: Variant in candidates:
 		if not (candidate is Node3D) or not is_instance_valid(candidate as Node3D):
 			continue
 		var entity: Node3D = candidate as Node3D

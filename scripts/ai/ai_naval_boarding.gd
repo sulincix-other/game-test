@@ -85,6 +85,56 @@ static func plan_spots(
 	return result
 
 
+## Valid landing spots around a beach anchor, nearest-to-ship shore strip
+## first so a transport stopped at arrival range still lands a spread squad.
+static func plan_landing_spots(
+	world: SkirmishWorld, ship_entity_id: int, center: Vector3, target_island: int
+) -> Array[Vector3]:
+	var spots: Array[Vector3] = []
+	var seen: Dictionary = {}
+	var ship: SkirmishUnitEntity = world.get_unit_by_id(ship_entity_id)
+	var toward := Vector2.ZERO
+	if ship != null:
+		toward = Vector2(ship.position.x - center.x, ship.position.z - center.z)
+	if toward.length_squared() > 0.0001:
+		toward = toward.normalized()
+	var tangent := Vector2(-toward.y, toward.x)
+	var map_definition: MapDefinition = world.get_map_definition()
+	var distances: Array[float] = [0.0, 0.55, 1.1, 1.65, 2.2, 2.75]
+	var sides: Array[float] = [0.0, 0.7, -0.7, 1.3, -1.3]
+	for distance: float in distances:
+		for side: float in sides:
+			var spot := Vector3(
+				center.x + toward.x * distance + tangent.x * side, center.y,
+				center.z + toward.y * distance + tangent.y * side
+			)
+			_try_add_landing_spot(world, ship_entity_id, spot, target_island, map_definition, seen, spots)
+	var radii: Array[float] = [0.0, 0.7, 1.2, 1.7, 2.2]
+	for radius: float in radii:
+		for step: int in range(1 if radius <= 0.0 else 12):
+			var angle: float = TAU * float(step) / 12.0
+			var spot := Vector3(
+				center.x + cos(angle) * radius, center.y, center.z + sin(angle) * radius
+			)
+			_try_add_landing_spot(world, ship_entity_id, spot, target_island, map_definition, seen, spots)
+	return spots
+
+
+static func _try_add_landing_spot(
+	world: SkirmishWorld, ship_entity_id: int, spot: Vector3, target_island: int,
+	map_definition: MapDefinition, seen: Dictionary, spots: Array[Vector3]
+) -> void:
+	var key := Vector2i(roundi(spot.x * 10.0), roundi(spot.z * 10.0))
+	if seen.has(key):
+		return
+	if AiTacticsRules.nearest_island_index(map_definition, spot) != target_island:
+		return
+	if not bool(world.validate_ship_landing(ship_entity_id, spot).get("ok", false)):
+		return
+	seen[key] = true
+	spots.append(spot)
+
+
 ## Target spot for [param entity_id] using its assigned slot index, or the
 ## berth land point when no slot/spots exist.
 static func spot_for(

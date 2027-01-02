@@ -42,7 +42,9 @@ const CORE_ECONOMY_GATE_IDS: Array[StringName] = [
 ]
 const MIN_WORKERS_FOR_DRILL: int = 3
 const MIN_WORKERS_TO_KEEP: int = 2
-const MIN_WORKERS_FOR_SPECIALIZATION: int = 2
+## A 2-3 Worker opening keeps two flexible gatherers: committing the first
+## Miner/Farmer that early starved either food or wood on mixed-cost nations.
+const MIN_WORKERS_FOR_SPECIALIZATION: int = 4
 const SPECIALIZATION_MINER: StringName = &"worker.miner"
 const SPECIALIZATION_FARMER: StringName = &"worker.farmer"
 const SPECIALIZATION_BUILDER: StringName = &"worker.builder"
@@ -245,6 +247,11 @@ var _attack_timer: float = ATTACK_INTERVAL_SECONDS
 var _attack_last_target_id: int = 0
 var _attack_last_target_health: float = -1.0
 var _attack_last_centroid: Vector3 = Vector3.INF
+## Fighter entity_id -> elapsed timestamp when it first became TASK_IDLE.
+var _idle_fighter_since: Dictionary = {}
+## Late-FFA Town Center reservation (entity id + expiry simulation time).
+var _ffa_reserved_target_id: int = 0
+var _ffa_reserved_target_until: float = -1.0
 var _drill_timer: float = DRILL_INTERVAL_SECONDS
 var _drill_rotation: int = 0
 var _train_rotation: int = 0
@@ -283,8 +290,23 @@ var _retreating: bool = false
 var _retreat_cooldown: float = 0.0
 var _last_morale_summary: Dictionary = {}
 var _observed_enemy_entries: Array = []
+## Weighted enemy threat-vector memory/ratios (30 s window) for counter-production.
+var _threat_vector_memory: Dictionary = {}
+var _threat_vector_ratios: Dictionary = {}
+## Current attack wave target power for the 75% muster gate and wait timestamp.
+var _wave_target_power: float = 0.0
+var _wave_muster_since: float = -1.0
+## Nearest friendly tower/TC used as local-power retreat shelter (INF when none).
+var _local_retreat_position: Vector3 = Vector3.INF
 var _site_target_site_id: StringName = &""
 var _site_target_position: Vector3 = Vector3.INF
+## Capture-site crisis mode: hostile >=350 score or owns 2+ sites. Optional
+## construction is frozen and 60% of fighters are sent to the nearest site.
+var _site_crisis_mode: bool = false
+var _site_crisis_site_id: StringName = &""
+var _site_crisis_position: Vector3 = Vector3.INF
+var _site_crisis_active_until: float = -1.0
+var _site_crisis_cooldown_until: float = -1.0
 ## Latched home-defense intent (hysteresis: only released when the home
 ## hotspot clears or threat drops below the release floor).
 var _home_defending: bool = false
@@ -461,6 +483,12 @@ func _enemy_role_shares() -> Dictionary:
 			continue
 		var entry: Dictionary = raw_entry as Dictionary
 		var role: StringName = StringName(String(entry.get("role", &"")))
+		if role == &"":
+			var definition: Variant = entry.get("definition", null)
+			if definition is Object:
+				var raw_role: Variant = (definition as Object).get("role")
+				if raw_role != null:
+					role = StringName(String(raw_role))
 		if role == &"":
 			continue
 		counts[role] = int(counts.get(role, 0)) + 1

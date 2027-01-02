@@ -127,14 +127,10 @@ func has_ranged_attack() -> bool:
 	return is_finite(ranged_damage) and ranged_damage > 0.0
 
 
-## Town Center recall price, positive amounts only (gold first, then food).
-func get_recall_cost() -> Dictionary:
-	var cost: Dictionary = {}
-	if recall_cost_gold > 0:
-		cost["gold"] = recall_cost_gold
-	if recall_cost_food > 0:
-		cost["food"] = recall_cost_food
-	return cost
+## Town Center recall price (level-scaled gold). Optional [param level] defaults
+## to level 1 so legacy inspect/help callers stay truthful.
+func get_recall_cost(level: int = 1) -> Dictionary:
+	return HeroRecallRules.recall_cost(level)
 
 
 func _validate_ranged_profile(errors: PackedStringArray) -> void:

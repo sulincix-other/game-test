@@ -261,7 +261,21 @@ func tick(delta: float) -> bool:
 			if spacing != null
 			else _collect_team_counts(site_position, definition.capture_radius, team_presence)
 		)
-		var result: Dictionary = TerritoryRules.step_site(state, definition, team_counts, delta)
+		var capture_bonuses: Dictionary = {}
+		var current_scores: Dictionary = get_team_scores()
+		var current_owner: int = int(state.get(TerritoryRules.STATE_OWNER, 0))
+		if current_owner > 0:
+			for team_id: int in alive_teams:
+				if team_id == current_owner:
+					continue
+				var bonus: float = TerritoryRules.site_capture_bonus_for(
+					team_id, current_owner, current_scores, alive_teams
+				)
+				if bonus > 1.0:
+					capture_bonuses[team_id] = bonus
+		var result: Dictionary = TerritoryRules.step_site(
+			state, definition, team_counts, delta, capture_bonuses
+		)
 		state[TerritoryRules.STATE_OWNER] = int(result[TerritoryRules.STATE_OWNER])
 		state[TerritoryRules.STATE_CAPTURING] = int(result[TerritoryRules.STATE_CAPTURING])
 		state[TerritoryRules.STATE_PROGRESS] = float(result["progress"])
@@ -492,8 +506,11 @@ func _accrue_site_score(
 	var owner_team: int = int(state.get(TerritoryRules.STATE_OWNER, 0))
 	if owner_team <= 0 or definition.score_per_second <= 0.0 or not alive_teams.has(owner_team):
 		return
+	var rate: float = TerritoryRules.site_score_rate_for(
+		definition.score_per_second, owner_team, get_team_scores(), alive_teams
+	)
 	var next: float = TerritoryRules.accrue_team_score(
-		get_team_score(owner_team), definition.score_per_second, delta
+		get_team_score(owner_team), rate, delta
 	)
 	_team_scores[owner_team] = next
 	_emit_score_if_changed(owner_team, next)

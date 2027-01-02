@@ -156,6 +156,11 @@ func get_resource_priorities(state: Dictionary = {}) -> Dictionary:
 		weights[&"gold"] = float(weights[&"gold"]) * age_boost
 		weights[&"wood"] = float(weights[&"wood"]) * age_boost
 		weights[&"stone"] = float(weights[&"stone"]) * age_boost
+	var age_order: int = int(state.get("age_order", 1))
+	if age_order == 2:
+		var age_up_weight: float = AiProgressionRules.age_up_weight(age_order)
+		weights[&"gold"] = float(weights[&"gold"]) * age_up_weight
+		weights[&"food"] = float(weights[&"food"]) * age_up_weight
 	var threat: float = _threat_level_from(state)
 	if threat >= _profile.defend_threat_threshold:
 		var threat_boost: float = 1.0 + THREAT_DEFENSE_BOOST * defense * threat
@@ -269,6 +274,7 @@ func rank_buildings(state: Dictionary) -> Array[StringName]:
 	var scored: Array[Dictionary] = []
 	var threat: float = _threat_level_from(state)
 	var has_water: bool = bool(state.get("has_water", true))
+	var naval_priority: float = maxf(float(state.get("naval_priority_multiplier", 1.0)), 1.0)
 	var required: Array = state.get("age_required_buildings", []) as Array if state.get("age_required_buildings", null) is Array else []
 	for index: int in range(base.size()):
 		var building_id: StringName = base[index]
@@ -280,8 +286,11 @@ func rank_buildings(state: Dictionary) -> Array[StringName]:
 			score += 5.0
 		if threat >= _profile.defend_threat_threshold and _contains_token(text, DEFENSIVE_BUILDING_TOKENS):
 			score += 3.0 * _profile.defense * threat
-		if _profile.naval >= 0.6 and has_water and text.contains("dock"):
-			score += 3.0 * _profile.naval
+		if has_water and text.contains("dock"):
+			if _profile.naval >= 0.6:
+				score += 3.0 * _profile.naval * naval_priority
+			elif naval_priority > 1.0001:
+				score += 1.5 * naval_priority
 		if _profile.magic >= 0.6 and _contains_token(text, MAGIC_BUILDING_TOKENS):
 			score += 2.0 * _profile.magic
 		if _profile.economy >= 0.7 and (text.contains("market") or text.contains("resource_camp")):
@@ -324,6 +333,18 @@ func rank_production(state: Dictionary) -> Array[Dictionary]:
 
 
 func plan_tick(state: Dictionary) -> Dictionary:
+	return _plan_tick_impl(state, true)
+
+
+## Live-tick planner path: skips the unused full production ranking (the AI
+## production planner ranks trainable units from counter context itself) and
+## returns the packet without a second deep copy. Public plan_tick preserves
+## the complete legacy packet for external callers.
+func plan_tick_live(state: Dictionary) -> Dictionary:
+	return _plan_tick_impl(state, false)
+
+
+func _plan_tick_impl(state: Dictionary, include_production: bool) -> Dictionary:
 	_tick_count += 1
 	# Normalize own/enemy army arrays and aggregate math once for every
 	# sub-decision this tick (retreat/attack/siege/production).
@@ -337,19 +358,21 @@ func plan_tick(state: Dictionary) -> Dictionary:
 	var worker_count: int = int(state.get("worker_count", state.get("workers", 0)))
 	var worker_allocation: Dictionary = _allocate_workers(worker_count, resource_priorities)
 	var age_decision: bool = should_advance_age(state)
-	var production: Array[Dictionary] = rank_production(state)
+	var production: Array[Dictionary] = [] as Array[Dictionary]
 	var train_next: StringName = &""
-	if not production.is_empty():
-		var pool: Array[int] = [0]
-		for index: int in range(1, production.size()):
-			var gap: float = float(production[0]["score"]) - float(production[index]["score"])
-			if gap <= PRODUCTION_TIE_WINDOW:
-				pool.append(index)
-		var pick_index: int = 0
-		if pool.size() > 1:
-			var pick_roll: int = int(_rng.randf() * float(pool.size()))
-			pick_index = pool[clampi(pick_roll, 0, pool.size() - 1)]
-		train_next = production[pick_index]["unit_id"] as StringName
+	if include_production:
+		production = rank_production(state)
+		if not production.is_empty():
+			var pool: Array[int] = [0]
+			for index: int in range(1, production.size()):
+				var gap: float = float(production[0]["score"]) - float(production[index]["score"])
+				if gap <= PRODUCTION_TIE_WINDOW:
+					pool.append(index)
+			var pick_index: int = 0
+			if pool.size() > 1:
+				var pick_roll: int = int(_rng.randf() * float(pool.size()))
+				pick_index = pool[clampi(pick_roll, 0, pool.size() - 1)]
+			train_next = production[pick_index]["unit_id"] as StringName
 	var buildings: Array[StringName] = rank_buildings(state)
 	var build_next: StringName = buildings[0] if not buildings.is_empty() else &""
 	var retreat: Dictionary = evaluate_retreat(state)
@@ -410,7 +433,7 @@ func plan_tick(state: Dictionary) -> Dictionary:
 	_scoped_enemy_entries = []
 	_scoped_fortifications = []
 	_last_decision = packet
-	return packet.duplicate(true)
+	return packet.duplicate(true) if include_production else packet
 
 
 func _compute_scoped_metrics(state: Dictionary) -> void:
@@ -425,10 +448,26 @@ func _compute_scoped_metrics(state: Dictionary) -> void:
 		if _entry_is_siege(entry):
 			siege_units += 1
 	var enemy_value: float = 0.0
+	var team_values: Dictionary = {}
+	var has_team_ids: bool = false
 	for entry: Dictionary in _scoped_enemy_entries:
-		enemy_value += float(entry.get("value", 30.0)) * maxf(float(entry.get("count", 1.0)), 0.0)
+		var entry_value: float = float(entry.get("value", 30.0)) * maxf(float(entry.get("count", 1.0)), 0.0)
+		enemy_value += entry_value
+		if entry.has("team_id"):
+			has_team_ids = true
+			var team_key: int = int(entry.get("team_id", 0))
+			team_values[team_key] = float(team_values.get(team_key, 0.0)) + entry_value
 	if _scoped_enemy_entries.is_empty():
 		enemy_value = maxf(float(state.get("enemy_army_value", 0.0)), 0.0)
+	elif has_team_ids and team_values.size() > 1:
+		# FFA: compare against the weakest single opposing team so every AI has
+		# an achievable target instead of sitting at need_advantage against the
+		# combined coalition (or the strongest rival) forever. Team modes keep
+		# the summed opposing-team value.
+		var weakest_team_value: float = INF
+		for raw_value: Variant in team_values.values():
+			weakest_team_value = minf(weakest_team_value, float(raw_value))
+		enemy_value = weakest_team_value if weakest_team_value < INF else enemy_value
 	_scoped_own_value = own_value
 	_scoped_health_sum = health_sum
 	_scoped_morale_sum = morale_sum

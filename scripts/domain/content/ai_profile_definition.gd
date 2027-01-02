@@ -60,6 +60,15 @@ const WEIGHT_MAX: float = 1.0
 @export_range(1, 20, 1) var target_workers: int = 4
 @export_range(0, 12, 1) var max_ships: int = 2
 
+## Honour-free difficulty axes (Easy/Normal vs Hard/Brutal): threat scan
+## cadence, worker bottleneck-balance efficiency, hero skill trigger chance,
+## and whether local retreat / building repair are enabled.
+@export_range(0.5, 10.0, 0.1) var threat_scan_interval: float = 2.0
+@export_range(0.0, 1.0, 0.05) var worker_balance_efficiency: float = 1.0
+@export_range(0.0, 1.0, 0.05) var hero_skill_trigger_chance: float = 1.0
+@export var retreat_enabled: bool = true
+@export var repair_enabled: bool = true
+
 
 func get_resource_id() -> StringName:
 	return profile_id
@@ -161,6 +170,12 @@ func validate() -> PackedStringArray:
 		errors.append("target_workers must be greater than zero.")
 	if max_ships < 0:
 		errors.append("max_ships must not be negative.")
+	if not is_finite(threat_scan_interval) or threat_scan_interval < 0.5 or threat_scan_interval > 10.0:
+		errors.append("threat_scan_interval must be within 0.5..10.0.")
+	if not is_finite(worker_balance_efficiency) or worker_balance_efficiency < 0.0 or worker_balance_efficiency > 1.0:
+		errors.append("worker_balance_efficiency must be within 0..1.")
+	if not is_finite(hero_skill_trigger_chance) or hero_skill_trigger_chance < 0.0 or hero_skill_trigger_chance > 1.0:
+		errors.append("hero_skill_trigger_chance must be within 0..1.")
 	return errors
 
 

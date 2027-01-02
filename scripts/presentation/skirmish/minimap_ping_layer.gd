@@ -10,6 +10,8 @@ const PING_MERGE_RADIUS_PX: float = 9.0
 const MAX_PINGS: int = 8
 const COLOR_PING_BUILDING := Color("#ff3b2f")
 const COLOR_PING_UNIT := Color("#ff8a3c")
+const COLOR_PING_RELIC := Color("#ffd54a")
+const PING_RELIC_DURATION: float = 3.5
 
 
 ## Adds or refreshes one ping in [param pings] (merged when within the merge

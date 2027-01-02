@@ -173,13 +173,28 @@ func _ensure_rally_point() -> Vector3:
 	var center: Vector3 = town_center.position
 	var direction: Vector2 = Vector2(1.0, 0.0)
 	var enemy_target: Vector3 = _nearest_enemy_anchor()
-	if enemy_target.is_finite():
+	var bounds: Rect2 = _ai._world.get_bounds()
+	var map_center: Vector2 = bounds.position + bounds.size * 0.5
+	var shared_home_island: bool = (
+		_ai._colony_planner.is_island_map()
+		and _ai._naval_crossing._hostile_islands().has(
+			_ai._naval_crossing.home_island()
+		)
+	)
+	if shared_home_island:
+		# island8 packs eight bases around the main island ~26 m apart with
+		# contested resource nodes between neighbours. Any enemy-facing (or
+		# neighbour-away) staging point sits inside auto-attack vision of
+		# someone's workers and starts an early brawl before the naval task
+		# force forms. Stage radially outward toward the coast instead.
+		var outward := Vector2(center.x - map_center.x, center.z - map_center.y)
+		if outward.length_squared() > 0.01:
+			direction = outward.normalized()
+	elif enemy_target.is_finite():
 		var to_enemy := Vector2(enemy_target.x - center.x, enemy_target.z - center.z)
 		if to_enemy.length_squared() > 0.01:
 			direction = to_enemy.normalized()
 	else:
-		var bounds: Rect2 = _ai._world.get_bounds()
-		var map_center: Vector2 = bounds.position + bounds.size * 0.5
 		var to_center: Vector2 = map_center - Vector2(center.x, center.z)
 		if to_center.length_squared() > 0.01:
 			direction = to_center.normalized()

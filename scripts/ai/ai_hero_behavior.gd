@@ -40,6 +40,10 @@ func _army_fighter_ids() -> Array[int]:
 func _should_commit_hero_to_attack(army_ids: Array[int] = []) -> bool:
 	if _ai._world == null or _hero_unit_ids().is_empty():
 		return false
+	for hero_id: int in _hero_unit_ids():
+		var hero_unit: SkirmishUnitEntity = _ai._world.get_unit_by_id(hero_id)
+		if _hero_needs_emergency(hero_unit):
+			return false
 	var escorts: int = 0
 	if army_ids.is_empty():
 		escorts = _army_fighter_ids().size()
@@ -57,7 +61,7 @@ func get_hero_defense_post_position() -> Vector3:
 		return Vector3.ZERO
 	var town_center: BuildingEntity = _ai._get_own_town_center()
 	if town_center != null:
-		return town_center.position + _ai.HERO_DEFENSE_POST_OFFSET
+		return town_center.position + _hero_defense_offset(town_center.position)
 	var fallback: BuildingEntity = null
 	var own_buildings: Array[BuildingEntity] = _ai._own_buildings()
 	for building: BuildingEntity in own_buildings:
@@ -79,6 +83,44 @@ func get_hero_defense_post_position() -> Vector3:
 	return _ai._get_own_town_center_position() + _ai.HERO_DEFENSE_POST_OFFSET
 
 
+## Shared-island bases sit close enough that the fixed offset can point the
+## hero post at a neighbouring base's contested workers, starting an early
+## fight. On those layouts place the post radially outward from the map centre
+## (toward the coast, away from every ring neighbour) when it is walkable.
+func _hero_defense_offset(town_center_position: Vector3) -> Vector3:
+	var fallback: Vector3 = _ai.HERO_DEFENSE_POST_OFFSET
+	if _ai._world == null or not _ai._colony_planner.is_island_map():
+		return fallback
+	var home: int = _ai._naval_crossing.home_island()
+	if not _ai._naval_crossing._hostile_islands().has(home):
+		return fallback
+	var bounds: Rect2 = _ai._world.get_bounds()
+	var map_center: Vector2 = bounds.position + bounds.size * 0.5
+	var outward := Vector2(
+		town_center_position.x - map_center.x,
+		town_center_position.z - map_center.y
+	)
+	if outward.length_squared() <= 0.01:
+		return fallback
+	outward = outward.normalized()
+	for angle_offset: float in [0.0, 0.35, -0.35, 0.7, -0.7, 1.1, -1.1]:
+		var rotated: Vector2 = outward.rotated(angle_offset)
+		var candidate := Vector3(
+			town_center_position.x + rotated.x * fallback.length(),
+			0.0,
+			town_center_position.z + rotated.y * fallback.length()
+		)
+		if _ai._world.is_water_position(candidate.x, candidate.z, 0.0):
+			continue
+		if _ai._world.is_position_blocked_for_unit(
+			candidate.x, candidate.z, SkirmishWorld.UNIT_BODY_RADIUS, &"land"
+		):
+			continue
+		candidate.y = _ai._world.get_land_ground_y(candidate.x, candidate.z)
+		return candidate - town_center_position
+	return fallback
+
+
 func _hero_defended_points(post: Vector3) -> Array[Vector3]:
 	var points: Array[Vector3] = [post]
 	if _ai._world == null:
@@ -97,6 +139,16 @@ func _find_hero_defense_target(post: Vector3) -> SkirmishUnitEntity:
 		return null
 	var hostiles: Array[int] = _ai._hostile_player_ids()
 	if hostiles.is_empty():
+		return null
+	# Cramped shared-island opening (island8): neighbours' task-force boarders
+	# must walk past other bases/heroes on their way to the coast. Keep heroes
+	# at their post without explicit attack orders until Castle age so early
+	# border traffic is not turned into a one-sided hero slaughter.
+	if (
+		_ai._colony_planner.is_island_map()
+		and _ai._own_age_order() <= 2
+		and _ai._naval_crossing._hostile_islands().has(_ai._naval_crossing.home_island())
+	):
 		return null
 	# Shares the decision pipeline's threat scan cooldown: repeated hero/defense
 	# requests inside the minimum interval reuse the cached evaluation instead
@@ -126,6 +178,17 @@ func _find_hero_defense_target(post: Vector3) -> SkirmishUnitEntity:
 		for raw_id: Variant in enemy_ids:
 			var enemy: SkirmishUnitEntity = _ai._world.get_unit_by_id(int(raw_id))
 			if enemy == null or not enemy.is_alive() or enemy.is_naval():
+				continue
+			if enemy.is_worker() and (
+				_ai._own_age_order() < 2
+				or (
+					_ai._colony_planner.is_island_map()
+					and _ai._own_age_order() <= 2
+					and _ai._naval_crossing._hostile_islands().has(
+						_ai._naval_crossing.home_island()
+					)
+				)
+			):
 				continue
 			if not hostiles.has(enemy.owner_player_id):
 				continue
@@ -163,6 +226,16 @@ func _assign_hero_defense(hero_ids: Array[int] = []) -> void:
 		var hero: SkirmishUnitEntity = _ai._world.get_unit_by_id(hero_id)
 		if hero == null or not hero.is_alive() or not _ai._is_hero_unit(hero):
 			continue
+		if _hero_needs_emergency(hero):
+			if _ai._planar_distance(hero.position, post) > _ai.HERO_DEFENSE_HOLD_RADIUS:
+				if not (
+					hero.get_task() == SkirmishUnitEntity.TASK_MOVE
+					and _ai._planar_distance(hero.get_move_target(), post) <= _ai.HERO_DEFENSE_HOLD_RADIUS
+				):
+					_ai._order_gate().request_move([hero_id] as Array[int], post, "hero_emergency")
+			elif hero.get_task() == SkirmishUnitEntity.TASK_ATTACK:
+				_ai._order_gate().request_stop([hero_id] as Array[int])
+			continue
 		var can_engage: bool = (
 			target != null
 			and _ai._planar_distance(hero.position, post) <= _ai.HERO_DEFENSE_LEASH_RADIUS
@@ -194,6 +267,10 @@ func _update_hero_behavior() -> void:
 		return
 	var hero_ids: Array[int] = _hero_unit_ids()
 	if hero_ids.is_empty():
+		return
+	# Low-health hero auto reaction: cast Mend Allies when available (gated by
+	# profile trigger chance) or retreat to the defence post/home.
+	if _try_hero_emergency(hero_ids):
 		return
 	# Safe nearby relic sites take priority for one decision: the hero walks
 	# in, channels the relic, then resumes its normal posture next tick.
@@ -312,3 +389,73 @@ func _order_hero_regroup(hero_id: int, army_ids: Array[int]) -> void:
 			destination = centroid
 	var move_ids: Array[int] = [hero_id]
 	_ai._order_gate().request_move(move_ids, destination, "hero_regroup")
+
+func _hero_has_relic() -> bool:
+	if _ai._world == null or not _ai._world.has_method("get_hero_relic"):
+		return false
+	var raw: Variant = _ai._world.call("get_hero_relic", _ai._player_id)
+	if not (raw is Dictionary):
+		return false
+	var view: Dictionary = raw as Dictionary
+	return int(view.get("slots_used", 0)) > 0 or String(view.get("relic_id", "")).strip_edges() != ""
+
+
+func _hero_needs_emergency(hero: SkirmishUnitEntity) -> bool:
+	if hero == null or not hero.is_alive():
+		return false
+	var max_health: float = maxf(hero.get_max_health(), 1.0)
+	var health_ratio: float = hero.get_health() / max_health
+	return AiTacticsRules.should_hero_emergency(health_ratio, _hero_has_relic())
+
+
+## Returns true when an emergency Mend/Retreat order was issued this decision.
+func _try_hero_emergency(hero_ids: Array[int]) -> bool:
+	if _ai._world == null or hero_ids.is_empty():
+		return false
+	var has_relic: bool = _hero_has_relic()
+	var chance: float = AiDifficultyRules.hero_skill_trigger_chance(
+		_ai._profile, _ai.get_runtime_config()
+	)
+	var post: Vector3 = get_hero_defense_post_position()
+	for hero_id: int in hero_ids:
+		var hero: SkirmishUnitEntity = _ai._world.get_unit_by_id(hero_id)
+		if hero == null or not hero.is_alive():
+			continue
+		var max_health: float = maxf(hero.get_max_health(), 1.0)
+		var health_ratio: float = hero.get_health() / max_health
+		if not AiTacticsRules.should_hero_emergency(health_ratio, has_relic):
+			continue
+		if chance > 0.0 and _ai._variety.unit_roll() <= chance:
+			var mend_result: Dictionary = _try_cast_hero_skill(HeroSkillRules.ABILITY_MEND_ALLIES)
+			if bool(mend_result.get("ok", false)):
+				return true
+		if _ai._planar_distance(hero.position, post) > _ai.HERO_DEFENSE_HOLD_RADIUS:
+			if (
+				hero.get_task() == SkirmishUnitEntity.TASK_MOVE
+				and _ai._planar_distance(hero.get_move_target(), post) <= _ai.HERO_DEFENSE_HOLD_RADIUS
+			):
+				return true
+			_ai._order_gate().request_move([hero_id] as Array[int], post, "hero_emergency")
+			return true
+		if hero.get_task() == SkirmishUnitEntity.TASK_ATTACK:
+			_ai._order_gate().request_stop([hero_id] as Array[int])
+			return true
+	return false
+
+
+func _try_cast_hero_skill(ability_id: StringName) -> Dictionary:
+	if _ai._world == null or not _ai._world.has_method("request_hero_skill"):
+		return {"ok": false}
+	var can_result: Dictionary = {}
+	if _ai._world.has_method("can_use_hero_skill"):
+		var raw_can: Variant = _ai._world.call("can_use_hero_skill", _ai._player_id, ability_id)
+		if raw_can is Dictionary:
+			can_result = raw_can as Dictionary
+			if not bool(can_result.get("ok", false)):
+				return can_result
+		elif raw_can is bool and not bool(raw_can):
+			return {"ok": false}
+	var raw_result: Variant = _ai._world.call("request_hero_skill", _ai._player_id, ability_id)
+	if raw_result is Dictionary:
+		return raw_result as Dictionary
+	return {"ok": bool(raw_result)}

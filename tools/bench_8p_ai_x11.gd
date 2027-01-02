@@ -31,6 +31,7 @@ var _profile_id: StringName = &""
 var _shot_path: String = ""
 var _frame_breakdown: bool = false
 var _focus: String = ""
+var _frame_wait_mode: String = ""
 var _process_start_usec: int = 0
 var _process_end_usec: int = 0
 
@@ -77,6 +78,9 @@ func _read_env() -> void:
 		_shot_path = "/tmp/opencode/bench_8p_ai_%s.png" % _label
 	_frame_breakdown = OS.get_environment("BENCH_FRAME_BREAKDOWN").strip_edges() == "1"
 	_focus = OS.get_environment("BENCH_FOCUS").strip_edges().to_lower()
+	_frame_wait_mode = OS.get_environment("BENCH_FRAME_WAIT").strip_edges().to_lower()
+	if _frame_wait_mode.is_empty() and DisplayServer.get_name() == "headless":
+		_frame_wait_mode = "process"
 
 
 func _prepare_plan() -> bool:
@@ -166,10 +170,32 @@ func _run() -> void:
 	world.process_mode = Node.PROCESS_MODE_ALWAYS
 	var warm_start: int = Time.get_ticks_msec()
 	var warmup_ticks: int = int(_seconds / TICK_DELTA)
+	var warm_tick_ms: Array[float] = []
+	var warm_tick_sim: Array[float] = []
 	for _tick: int in range(warmup_ticks):
+		var tick_start: int = Time.get_ticks_usec()
 		world.advance(TICK_DELTA)
+		var tick_ms: float = float(Time.get_ticks_usec() - tick_start) / 1000.0
+		warm_tick_ms.append(tick_ms)
+		warm_tick_sim.append(world._world_sim_time)
 		if world.is_match_over():
 			break
+	if not warm_tick_ms.is_empty():
+		var warm_summary: Dictionary = BenchLib.summarize(warm_tick_ms)
+		var warm_max_index: int = warm_tick_ms.find(float(warm_summary["max_ms"]))
+		var warm_over16: int = 0
+		var warm_over33: int = 0
+		var warm_over50: int = 0
+		for value: float in warm_tick_ms:
+			if value > 16.667: warm_over16 += 1
+			if value > 33.333: warm_over33 += 1
+			if value > 50.0: warm_over50 += 1
+		print("X8_BENCH_WARM_TICKS label=%s ticks=%d avg_ms=%.3f p50_ms=%.3f p95_ms=%.3f p99_ms=%.3f max_ms=%.3f max_sim_s=%.1f over16=%d over33=%d over50=%d" % [
+			_label, warm_tick_ms.size(), float(warm_summary["avg_ms"]), float(warm_summary["p50_ms"]),
+			float(warm_summary["p95_ms"]), float(warm_summary["p99_ms"]), float(warm_summary["max_ms"]),
+			warm_tick_sim[warm_max_index] if warm_max_index >= 0 else -1.0,
+			warm_over16, warm_over33, warm_over50,
+		])
 	match_scene.process_mode = Node.PROCESS_MODE_INHERIT
 	var warm_ms: int = Time.get_ticks_msec() - warm_start
 	for _index: int in range(_settle):
@@ -206,6 +232,16 @@ func _run() -> void:
 		root.add_child(marker_end)
 		marker_start.active = true
 		marker_end.active = true
+	var event_trace: bool = OS.get_environment("BENCH_EVENT_TRACE").strip_edges() == "1"
+	if event_trace:
+		_trace_frame = -1
+		_connect_event_trace(world, &"entity_spawned", 1)
+		_connect_event_trace(world, &"entity_removed", 1)
+		_connect_event_trace(world, &"building_completed", 1)
+		_connect_event_trace(world, &"unit_trained", 1)
+		_connect_event_trace(world, &"building_construction_canceled", 1)
+		_connect_event_trace(world, &"tree_felled", 3)
+		_connect_event_trace(world, &"building_upgraded", 3)
 	var frame_ms: Array[float] = []
 	var advance_ms: Array[float] = []
 	var process_ms: Array[float] = []
@@ -215,26 +251,48 @@ func _run() -> void:
 	var pre_frame_ms: Array[float] = []
 	var draw_calls: Array[float] = []
 	var primitives: Array[float] = []
+	var frame_details: Array[Dictionary] = []
 	for _index: int in range(_frames):
+		_trace_frame = _index
 		var start_usec: int = Time.get_ticks_usec()
 		world.advance(TICK_DELTA)
 		var after_advance_usec: int = Time.get_ticks_usec()
-		advance_ms.append(float(after_advance_usec - start_usec) / 1000.0)
-		await RenderingServer.frame_post_draw
+		var advance_frame_ms: float = float(after_advance_usec - start_usec) / 1000.0
+		advance_ms.append(advance_frame_ms)
+		if _frame_wait_mode == "process":
+			await process_frame
+		else:
+			await RenderingServer.frame_post_draw
 		var now_usec: int = Time.get_ticks_usec()
+		var pre_frame_value: float = -1.0
+		var process_span_value: float = -1.0
+		var render_wait_value: float = -1.0
 		if marker_start != null and marker_end != null and _process_end_usec > _process_start_usec:
-			pre_frame_ms.append(float(_process_start_usec - after_advance_usec) / 1000.0)
-			process_span_ms.append(float(_process_end_usec - _process_start_usec) / 1000.0)
-			render_wait_ms.append(float(now_usec - _process_end_usec) / 1000.0)
-		frame_ms.append(float(now_usec - start_usec) / 1000.0)
+			pre_frame_value = float(_process_start_usec - after_advance_usec) / 1000.0
+			process_span_value = float(_process_end_usec - _process_start_usec) / 1000.0
+			render_wait_value = float(now_usec - _process_end_usec) / 1000.0
+			pre_frame_ms.append(pre_frame_value)
+			process_span_ms.append(process_span_value)
+			render_wait_ms.append(render_wait_value)
+		var frame_value: float = float(now_usec - start_usec) / 1000.0
+		frame_ms.append(frame_value)
+		var dc: float = float(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
+		var prim: float = float(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
+		frame_details.append({
+			"index": _index, "total_ms": frame_value, "advance_ms": advance_frame_ms,
+			"pre_frame_ms": pre_frame_value, "process_span_ms": process_span_value,
+			"render_wait_ms": render_wait_value, "draw_calls": dc, "primitives": prim,
+		})
 		process_ms.append(float(Performance.get_monitor(Performance.TIME_PROCESS)) * 1000.0)
 		var rcpu: float = RenderingServer.viewport_get_measured_render_time_cpu(viewport_rid)
 		if rcpu >= 0.0:
 			render_cpu_ms.append(rcpu)
-		draw_calls.append(float(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)))
-		primitives.append(float(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)))
-	var image: Image = root.get_texture().get_image()
-	var shot_err: int = image.save_png(_shot_path) if image != null else -1
+		draw_calls.append(dc)
+		primitives.append(prim)
+	var shot_err: int = -1
+	if DisplayServer.get_name() != "headless":
+		var image: Image = root.get_texture().get_image()
+		shot_err = image.save_png(_shot_path) if image != null else -1
 	var end_census: Dictionary = _unit_census(world, active)
 	var frame_summary: Dictionary = BenchLib.summarize(frame_ms)
 	var advance_summary: Dictionary = BenchLib.summarize(advance_ms)
@@ -266,12 +324,26 @@ func _run() -> void:
 		float(BenchLib.summarize(render_cpu_ms)["avg_ms"]) if not render_cpu_ms.is_empty() else -1.0,
 	])
 	if not process_span_ms.is_empty():
-		print("X8_BENCH_BREAK label=%s pre_frame_avg=%.2f process_span_avg=%.2f process_span_p95=%.2f render_wait_avg=%.2f render_wait_p95=%.2f" % [
+		print("X8_BENCH_BREAK label=%s pre_frame_avg=%.2f pre_frame_max=%.2f process_span_avg=%.2f process_span_p95=%.2f process_span_max=%.2f render_wait_avg=%.2f render_wait_p95=%.2f render_wait_max=%.2f" % [
 			_label, float(BenchLib.summarize(pre_frame_ms)["avg_ms"]),
+			float(BenchLib.summarize(pre_frame_ms)["max_ms"]),
 			float(BenchLib.summarize(process_span_ms)["avg_ms"]),
 			float(BenchLib.summarize(process_span_ms)["p95_ms"]),
+			float(BenchLib.summarize(process_span_ms)["max_ms"]),
 			float(BenchLib.summarize(render_wait_ms)["avg_ms"]),
 			float(BenchLib.summarize(render_wait_ms)["p95_ms"]),
+			float(BenchLib.summarize(render_wait_ms)["max_ms"]),
+		])
+	var worst_frames: Array[Dictionary] = frame_details.duplicate()
+	worst_frames.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return float(a["total_ms"]) > float(b["total_ms"])
+	)
+	for row_index: int in range(mini(worst_frames.size(), 5)):
+		var row: Dictionary = worst_frames[row_index] as Dictionary
+		print("X8_BENCH_WORST_FRAME label=%s rank=%d index=%d total_ms=%.2f advance_ms=%.2f pre_frame_ms=%.2f process_span_ms=%.2f render_wait_ms=%.2f draw_calls=%.0f primitives=%.0f" % [
+			_label, row_index + 1, int(row["index"]), float(row["total_ms"]), float(row["advance_ms"]),
+			float(row["pre_frame_ms"]), float(row["process_span_ms"]), float(row["render_wait_ms"]),
+			float(row["draw_calls"]), float(row["primitives"]),
 		])
 	print("X8_BENCH_RENDER label=%s draw_calls_avg=%.1f max=%.0f primitives_avg=%.0f max=%.0f" % [
 		_label, float(BenchLib.summarize(draw_calls)["avg_ms"]),
@@ -326,6 +398,36 @@ func _run() -> void:
 	if OS.get_environment("BENCH_NODE_PROFILE").strip_edges() == "1":
 		_run_node_process_profile(match_scene, TICK_DELTA)
 	quit(0)
+
+
+var _trace_frame: int = -1
+var _trace_world: SkirmishWorld = null
+
+
+func _connect_event_trace(world: SkirmishWorld, signal_name: StringName, arg_count: int) -> void:
+	if not world.has_signal(signal_name):
+		return
+	_trace_world = world
+	if arg_count == 1:
+		world.connect(signal_name, Callable(self, "_on_trace_one").bind(signal_name))
+	elif arg_count == 3:
+		world.connect(signal_name, Callable(self, "_on_trace_three").bind(signal_name))
+
+
+func _trace_print(signal_name: StringName) -> void:
+	if _trace_frame >= 0:
+		print("X8_EVENT frame=%d sim=%.2f signal=%s" % [
+			_trace_frame, _trace_world._world_sim_time if _trace_world != null else -1.0,
+			String(signal_name),
+		])
+
+
+func _on_trace_one(_arg1: Variant, signal_name: StringName) -> void:
+	_trace_print(signal_name)
+
+
+func _on_trace_three(_arg1: Variant, _arg2: Variant, _arg3: Variant, signal_name: StringName) -> void:
+	_trace_print(signal_name)
 
 
 func _run_micro_probes(match_scene: Node, world: SkirmishWorld) -> void:

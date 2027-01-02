@@ -400,14 +400,75 @@ static func get_display_name(key: StringName) -> String:
 	return String(DISPLAY_NAMES.get(key, String(key)))
 
 
-## Convenience wrapper for callers that only hold a key string.
-static func build_model(key: StringName) -> Node3D:
+## Fresh-node templates keyed by model key. Models share static palette meshes
+## and materials already; instantiating a cached PackedScene avoids rebuilding
+## dozens of primitive MeshInstance3D nodes on each resource spawn/felling.
+static var _model_template_cache: Dictionary = {}
+
+
+static func _build_model_fresh(key: StringName) -> Node3D:
 	if CHARACTER_KEYS.has(key):
 		return build_character_model(key)
 	if BESPOKE_KEYS.has(key) or STRUCTURE_KEYS.has(key):
 		return build_structure_model(key)
-	push_warning("PlaceholderModelFactory: unknown model key '%s'." % String(key))
 	return null
+
+
+static func _pack_model_template(key: StringName, model: Node3D) -> void:
+	if model == null or not is_instance_valid(model):
+		return
+	if _model_template_cache.has(key):
+		return
+	var scene := PackedScene.new()
+	var has_rig_info: bool = model.has_meta(HandAttachmentRig.META_RIG_INFO)
+	var saved_rig_info: Variant = null
+	if has_rig_info:
+		# Rig info holds live node references; serialize relative paths so each
+		# template instance rebinds to its own anchors/attachments.
+		saved_rig_info = model.get_meta(HandAttachmentRig.META_RIG_INFO)
+		HandAttachmentRig.store_template_paths(model)
+		model.remove_meta(HandAttachmentRig.META_RIG_INFO)
+	_set_model_owners(model, model)
+	var packed_ok: bool = scene.pack(model) == OK
+	if has_rig_info:
+		model.set_meta(HandAttachmentRig.META_RIG_INFO, saved_rig_info)
+		model.remove_meta(HandAttachmentRig.META_RIG_TEMPLATE_PATHS)
+	if packed_ok:
+		_model_template_cache[key] = scene
+
+
+static func _set_model_owners(node: Node, root: Node) -> void:
+	for child: Node in node.get_children():
+		child.owner = root
+		_set_model_owners(child, root)
+
+
+## Pre-builds and caches the fresh-node template without returning a live node.
+static func prewarm_model_template(key: StringName) -> bool:
+	if _model_template_cache.has(key):
+		return true
+	var built: Node3D = _build_model_fresh(key)
+	if built == null:
+		return false
+	_pack_model_template(key, built)
+	built.free()
+	return _model_template_cache.has(key)
+
+
+## Convenience wrapper for callers that only hold a key string.
+static func build_model(key: StringName) -> Node3D:
+	var cached_variant: Variant = _model_template_cache.get(key)
+	if cached_variant is PackedScene:
+		var instance: Node3D = (cached_variant as PackedScene).instantiate() as Node3D
+		if instance != null:
+			HandAttachmentRig.restore_from_template(instance)
+			return instance
+	var built: Node3D = _build_model_fresh(key)
+	if built == null:
+		push_warning("PlaceholderModelFactory: unknown model key '%s'." % String(key))
+		return null
+	_pack_model_template(key, built)
+	return built
 
 
 ## Number of MeshInstance3D nodes in a generated model subtree.

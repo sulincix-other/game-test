@@ -4,9 +4,11 @@ extends RefCounted
 ## modifiers plus deterministic slot offsets for line, wedge, shield_wall and
 ## loose formations.
 ##
-## `armor_multiplier` is the incoming-damage multiplier (< 1.0 = tougher, e.g.
-## shield_wall 0.75 takes 25% less damage). `damage_multiplier` scales outgoing
-## damage. Unknown formations normalize to `line` (neutral modifiers).
+## `armor_multiplier` is the general incoming-damage multiplier (< 1.0 = tougher,
+## e.g. line 0.9 takes 10% less damage). Loose formation additionally exposes
+## `melee_armor_multiplier` (1.15) and `siege_armor_multiplier` (0.65) so its
+## resistance is applied per incoming damage source. `damage_multiplier` scales
+## outgoing damage. Unknown formations normalize to `line`.
 
 const LINE: StringName = &"line"
 const COLUMN: StringName = &"column"
@@ -29,18 +31,22 @@ const DISPLAY_NAMES: Dictionary = {
 const MODIFIERS: Dictionary = {
 	&"line": {
 		"formation": &"line",
-		"move_speed_multiplier": 1.0,
-		"armor_multiplier": 1.0,
+		"move_speed_multiplier": 0.95,
+		"armor_multiplier": 0.9,
 		"range_multiplier": 1.0,
 		"damage_multiplier": 1.0,
+		"melee_armor_multiplier": 1.0,
+		"siege_armor_multiplier": 1.0,
 		"spacing": 1.6,
 	},
 	&"column": {
 		"formation": &"column",
-		"move_speed_multiplier": 1.0,
+		"move_speed_multiplier": 1.12,
 		"armor_multiplier": 1.0,
 		"range_multiplier": 1.0,
-		"damage_multiplier": 1.0,
+		"damage_multiplier": 0.85,
+		"melee_armor_multiplier": 1.0,
+		"siege_armor_multiplier": 1.0,
 		"spacing": 1.6,
 	},
 	&"wedge": {
@@ -49,6 +55,8 @@ const MODIFIERS: Dictionary = {
 		"armor_multiplier": 1.1,
 		"range_multiplier": 1.0,
 		"damage_multiplier": 1.15,
+		"melee_armor_multiplier": 1.0,
+		"siege_armor_multiplier": 1.0,
 		"spacing": 1.8,
 	},
 	&"shield_wall": {
@@ -57,14 +65,18 @@ const MODIFIERS: Dictionary = {
 		"armor_multiplier": 0.75,
 		"range_multiplier": 1.0,
 		"damage_multiplier": 0.9,
+		"melee_armor_multiplier": 1.0,
+		"siege_armor_multiplier": 1.0,
 		"spacing": 1.3,
 	},
 	&"loose": {
 		"formation": &"loose",
 		"move_speed_multiplier": 0.95,
-		"armor_multiplier": 0.85,
+		"armor_multiplier": 1.0,
 		"range_multiplier": 1.1,
 		"damage_multiplier": 0.95,
+		"melee_armor_multiplier": 1.15,
+		"siege_armor_multiplier": 0.65,
 		"spacing": 2.4,
 	},
 }
@@ -109,6 +121,14 @@ static func get_damage_multiplier(formation: StringName) -> float:
 
 static func get_spacing(formation: StringName) -> float:
 	return float(_modifier(formation, "spacing"))
+
+
+static func get_melee_armor_multiplier(formation: StringName) -> float:
+	return float(_modifier(formation, "melee_armor_multiplier"))
+
+
+static func get_siege_armor_multiplier(formation: StringName) -> float:
+	return float(_modifier(formation, "siege_armor_multiplier"))
 
 
 ## Scales unit stats (`move_speed`, `attack_damage`, `attack_range`) by the

@@ -65,7 +65,9 @@ func _fill_from_world_index(
 		for kind: StringName in INDEXED_KINDS:
 			if kind == &"food":
 				continue
-			_kind_nodes_cache[kind] = world.get_resource_nodes_by_category(kind)
+			_kind_nodes_cache[kind] = _filter_unlocked_nodes(
+				world, world.get_resource_nodes_by_category(kind), kind
+			)
 		var food: Array[ResourceNodeEntity] = []
 		for node: ResourceNodeEntity in world.get_resource_nodes_by_category(&"food"):
 			if _ai._economy_planner._is_hostile_owned_live_sheep(node):
@@ -76,6 +78,8 @@ func _fill_from_world_index(
 	for kind: StringName in INDEXED_KINDS:
 		var filtered: Array[ResourceNodeEntity] = []
 		for node: ResourceNodeEntity in world.get_resource_nodes_by_category(kind):
+			if not ResourceAgeRules.is_unlocked(world, _ai._player_id, kind):
+				continue
 			if kind == &"food" and _ai._economy_planner._is_hostile_owned_live_sheep(node):
 				continue
 			if (
@@ -85,6 +89,14 @@ func _fill_from_world_index(
 				continue
 			filtered.append(node)
 		_kind_nodes_cache[kind] = filtered
+
+
+func _filter_unlocked_nodes(
+	world: SkirmishWorld, nodes: Array[ResourceNodeEntity], kind: StringName
+) -> Array[ResourceNodeEntity]:
+	if ResourceAgeRules.is_unlocked(world, _ai._player_id, kind):
+		return nodes
+	return [] as Array[ResourceNodeEntity]
 
 
 func _fill_from_nodes(
@@ -109,6 +121,8 @@ func _fill_from_nodes(
 					kind = gathered
 		if kind == &"":
 			continue
+		if not ResourceAgeRules.is_unlocked(_ai._world, _ai._player_id, kind):
+			continue
 		if (
 			kind != &"fish" and is_island
 			and _ai._naval_crossing.island_of(node.position) != home_island
@@ -132,6 +146,7 @@ func pick_safe_node_of_kind(
 	boar_positions: Array[Vector3], worker_id: int, allow_danger_fallback: bool = false
 ) -> ResourceNodeEntity:
 	var kind_nodes: Array[ResourceNodeEntity] = nodes_of_kind(nodes, kind)
+	var has_boars: bool = not boar_positions.is_empty()
 	if kind == &"food":
 		var best_docile_free: ResourceNodeEntity = null
 		var best_docile_busy: ResourceNodeEntity = null
@@ -145,7 +160,6 @@ func pick_safe_node_of_kind(
 		var deer_busy_sq: float = INF
 		var boar_free_sq: float = INF
 		var boar_busy_sq: float = INF
-		var has_boars: bool = not boar_positions.is_empty()
 		for node: ResourceNodeEntity in kind_nodes:
 			if not _world_index_backed and (
 				not node.is_alive() or node.get_remaining() <= 0 or node.is_carried()
@@ -214,6 +228,18 @@ func pick_safe_node_of_kind(
 		if _ai._economy_planner._is_worker_node_blocked(worker_id, node.entity_id):
 			continue
 		var pos: Vector3 = node.position
+		# On cramped shared-home island maps (island8) calm boars strike any
+		# land unit in melee range, so wood/gold/stone nodes beside a boar are
+		# as dangerous as food nodes. Open-sea/mainland maps keep the original
+		# non-food selection behavior so their gold/wood economy is unchanged.
+		if (
+			has_boars and _ai._colony_planner.is_island_map()
+			and _ai._naval_crossing._hostile_islands().has(
+				_ai._naval_crossing.home_island()
+			)
+			and _ai._economy_planner._is_near_boar(pos, boar_positions)
+		):
+			continue
 		var dx: float = pos.x - from.x
 		var dz: float = pos.z - from.z
 		var dsq: float = dx * dx + dz * dz

@@ -3,7 +3,11 @@ extends RefCounted
 ## Delegates all authoritative setup to SkirmishWorld/scene nodes in the exact
 ## legacy order; presentation-only glue, no gameplay rules live here.
 
+const PREWARMER: GDScript = preload("res://scripts/presentation/performance/content_template_prewarmer.gd")
+const BUILDING_HYDRATION: GDScript = preload("res://scripts/presentation/buildings/building_visual_hydration.gd")
+
 var _match: Node3D = null
+var _prewarmer: PREWARMER = PREWARMER.new()
 
 
 func enter_tree(match_node: Node3D) -> void:
@@ -39,6 +43,7 @@ func bootstrap_sync() -> void:
 	_match._stage_resolve_setup()
 	_match._stage_build_map_sync()
 	_match._stage_hud_and_world()
+	_prewarmer.prewarm_all_sync()
 	_match._stage_presentation_ready()
 	LoadingScreen.finish_loading()
 
@@ -69,8 +74,21 @@ func bootstrap_staged() -> void:
 	await stage_presentation_group("Charting lines of sight…", 0.86, [Callable(_match, "_configure_visibility_culling")])
 	await stage_presentation_group("Raising the fog of war…", 0.90, [Callable(_match, "_configure_fog_of_war")])
 	await stage_presentation_group("Lighting the beacons…", 0.94, [Callable(_match, "_configure_minimap")])
+	await stage_content_prewarm()
 	await stage_presentation_group("Finalising the field…", 0.97, [Callable(_match, "_sync_initial_state"), Callable(_match, "_navigation_force_update")])
 	LoadingScreen.finish_loading()
+
+
+func stage_content_prewarm() -> void:
+	LoadingScreen.set_stage("Tempering steel and banners…", 0.945)
+	await _match.get_tree().process_frame
+	while not _prewarmer.prewarm_slice(12000):
+		if not is_instance_valid(_match) or not _match.is_inside_tree():
+			return
+		LoadingScreen.set_stage(
+			"Tempering steel and banners…", lerpf(0.945, 0.965, _prewarmer.get_progress())
+		)
+		await _match.get_tree().process_frame
 
 
 func stage_presentation_group(label: String, progress: float, steps: Array[Callable]) -> void:
@@ -262,6 +280,7 @@ func refresh_hud() -> void:
 func process(delta: float) -> void:
 	if not bool(_match._backend_ready) or bool(_match._menu_paused):
 		return
+	BUILDING_HYDRATION.process_budget(1200, 1)
 	var human_view: bool = true
 	if _match.has_method("has_local_human_viewer"):
 		human_view = bool(_match.call("has_local_human_viewer"))

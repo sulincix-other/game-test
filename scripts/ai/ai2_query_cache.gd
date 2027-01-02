@@ -78,6 +78,9 @@ func _rebuild_derived_caches() -> void:
 func _split_off_colonists() -> void:
 	var crossing: AiNavalCrossing = _ai._naval_crossing
 	var party: Array[int] = _ai._colony_planner.expedition_workers()
+	for task_worker_id: int in crossing.task_force_worker_ids():
+		if not party.has(task_worker_id):
+			party.append(task_worker_id)
 	var home: int = crossing.home_island()
 	var at_home: Array[SkirmishUnitEntity] = []
 	for worker: SkirmishUnitEntity in _ai._cached_own_workers:

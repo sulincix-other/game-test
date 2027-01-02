@@ -1,7 +1,6 @@
 class_name SkirmishAiController
 extends "res://scripts/ai/ai2_controller_state.gd"
 ## Intent-only skirmish AI controller for one configured player slot.
-##
 ## The controller never mutates state directly: every order goes through the
 ## same public SkirmishWorld.request_* intents available to human players, so
 ## costs, ownership, population and placement rules are enforced equally.
@@ -11,6 +10,8 @@ const PlacementPlannerScript = preload("res://scripts/ai/ai_placement_planner.gd
 const NavalCrossingScript = preload("res://scripts/ai/ai_naval_crossing.gd")
 const CrossingCombatScript = preload("res://scripts/ai/ai_crossing_combat.gd")
 const ColonyPlannerScript = preload("res://scripts/ai/ai_colony_planner.gd")
+const ForwardBasePlannerScript = preload("res://scripts/ai/ai_forward_base_planner.gd")
+const WallPlannerScript = preload("res://scripts/ai/ai_wall_planner.gd")
 const HeroBehaviorScript = preload("res://scripts/ai/ai_hero_behavior.gd")
 const CombatStrategyScript = preload("res://scripts/ai/ai_combat_strategy.gd")
 const EconomyPlannerScript = preload("res://scripts/ai/ai_economy_planner.gd")
@@ -25,7 +26,6 @@ const BridgePlannerScript = preload("res://scripts/ai/ai_bridge_planner.gd")
 const ArmyRallyScript = preload("res://scripts/ai/ai_army_rally.gd")
 
 ## Desired building counts in priority order (first affordable is started).
-## Stored on the state base so the controller keeps the public constant alias.
 const BUILD_PLAN: Array[Dictionary] = BUILD_PLAN_DATA
 
 # --- Extracted behavior modules (stateless over controller state) -----------
@@ -33,6 +33,8 @@ var _placement_planner: PlacementPlannerScript = null
 var _naval_crossing: NavalCrossingScript = null
 var _crossing_combat: CrossingCombatScript = null
 var _colony_planner: ColonyPlannerScript = null
+var _forward_base_planner: ForwardBasePlannerScript = null
+var _wall_planner: WallPlannerScript = null
 var _hero_behavior: HeroBehaviorScript = null
 var _combat_strategy: CombatStrategyScript = null
 var _economy_planner: EconomyPlannerScript = null
@@ -51,6 +53,8 @@ func _init() -> void:
 	_naval_crossing = NavalCrossingScript.new(self)
 	_crossing_combat = CrossingCombatScript.new(self)
 	_colony_planner = ColonyPlannerScript.new(self)
+	_forward_base_planner = ForwardBasePlannerScript.new(self)
+	_wall_planner = WallPlannerScript.new(self)
 	_hero_behavior = HeroBehaviorScript.new(self)
 	_combat_strategy = CombatStrategyScript.new(self)
 	_economy_planner = EconomyPlannerScript.new(self)
@@ -127,8 +131,8 @@ func advance(delta: float) -> void:
 ## Time-sliced live-tick advance used by [SkirmishAiManager]. Always updates
 ## timers; executes at most [param stage_budget] decision stages and returns
 ## how many budget units were consumed.
-func advance_budgeted(delta: float, stage_budget: int) -> int:
-	return _decision_scheduler.advance_budgeted(delta, stage_budget)
+func advance_budgeted(delta: float, stage_budget: int, route_budget: int = -1) -> int:
+	return _decision_scheduler.advance_budgeted(delta, stage_budget, route_budget)
 
 
 ## Runtime performance/difficulty config shared by all AI controllers in the
@@ -666,12 +670,11 @@ func _resolve_prerequisite_building(building_id: StringName) -> StringName:
 	return _construction_planner._resolve_prerequisite_building(building_id)
 
 
-## Fortification priorities after economy/military: upgrade own Watchtowers /
-## Guard Towers in place when affordable, then add a Watchtower (max 2) once a
-## constructed Barracks or Archery Range exists and resources are plentiful.
-## The AI never builds walls, so it can never wall in its own units.
+## Upgrade towers, add Watchtowers up to the profile cap, then run the
+## open-flank threat-sector wall planner (central gap keeps units mobile).
 func _try_fortifications() -> void:
-	return _construction_planner._try_fortifications()
+	_construction_planner._try_fortifications()
+	_wall_planner.step()
 
 
 func _try_upgrade_towers() -> bool:
@@ -868,6 +871,26 @@ func _queue_length(building: BuildingEntity) -> int:
 
 func _count_fighters() -> int:
 	return _production_planner._count_fighters()
+
+
+## Feudal seat banking for Castle: from 5:00 until the advance starts, pause
+## optional army/tech/building spending so the age bank completes on time.
+func _is_castle_bank_sprint() -> bool:
+	if _world == null or _world.is_match_over():
+		return false
+	if _own_age_order() != 2 or _world.is_advancing_age(_player_id):
+		return false
+	if _get_own_town_center() == null:
+		return false
+	return _elapsed >= AiProgressionRules.CASTLE_BANK_SPRINT_SECONDS
+
+
+## Late-match resolution push (12:00+): armies stop waiting/retreating and
+## march on Town Centers so combat-only FFA/duels cannot stall to 18:00.
+func _is_late_match_escalation() -> bool:
+	if _world == null or _world.is_match_over():
+		return false
+	return _elapsed >= AiAntiStallRules.late_push_seconds(_world.get_active_player_count())
 
 
 ## Nation-unique building owned by the AI's assigned nation (first entry), or

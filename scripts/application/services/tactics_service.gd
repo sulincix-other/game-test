@@ -346,7 +346,11 @@ func resolve_attack(
 		if is_finite(float(raw_bonus)) and float(raw_bonus) > 0.0:
 			incoming_bonus = float(raw_bonus)
 	var attack_multiplier: float = float(attacker_mods.get("damage_multiplier", 1.0))
-	var target_armor_multiplier: float = float(target_mods.get("armor_multiplier", 1.0))
+	var target_formation: StringName = StringName(target_mods.get("formation", FormationRules.DEFAULT_FORMATION))
+	var damage_type: StringName = DamageMatrix.read_damage_type(attacker_def)
+	var target_armor_multiplier: float = FormationEffectsRules.get_damage_taken_multiplier(
+		target_formation, attacker_def, damage_type
+	)
 	merged["bonus_multiplier"] = incoming_bonus * attack_multiplier * target_armor_multiplier
 	if not merged.has("attacker_id"):
 		merged["attacker_id"] = attacker_id

@@ -43,5 +43,10 @@ counter_weights = {
 &"unit.spearman": 1.25,
 &"unit.berserker": 1.2
 }
-target_workers = 3
+target_workers = 4
 max_ships = 0
+threat_scan_interval = 1.5
+worker_balance_efficiency = 1.0
+hero_skill_trigger_chance = 1.0
+retreat_enabled = true
+repair_enabled = true

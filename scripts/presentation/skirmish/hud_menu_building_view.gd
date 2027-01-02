@@ -150,8 +150,13 @@ func _fill_hero_recall_tab(view: Dictionary, info: Dictionary) -> Dictionary:
 	var missing: Variant = snapshot.get("missing", {})
 	var title: String = "%s Recall" % hero_name
 	var state_text: String = ""
+	var progress: float = float(snapshot.get("recall_progress", 0.0))
+	var badge: String = ""
 	if ok:
-		state_text = "Recall to Town Center"
+		var seconds_text: String = HeroRecallRules.format_seconds(
+			float(snapshot.get("recall_seconds", 0.0))
+		)
+		state_text = "Recall to Town Center (%s)" % seconds_text
 	else:
 		match reason:
 			&"hero_alive":
@@ -160,6 +165,13 @@ func _fill_hero_recall_tab(view: Dictionary, info: Dictionary) -> Dictionary:
 				state_text = "No fallen hero"
 			&"not_enough_resources":
 				state_text = _hero_recall_missing_text(missing, cost)
+			&"recall_in_progress":
+				var remaining_text: String = HeroRecallRules.format_seconds(
+					float(snapshot.get("recall_remaining", 0.0))
+				)
+				state_text = "Recalling — %s" % remaining_text
+				badge = remaining_text
+				progress = clampf(progress, 0.0, 1.0)
 			_:
 				state_text = SkirmishHudFormat.describe_reason(reason).trim_suffix(".")
 				if state_text.is_empty():
@@ -174,8 +186,10 @@ func _fill_hero_recall_tab(view: Dictionary, info: Dictionary) -> Dictionary:
 			"hero_id": snapshot.get("hero_id", &""),
 			"town_center_id": int(snapshot.get("town_center_id", 0)),
 			"entity_id": int(info.get("entity_id", 0)),
+			"hero_level": int(snapshot.get("hero_level", 1)),
+			"recall_seconds": float(snapshot.get("recall_seconds", 0.0)),
 		},
-		"state": "normal", "dim": dim, "disabled": dim, "progress": -1.0, "badge": "",
+		"state": "normal", "dim": dim, "disabled": dim, "progress": progress, "badge": badge,
 		"tooltip": tooltip, "state_text": state_text, "hint": "",
 	}
 	view["mode"] = "grid"

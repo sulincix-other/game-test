@@ -423,6 +423,7 @@ func connect_world_signals() -> void:
 			[&"hero_spawned", "_on_world_hero_spawned"],
 			[&"hero_relic_picked_up", "_on_world_relic_changed"],
 			[&"hero_relic_dropped", "_on_world_relic_changed"],
+			[&"relic_drop_ping", "_on_world_relic_drop_ping"],
 			[&"hero_skill_used", "_on_world_hero_skill_used"],
 			[&"hero_mount_changed", "_on_world_hero_mount_changed"],
 			[&"capture_site_owner_changed", "_on_world_site_owner_changed"],

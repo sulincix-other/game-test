@@ -15,6 +15,7 @@ extends RefCounted
 ##   Vector2i allocations; all tie-breaks match the original deterministic
 ##   order exactly.
 
+const CoarsePlanner = preload("res://scripts/domain/world/route_planner_coarse.gd")
 const DEFAULT_CELL_SIZE: float = 0.8
 const MAX_EXPANSIONS: int = 60000
 const NEAREST_CELL_SEARCH_RADIUS: int = 24
@@ -40,7 +41,17 @@ const UNREACHABLE_PARTIAL_EXPANSIONS: int = 512
 ## Long searches on wide-open grids (ships) first run on blocks of this many
 ## cells; only blocks whose cells are all passable are used.
 const COARSE_FACTOR: int = 4
-const COARSE_MIN_DISTANCE: int = 48
+const COARSE_MIN_DISTANCE: int = 64
+## Bounded coarse-search budgets. Land uses a greedy weighted heuristic and
+## obstacle-dense queries fail coarse quickly (e.g. a tree-clustered target)
+## instead of evaluating thousands of per-block callbacks; naval (octile 1.4)
+## keeps the original wider budget for long ocean crossings.
+const COARSE_LAND_EXPANSION_LIMIT: int = 128
+const COARSE_LAND_FINE_FACTOR_LIMIT: int = 32
+const COARSE_NAVAL_EXPANSION_LIMIT: int = 512
+## Short exact A* lead-in/out budget between the real endpoints and the
+## nearest passable coarse block centre (ring-1 snap only).
+const COARSE_LEAD_EXPANSIONS: int = 128
 
 const DIRS: Array[Vector2i] = [
 	Vector2i(-1, 0), Vector2i(1, 0), Vector2i(0, -1), Vector2i(0, 1),
@@ -66,6 +77,8 @@ var _domain: StringName = &"land"
 var _inset: float = 0.3
 var _safe_rect: Rect2 = Rect2()
 var _is_blocked: Callable = Callable()
+## Optional concrete mask for direct (non-Callable) blocker tests on hot paths.
+var _fast_mask: RouteBlockMask = null
 ## Diagnostics for performance tests.
 var last_expansions: int = 0
 var last_edge_checks: int = 0
@@ -85,6 +98,8 @@ var _came_gen: PackedInt32Array = PackedInt32Array()
 var _came_from: PackedInt32Array = PackedInt32Array()
 var _closed_gen: PackedInt32Array = PackedInt32Array()
 var _search_gen: int = 0
+var _astar_best_index: int = -1
+var _astar_best_distance: int = 0
 var _cells_precomputed: bool = false
 var _flood_gen: PackedInt32Array = PackedInt32Array()
 var _flood_stack: PackedInt32Array = PackedInt32Array()
@@ -103,7 +118,10 @@ var last_component_build_ms: float = 0.0
 ## every point of the cell is unblocked, so its samples skip the callback.
 var _cell_flags: PackedByteArray = PackedByteArray()
 var _coarse: RoutePlanner = null
+var _coarse_alt: RoutePlanner = null
 var _coarse_enabled: bool = false
+var _coarse_parent: RoutePlanner = null
+var _coarse_factor: int = 0
 ## When the caller's map is a single connected landmass, skip connected
 ## component labelling and the per-query pocket flood; direct A* returns the
 ## same reachable routes far cheaper after frequent blocker version bumps.
@@ -152,7 +170,7 @@ func ensure_grid(
 		_blocked.fill(_ACCESS_UNKNOWN)
 	if _edge_state.size() != _cols * _rows:
 		_edge_state.resize(_cols * _rows)
-	_edge_state.fill(0)
+		_edge_state.fill(0)
 	_components_ready = false
 	_run_row_begin = PackedInt32Array()
 	_run_start = PackedInt32Array()
@@ -183,6 +201,10 @@ func ensure_grid(
 		_closed_gen.resize(_cols * _rows)
 		_closed_gen.fill(0)
 		_search_gen = 0
+
+
+func set_fast_mask(mask: RouteBlockMask) -> void:
+	_fast_mask = mask
 
 
 func set_coarse_search(enabled: bool) -> void:
@@ -239,9 +261,54 @@ func is_cell_passable(cell: Vector2i) -> bool:
 func _cell_passable_index(index: int, cell: Vector2i) -> bool:
 	var state: int = _blocked[index]
 	if state == _ACCESS_UNKNOWN:
+		if _coarse_parent != null:
+			# Direct coarse block test over the parent's precomputed fine grid:
+			# avoids a Callable + world_to_cell round-trip per open neighbour.
+			var factor: int = _coarse_factor
+			var pc: int = cell.x * factor
+			var pr: int = cell.y * factor
+			var pcols: int = _coarse_parent._cols
+			var prows: int = _coarse_parent._rows
+			var passable_block: bool = (
+				pc >= 0 and pr >= 0 and pc + factor <= pcols and pr + factor <= prows
+			)
+			if passable_block:
+				var pblocked: PackedByteArray = _coarse_parent._blocked
+				if factor == 4:
+					var b0: int = pr * pcols + pc
+					var b1: int = b0 + pcols
+					var b2: int = b1 + pcols
+					var b3: int = b2 + pcols
+					if (
+						pblocked[b0] != _ACCESS_PASSABLE or pblocked[b0 + 1] != _ACCESS_PASSABLE
+						or pblocked[b0 + 2] != _ACCESS_PASSABLE or pblocked[b0 + 3] != _ACCESS_PASSABLE
+						or pblocked[b1] != _ACCESS_PASSABLE or pblocked[b1 + 1] != _ACCESS_PASSABLE
+						or pblocked[b1 + 2] != _ACCESS_PASSABLE or pblocked[b1 + 3] != _ACCESS_PASSABLE
+						or pblocked[b2] != _ACCESS_PASSABLE or pblocked[b2 + 1] != _ACCESS_PASSABLE
+						or pblocked[b2 + 2] != _ACCESS_PASSABLE or pblocked[b2 + 3] != _ACCESS_PASSABLE
+						or pblocked[b3] != _ACCESS_PASSABLE or pblocked[b3 + 1] != _ACCESS_PASSABLE
+						or pblocked[b3 + 2] != _ACCESS_PASSABLE or pblocked[b3 + 3] != _ACCESS_PASSABLE
+					):
+						passable_block = false
+				else:
+					for dy: int in range(factor):
+						var row_base: int = (pr + dy) * pcols + pc
+						for dx: int in range(factor):
+							if pblocked[row_base + dx] != _ACCESS_PASSABLE:
+								passable_block = false
+								break
+						if not passable_block:
+							break
+			callback_evaluations += 1
+			state = _ACCESS_PASSABLE if passable_block else _ACCESS_BLOCKED
+			_blocked[index] = state
+			return state == _ACCESS_PASSABLE
 		var center: Vector2 = _origin + (Vector2(cell) + Vector2(0.5, 0.5)) * _cell_size
 		var passable: bool = _safe_rect.has_point(center)
-		if passable and _is_blocked.is_valid():
+		if passable and _fast_mask != null:
+			callback_evaluations += 1
+			passable = not _fast_mask.is_point_blocked(center.x, center.y)
+		elif passable and _is_blocked.is_valid():
 			callback_evaluations += 1
 			passable = not bool(_is_blocked.call(center.x, center.y))
 		state = _ACCESS_PASSABLE if passable else _ACCESS_BLOCKED
@@ -251,6 +318,9 @@ func _cell_passable_index(index: int, cell: Vector2i) -> bool:
 
 ## Exact continuous blocker test at (x, z) — does NOT include bounds.
 func is_clear_at(point: Vector2) -> bool:
+	if _fast_mask != null:
+		callback_evaluations += 1
+		return not _fast_mask.is_point_blocked(point.x, point.y)
 	if not _is_blocked.is_valid():
 		return true
 	callback_evaluations += 1
@@ -306,14 +376,14 @@ func can_connect(from: Vector2, to: Vector2) -> bool:
 	if _assume_connected:
 		return true
 	_ensure_components()
-	return _cells_connected(start_cell, goal_cell)
+	return RoutePlannerPockets.cells_connected(self, start_cell, goal_cell)
 
 
 ## Finds a deterministic route from [param from] to [param to].
 ## Returns {ok, no_path, adjusted, target: Vector3, waypoints: Array[Vector3]}.
 ## [code]waypoints[/code] excludes the start and ends at [code]target[/code].
 ## When the exact destination is clear and directly reachable, waypoints is [].
-func find_path(from: Vector2, to: Vector2) -> Dictionary:
+func find_path(from: Vector2, to: Vector2, max_expansions_override: int = 0) -> Dictionary:
 	last_expansions = 0
 	last_edge_checks = 0
 	last_astar_us = 0
@@ -331,21 +401,68 @@ func find_path(from: Vector2, to: Vector2) -> Dictionary:
 	if goal_cell.x < 0:
 		return {"ok": false, "no_path": true, "adjusted": true, "target": Vector3(to.x, 0.0, to.y), "waypoints": [] as Array[Vector3]}
 	var desired_cell: Vector2i = world_to_cell(to)
-	var expansion_limit: int = maxi(max_expansions, 1)
+	var expansion_limit: int = maxi(
+		max_expansions_override if max_expansions_override > 0 else max_expansions, 1
+	)
 	var astar_start_us: int = Time.get_ticks_usec()
-	var astar: Dictionary = _coarse_route(start_cell, goal_cell) if _coarse_enabled else {}
+	var pocket_proxy: Vector2i = (
+		RoutePlannerPockets.tiny_pocket_proxy_goal(self, start_cell, goal_cell)
+		if max_expansions_override <= 0 else Vector2i(-1, -1)
+	)
+	var astar: Dictionary = {}
+	if pocket_proxy.x >= 0:
+		astar = _astar(
+			start_cell, pocket_proxy, pocket_proxy,
+			mini(expansion_limit, UNREACHABLE_PARTIAL_EXPANSIONS)
+		)
+	if astar.is_empty():
+		astar = (
+			CoarsePlanner.route(self, start_cell, goal_cell, COARSE_FACTOR)
+			if _coarse_enabled else {}
+		)
+		# Narrow wall corridors (2.8 m gaps) fail 4x4 block sampling; a short
+		# 2x2 block probe catches them before exact A* fallback.
+		if astar.is_empty() and _coarse_enabled:
+			astar = CoarsePlanner.route(self, start_cell, goal_cell, 2)
 	if not astar.is_empty():
 		pass
-	elif _goal_in_tiny_closed_pocket(start_cell, goal_cell):
+	elif _cells_precomputed or _components_ready or _assume_connected:
+		# Fast bounded direct A*: reachable local routes finish inside the quick
+		# cap and skip both the goal-pocket flood and the full-grid component
+		# labelling. Only a search that hits the cap pays connectivity work so
+		# unreachable goals still return the same bounded partial route.
+		var quick_limit: int = mini(expansion_limit, UNREACHABLE_PARTIAL_EXPANSIONS)
+		astar = _astar(start_cell, goal_cell, desired_cell, quick_limit)
+		if (
+			bool(astar.get("partial", false))
+			and _heap_len > 0 and last_expansions >= quick_limit
+			and last_expansions < expansion_limit
+		):
+			# The bounded search already produced exactly the partial route the
+			# disconnected branch would return; only continue when the goal is
+			# actually reachable through a longer detour and the budget allows.
+			# When the per-call cap is already exhausted skip the pocket flood /
+			# component labelling entirely.
+			if RoutePlannerPockets.goal_in_tiny_closed_pocket(self, start_cell, goal_cell):
+				pass
+			elif _cells_precomputed or _components_ready:
+				if not _components_ready:
+					_ensure_components()
+				if RoutePlannerPockets.cells_connected(self, start_cell, goal_cell):
+					# Resume the bounded search from its saved frontier instead
+					# of re-expanding the first quick_limit cells from scratch.
+					astar = _astar(start_cell, goal_cell, desired_cell, expansion_limit, true)
+			else:
+				astar = _astar(start_cell, goal_cell, desired_cell, expansion_limit)
+				if (
+					bool(astar.get("partial", false))
+					and _heap_len == 0
+					and last_expansions > UNREACHABLE_PARTIAL_EXPANSIONS
+				):
+					astar = _astar(start_cell, goal_cell, desired_cell, quick_limit)
+	elif RoutePlannerPockets.goal_in_tiny_closed_pocket(self, start_cell, goal_cell):
 		expansion_limit = mini(expansion_limit, UNREACHABLE_PARTIAL_EXPANSIONS)
 		astar = _astar(start_cell, goal_cell, desired_cell, expansion_limit)
-	elif _cells_precomputed or _components_ready:
-		if not _components_ready:
-			_ensure_components()
-		if _cells_connected(start_cell, goal_cell):
-			astar = _astar(start_cell, goal_cell, desired_cell, expansion_limit)
-		else:
-			astar = _astar(start_cell, goal_cell, desired_cell, mini(expansion_limit, UNREACHABLE_PARTIAL_EXPANSIONS))
 	else:
 		# Lazy callback grid: run the deterministic A* directly (identical to
 		# the connected-component path) instead of paying a full-grid callback
@@ -404,47 +521,35 @@ func find_path(from: Vector2, to: Vector2) -> Dictionary:
 	}
 
 
-## Route over fully passable cell blocks joined to both ends by short exact
-## searches, or {} when the ends are close or the blocks do not connect.
-func _coarse_route(start_cell: Vector2i, goal_cell: Vector2i) -> Dictionary:
-	if maxi(absi(start_cell.x - goal_cell.x), absi(start_cell.y - goal_cell.y)) < COARSE_MIN_DISTANCE:
-		return {}
-	if _coarse == null:
-		_coarse = RoutePlanner.new()
-		_coarse.configure(_radius, _domain, _is_block_blocked)
-		_coarse._trust_cells = true
-	_coarse.ensure_grid(
-		_version, Rect2(_origin, Vector2(_cols, _rows) * _cell_size), _cell_size * COARSE_FACTOR, _inset
-	)
-	var first: Vector2i = _coarse.nearest_passable_cell(start_cell / COARSE_FACTOR, 4)
-	var last: Vector2i = _coarse.nearest_passable_cell(goal_cell / COARSE_FACTOR, 4)
-	if first.x < 0 or last.x < 0:
-		return {}
-	var middle: Dictionary = _coarse._astar(first, last, last, max_expansions)
-	if bool(middle["partial"]):
-		return {}
-	var blocks: Array[Vector2i] = middle["cells"] as Array[Vector2i]
-	var entry: Vector2i = blocks[0] * COARSE_FACTOR + Vector2i.ONE
-	var exit: Vector2i = blocks[blocks.size() - 1] * COARSE_FACTOR + Vector2i.ONE
-	var lead_in: Dictionary = _astar(start_cell, entry, entry, UNREACHABLE_PARTIAL_EXPANSIONS)
-	var lead_in_expansions: int = last_expansions
-	var lead_out: Dictionary = _astar(exit, goal_cell, goal_cell, UNREACHABLE_PARTIAL_EXPANSIONS)
-	last_expansions += lead_in_expansions + _coarse.last_expansions
-	if bool(lead_in["partial"]) or bool(lead_out["partial"]):
-		return {}
-	var cells: Array[Vector2i] = lead_in["cells"] as Array[Vector2i]
-	for index: int in range(1, blocks.size() - 1):
-		cells.append(blocks[index] * COARSE_FACTOR + Vector2i.ONE)
-	cells.append_array(lead_out["cells"] as Array[Vector2i])
-	return {"cells": cells, "partial": false}
-
-
 func _is_block_blocked(x: float, z: float) -> bool:
-	var corner: Vector2i = (world_to_cell(Vector2(x, z)) / COARSE_FACTOR) * COARSE_FACTOR
-	for dy: int in range(COARSE_FACTOR):
-		for dx: int in range(COARSE_FACTOR):
-			if not is_cell_passable(corner + Vector2i(dx, dy)):
+	return _is_block_blocked_factor(x, z, COARSE_FACTOR)
+
+
+func _is_block_blocked_alt(x: float, z: float) -> bool:
+	return _is_block_blocked_factor(x, z, 2)
+
+
+func _is_block_blocked_factor(x: float, z: float, factor: int) -> bool:
+	var corner: Vector2i = (world_to_cell(Vector2(x, z)) / factor) * factor
+	var cols: int = _cols
+	var rows: int = _rows
+	var blocked: PackedByteArray = _blocked
+	for dy: int in range(factor):
+		var row: int = corner.y + dy
+		if row < 0 or row >= rows:
+			return true
+		var row_base: int = row * cols
+		for dx: int in range(factor):
+			var col: int = corner.x + dx
+			if col < 0 or col >= cols:
 				return true
+			var index: int = row_base + col
+			var state: int = blocked[index]
+			if state == _ACCESS_PASSABLE:
+				continue
+			if state == _ACCESS_UNKNOWN and _cell_passable_index(index, Vector2i(col, row)):
+				continue
+			return true
 	return false
 
 
@@ -453,84 +558,6 @@ func _in_grid(point: Vector2) -> bool: return _cell_inside(world_to_cell(point))
 
 func _cell_inside(cell: Vector2i) -> bool:
 	return cell.x >= 0 and cell.y >= 0 and cell.x < _cols and cell.y < _rows
-
-func _goal_in_tiny_closed_pocket(start_cell: Vector2i, goal_cell: Vector2i) -> bool:
-	var cols: int = _cols
-	var rows: int = _rows
-	var start_index: int = start_cell.y * cols + start_cell.x
-	var goal_index: int = goal_cell.y * cols + goal_cell.x
-	if _large_component_cells[goal_index] != 0:
-		return false
-	_flood_search_gen += 1
-	if _flood_search_gen >= 2147483000:
-		_flood_gen.fill(0)
-		_flood_search_gen = 1
-	var gen: int = _flood_search_gen
-	var tail: int = 1
-	var head: int = 0
-	_flood_gen[goal_index] = gen
-	_flood_stack[0] = goal_index
-	var precomputed: bool = _cells_precomputed
-	while head < tail:
-		var current: int = _flood_stack[head]
-		head += 1
-		if current == start_index:
-			return false
-		var cx: int = current % cols
-		var cy: int = current / cols
-		if cx > 0:
-			var n: int = current - 1
-			if _flood_gen[n] != gen and _flood_passable(n, cx - 1, cy, precomputed):
-				if tail > POCKET_PROBE_LIMIT:
-					_mark_large_component(gen)
-					return false
-				_flood_gen[n] = gen
-				_flood_stack[tail] = n
-				tail += 1
-		if cx + 1 < cols:
-			var n: int = current + 1
-			if _flood_gen[n] != gen and _flood_passable(n, cx + 1, cy, precomputed):
-				if tail > POCKET_PROBE_LIMIT:
-					_mark_large_component(gen)
-					return false
-				_flood_gen[n] = gen
-				_flood_stack[tail] = n
-				tail += 1
-		if cy > 0:
-			var n: int = current - cols
-			if _flood_gen[n] != gen and _flood_passable(n, cx, cy - 1, precomputed):
-				if tail > POCKET_PROBE_LIMIT:
-					_mark_large_component(gen)
-					return false
-				_flood_gen[n] = gen
-				_flood_stack[tail] = n
-				tail += 1
-		if cy + 1 < rows:
-			var n: int = current + cols
-			if _flood_gen[n] != gen and _flood_passable(n, cx, cy + 1, precomputed):
-				if tail > POCKET_PROBE_LIMIT:
-					_mark_large_component(gen)
-					return false
-				_flood_gen[n] = gen
-				_flood_stack[tail] = n
-				tail += 1
-	return true
-
-
-func _mark_large_component(gen: int) -> void:
-	var cells: PackedByteArray = _large_component_cells
-	var stack: PackedInt32Array = _flood_stack
-	for index: int in range(mini(stack.size(), POCKET_PROBE_LIMIT + 2)):
-		var cell: int = stack[index]
-		if _flood_gen[cell] == gen:
-			cells[cell] = 1
-	_large_component_cells = cells
-
-
-func _flood_passable(index: int, cell_x: int, cell_y: int, precomputed: bool) -> bool:
-	if precomputed:
-		return _blocked[index] == _ACCESS_PASSABLE
-	return _cell_passable_index_or_blocked(index, cell_x, cell_y)
 
 
 ## Builds 4-connected passable runs per row and unions vertical overlaps.
@@ -574,71 +601,45 @@ func _evaluate_all_cells() -> void:
 			index += 1
 
 
-func _run_component_root(run: int) -> int:
-	var parent: PackedInt32Array = _comp_parent
-	var root: int = run
-	while parent[root] != root:
-		parent[root] = parent[parent[root]]
-		root = parent[root]
-	_comp_parent = parent
-	return root
-
-
-func _cell_component(cell: Vector2i) -> int:
-	var row: int = cell.y
-	if row < 0 or row >= _rows or cell.x < 0 or cell.x >= _cols:
-		return -1
-	var low: int = _run_row_begin[row]
-	var high: int = _run_row_begin[row + 1] - 1
-	var found: int = -1
-	while low <= high:
-		var mid: int = (low + high) >> 1
-		if _run_start[mid] <= cell.x:
-			found = mid
-			low = mid + 1
-		else:
-			high = mid - 1
-	if found < 0 or _run_end[found] < cell.x:
-		return -1
-	return _run_component_root(found)
-
-
-func _cells_connected(a: Vector2i, b: Vector2i) -> bool:
-	var ca: int = _cell_component(a)
-	if ca < 0:
-		return false
-	var cb: int = _cell_component(b)
-	return cb >= 0 and ca == cb
-
-
 func _astar(
-	start: Vector2i, goal: Vector2i, desired_cell: Vector2i, expansion_limit: int = MAX_EXPANSIONS
+	start: Vector2i, goal: Vector2i, desired_cell: Vector2i,
+	expansion_limit: int = MAX_EXPANSIONS, continuation: bool = false
 ) -> Dictionary:
 	var cols: int = _cols
 	var rows: int = _rows
 	var size: int = cols * rows
 	var start_index: int = start.y * cols + start.x
 	var goal_index: int = goal.y * cols + goal.x
-	_search_gen += 1
-	if _search_gen >= 2147483000:
-		_g_gen.fill(0)
-		_came_gen.fill(0)
-		_closed_gen.fill(0)
-		_search_gen = 1
-	var gen: int = _search_gen
-	_heap_idx.resize(size)
-	_heap_f.resize(size)
-	_heap_h.resize(size)
-	_heap_len = 0
-	_g_gen[start_index] = gen
-	_g_score[start_index] = 0.0
+	var gen: int
+	var expansions: int
+	var best_index: int
+	var best_distance: int
 	var weight: float = _heuristic_weight
-	var start_h: float = _heuristic(start, goal) * weight
-	_heap_push(start_index, start_h, start_h)
-	var expansions: int = 0
+	if continuation:
+		gen = _search_gen
+		expansions = last_expansions
+		best_index = _astar_best_index
+		best_distance = _astar_best_distance
+	else:
+		_search_gen += 1
+		if _search_gen >= 2147483000:
+			_g_gen.fill(0)
+			_came_gen.fill(0)
+			_closed_gen.fill(0)
+			_search_gen = 1
+		gen = _search_gen
+		_heap_idx.resize(size)
+		_heap_f.resize(size)
+		_heap_h.resize(size)
+		_heap_len = 0
+		_g_gen[start_index] = gen
+		_g_score[start_index] = 0.0
+		var start_h: float = _heuristic(start, goal) * weight
+		_heap_push(start_index, start_h, start_h)
+		expansions = 0
+		best_index = start_index
+		best_distance = _cell_distance_sq(start, desired_cell)
 	var found: bool = false
-	var best_index: int = start_index
-	var best_distance: int = _cell_distance_sq(start, desired_cell)
 	var goal_x: int = goal.x
 	var goal_y: int = goal.y
 	var desired_x: int = desired_cell.x
@@ -701,7 +702,8 @@ func _astar(
 			if tentative >= old_g:
 				continue
 			if not trust_edges:
-				var edge_clear: bool = false
+				var edge_clear: bool = true
+				var needs_edge_check: bool = true
 				if has_flags:
 					var row_cur: int = current_y * cols
 					var row_nxt: int = ny * cols
@@ -709,11 +711,30 @@ func _astar(
 						cell_flags[row_cur + current_x] == 0 and cell_flags[row_nxt + nx] == 0
 						and cell_flags[row_cur + nx] == 0 and cell_flags[row_nxt + current_x] == 0
 					):
-						edge_clear = true
+						needs_edge_check = false
+				if needs_edge_check:
+					var base_x: int
+					var base_y: int
+					var dir_code: int
+					if dy == 0:
+						base_x = current_x if dx > 0 else nx
+						base_y = current_y
+						dir_code = 0
+					elif dx == 0:
+						base_x = current_x
+						base_y = current_y if dy > 0 else ny
+						dir_code = 1
 					else:
+						base_x = current_x if dx > 0 else nx
+						base_y = current_y if dy > 0 else ny
+						dir_code = 2 if dx == dy else 3
+					var edge_base_index: int = base_y * cols + base_x
+					var edge_shift: int = dir_code * 2
+					var edge_state: int = (_edge_state[edge_base_index] >> edge_shift) & 3
+					if edge_state == _EDGE_BLOCKED:
+						edge_clear = false
+					elif edge_state != _EDGE_CLEAR:
 						edge_clear = _edge_is_clear_idx(current_x, current_y, nx, ny, dx, dy)
-				else:
-					edge_clear = _edge_is_clear_idx(current_x, current_y, nx, ny, dx, dy)
 				if not edge_clear:
 					continue
 			_g_gen[next_index] = gen
@@ -729,6 +750,8 @@ func _astar(
 			var h: float = (float(maxi(hx, hy)) + OCTILE_TIE * float(mini(hx, hy))) * weight
 			_heap_push(next_index, tentative + h, h)
 	last_expansions = expansions
+	_astar_best_index = best_index
+	_astar_best_distance = best_distance
 	var cells: Array[Vector2i] = []
 	var cursor: int = goal_index if found else best_index
 	var safety: int = 0
@@ -813,6 +836,7 @@ func _edge_is_clear_idx(
 	var callback: Callable = _is_blocked
 	var evals: int = callback_evaluations
 	var has_callback: bool = callback.is_valid()
+	var fast_mask: RouteBlockMask = _fast_mask
 	var inv_steps: float = 1.0 / float(steps)
 	var step_x: float = delta.x * inv_steps
 	var step_y: float = delta.y * inv_steps
@@ -823,7 +847,12 @@ func _edge_is_clear_idx(
 				or point_y < min_z or point_y >= max_z:
 			clear = false
 			break
-		if has_callback:
+		if fast_mask != null:
+			evals += 1
+			if fast_mask.is_point_blocked(point_x, point_y):
+				clear = false
+				break
+		elif has_callback:
 			evals += 1
 			if bool(callback.call(point_x, point_y)):
 				clear = false
@@ -876,7 +905,7 @@ func _string_pull(points: Array[Vector2]) -> Array[Vector2]:
 	return result
 
 
-func _heap_push(index: int, f: float, h: float) -> void:
+func _heap_push(index: int, f: float, _h: float) -> void:
 	var heap_len: int = _heap_len
 	if heap_len >= _heap_idx.size():
 		_heap_idx.resize(maxi(heap_len + 1, _heap_idx.size() * 2))
@@ -884,32 +913,23 @@ func _heap_push(index: int, f: float, h: float) -> void:
 		_heap_h.resize(_heap_idx.size())
 	_heap_idx[heap_len] = index
 	_heap_f[heap_len] = f
-	_heap_h[heap_len] = h
 	_heap_len = heap_len + 1
 	var child: int = heap_len
 	var child_f: float = f
-	var child_h: float = h
 	var child_idx: int = index
 	while child > 0:
 		var parent: int = (child - 1) >> 1
 		var parent_f: float = _heap_f[parent]
-		if parent_f == child_f:
-			var parent_h: float = _heap_h[parent]
-			if parent_h == child_h:
-				if _heap_idx[parent] < child_idx:
-					break
-			elif parent_h < child_h:
-				break
-		elif parent_f < child_f:
+		if parent_f < child_f or (
+			parent_f == child_f and _heap_idx[parent] < child_idx
+		):
 			break
 		# child is less than parent: move parent down.
 		_heap_idx[child] = _heap_idx[parent]
 		_heap_f[child] = parent_f
-		_heap_h[child] = _heap_h[parent]
 		child = parent
 	_heap_idx[child] = child_idx
 	_heap_f[child] = child_f
-	_heap_h[child] = child_h
 
 
 func _heap_pop() -> int:
@@ -919,7 +939,6 @@ func _heap_pop() -> int:
 	if last > 0:
 		var move_idx: int = _heap_idx[last]
 		var move_f: float = _heap_f[last]
-		var move_h: float = _heap_h[last]
 		var parent: int = 0
 		while true:
 			var left: int = parent * 2 + 1
@@ -930,22 +949,18 @@ func _heap_pop() -> int:
 			if right < last:
 				var lf: float = _heap_f[left]
 				var rf: float = _heap_f[right]
-				if rf < lf or (rf == lf and (
-					_heap_h[right] < _heap_h[left]
-					or (_heap_h[right] == _heap_h[left] and _heap_idx[right] < _heap_idx[left])
-				)):
+				if rf < lf or (
+					rf == lf and _heap_idx[right] < _heap_idx[left]
+				):
 					smallest = right
 			var sf: float = _heap_f[smallest]
-			var sh: float = _heap_h[smallest]
-			if move_f < sf or (move_f == sf and (
-				move_h < sh or (move_h == sh and move_idx < _heap_idx[smallest])
-			)):
+			if move_f < sf or (
+				move_f == sf and move_idx < _heap_idx[smallest]
+			):
 				break
 			_heap_idx[parent] = _heap_idx[smallest]
 			_heap_f[parent] = sf
-			_heap_h[parent] = sh
 			parent = smallest
 		_heap_idx[parent] = move_idx
 		_heap_f[parent] = move_f
-		_heap_h[parent] = move_h
 	return top

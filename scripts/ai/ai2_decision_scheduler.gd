@@ -15,6 +15,22 @@ const STAGE_THREAT: StringName = &"threat"
 const STAGE_ATTACK: StringName = &"attack"
 const STAGE_PLACE: StringName = &"place"
 const CORE_STAGES: Array[StringName] = [&"plan_state", &"plan", &"naval", &"workers", &"upkeep", &"hero"]
+## Deterministic weighted stage cost: heavy stages cost 3 units, medium 2 and
+## light 1. The manager hands out one shared cost budget per tick (4 default)
+## so heavy stages can never bunch up in the same frame.
+const STAGE_COST_HEAVY: int = 3
+const STAGE_COST_MEDIUM: int = 2
+const STAGE_COST_LIGHT: int = 1
+
+
+static func stage_cost(stage: StringName) -> int:
+	match stage:
+		&"plan_state", &"workers", STAGE_PLACE, &"build", &"train":
+			return STAGE_COST_HEAVY
+		&"plan", &"research", STAGE_ATTACK:
+			return STAGE_COST_MEDIUM
+		_:
+			return STAGE_COST_LIGHT
 
 var _ai: SkirmishAiController = null
 ## Remaining stages of the current decision, in execution order.
@@ -22,8 +38,13 @@ var _stages: Array[StringName] = []
 ## Remaining stages this advance() call may execute (-1 = unlimited). The
 ## central [SkirmishAiManager] hands out a shared per-tick budget across AIs.
 var _stage_budget: int = -1
+## Independent global route-batch allowance for this controller tick
+## (-1 = legacy/unlimited, 0 = no new route batch, >0 = batches allowed).
+var _route_budget_allowance: int = -1
 ## Stages/budgeted actions actually executed during the current advance() call.
 var _stages_used: int = 0
+## Route batches planned during the current advance() call.
+var _last_routes_planned: int = 0
 
 
 func _init(ai: SkirmishAiController) -> void:
@@ -34,6 +55,7 @@ func reset_timers() -> void:
 	_ai._invalidate_world_cache()
 	_ai._placement_cache.clear()
 	_ai._placement_planner._failed_until.clear()
+	_ai._placement_planner._scan_cursor.clear()
 	_ai._threat_evaluation_fresh = false
 	_ai._elapsed = 0.0
 	var stagger: float = _stagger_fraction()
@@ -42,6 +64,9 @@ func reset_timers() -> void:
 	_ai._attack_last_target_id = 0
 	_ai._attack_last_target_health = -1.0
 	_ai._attack_last_centroid = Vector3.INF
+	_ai._idle_fighter_since.clear()
+	_ai._ffa_reserved_target_id = 0
+	_ai._ffa_reserved_target_until = -1.0
 	_ai._drill_timer = _ai.DRILL_INTERVAL_SECONDS
 	_ai._drill_rotation = 0
 	_ai._train_rotation = 0
@@ -62,14 +87,26 @@ func reset_timers() -> void:
 	_ai._retreat_cooldown = 0.0
 	_ai._last_morale_summary = {}
 	_ai._observed_enemy_entries = []
+	_ai._threat_vector_memory.clear()
+	_ai._threat_vector_ratios.clear()
+	_ai._wave_target_power = 0.0
+	_ai._wave_muster_since = -1.0
+	_ai._local_retreat_position = Vector3.INF
 	_ai._site_target_site_id = &""
 	_ai._site_target_position = Vector3.INF
+	_ai._site_crisis_mode = false
+	_ai._site_crisis_site_id = &""
+	_ai._site_crisis_position = Vector3.INF
+	_ai._site_crisis_active_until = -1.0
+	_ai._site_crisis_cooldown_until = -1.0
 	_ai._home_defending = false
 	_ai._repair_timer = 0.0
 	_ai._cancel_prod_timer = 0.0
 	_ai._last_defend_point = Vector3.INF
 	_ai._naval_crossing.reset()
 	_ai._colony_planner.reset()
+	_ai._forward_base_planner.reset()
+	_ai._wall_planner.reset()
 	_ai._bridge_planner.reset()
 	_ai._army_rally.reset()
 	_ai._action_memory.reset()
@@ -111,23 +148,31 @@ func advance(delta: float) -> void:
 ## Budgeted live-tick advance used by [SkirmishAiManager]: timers always
 ## advance, but at most [param stage_budget] decision stages/actions run.
 ## Returns the number of budget units consumed (0 when only timers advanced).
-func advance_budgeted(delta: float, stage_budget: int) -> int:
+func advance_budgeted(delta: float, stage_budget: int, route_budget: int = -1) -> int:
 	var budget: int = maxi(stage_budget, 0)
 	var prof: ProfilerScript = _ai._profiler as ProfilerScript
 	if prof == null:
-		var used: int = _advance_impl(delta, null, budget)
+		var used: int = _advance_impl(delta, null, budget, route_budget)
 		_ai._order_gate().end_tick()
 		return used
 	var start: int = prof.mark()
-	var used_prof: int = _advance_impl(delta, prof, budget)
+	var used_prof: int = _advance_impl(delta, prof, budget, route_budget)
 	_ai._order_gate().end_tick()
 	prof.record_tick(float(prof.mark() - start) / 1000.0)
 	return used_prof
 
 
-func _advance_impl(delta: float, prof: ProfilerScript, stage_budget: int = -1) -> int:
+func get_last_route_batches() -> int:
+	return _last_routes_planned
+
+
+func _advance_impl(
+	delta: float, prof: ProfilerScript, stage_budget: int = -1, route_budget: int = -1
+) -> int:
 	_stage_budget = stage_budget
+	_route_budget_allowance = route_budget
 	_stages_used = 0
+	_last_routes_planned = 0
 	if not _ai._enabled or _ai._world == null or delta <= 0.0 or not is_finite(delta):
 		return 0
 	if not _ai._world.is_match_started() or _ai._world.is_match_over():
@@ -145,9 +190,9 @@ func _advance_impl(delta: float, prof: ProfilerScript, stage_budget: int = -1) -
 	_ai._attack_wave_cooldown = maxf(_ai._attack_wave_cooldown - active_delta, 0.0)
 	_ai._repair_timer = maxf(_ai._repair_timer - active_delta, 0.0)
 	_ai._cancel_prod_timer = maxf(_ai._cancel_prod_timer - active_delta, 0.0)
-	# Shared tick budget already spent by other AIs: keep timers/route stride
+	# Shared tick budget already spent and no route lane left: keep timers
 	# deterministic without invalidating caches or touching the route gate.
-	if not _has_stage_budget():
+	if not _has_stage_budget() and _route_budget_allowance == 0:
 		_ai._order_gate().note_idle_tick()
 		_ai._conversion_timer -= active_delta
 		return _stages_used
@@ -157,18 +202,13 @@ func _advance_impl(delta: float, prof: ProfilerScript, stage_budget: int = -1) -
 	# Live 30 Hz ticks run one decision stage per tick; coarse steps (tests) run
 	# a whole decision in the same call, in the same order.
 	var live_gate: Variant = null
-	var routes_seen: int = 0
 	if delta < PIPELINE_MAX_DELTA and _ai._order_gate().enabled:
 		live_gate = _ai._order_gate()
-		var can_drain_routes: bool = _has_stage_budget()
-		routes_seen = live_gate.begin_tick(can_drain_routes)
-		if routes_seen > 0:
-			_consume_stage_budget_units(routes_seen * _route_plan_cost_units())
+		var can_drain_routes: bool = _route_budget_allowance != 0
+		live_gate.begin_tick(can_drain_routes)
 		if _has_stage_budget() and _advance_pipelined(prof):
-			_charge_new_routes(live_gate, routes_seen)
+			_last_routes_planned = live_gate.route_batches_this_tick
 			return _stages_used
-		if live_gate != null:
-			routes_seen = _charge_new_routes(live_gate, routes_seen)
 	else:
 		var iterations: int = 0
 		while _ai._decision_timer <= 0.0 and iterations < _ai.MAX_CATCHUP_DECISIONS:
@@ -195,7 +235,7 @@ func _advance_impl(delta: float, prof: ProfilerScript, stage_budget: int = -1) -
 		if prof != null:
 			t2 = prof.lap(&"retarget_attack", t2)
 		if live_gate != null:
-			routes_seen = _charge_new_routes(live_gate, routes_seen)
+			_last_routes_planned = live_gate.route_batches_this_tick
 		if _ai._world.is_match_over():
 			return _stages_used
 	_ai._conversion_timer -= active_delta
@@ -205,23 +245,13 @@ func _advance_impl(delta: float, prof: ProfilerScript, stage_budget: int = -1) -
 		_ai._run_conversion_step()
 		if prof != null:
 			prof.lap(&"conversion", t2)
-		if live_gate != null:
-			routes_seen = _charge_new_routes(live_gate, routes_seen)
+	if live_gate != null:
+		_last_routes_planned = live_gate.route_batches_this_tick
 	return _stages_used
 
 
 func _has_stage_budget() -> bool:
 	return _stage_budget != 0
-
-
-## Charges routes issued inside a stage/action to the shared tick budget so a
-## synchronous route plan never stacks with another AI's work in the same tick.
-func _charge_new_routes(gate: Variant, charged_so_far: int) -> int:
-	var current: int = gate.routes_this_tick
-	var new_routes: int = maxi(current - charged_so_far, 0)
-	if new_routes > 0:
-		_consume_stage_budget_units(new_routes * _route_plan_cost_units())
-	return current
 
 
 func _consume_stage_budget() -> void:
@@ -279,7 +309,16 @@ func _advance_pipelined(prof: ProfilerScript) -> bool:
 		_ai._decision_timer = maxf(_ai._decision_timer + interval, interval * 0.5)
 		_stages.append(STAGE_THREAT)
 		_stages.append_array(CORE_STAGES)
+	if not _stages.is_empty() and not _can_afford_stage(_stages[0]):
+		return false
 	return _run_next_stage(prof, true)
+
+
+## True when the current remaining weighted budget can pay for [param stage].
+func _can_afford_stage(stage: StringName) -> bool:
+	if _stage_budget < 0:
+		return true
+	return _stage_budget >= stage_cost(stage)
 
 
 ## Runs one stage. [param sliced] lets the threat scan span several ticks.
@@ -287,8 +326,10 @@ func _advance_pipelined(prof: ProfilerScript) -> bool:
 func _run_next_stage(prof: ProfilerScript, sliced: bool) -> bool:
 	if not _has_stage_budget():
 		return false
-	_consume_stage_budget()
+	if not _stages.is_empty() and not _can_afford_stage(_stages[0]):
+		return false
 	var stage: StringName = _stages.pop_front()
+	_consume_stage_budget_units(stage_cost(stage))
 	var director: StrategyDirectorScript = _ai._strategy_director
 	var t: int = prof.mark() if prof != null else 0
 	match stage:
@@ -320,10 +361,18 @@ func _run_next_stage(prof: ProfilerScript, sliced: bool) -> bool:
 			director.stage_train()
 		STAGE_PLACE:
 			_ai._construction_planner.place_queued_building()
+			_ai._wall_planner.flush_queued_line()
+			_ai._bridge_planner.flush_queued_build()
+			_ai._forward_base_planner.flush_queued_camp()
 		STAGE_ATTACK:
 			_ai._order_gate().prune()
 			_ai._run_attack_step()
-	if _ai._construction_planner.has_queued_building():
+	if (
+		_ai._construction_planner.has_queued_building()
+		or _ai._wall_planner.has_queued_line()
+		or _ai._bridge_planner.has_queued_build()
+		or _ai._forward_base_planner.has_queued_camp()
+	):
 		_stages.push_front(STAGE_PLACE)
 	if prof != null:
 		prof.lap(StringName("stage.%s" % stage), t)

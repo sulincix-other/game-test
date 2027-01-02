@@ -45,3 +45,8 @@ counter_weights = {
 }
 target_workers = 5
 max_ships = 1
+threat_scan_interval = 5.0
+worker_balance_efficiency = 0.75
+hero_skill_trigger_chance = 0.5
+retreat_enabled = false
+repair_enabled = false

@@ -152,7 +152,10 @@ func run_scenario(tree: SceneTree, scenario: Dictionary) -> Dictionary:
 	world.name = "BalanceSimWorld_%s" % String(scenario.get("name", "run"))
 	root.add_child(world)
 	var roster: MatchRoster = _build_ai_roster(scenario)
-	world.configure(map, {}, {}, roster)
+	# Mirror the normal local-skirmish defaults: territory sites enabled (score
+	# is still combat-only victory; sites drive income, crisis response and
+	# comeback pacing).
+	world.configure(map, {}, {"territory_enabled": true}, roster)
 	world.set_ai_enabled(true)
 	world.set_physics_process(false)
 	world.match_ended.connect(_on_match_ended)

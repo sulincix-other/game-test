@@ -31,7 +31,6 @@ func reset() -> void:
 	_ordered_plan_cache.clear()
 	_ordered_plan_valid = false
 
-
 ## Pure seeded build-order permutation: keeps core economy/military anchors
 ## first, boosts production buildings matching the AI's combined-arms pattern,
 ## boosts Dock on water maps, then deterministically shuffles the rest by
@@ -41,39 +40,13 @@ static func ordered_build_plan_ids(
 	profile_id: StringName,
 	role_needs: Array[StringName],
 	has_water: bool,
-	plan_ids: Array[StringName]
+	plan_ids: Array[StringName],
+	preferred_ids: Array[StringName] = []
 ) -> Array[StringName]:
-	var core: Array[StringName] = []
-	var rest: Array[StringName] = []
-	for building_id: StringName in plan_ids:
-		if BUILD_ORDER_CORE.has(building_id):
-			core.append(building_id)
-		else:
-			rest.append(building_id)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = hash("wars.zurna.ai.build.%d.%s" % [seed_value, String(profile_id)])
-	for index: int in range(rest.size() - 1, 0, -1):
-		var swap_index: int = rng.randi_range(0, index)
-		var tmp: StringName = rest[index]
-		rest[index] = rest[swap_index]
-		rest[swap_index] = tmp
-	var boosted: Array[StringName] = []
-	for role: StringName in role_needs:
-		var hinted: Array = ROLE_NEED_BUILDINGS.get(role, []) as Array
-		for raw_id: Variant in hinted:
-			var hinted_id: StringName = raw_id as StringName
-			if rest.has(hinted_id) and not boosted.has(hinted_id):
-				boosted.append(hinted_id)
-	if has_water and rest.has(&"building.dock") and not boosted.has(&"building.dock"):
-		boosted.append(&"building.dock")
-	for raw_id: Variant in boosted:
-		var boosted_id: StringName = raw_id as StringName
-		rest.erase(boosted_id)
-	var ordered: Array[StringName] = []
-	ordered.append_array(core)
-	ordered.append_array(boosted)
-	ordered.append_array(rest)
-	return ordered
+	return AiDoctrineRules.order_build_plan_ids(
+		seed_value, profile_id, role_needs, has_water, plan_ids, preferred_ids,
+		ROLE_NEED_BUILDINGS
+	)
 
 
 func _ordered_build_plan() -> Array[Dictionary]:
@@ -85,9 +58,19 @@ func _ordered_build_plan() -> Array[Dictionary]:
 		var building_id: StringName = entry["id"] as StringName
 		plan_ids.append(building_id)
 		entries_by_id[building_id] = entry
+	var preferred_ids: Array[StringName] = []
+	# Rush keeps its legacy seeded role-boost order; other doctrines apply
+	# authored build priorities after their opening signature.
+	if _ai._profile != null and _ai.get_profile_id() != AiDoctrineRules.PROFILE_RUSH:
+		for raw_id: StringName in _ai._profile.build_priorities:
+			if not preferred_ids.has(raw_id):
+				preferred_ids.append(raw_id)
+		for raw_id: StringName in _ai._profile.preferred_buildings:
+			if not preferred_ids.has(raw_id):
+				preferred_ids.append(raw_id)
 	var ordered_ids: Array[StringName] = ordered_build_plan_ids(
 		_ai._planning_seed(), _ai.get_profile_id(), _ai._desired_composition_roles(),
-		_ai._has_meaningful_naval_water(), plan_ids
+		_ai._has_meaningful_naval_water(), plan_ids, preferred_ids
 	)
 	_ordered_plan_cache.clear()
 	for building_id: StringName in ordered_ids:
@@ -99,6 +82,8 @@ func _ordered_build_plan() -> Array[Dictionary]:
 func _has_unfinished_own_building() -> bool:
 	for building: BuildingEntity in _ai._own_buildings():
 		if not building.is_constructed() and _ai._query_cache._on_home_island(building.position):
+			if _ai._forward_base_planner.owns_position(building.position):
+				continue
 			return true
 	return false
 
@@ -107,6 +92,8 @@ func _assign_builders_to_unfinished() -> void:
 	var building: BuildingEntity = null
 	for candidate: BuildingEntity in _ai._own_buildings():
 		if not candidate.is_constructed() and _ai._query_cache._on_home_island(candidate.position):
+			if _ai._forward_base_planner.owns_position(candidate.position):
+				continue
 			building = candidate
 			break
 	if building == null:
@@ -143,6 +130,38 @@ func _assign_builders_to_unfinished() -> void:
 		_ai._action_memory.record_failure(key, _ai._elapsed, "assign_failed")
 
 
+func _task_force_pending() -> bool:
+	return _ai._colony_planner.is_island_map() and _ai._naval_crossing.is_task_force_pending()
+
+## Island/sea task-force freeze: only Resource Camp, first Barracks, Dock and
+## emergency Houses may start until the mandatory task force has landed.
+func is_naval_task_force_freeze() -> bool:
+	return (
+		_ai != null
+		and _ai._colony_planner.is_island_map()
+		and _ai._get_own_town_center() != null
+		and not _ai._naval_crossing.is_task_force_launched()
+	)
+
+
+func _naval_freeze_blocks(building_id: StringName, barracks_count: int) -> bool:
+	if not is_naval_task_force_freeze():
+		return false
+	match building_id:
+		&"building.resource_camp":
+			return _ai._count_own_buildings(&"building.resource_camp") >= 1
+		&"building.barracks":
+			return barracks_count >= 1
+		&"building.dock":
+			return false
+		&"building.house":
+			# Cramped island openings must put Dock + Transport first; the Town
+			# Center alone covers the 9-pop opening (4 workers + 4 soldiers + hero).
+			return true
+		_:
+			return true
+
+
 func _try_start_dock_if_feudal() -> bool:
 	if not _ai._has_meaningful_naval_water():
 		_ai._dock_rush_active = false
@@ -153,10 +172,12 @@ func _try_start_dock_if_feudal() -> bool:
 	if _ai._count_own_buildings(&"building.dock") > 0:
 		_ai._dock_rush_active = false
 		return false
-	# Explicit crossing policy: when the enemy HQ is on another island, the
-	# Dock chain jumps ahead of age-saving/required structures (and overrides
-	# max_ships=0) so a transport can be built without stalling behind tech.
-	var crossing_priority: bool = _ai._requires_naval_crossing()
+	# Tur 4 naval priority: island/archipelago/sea maps (or a home island with
+	# <50% resource share) put the Dock chain 2.0x ahead of land build order;
+	# the mandatory amphibious task force also requires it even when enemies
+	# share the home island.
+	var naval_priority: bool = _ai._colony_planner.is_naval_priority_map()
+	var crossing_priority: bool = _ai._requires_naval_crossing() or naval_priority or _task_force_pending()
 	if crossing_priority:
 		_ai._dock_rush_active = true
 	if _ai._is_saving_for_age() and not crossing_priority:
@@ -176,13 +197,15 @@ func _try_start_dock_if_feudal() -> bool:
 	var builder: SkirmishUnitEntity = _pick_builder_worker()
 	if builder == null:
 		return _ai._dock_rush_active
+	var spot: Vector3 = _ai._find_placement(resolved_id)
 	if not _can_afford_building(resolved_id):
-		if _ai._dock_rush_active and is_finite(_ai._find_placement(resolved_id).x):
+		if _ai._dock_rush_active and is_finite(spot.x):
 			return true
-		return false
-	if not is_finite(_ai._find_placement(resolved_id).x):
-		_ai._dock_rush_active = false
-		return false
+		return _ai._dock_rush_active
+	if not is_finite(spot.x):
+		# A partial 28-candidate coast scan resumes on the next decision; keep
+		# the rush flag so optional land spending does not steal the dock wood.
+		return _ai._dock_rush_active
 	if _try_start_building(builder, &"building.dock"):
 		_ai._dock_rush_active = resolved_id != &"building.dock"
 		return true
@@ -190,7 +213,12 @@ func _try_start_dock_if_feudal() -> bool:
 
 
 func _try_build_early_farms() -> bool:
-	if _ai._elapsed < _ai.AGE_START_SECONDS or _ai._colony_planner.is_saving_for_depot():
+	if _ai._elapsed < _ai.AGE_START_SECONDS or _ai._colony_planner.is_saving_for_depot() \
+			or _ai._forward_base_planner.is_saving_for_camp():
+		return false
+	if is_naval_task_force_freeze() or _ai._is_castle_bank_sprint() or _ai._is_late_match_escalation():
+		return false
+	if _task_force_pending() and not _ai._naval_crossing.has_transport_or_queued():
 		return false
 	if not _ai._world.is_building_unlocked(_ai._player_id, _ai.FARM_BUILDING_ID):
 		return false
@@ -212,8 +240,7 @@ func _try_build_early_farms() -> bool:
 	return _try_start_building(builder, _ai.FARM_BUILDING_ID)
 
 
-## True when [param cost] leaves enough resources for an unaffordable pending
-## required/gate building (never starves Barracks/Blacksmith/Workshop banks).
+## True when [param cost] preserves an unaffordable pending required building.
 func _can_spend_preserving_pending(cost: Dictionary) -> bool:
 	if not _ai._is_saving_for_required_building():
 		return true
@@ -229,7 +256,12 @@ func _can_spend_preserving_pending(cost: Dictionary) -> bool:
 
 
 func _try_build_aura_field() -> bool:
-	if _ai._elapsed < _ai.AGE_START_SECONDS or _ai._colony_planner.is_saving_for_depot():
+	if _ai._elapsed < _ai.AGE_START_SECONDS or _ai._colony_planner.is_saving_for_depot() \
+			or _ai._forward_base_planner.is_saving_for_camp():
+		return false
+	if is_naval_task_force_freeze() or _ai._is_castle_bank_sprint() or _ai._is_late_match_escalation():
+		return false
+	if _task_force_pending() and not _ai._naval_crossing.has_transport_or_queued():
 		return false
 	if not _ai._world.is_building_unlocked(_ai._player_id, _ai.FIELD_BUILDING_ID):
 		return false
@@ -278,6 +310,8 @@ func _try_rebuild_town_center() -> void:
 		if not is_finite(_ai._home_position.x):
 			_ai._home_position = camp.position
 		return
+	if _ai._world.is_player_exposed(_ai._player_id):
+		return
 	if not is_finite(_ai._home_position.x):
 		return
 	var builder: SkirmishUnitEntity = _pick_builder_worker()
@@ -294,34 +328,64 @@ func _try_start_construction() -> void:
 	var builder: SkirmishUnitEntity = _pick_builder_worker()
 	if builder == null:
 		return
-	if _wants_nation_unique_building():
+	var task_force_pending: bool = _task_force_pending()
+	var naval_freeze: bool = is_naval_task_force_freeze()
+	var barracks_count: int = _ai._count_own_buildings(&"building.barracks")
+	if task_force_pending and barracks_count <= 0 \
+			and _ai._world.is_building_unlocked(_ai._player_id, &"building.barracks"):
+		# First Barracks is the only land military structure allowed while the
+		# mandatory amphibious task force is pending; save wood for it before
+		# spending on optional economy structures.
+		if _try_start_building(builder, &"building.barracks"):
+			return
+		return
+	if task_force_pending and not _ai._naval_crossing.has_transport_or_queued():
+		# Bank wood/gold for the first transport before optional land buildings;
+		# training the 4-soldier task force continues in stage_train.
+		return
+	if (
+		not naval_freeze and not _ai._is_castle_bank_sprint()
+		and not _ai._is_late_match_escalation()
+		and _wants_nation_unique_building()
+	):
 		if _try_start_building(builder, _nation_unique_building_id()):
 			return
 	var required_id: StringName = _ai._required_building_for_next_age()
 	if required_id != &"" and _ai._world.is_building_unlocked(_ai._player_id, required_id):
+		var required_blocked: bool = task_force_pending and AiNavalPriorityRules.blocks_land_building(
+			required_id, barracks_count
+		)
 		var resolved_required: StringName = _resolve_prerequisite_building(required_id)
-		if resolved_required != &"" and is_finite(_ai._find_placement(resolved_required).x):
+		if not required_blocked and resolved_required != &"" and is_finite(_ai._find_placement(resolved_required).x):
 			if not _can_afford_building(resolved_required):
 				return
 			if _try_start_building(builder, required_id):
 				return
-	# Near the population cap, add a House before optional plan entries.
 	if _ai_wants_house_now() and _try_start_building(builder, _ai.HOUSE_BUILDING_ID):
 		return
-	# Landed settlers waiting for their camp wood pause optional buildings
-	# (required age structures, nation unique and Houses above still proceed).
-	if _ai._colony_planner.is_saving_for_depot():
+	# Landed settlers / a forward party waiting for camp wood pause optional buildings.
+	if _ai._colony_planner.is_saving_for_depot() or _ai._forward_base_planner.is_saving_for_camp():
+		return
+	if _ai._is_castle_bank_sprint() or _ai._is_late_match_escalation():
+		# Keep Workers gathering for the Castle bank / late army instead of
+		# starting optional construction after the required age structures.
+		if _ai_wants_house_now():
+			_try_start_building(builder, _ai.HOUSE_BUILDING_ID)
 		return
 	# Extra production buildings scale in once the core build order is done.
-	if _core_plan_satisfied() and _try_start_extra_production(builder):
+	if not naval_freeze and _core_plan_satisfied() and _try_start_extra_production(builder):
 		return
 	var new_types_started: int = 0
 	for entry: Dictionary in _ordered_build_plan():
 		var building_id: StringName = entry["id"] as StringName
 		if building_id == &"building.dock" and not _ai._has_meaningful_naval_water():
 			continue
+		if task_force_pending and AiNavalPriorityRules.blocks_land_building(building_id, barracks_count):
+			continue
+		if _naval_freeze_blocks(building_id, barracks_count):
+			continue
 		if building_id == _ai.NATION_UNIQUE_PLAN_ANCHOR and _wants_nation_unique_building():
-			if _try_start_building(builder, _nation_unique_building_id()):
+			if not naval_freeze and _try_start_building(builder, _nation_unique_building_id()):
 				return
 		var target_count: int = _plan_target_count(entry)
 		if _ai._count_own_buildings(building_id) >= target_count:
@@ -338,6 +402,8 @@ func _try_start_construction() -> void:
 		var resolved_id: StringName = _resolve_prerequisite_building(building_id)
 		if resolved_id == &"":
 			continue
+		if task_force_pending and AiNavalPriorityRules.blocks_land_building(resolved_id, barracks_count):
+			continue
 		if not _can_afford_building(resolved_id):
 			if is_finite(_ai._find_placement(resolved_id).x):
 				return
@@ -352,7 +418,7 @@ func _try_start_construction() -> void:
 			return
 		if is_wave2:
 			new_types_started += 1
-	if _core_plan_satisfied() and _try_start_extra_production(builder):
+	if not naval_freeze and _core_plan_satisfied() and _try_start_extra_production(builder):
 		return
 
 
@@ -518,7 +584,10 @@ func _resolve_prerequisite_building(building_id: StringName) -> StringName:
 
 
 func _try_fortifications() -> void:
-	if _ai._colony_planner.is_saving_for_depot():
+	if _ai._colony_planner.is_saving_for_depot() or is_naval_task_force_freeze():
+		return
+	var preferred_towers: int = 2 if AiDoctrineRules.max_towers(_ai.get_profile_id(), _ai._profile) > _ai.MAX_TOWERS else 0
+	if _count_towers() < preferred_towers and _try_build_extra_watchtower():
 		return
 	if _try_upgrade_towers():
 		return
@@ -559,6 +628,8 @@ func _try_upgrade_towers() -> bool:
 
 
 func _try_upgrade_economy_buildings() -> bool:
+	if is_naval_task_force_freeze():
+		return false
 	for source_id: StringName in _ai.ECONOMY_UPGRADE_SOURCES:
 		for building: BuildingEntity in _ai._own_buildings():
 			if not building.is_alive() or not building.is_constructed() or building.is_upgrading():
@@ -598,6 +669,8 @@ func _try_upgrade_economy_buildings() -> bool:
 ## only copy when no second exists. At most one world validation and one
 ## request per decision (bounded cost); one conversion per target id.
 func _try_conversion_upgrades() -> bool:
+	if is_naval_task_force_freeze():
+		return false
 	var pending_sources: Array[StringName] = []
 	for entry: Dictionary in _ai.CONVERSION_UPGRADE_PLAN:
 		var target_id: StringName = entry["target"] as StringName
@@ -745,6 +818,8 @@ func _tier_added_start_index(
 
 
 func _try_upgrade_production_buildings() -> bool:
+	if is_naval_task_force_freeze():
+		return false
 	for base_id: StringName in _ai.PRODUCTION_TIER_BASE_IDS:
 		var family: Array[StringName] = SkirmishContentRegistry.get_building_family_ids(base_id)
 		for building: BuildingEntity in _ai._own_buildings():
@@ -777,13 +852,15 @@ func _try_upgrade_production_buildings() -> bool:
 
 
 func _try_build_extra_watchtower() -> bool:
-	if _count_towers() >= _ai.MAX_TOWERS:
+	var tower_cap: int = AiDoctrineRules.max_towers(_ai.get_profile_id(), _ai._profile)
+	if _count_towers() >= tower_cap:
 		return false
 	if not _has_constructed_military_production():
 		return false
 	var resources: Dictionary = _ai._world.get_player_resources(_ai._player_id)
+	var min_wood: int = AiDoctrineRules.tower_min_wood(_ai.get_profile_id(), _ai._profile)
 	if (
-		int(resources.get("wood", 0)) < _ai.WATCHTOWER_MIN_WOOD
+		int(resources.get("wood", 0)) < min_wood
 		or int(resources.get("stone", 0)) < _ai.WATCHTOWER_MIN_STONE
 	):
 		return false
@@ -908,7 +985,14 @@ func _pick_builder_worker() -> SkirmishUnitEntity:
 	var workers: Array[SkirmishUnitEntity] = _ai._own_workers()
 	if workers.is_empty():
 		return null
+	var fallback: SkirmishUnitEntity = null
 	for worker: SkirmishUnitEntity in workers:
+		if worker == null or not worker.is_alive():
+			continue
+		if _ai._forward_base_planner.is_locked_worker(worker.entity_id):
+			continue
+		if fallback == null:
+			fallback = worker
 		if worker.get_specialization() == _ai.SPECIALIZATION_BUILDER:
 			return worker
-	return workers[0]
+	return fallback

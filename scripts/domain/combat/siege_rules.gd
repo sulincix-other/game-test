@@ -12,6 +12,8 @@ const NON_SIEGE_VS_WALL_MULTIPLIER: float = 0.5
 const SIEGE_ROLE_VS_WALL_MULTIPLIER: float = 1.25
 ## Bonus when the attacker's role is `siege` and the target is fortified (non-wall).
 const SIEGE_ROLE_VS_FORTIFIED_MULTIPLIER: float = 1.2
+## Tur 5: siege-role units also deal +25% to ordinary buildings (incl. Town Center).
+const SIEGE_ROLE_VS_BUILDING_MULTIPLIER: float = 1.25
 ## Multiplicative bonuses keyed by attacker tags (ram, bombard, artillery, sunder).
 const WALL_TAG_BONUSES: Dictionary = {
 	&"ram": 1.6,
@@ -93,6 +95,12 @@ static func get_wall_damage_multiplier(attacker_def: Variant, target_def: Varian
 	var wall: bool = is_wall_definition(target_def)
 	var fortified: bool = is_fortified_definition(target_def)
 	if not wall and not fortified:
+		var target_building_id: Variant = _read_field(target_def, "building_id", null)
+		if (
+			target_building_id is StringName and (target_building_id as StringName) != &""
+			and get_role(attacker_def) == &"siege"
+		):
+			return SIEGE_ROLE_VS_BUILDING_MULTIPLIER
 		return 1.0
 	if typed_context.has("ignore_wall_penalty") and bool(typed_context.get("ignore_wall_penalty", false)):
 		return 1.0

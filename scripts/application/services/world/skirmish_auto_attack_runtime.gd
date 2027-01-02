@@ -56,6 +56,8 @@ var _flat_tails: PackedInt32Array = PackedInt32Array()
 var _flat_touched: PackedInt32Array = PackedInt32Array()
 var _flat_touched_count: int = 0
 var _flat_next: PackedInt32Array = PackedInt32Array()
+## Per-tick cache of AI owners whose idle auto-acquisition is suppressed.
+var _ai_auto_acquire_suppressed: Dictionary = {}
 var _flat_owner_min_cx: PackedInt32Array = PackedInt32Array()
 var _flat_owner_max_cx: PackedInt32Array = PackedInt32Array()
 var _flat_owner_min_cz: PackedInt32Array = PackedInt32Array()
@@ -98,6 +100,7 @@ func reset() -> void:
 	_flat_touched = PackedInt32Array()
 	_flat_touched_count = 0
 	_owner_world = PackedFloat32Array()
+	_ai_auto_acquire_suppressed.clear()
 
 
 func get_target_id(unit_entity_id: int) -> int:
@@ -118,6 +121,7 @@ func clear_auto_attack(unit_entity_id: int) -> void:
 ## visible hostile unit inside their own vision range.
 
 func tick(units: Array[SkirmishUnitEntity]) -> void:
+	_ai_auto_acquire_suppressed.clear()
 	var fog_enabled: bool = _world.is_fog_enabled()
 	var conversion_service: ConversionService = _world._conversion_service
 	var has_conversion: bool = (
@@ -284,6 +288,8 @@ func tick(units: Array[SkirmishUnitEntity]) -> void:
 		if unit._task != SkirmishUnitEntity.TASK_IDLE:
 			continue
 		if unit._is_worker_cached:
+			continue
+		if _is_ai_auto_acquire_suppressed(snap_owner):
 			continue
 		if has_conversion and conversion_service.is_channeling(snap_id):
 			continue
@@ -551,6 +557,32 @@ func tick(units: Array[SkirmishUnitEntity]) -> void:
 		unit.order_attack(acquired_id)
 
 
+## Shared-island opening (island8) packs bases close enough that ordinary idle
+## auto-acquire snipes neighbouring workers before the AI can assemble its
+## Turn 4 amphibious task force. AI seats on a contested shared island do not
+## auto-acquire during Outpost/Feudal (explicit AI defend/attack orders still
+## work); Castle age resumes normal rule behavior. Human players are unaffected.
+func _is_ai_auto_acquire_suppressed(player_id: int) -> bool:
+	if _ai_auto_acquire_suppressed.has(player_id):
+		return bool(_ai_auto_acquire_suppressed[player_id])
+	var suppressed: bool = false
+	if (
+		_world != null and player_id > 0
+		and _world.has_method("is_ai_player")
+		and bool(_world.call("is_ai_player", player_id))
+		and _world.has_method("get_map_definition")
+		and _world.has_method("get_ai_controller")
+	):
+		var definition: MapDefinition = _world.call("get_map_definition") as MapDefinition
+		if definition != null and definition.has_ocean() and definition.land_centers.size() >= 2:
+			var controller: SkirmishAiController = _world.call("get_ai_controller", player_id) as SkirmishAiController
+			if controller != null and controller._own_age_order() <= 2:
+				var crossing: AiNavalCrossing = controller._naval_crossing
+				suppressed = crossing._hostile_islands().has(crossing.home_island())
+	_ai_auto_acquire_suppressed[player_id] = suppressed
+	return suppressed
+
+
 ## Cheap pre-pass: skips the per-owner spatial grid build when no unit can
 ## acquire a target this tick (the common case once a melee is engaged).
 func _has_idle_candidates(
@@ -564,6 +596,8 @@ func _has_idle_candidates(
 		if unit_state == null or not unit_state._is_alive:
 			continue
 		if unit._task != SkirmishUnitEntity.TASK_IDLE or unit._is_worker_cached:
+			continue
+		if _is_ai_auto_acquire_suppressed(unit.owner_player_id):
 			continue
 		if has_conversion and conversion_service.is_channeling(unit.entity_id):
 			continue
@@ -602,7 +636,7 @@ func _validate_running_only(
 		if target == null or not is_instance_valid(target):
 			_state.erase(unit_id)
 			if AutoAttackRules.should_return_to_anchor(record.anchor, unit.position):
-				_world.request_move(unit.owner_player_id, [unit_id] as Array[int], record.anchor)
+				_world.request_move(unit.owner_player_id, [unit_id] as Array[int], record.anchor, &"", false, 224)
 			else:
 				unit.order_stop()
 			continue
@@ -635,7 +669,7 @@ func _validate_running_only(
 			continue
 		_state.erase(unit_id)
 		if AutoAttackRules.should_return_to_anchor(record.anchor, unit.position):
-			_world.request_move(owner_id, [unit_id] as Array[int], record.anchor)
+			_world.request_move(owner_id, [unit_id] as Array[int], record.anchor, &"", false, 224)
 		else:
 			unit.order_stop()
 

@@ -121,9 +121,16 @@ func _apply_damage_to_entity(target: Node3D, amount: float, source: Node3D = nul
 		var mount_vulnerability: float = target_unit.get_mount_damage_taken_multiplier()
 		if is_finite(mount_vulnerability) and mount_vulnerability > 0.0:
 			applied_amount *= mount_vulnerability
-		# Formation armor modifier scales incoming unit damage (< 1.0 reduces it).
-		var target_multipliers: Vector4 = _world._formation_multipliers_for(target_unit)
-		applied_amount = _world._formation_scaled_value(applied_amount, target_multipliers.w)
+		# Formation damage-taken modifier scales incoming unit damage. Loose
+		# formation distinguishes siege/AoE (0.65x) from melee (1.15x).
+		var target_formation: StringName = target_unit.get_formation_id()
+		var damage_type: StringName = StringName(
+			resolution.get("damage_type", DamageMatrix.DEFAULT_DAMAGE_TYPE)
+		)
+		var taken_multiplier: float = FormationEffectsRules.get_damage_taken_multiplier(
+			target_formation, attacker_def, damage_type
+		)
+		applied_amount = _world._formation_scaled_value(applied_amount, taken_multiplier)
 	if applied_amount <= 0.0 or not is_finite(applied_amount):
 		return
 	if target_animal != null:
@@ -146,6 +153,20 @@ func _apply_damage_to_entity(target: Node3D, amount: float, source: Node3D = nul
 		state = target_building.get_state()
 		target_owner = target_building.owner_player_id
 	if state == null:
+		return
+	if target_building != null and target_owner > 0:
+		if _world.is_pure_combat_reveal_active():
+			applied_amount *= PureCombatRevealRules.building_damage_multiplier(true)
+		elif _world.is_player_exposed(target_owner):
+			applied_amount = CollapseRules.apply_building_damage(applied_amount, true)
+		var closure_multiplier: float = LargeMatchClosureRules.building_damage_multiplier(
+			_world.get_active_player_count(),
+			_world._territory_service.is_enabled(),
+			_world._match_elapsed_seconds
+		)
+		if closure_multiplier > 1.0:
+			applied_amount *= closure_multiplier
+	if applied_amount <= 0.0 or not is_finite(applied_amount):
 		return
 	var morale_enabled: bool = _world._combat_resolver.is_morale_enabled()
 	var health_before: float = state.get_current_health()

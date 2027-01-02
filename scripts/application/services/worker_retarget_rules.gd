@@ -6,6 +6,9 @@ extends RefCounted
 
 ## Minimum milliseconds between identical depletion notices per player/kind.
 const NOTICE_THROTTLE_MS: int = 2500
+## Depleted-node auto-retarget searches only this planar radius (metres).
+const RETARGET_RADIUS: float = 12.0
+const RETARGET_RADIUS_SQ: float = RETARGET_RADIUS * RETARGET_RADIUS
 
 
 ## Display label for a banked resource kind ("Wood", "Stone", "Gold", "Food").
@@ -50,10 +53,12 @@ static func is_valid_retarget_node(
 		return false
 	if node_deposit_kind(node) != deposit_kind:
 		return false
+	var player_id: int = worker.owner_player_id
+	if not ResourceAgeRules.is_unlocked(world, player_id, node.get_gathered_kind()):
+		return false
 	var naval_worker: bool = worker.definition != null and worker.definition.is_naval()
 	if node.is_naval_kind() != naval_worker:
 		return false
-	var player_id: int = worker.owner_player_id
 	if world.has_method("is_entity_visible_to"):
 		if not bool(world.call("is_entity_visible_to", player_id, node)):
 			return false
@@ -84,6 +89,8 @@ static func find_nearest(
 		return null
 	if deposit_kind == &"" or not world.has_method("get_resource_nodes"):
 		return null
+	if world.has_method("collect_resource_nodes_in_rect"):
+		return _find_nearest_spatial(world, worker, deposit_kind, exclude_ids)
 	var raw: Variant = world.call("get_resource_nodes")
 	if not (raw is Array):
 		return null
@@ -101,11 +108,76 @@ static func find_nearest(
 		var dx: float = node.global_position.x - worker.global_position.x
 		var dz: float = node.global_position.z - worker.global_position.z
 		var distance: float = dx * dx + dz * dz
+		if distance > RETARGET_RADIUS_SQ:
+			continue
 		var closer: bool = distance < best_distance - 0.000001
 		var tie: bool = absf(distance - best_distance) <= 0.000001 and node.entity_id < best_id
 		if best == null or closer or tie:
 			best = node
 			best_distance = distance
+			best_id = node.entity_id
+	return best
+
+
+## Radius-bounded spatial query over the shared World3ResourceIndex 4 m cells.
+## Deterministic result equals the full eligible-node scan: nearest planar
+## squared distance, ties broken by lowest entity_id, within RETARGET_RADIUS.
+static func _find_nearest_spatial(
+	world: Object, worker: SkirmishUnitEntity, deposit_kind: StringName,
+	exclude_ids: Array[int]
+) -> ResourceNodeEntity:
+	var origin: Vector3 = worker.global_position
+	var rect := Rect2(
+		origin.x - RETARGET_RADIUS, origin.z - RETARGET_RADIUS,
+		RETARGET_RADIUS * 2.0, RETARGET_RADIUS * 2.0
+	)
+	var candidates: Array[ResourceNodeEntity] = []
+	world.call("collect_resource_nodes_in_rect", rect, candidates, false)
+	var best: ResourceNodeEntity = null
+	var best_distance: float = INF
+	var best_id: int = 0
+	for node: ResourceNodeEntity in candidates:
+		if node == null or not is_instance_valid(node) or exclude_ids.has(node.entity_id):
+			continue
+		var dx: float = node.global_position.x - origin.x
+		var dz: float = node.global_position.z - origin.z
+		var distance: float = dx * dx + dz * dz
+		if distance > RETARGET_RADIUS_SQ:
+			continue
+		if not is_valid_retarget_node(world, worker, node, deposit_kind):
+			continue
+		var closer: bool = distance < best_distance - 0.000001
+		var tie: bool = absf(distance - best_distance) <= 0.000001 and node.entity_id < best_id
+		if best == null or closer or tie:
+			best = node
+			best_distance = distance
+			best_id = node.entity_id
+	if best != null:
+		return best
+	# Fallback for worlds whose spatial index is not populated in fixtures.
+	if not world.has_method("get_resource_nodes"):
+		return null
+	var raw: Variant = world.call("get_resource_nodes")
+	if not (raw is Array):
+		return null
+	for entry: Variant in raw as Array:
+		if not (entry is ResourceNodeEntity):
+			continue
+		var node: ResourceNodeEntity = entry as ResourceNodeEntity
+		if exclude_ids.has(node.entity_id):
+			continue
+		var dx2: float = node.global_position.x - origin.x
+		var dz2: float = node.global_position.z - origin.z
+		var distance2: float = dx2 * dx2 + dz2 * dz2
+		if distance2 > RETARGET_RADIUS_SQ:
+			continue
+		if not is_valid_retarget_node(world, worker, node, deposit_kind):
+			continue
+		var closer2: bool = distance2 < best_distance - 0.000001
+		var tie2: bool = absf(distance2 - best_distance) <= 0.000001 and node.entity_id < best_id
+		if best == null or closer2 or tie2:
+			best = node
+			best_distance = distance2
 			best_id = node.entity_id
 	return best
 

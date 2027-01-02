@@ -224,14 +224,28 @@ func get_smoke_emitter_entity_ids() -> Array[int]:
 
 
 ## Reconciles building chimney smoke emitters against the world's selectables.
+func _world_tracked_entities() -> Array:
+	if _world == null or not is_instance_valid(_world):
+		return [] as Array
+	if _world.has_method("get_actor_entities"):
+		var actors: Variant = _world.call("get_actor_entities")
+		if actors is Array:
+			return actors as Array
+	if _world.has_method("get_selectables"):
+		var selectables: Variant = _world.call("get_selectables")
+		if selectables is Array:
+			return selectables as Array
+	return [] as Array
+
+
 func reconcile_smoke() -> void:
 	if _world == null or not is_instance_valid(_world):
 		return
-	if not _world.has_method("get_selectables"):
+	if not _world.has_method("get_selectables") and not _world.has_method("get_actor_entities"):
 		return
 	_ensure_pools()
-	var selectables_value: Variant = _world.call("get_selectables")
-	if not (selectables_value is Array):
+	var selectables_value: Array = _world_tracked_entities()
+	if selectables_value.is_empty():
 		return
 	var desired: Dictionary = {}
 	for candidate: Variant in selectables_value as Array:
@@ -348,10 +362,13 @@ func _on_building_signal(_arg: Variant = null, _arg2: Variant = null, _arg3: Var
 
 func _on_entity_spawned(entity: Variant = null) -> void:
 	# Smoke emitters only belong to buildings; unit spawns dirty the worker dust
-	# cache but must not schedule a full selectable smoke reconcile next frame.
+	# cache; resource nodes affect neither and must not force a scan.
 	if entity is BuildingEntity:
 		_reconcile_elapsed = 999.0
-	_workers_dirty = true
+	elif entity is SkirmishUnitEntity or (
+		entity is Node3D and entity.has_method("is_worker") and bool(entity.call("is_worker"))
+	):
+		_workers_dirty = true
 
 
 func _on_entity_removed(entity_id: int) -> void:
@@ -359,9 +376,11 @@ func _on_entity_removed(entity_id: int) -> void:
 		var key: String = String(key_value)
 		if key.begins_with("%d|" % entity_id):
 			_release_smoke_key(key)
+	var was_worker: bool = _worker_elapsed.has(entity_id) or _worker_state.has(entity_id)
 	_worker_elapsed.erase(entity_id)
 	_worker_state.erase(entity_id)
-	_workers_dirty = true
+	if was_worker:
+		_workers_dirty = true
 
 
 func _ensure_pools() -> void:
@@ -449,12 +468,12 @@ func _release_smoke_key(key: String) -> void:
 
 func _refresh_worker_cache() -> void:
 	_workers_cache.clear()
-	if _world == null or not is_instance_valid(_world) or not _world.has_method("get_selectables"):
+	if _world == null or not is_instance_valid(_world):
 		return
-	var selectables_value: Variant = _world.call("get_selectables")
-	if not (selectables_value is Array):
+	var selectables_value: Array = _world_tracked_entities()
+	if selectables_value.is_empty():
 		return
-	for candidate: Variant in selectables_value as Array:
+	for candidate: Variant in selectables_value:
 		var entity: Node3D = candidate as Node3D
 		if entity == null or not is_instance_valid(entity):
 			continue
@@ -484,7 +503,7 @@ func get_worker_cache_rebuild_count() -> int:
 func _update_worker_dust(delta: float) -> void:
 	if _world == null or not is_instance_valid(_world):
 		return
-	if not _world.has_method("get_selectables"):
+	if not _world.has_method("get_selectables") and not _world.has_method("get_actor_entities"):
 		return
 	_ensure_pools()
 	_workers_cache_elapsed += delta

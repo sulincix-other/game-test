@@ -22,6 +22,7 @@ const HEALTH_DROP_EPSILON: float = 0.0001
 const SHEEP_TRACKER: GDScript = preload("res://scripts/presentation/animation/sheep_tracker.gd")
 const WORKER_SYNC: GDScript = preload("res://scripts/presentation/animation/skirmish_worker_animation_sync.gd")
 const RECONCILE_JOB: GDScript = preload("res://scripts/presentation/animation/animation_reconcile_job.gd")
+const ANIMAL_SYNC: GDScript = preload("res://scripts/presentation/animation/animation_animal_sync.gd")
 const RECONCILE_INTERVAL: float = 0.2
 const ANIMAL_REFRESH_INTERVAL: float = 1.0
 const VISIBILITY_CHECK_INTERVAL: float = 0.5
@@ -45,6 +46,7 @@ var _camera_provider: Callable = Callable()
 var _ambient_animator: BuildingAmbientAnimator = null
 var _reconcile_elapsed: float = RECONCILE_INTERVAL
 var _animal_refresh_elapsed: float = ANIMAL_REFRESH_INTERVAL
+var _wild_anim_accum: float = 0.0
 var _clock: float = 0.0
 var _lod_phase_tick: int = 0
 var _candidate_scratch: Array = []
@@ -183,6 +185,7 @@ func configure(world: Node3D) -> void:
 ## disconnects world signals and forgets the world.
 func detach_all() -> void:
 	_cancel_reconcile_job()
+	_wild_anim_accum = 0.0
 	for entity_id: int in _tracked.keys():
 		var record: SkirmishAnimRecord = _tracked[entity_id] as SkirmishAnimRecord
 		if record != null and record.entity != null and is_instance_valid(record.entity):
@@ -225,9 +228,8 @@ func _connect_world_signal(signal_name: StringName, callback: Callable) -> void:
 func _on_entity_spawned(entity: Variant) -> void:
 	if entity is Node3D and is_instance_valid(entity as Node3D):
 		_ensure_tracked(entity as Node3D)
-	if entity is ResourceNodeEntity:
-		_animal_refresh_elapsed = ANIMAL_REFRESH_INTERVAL
-		_reconcile_elapsed = 999.0
+	if entity is ResourceNodeEntity and ANIMAL_SYNC.is_tracked_resource(entity as ResourceNodeEntity):
+		ANIMAL_SYNC.refresh_single(self, entity as ResourceNodeEntity)
 
 func _on_entity_removed(entity_id: int) -> void:
 	_get_sheep_tracker().retire(entity_id)
@@ -401,22 +403,7 @@ func _refresh_from_world_now() -> void:
 	var job: Variant = RECONCILE_JOB.new(self, selectables)
 	while job.call("step", 0) == null:
 		pass
-	_refresh_animal_trackers(selectables)
-
-func _refresh_animal_trackers(selectables: Array) -> void:
-	if _tracked.size() > 64 and _animal_refresh_elapsed < ANIMAL_REFRESH_INTERVAL:
-		return
-	_animal_refresh_elapsed = 0.0
-	var nodes_list: Array = []
-	if _world != null and is_instance_valid(_world) and _world.has_method("get_resource_nodes"):
-		var nodes_value: Variant = _world.call("get_resource_nodes")
-		if nodes_value is Array:
-			nodes_list = nodes_value as Array
-			_get_fish_tracker().refresh(nodes_list)
-	_candidate_scratch.assign(selectables)
-	_candidate_scratch.append_array(nodes_list)
-	_get_sheep_tracker().refresh(_candidate_scratch)
-	_get_wild_tracker().refresh(_candidate_scratch)
+	ANIMAL_SYNC.refresh_all(self, selectables)
 
 func _begin_sliced_reconcile() -> void:
 	if _world == null or not is_instance_valid(_world) or not _world.has_method("get_selectables"):
@@ -435,7 +422,8 @@ func _step_sliced_reconcile() -> void:
 	var done: Variant = _reconcile_job.call("step", RECONCILE_SLICE_ENTITIES)
 	if done == null: return
 	_reconcile_job = null
-	_refresh_animal_trackers(done as Array)
+	if not _signal_reconcile:
+		ANIMAL_SYNC.refresh_all(self, done as Array)
 
 func _drop_all_records() -> void:
 	for entity_id: int in _tracked.keys():
@@ -762,7 +750,13 @@ func advance(delta: float) -> void:
 			_update_record(record, due_step + deferred_step)
 	get_ambient_animator().advance(step)
 	_get_sheep_tracker().advance(step)
-	_get_wild_tracker().advance(step)
+	# Wild deer/boar animators update on alternating frames with real-time
+	# accumulated delta (same visual speed, half per-frame tracker work).
+	_wild_anim_accum += step
+	if (_lod_phase_tick & 1) == 1 and _wild_anim_accum > 0.0:
+		var wild_step: float = _wild_anim_accum
+		_wild_anim_accum = 0.0
+		_get_wild_tracker().advance(wild_step)
 	_get_fish_tracker().advance(step)
 
 func _record_alive(record: SkirmishAnimRecord) -> bool:

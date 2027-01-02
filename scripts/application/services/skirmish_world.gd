@@ -18,6 +18,8 @@ class AttackRouteState:
 signal match_ended(winner_player_id: int)
 ## Emitted once when an active player owns no alive units or buildings.
 signal player_eliminated(player_id: int)
+## Emitted once when a player loses their last Town Center (natural collapse).
+signal player_exposed(player_id: int)
 signal resources_changed(player_id: int, wood: int, stone: int, gold: int)
 signal gold_changed(player_id: int, gold: int)
 signal food_changed(player_id: int, food: int)
@@ -96,6 +98,8 @@ signal visibility_updated(player_id: int)
 signal livestock_owner_changed(sheep_id: int, previous_owner: int, new_owner: int)
 signal hero_spawned(player_id: int, hero: SkirmishUnitEntity)
 signal hero_died(player_id: int, hero_id: StringName)
+## Emitted when a paid Town Center hero recall cast starts (server-authoritative).
+signal hero_recall_started(player_id: int, hero_id: StringName, seconds: float, position: Vector3)
 signal hero_ranged_shot_fired(shot: Dictionary)
 signal hero_ranged_shot_resolved(shot: Dictionary)
 signal hero_skill_used(payload: Dictionary)
@@ -104,6 +108,8 @@ signal hero_xp_changed(player_id: int, progression: Dictionary)
 signal hero_leveled_up(player_id: int, level: int, unlocked_abilities: Array[StringName])
 signal hero_relic_picked_up(player_id: int, relic_id: StringName, position: Vector3)
 signal hero_relic_dropped(player_id: int, relic_id: StringName, position: Vector3)
+## Emitted 15 s after a dropped relic remains unclaimed (all-player minimap ping).
+signal relic_drop_ping(player_id: int, relic_id: StringName, position: Vector3)
 ## Territory signals (P0-04); only emitted while territory is enabled.
 signal capture_site_owner_changed(site_id: StringName, owner_team: int, capturing_team: int)
 signal capture_site_contested_changed(site_id: StringName, contested: bool)
@@ -205,6 +211,18 @@ const BLOCKED_ATTACK_WALL_SEARCH_RADIUS: float = 2.2
 ## hundreds of attackers do not replan on the same simulation tick.
 const ATTACK_ROUTE_REPLAN_INTERVAL: float = 0.4
 const ATTACK_ROUTE_REPLAN_JITTER_STEPS: int = 6
+## Deterministic per-tick cap on fresh attack path plans so a blocker-version
+## bump cannot force dozens of chasing units to plan A* routes in one tick.
+const MAX_ATTACK_ROUTE_PLANS_PER_TICK: int = 1
+## Bounded A* budget for attack chase routes; partial paths retry on the
+## existing jittered attack-route replan interval.
+const MAX_ATTACK_ROUTE_EXPANSIONS: int = 256
+const MAX_MOVE_REPLAN_ROUTE_PLANS_PER_TICK: int = 1
+const MAX_MOVE_REPLAN_EXPANSIONS: int = 256
+## Deterministic per-tick cap on fresh worker path plans (new gather/deliver/
+## build legs) so retarget/build waves cannot stack multiple A* searches in
+## one tick; builders still route on the next 30 Hz tick.
+const MAX_WORKER_ROUTE_PLANS_PER_TICK: int = 1
 ## Ships must stay at least this far inside any navigable shoreline.
 const SHIP_WATER_MARGIN: float = 0.85
 ## Minimum distance inside navigable water for a ship spawn / free-ship spacing.
@@ -271,6 +289,7 @@ const GATHERED_RESOURCE_KINDS: Array[StringName] = [
 ]
 ## Match reason recorded when an active player resigns/surrenders.
 const MATCH_REASON_RESIGN: StringName = &"resign"
+const MATCH_REASON_COLLAPSE: StringName = &"collapse"
 ## Lower-case resource names used in rally/delivery feedback messages.
 const RESOURCE_KIND_LABELS: Dictionary = {
 	&"wood": "wood", &"stone": "stone", &"gold": "gold", &"food": "food",
@@ -388,6 +407,13 @@ var _ai_manager: SkirmishAiManager = null
 ## Optional Inspector-authored runtime config override (null = load default.tres).
 var _ai_runtime_config: AiRuntimeConfig = null
 var _eliminated_players: Dictionary = {}
+## Players whose last Town Center was destroyed (natural collapse: exposed buildings).
+var _exposed_players: Dictionary = {}
+## player_id -> simulation deadline when the exposed realm collapses.
+var _collapse_deadlines: Dictionary = {}
+## True while a resignation is tearing down the resigner's entities so death
+## handlers do not end/refresh the match prematurely.
+var _resign_elimination_in_progress: bool = false
 var _winner_team_id: int = 0
 var _worker_service: SkirmishWorkerService = null
 var _production_service: SkirmishProductionService = null
@@ -465,6 +491,9 @@ var _wall_gate_pairs: Dictionary = {}
 var _navigation: NavigationService = null
 ## unit entity_id -> cached attack-route approach state.
 var _attack_route_targets: Dictionary = {}
+var _attack_route_plans_this_tick: int = 0
+var _worker_route_plans_this_tick: int = 0
+var _move_replan_plans_this_tick: int = 0
 ## RTS command layer: unit entity_id -> OrderQueue of pending Shift orders.
 var _order_queues: Dictionary = {}
 ## unit entity_id -> active attack-move/patrol state (destination, anchor...).
@@ -644,6 +673,7 @@ func _init() -> void:
 	_hero_rpg_service.hero_leveled_up.connect(_on_hero_rpg_leveled_up)
 	_hero_rpg_service.relic_picked_up.connect(_on_hero_rpg_relic_picked_up)
 	_hero_rpg_service.relic_dropped.connect(_on_hero_rpg_relic_dropped)
+	_hero_rpg_service.relic_drop_ping.connect(_on_hero_rpg_relic_drop_ping)
 	_hero_rpg_service.relic_effects_changed.connect(_on_hero_rpg_relic_effects_changed)
 	_technology_definitions = SkirmishContentRegistry.get_technology_definitions()
 	_technology_service = TechnologyService.new()
@@ -709,6 +739,8 @@ func configure(
 	_fallen_heroes.clear()
 	_sapling_planters.clear()
 	_demolish_states.clear()
+	if _world3_hero != null:
+		_world3_hero.reset()
 	if _hero_rpg_service != null:
 		_hero_rpg_service.reset()
 	_match_options["starting_resources_multiplier"] = GameSettings.STARTING_RESOURCES_DEFAULT_MULTIPLIER
@@ -819,6 +851,21 @@ func _apply_roster_nations() -> void:
 
 func get_active_player_ids() -> Array[int]:
 	return _active_player_ids.duplicate()
+
+
+## Active seat count without allocating the id array (AI budget/planner queries).
+func get_active_player_count() -> int:
+	return _active_player_ids.size()
+
+
+## True for FFA/legacy free-for-all matches (each active seat is its own team).
+func is_ffa_match() -> bool:
+	var count: int = _active_player_ids.size()
+	if _roster == null:
+		return count >= 3
+	return MatchRoster.resolve_effective_team_mode(
+		_roster.team_mode, maxi(count, 2)
+	) == MatchRoster.TEAM_MODE_FFA
 
 
 func is_active_player(player_id: int) -> bool:
@@ -1162,6 +1209,9 @@ func _begin_start_match() -> bool:
 	for active_id: int in _active_player_ids:
 		_resources_gathered[active_id] = _zero_gathered_resources()
 	_eliminated_players.clear()
+	_exposed_players.clear()
+	_collapse_deadlines.clear()
+	_resign_elimination_in_progress = false
 	_next_entity_id = 1
 	_invalidate_live_unit_cache()
 	_unit_spacing.reset()
@@ -1198,6 +1248,8 @@ func _begin_start_match() -> bool:
 		_hero_ranged_service.reset()
 	if _hero_skill_service != null:
 		_hero_skill_service.reset()
+	if _world3_hero != null:
+		_world3_hero.reset()
 	if _hero_rpg_service != null:
 		_hero_rpg_service.reset()
 	_income_accumulators.clear()
@@ -2182,7 +2234,11 @@ func _spawn_building(
 	_initialize_gate_state(building)
 	var blocks_land: bool = _definition_blocks_land_units(definition) or definition.is_bridge or definition.is_ditch
 	if blocks_land:
-		_invalidate_routes()
+		var corner_radius: float = definition.footprint.length() * 0.5
+		var reach: float = corner_radius + UNIT_BODY_RADIUS + 2.0
+		_invalidate_routes_in_rect(Rect2(
+			position.x - reach, position.z - reach, reach * 2.0, reach * 2.0
+		))
 		# Fresh sites AND pre-constructed placements (e.g. starting Town Center,
 		# tests) push every overlapping living land unit out immediately.
 		_push_units_out_of_completed_wall(building)
@@ -2276,6 +2332,9 @@ func _replan_moving_land_units_for_open_gate(gate: BuildingEntity) -> void:
 			continue
 		if _planar_distance_xz(unit.position, gate_pos) > 28.0 and not unit.has_move_via():
 			continue
+		if _move_replan_plans_this_tick >= MAX_MOVE_REPLAN_ROUTE_PLANS_PER_TICK:
+			continue
+		_move_replan_plans_this_tick += 1
 		_replan_unit_route(unit)
 
 
@@ -3069,6 +3128,20 @@ func get_selectables() -> Array[Node3D]:
 	return result
 
 
+## Presentation-active actors (live units + visible buildings) without the
+## ~1,700 resource nodes [method get_selectables] includes for picking. Used by
+## VFX/audio reconciliation so periodic safety scans stay bounded.
+func get_actor_entities() -> Array[Node3D]:
+	var result: Array[Node3D] = []
+	for unit: SkirmishUnitEntity in _unit_entities:
+		if is_instance_valid(unit) and unit._state != null and unit._state._is_alive:
+			result.append(unit)
+	for building: BuildingEntity in _building_entities:
+		if is_instance_valid(building) and building.is_alive() and not building.is_natural_feature():
+			result.append(building)
+	return result
+
+
 ## Selectable entities eligible for right-click/attack target picking.
 ## Completed natural wooden bridges are excluded so clicks over them resolve to
 ## ground move orders; construction sites remain selectable/attackable as sites.
@@ -3531,6 +3604,18 @@ func is_player_eliminated(player_id: int) -> bool:
 	return _eliminated_players.has(player_id)
 
 
+## True after the player's last Town Center was destroyed (natural collapse).
+func is_player_exposed(player_id: int) -> bool:
+	return _exposed_players.has(player_id)
+
+
+## Pure-combat (territory disabled) closure: 13:00+ reveals all buildings.
+func is_pure_combat_reveal_active() -> bool:
+	return PureCombatRevealRules.is_active(
+		_territory_service.is_enabled(), _match_elapsed_seconds
+	)
+
+
 func is_match_started() -> bool:
 	return _match_started
 
@@ -3543,26 +3628,16 @@ func _is_match_live() -> bool:
 
 ## Server-authoritative surrender intent. Accepts only an active, non-eliminated
 ## player in a live match; duplicate/ended/invalid requests return false.
-## Ends the match once through [method _end_match] with reason `resign`.
-## Winner policy: the resigner's team forfeits; the winner is the opposing
-## living team. When several opposing teams remain (FFA), the highest territory
-## score wins (ties -> lowest team id); without territory the lowest opposing
-## team id wins deterministically. The winner player is resolved from that team
-## by [method _winner_player_for_team] (lowest human, else lowest member).
+## Only the resigning player is eliminated (team-continue in 2v2; FFA continues
+## while other players remain). Their remaining entities are removed and the
+## match ends with reason `resign` only when a single living team remains.
 func request_resign(player_id: int) -> bool:
-	if not _is_match_live():
-		return false
-	if not is_active_player(player_id) or is_player_eliminated(player_id):
-		return false
-	var winner_id: int = _resign_winner_player_for(player_id)
-	if winner_id <= 0 or winner_id == player_id:
-		return false
-	_end_match(winner_id, MATCH_REASON_RESIGN)
-	return true
+	return _world3_match.request_resign(player_id)
 
 
-## Deterministic opposing winner for [method request_resign]; 0 when no living
-## hostile player remains.
+## Deterministic opposing winner helper retained for legacy callers/tests;
+## the live resign path eliminates only the resigner and checks last-team
+## standing through [method World3MatchService.request_resign].
 func _resign_winner_player_for(resigning_player_id: int) -> int:
 	var team_scores: Dictionary = (
 		_territory_service.get_team_scores() if _territory_service.is_enabled() else {}
@@ -3618,7 +3693,8 @@ func _collect_owned_workers(player_id: int, entity_ids: Array[int]) -> Array[Ski
 
 func request_move(
 	player_id: int, entity_ids: Array[int], destination: Vector3,
-	formation: StringName = &"", queued: bool = false
+	formation: StringName = &"", queued: bool = false,
+	max_route_expansions: int = 0
 ) -> bool:
 	if not _is_match_live():
 		return false
@@ -3677,14 +3753,18 @@ func request_move(
 		# local offset), so skip group centroid/slot planning.
 		var only_unit: SkirmishUnitEntity = units[0]
 		_clear_command_layer(only_unit.entity_id)
-		if _order_group_move_unit(only_unit, destination, destination):
+		if _order_group_move_unit(
+			only_unit, destination, destination, max_route_expansions
+		):
 			no_path_warned = true
 	else:
 		var slots: Dictionary = _plan_group_slots(units, destination, chosen_formation)
 		for unit: SkirmishUnitEntity in units:
 			_clear_command_layer(unit.entity_id)
 			var target: Vector3 = slots.get(unit.entity_id, destination) as Vector3
-			if _order_group_move_unit(unit, target, destination) and not no_path_warned:
+			if _order_group_move_unit(
+				unit, target, destination, max_route_expansions
+			) and not no_path_warned:
 				no_path_warned = true
 	if no_path_warned:
 		_emit_feedback(player_id, "No path to destination.", true)
@@ -3694,7 +3774,8 @@ func request_move(
 ## Shared per-unit move dispatch for group orders (slots + naval fallback).
 ## Returns true when no complete path exists (warning flag for the caller).
 func _order_group_move_unit(
-	unit: SkirmishUnitEntity, target: Vector3, destination: Vector3
+	unit: SkirmishUnitEntity, target: Vector3, destination: Vector3,
+	max_route_expansions: int = 0
 ) -> bool:
 	_cancel_conversion_for_order(unit)
 	_clear_auto_attack(unit.entity_id)
@@ -3712,15 +3793,20 @@ func _order_group_move_unit(
 				if nearest_water == Vector3.INF:
 					return false
 				target = nearest_water
-		return _order_unit_move_with_route(unit, target, &"naval")
-	return _order_unit_move_with_route(unit, target, &"land")
+		return _order_unit_move_with_route(
+			unit, target, &"naval", max_route_expansions
+		)
+	return _order_unit_move_with_route(
+		unit, target, &"land", max_route_expansions
+	)
 
 
 ## Resolves [param target_world] to a reachable point, plans a deterministic
 ## route for [param unit] and writes both move target and via waypoints.
 ## Returns true when no complete path exists (partial route to nearest cell).
 func _order_unit_move_with_route(
-	unit: SkirmishUnitEntity, target_world: Vector3, domain: StringName
+	unit: SkirmishUnitEntity, target_world: Vector3, domain: StringName,
+	max_route_expansions: int = 0
 ) -> bool:
 	var radius: float = UNIT_BODY_RADIUS
 	var from2 := Vector2(unit.position.x, unit.position.z)
@@ -3728,9 +3814,17 @@ func _order_unit_move_with_route(
 	var desired2 := Vector2(clamped.x, clamped.z)
 	var resolved: Vector3 = resolve_reachable_destination(from2, desired2, radius, domain)
 	var goal2 := Vector2(resolved.x, resolved.z)
-	var route: Dictionary = _navigation.find_move_route_cached(from2, goal2, radius, domain)
+	var route: Dictionary = _navigation.find_move_route_cached(
+		from2, goal2, radius, domain, max_route_expansions
+	)
 	var no_path: bool = bool(route.get("no_path", false))
-	var final_target: Vector3 = _route_target_vector(route, resolved)
+	# Budget-capped partial routes keep the resolved destination as move target
+	# so the unit walks the planned prefix and continues/replans toward the
+	# real goal instead of stopping at the frontier cell.
+	var final_target: Vector3 = (
+		resolved if max_route_expansions > 0
+		else _route_target_vector(route, resolved)
+	)
 	final_target.y = (
 		get_naval_water_y_at(final_target.x, final_target.z) if domain == &"naval"
 		else get_land_ground_y(final_target.x, final_target.z)
@@ -3742,13 +3836,25 @@ func _order_unit_move_with_route(
 		for point: Variant in (raw_waypoints as Array):
 			typed.append(point as Vector3)
 		unit.set_move_via(typed)
-	return no_path
+	return no_path and max_route_expansions <= 0
 
 
 ## Bumps the dynamic route-blocker version and clears cached land paths.
 func _invalidate_routes() -> void:
 	_building_layout_revision += 1
 	_navigation.invalidate_routes()
+
+
+## Removal-only route topology change: keeps cached detour paths warm.
+func _invalidate_routes_preserve_cache() -> void:
+	_building_layout_revision += 1
+	_navigation.invalidate_routes_preserve_cache()
+
+
+## Localized blocking change: evicts only routes crossing the dirty rect.
+func _invalidate_routes_in_rect(rect: Rect2) -> void:
+	_building_layout_revision += 1
+	_navigation.invalidate_routes_in_rect(rect)
 
 
 ## Builds static terrain masks and the initial dynamic blocker grid at match
@@ -4541,6 +4647,12 @@ func get_age_advance_block_reason(player_id: int) -> StringName:
 	return _world3_nation_tech.get_age_advance_block_reason(player_id)
 
 
+## True when [param player_id] has reached the age required to gather [param kind]
+## (Iron -> Feudal, Mana -> Castle; all other kinds always true).
+func is_resource_kind_unlocked_for_player(player_id: int, kind: StringName) -> bool:
+	return ResourceAgeRules.is_unlocked(self, player_id, kind)
+
+
 # --- Cancel research / repair lifecycle -------------------------------------
 
 func _research_refund_for(player_id: int, tech_id: StringName) -> Dictionary:
@@ -4736,6 +4848,9 @@ func advance(delta: float) -> void:
 	# unit/building effects before production, combat and AI run this step.
 	_world_sim_time += delta
 	_match_elapsed_seconds += delta
+	_world3_ticks._tick_realm_collapse()
+	if not _is_match_live():
+		return
 	_prune_demolition_states()
 	_tick_research(delta)
 	_tick_age_advance(delta)
@@ -4770,6 +4885,8 @@ func advance(delta: float) -> void:
 		_hero_skill_service.tick(delta)
 	if _hero_rpg_service != null:
 		_hero_rpg_service.tick(delta)
+	if _world3_hero != null:
+		_world3_hero.tick(delta)
 	if _conversion_service != null:
 		_conversion_service.advance(delta)
 	if not _is_match_live():
@@ -4850,6 +4967,9 @@ func _tick_units(delta: float) -> void:
 	var morale_enabled: bool = _combat_resolver.is_morale_enabled()
 	_morale_enabled_active = morale_enabled
 	var has_fords: bool = _ford_points_available
+	_attack_route_plans_this_tick = 0
+	_worker_route_plans_this_tick = 0
+	_move_replan_plans_this_tick = 0
 	_wall_attack_blockers.clear()
 	for building: BuildingEntity in _building_entities:
 		if (
@@ -4859,7 +4979,6 @@ func _tick_units(delta: float) -> void:
 			_wall_attack_blockers.append(building)
 	_unit_tick_count += 1
 	_world3_worker_orders.rebuild_tick_tree_occupants(units)
-	var massive_battle: bool = units.size() >= 1024
 	for unit: SkirmishUnitEntity in units:
 		if not is_instance_valid(unit):
 			continue
@@ -4920,10 +5039,10 @@ func _tick_units(delta: float) -> void:
 	# Presentation-visible body spacing: soldiers and ships never stack/overlap.
 	_resolve_unit_spacing(units)
 	# Server-authority safety net: no land unit may remain inside a completed
-	# solid building footprint (spawns, hero input, pushes or edits). Massive
-	# battles run the 2,000-unit scan every 2nd tick (event-driven completion
-	# pushes still run immediately at full cost).
-	if not massive_battle or (_unit_tick_count & 1) == 0:
+	# solid building footprint (spawns, hero input, pushes or edits). Crowded
+	# matches (64+ live units) run the scan on alternating ticks to bound
+	# late-game per-tick work; smaller worlds stay strict every tick.
+	if (_unit_tick_count & 1) == 0 or _unit_entities.size() < 64:
 		_resolve_units_inside_solid_buildings()
 	# Server-authority safety net: no unit, hero, worker, ship or animal may
 	# leave the playable bounds, whatever route, chase or push-out moved it.
@@ -4942,6 +5061,14 @@ func _resolve_unit_spacing(units: Array[SkirmishUnitEntity]) -> void:
 ## Validates running auto-attacks and acquires targets for idle combat units.
 func _tick_auto_attack(units: Array[SkirmishUnitEntity]) -> void:
 	_auto_attack_runtime.tick(units)
+
+
+## Deterministic per-tick worker route-plan allowance (see const cap).
+func _consume_worker_route_plan() -> bool:
+	if _worker_route_plans_this_tick >= MAX_WORKER_ROUTE_PLANS_PER_TICK:
+		return false
+	_worker_route_plans_this_tick += 1
+	return true
 
 
 func _tick_move_task(unit: SkirmishUnitEntity, delta: float) -> void:
@@ -5068,7 +5195,11 @@ func _update_move_stall(unit: SkirmishUnitEntity, goal: Vector3, delta: float) -
 		stall_time = 0.0
 		replanned = false
 		anchor = pos2
-	if stall_time >= MOVE_STALL_REPATH_SECONDS and not replanned:
+	if (
+		stall_time >= MOVE_STALL_REPATH_SECONDS and not replanned
+		and _move_replan_plans_this_tick < MAX_MOVE_REPLAN_ROUTE_PLANS_PER_TICK
+	):
+		_move_replan_plans_this_tick += 1
 		replanned = true
 		if _replan_unit_route(unit):
 			_move_stall_time[unit.entity_id] = {
@@ -5101,8 +5232,9 @@ func _replan_unit_route(unit: SkirmishUnitEntity) -> bool:
 	var resolved: Vector3 = resolve_reachable_destination(
 		from2, Vector2(target.x, target.z), radius, domain
 	)
-	var route: Dictionary = _find_unit_route(
-		from2, Vector2(resolved.x, resolved.z), radius, domain
+	var route: Dictionary = _navigation.find_unit_route(
+		from2, Vector2(resolved.x, resolved.z), radius, domain,
+		MAX_MOVE_REPLAN_EXPANSIONS
 	)
 	var final_target: Vector3 = _route_target_vector(route, resolved)
 	final_target.y = (
@@ -5222,8 +5354,12 @@ func _tick_attack_task(unit: SkirmishUnitEntity, delta: float) -> void:
 				_blocked_attack_time.erase(unit_id)
 			return
 		arrived = true
-	elif not _wall_attack_blockers.is_empty() and _enemy_wall_blocks_attack_line(unit, target):
-		# Keep the classic "blocked attacker turns on the enemy wall" rule.
+	elif (
+		unit.was_step_blocked() and not _wall_attack_blockers.is_empty()
+		and _enemy_wall_blocks_attack_line(unit, target)
+	):
+		# Keep the classic "blocked attacker turns on the enemy wall" rule;
+		# only scan wall blockers once the chase actually stopped at an obstacle.
 		if _attack_route_targets.has(unit_id) or unit.has_move_via():
 			_clear_attack_route(unit)
 		arrived = unit.advance_towards(target_pos, reach, task_delta)
@@ -5301,6 +5437,9 @@ func _ensure_attack_route(unit: SkirmishUnitEntity, target: Node3D, reach: float
 		# planning if terrain/buildings actually block the approach.
 		_set_direct_attack_state(unit_id, target, target_pos)
 		return
+	if _attack_route_plans_this_tick >= MAX_ATTACK_ROUTE_PLANS_PER_TICK:
+		return
+	_attack_route_plans_this_tick += 1
 	var from2 := Vector2(unit.position.x, unit.position.z)
 	var approach: Vector2 = _attack_approach_point(unit, target, reach)
 	# Ships chase on the naval route graph; land-routing a ship target would
@@ -5309,8 +5448,9 @@ func _ensure_attack_route(unit: SkirmishUnitEntity, target: Node3D, reach: float
 	var resolved: Vector3 = resolve_reachable_destination(
 		from2, approach, UNIT_BODY_RADIUS, domain
 	)
-	var route: Dictionary = _find_unit_route(
-		from2, Vector2(resolved.x, resolved.z), UNIT_BODY_RADIUS, domain
+	var route: Dictionary = _navigation.find_move_route_cached(
+		from2, Vector2(resolved.x, resolved.z), UNIT_BODY_RADIUS, domain,
+		MAX_ATTACK_ROUTE_EXPANSIONS
 	)
 	var raw_waypoints: Variant = route.get("waypoints", null)
 	var typed: Array[Vector3] = []
@@ -5399,8 +5539,17 @@ func _enemy_wall_blocks_attack_line(unit: SkirmishUnitEntity, target: Node3D) ->
 			building.definition, building.get_health(), building.get_max_health()
 		):
 			continue
-		if FootprintCollision.segment_intersects(get_building_obb(building), from2, to2, UNIT_BODY_RADIUS):
-			return true
+		if not FootprintCollision.segment_intersects(get_building_obb(building), from2, to2, UNIT_BODY_RADIUS):
+			continue
+		# Non-siege attackers cannot hurt stone+ walls/gates: let the route
+		# planner guide them around the fortification (gap/open flank) instead
+		# of pushing into an unbreakable wall forever.
+		if (
+			SiegeRules.requires_siege_attacker(building.definition)
+			and (unit.definition == null or not SiegeRules.is_siege_attacker(unit.definition))
+		):
+			continue
+		return true
 	return false
 
 
@@ -6380,8 +6529,12 @@ func _on_territory_victory_decided(winner_team_id: int, reason: StringName) -> v
 ## emits player_eliminated once per player (sorted id order). Ends the match
 ## when only one team still owns any entity; winner is the lowest human id of
 ## that team (else its lowest member id).
-func _refresh_eliminations_and_victory() -> void:
-	_world3_match._refresh_eliminations_and_victory()
+func _refresh_eliminations_and_victory(reason: StringName = &"") -> void:
+	_world3_match._refresh_eliminations_and_victory(reason)
+
+
+func _collapse_player(player_id: int) -> bool:
+	return _world3_match.collapse_player(player_id)
 
 
 func _player_has_alive_entity(player_id: int) -> bool:
@@ -6426,10 +6579,29 @@ func get_hero_unit(player_id: int) -> SkirmishUnitEntity:
 	return _world3_hero.get_hero_unit(player_id)
 
 
-## Deprecated: fallen heroes no longer respawn on a free timer. Kept for
-## callers/tests that still query it; always returns 0.0.
-func get_hero_respawn_remaining(_player_id: int) -> float:
-	return _world3_hero.get_hero_respawn_remaining(_player_id)
+## Remaining seconds of an active paid Town Center recall cast (0 when none).
+func get_hero_respawn_remaining(player_id: int) -> float:
+	return _world3_hero.get_hero_respawn_remaining(player_id)
+
+
+func get_hero_recall_remaining(player_id: int) -> float:
+	return _world3_hero.get_hero_recall_remaining(player_id)
+
+
+func is_hero_recall_pending(player_id: int) -> bool:
+	return _world3_hero.is_hero_recall_pending(player_id)
+
+
+func get_pending_hero_recall(player_id: int) -> Dictionary:
+	return _world3_hero.get_pending_hero_recall(player_id)
+
+
+func get_hero_recall_level(player_id: int) -> int:
+	return _world3_hero.get_hero_recall_level(player_id)
+
+
+func get_hero_recall_duration(player_id: int) -> float:
+	return _world3_hero.get_hero_recall_duration(player_id)
 
 
 ## True only when heroes are enabled, the player is active and not eliminated,
@@ -6664,6 +6836,12 @@ func _on_hero_rpg_relic_dropped(
 	player_id: int, relic_id: StringName, _entity_id: int, position: Vector3
 ) -> void:
 	_world3_hero._on_hero_rpg_relic_dropped(player_id, relic_id, _entity_id, position)
+
+
+func _on_hero_rpg_relic_drop_ping(
+	player_id: int, relic_id: StringName, position: Vector3
+) -> void:
+	_world3_hero._on_hero_rpg_relic_drop_ping(player_id, relic_id, position)
 
 
 func _on_hero_rpg_relic_effects_changed(player_id: int) -> void:

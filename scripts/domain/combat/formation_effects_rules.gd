@@ -13,6 +13,8 @@ const _EFFECT_KEYS: Array[String] = [
 	"armor_multiplier",
 	"range_multiplier",
 	"damage_multiplier",
+	"melee_armor_multiplier",
+	"siege_armor_multiplier",
 	"spacing",
 ]
 
@@ -67,6 +69,40 @@ static func apply_damage_multiplier(base_damage: float, formation: StringName) -
 ## damage). Non-finite or non-positive values return 0.0.
 static func apply_armor_multiplier(incoming_damage: float, formation: StringName) -> float:
 	return _scale_value(incoming_damage, get_armor_multiplier(formation))
+
+
+## Incoming-damage multiplier for [param formation] against [param attacker_def]
+## with damage type [param damage_type]. Loose formation counters siege/AoE
+## (siege/magic/fire or siege-role attackers) at 0.65x while taking 1.15x from
+## melee-role attackers; other formations use their armor multiplier.
+static func get_damage_taken_multiplier(
+	formation: StringName, attacker_def: Variant = null, damage_type: StringName = &""
+) -> float:
+	var normalized: StringName = normalize(formation)
+	if normalized != FormationRules.LOOSE:
+		return get_armor_multiplier(normalized)
+	var resolved_type: StringName = damage_type
+	if resolved_type == &"" and attacker_def != null:
+		resolved_type = DamageMatrix.read_damage_type(attacker_def)
+	var role: StringName = &""
+	if attacker_def is UnitDefinition:
+		role = (attacker_def as UnitDefinition).role
+	elif attacker_def is Dictionary:
+		role = StringName((attacker_def as Dictionary).get("role", &""))
+	var is_aoe_or_siege: bool = (
+		resolved_type == &"siege" or resolved_type == &"magic" or resolved_type == &"fire"
+		or role == &"siege"
+	)
+	if is_aoe_or_siege:
+		return _safe_multiplier(FormationRules.get_siege_armor_multiplier(normalized))
+	var is_melee: bool = (
+		attacker_def is UnitDefinition
+		and role != &"ranged" and role != &"siege" and role != &"support" and role != &"naval"
+		and (resolved_type == &"slash" or resolved_type == &"blunt" or resolved_type == &"pierce")
+	)
+	if is_melee:
+		return _safe_multiplier(FormationRules.get_melee_armor_multiplier(normalized))
+	return get_armor_multiplier(normalized)
 
 
 ## Scales unit attack range by the formation range multiplier. Non-finite or

@@ -30,6 +30,8 @@ var _allied: Array = []
 var _selection_empty: bool = false
 var _fog_rule_active: bool = false
 var _entity_vis_callable: Callable = Callable()
+var _exposed_callable: Callable = Callable()
+var _pure_reveal_callable: Callable = Callable()
 var _pos_exp_callable: Callable = Callable()
 var _pos_vis_callable: Callable = Callable()
 var _shape_unit_f: String = ""
@@ -67,6 +69,8 @@ func _setup() -> void:
 	minimap._blip_has_explored = minimap._world.has_method("is_position_explored_to")
 	minimap._blip_has_position_vis = minimap._world.has_method("is_position_visible_to")
 	_entity_vis_callable = Callable(minimap._world, &"is_entity_visible_to") if minimap._blip_has_entity_vis else Callable()
+	_exposed_callable = Callable(minimap._world, &"is_player_exposed") if minimap._world.has_method("is_player_exposed") else Callable()
+	_pure_reveal_callable = Callable(minimap._world, &"is_pure_combat_reveal_active") if minimap._world.has_method("is_pure_combat_reveal_active") else Callable()
 	_pos_exp_callable = Callable(minimap._world, &"is_position_explored_to") if minimap._blip_has_explored else Callable()
 	_pos_vis_callable = Callable(minimap._world, &"is_position_visible_to") if minimap._blip_has_position_vis else Callable()
 	if minimap._world.has_method("get_selectables"):
@@ -188,6 +192,16 @@ func _process_entity(entity: Variant) -> void:
 		var visible_blip: bool = true
 		if owner_id > 0:
 			if _allied.has(owner_id):
+				visible_blip = true
+			elif kind == &"building" and (
+				(
+					_exposed_callable.is_valid()
+					and bool(_exposed_callable.call(owner_id))
+				) or (
+					_pure_reveal_callable.is_valid()
+					and bool(_pure_reveal_callable.call())
+				)
+			):
 				visible_blip = true
 			elif _grid_ok:
 				visible_blip = _grid.is_visible_at(world_pos)

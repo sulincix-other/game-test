@@ -1,5 +1,5 @@
 class_name AiCombatStrategy
-extends RefCounted
+extends "res://scripts/ai/ai_combat_targeting_base.gd"
 ## Attack/defense/retreat strategy extracted from [SkirmishAiController].
 ## Operates only on controller state/world queries and intent-only world
 ## requests; all decisions remain deterministic and server-authoritative.
@@ -10,18 +10,23 @@ const STAGING_MIN_SPEED: float = 2.0
 const STAGING_GRACE_SECONDS: float = 6.0
 const STAGING_ARRIVE_DISTANCE: float = 7.0
 const STAGING_BREAK_DISTANCE: float = 18.0
+## Muster waits at most this long before releasing with the current force so a
+## damaged-but-reinforced army can never deadlock at the rally point.
+const MUSTER_MAX_HOLD_SECONDS: float = AiAntiStallRules.MUSTER_COMMIT_TIMEOUT_SECONDS
 const ESCORT_ENGAGE_RADIUS: float = 18.0
 const ESCORT_LEASH_RADIUS: float = 7.0
 ## Shore bombardment reach (shortest warship range minus a safety margin).
 const COASTAL_REACH: float = 5.5
 
-var _ai: SkirmishAiController = null
 ## building entity_id -> true when ships can bombard it from the water.
 var _coastal_buildings: Dictionary = {}
+var _tactics_actions: AiCombatTacticsActions = null
 
 
 func _init(ai: SkirmishAiController) -> void:
 	_ai = ai
+	_tactics_actions = AiCombatTacticsActions.new()
+	_tactics_actions.configure(ai, self)
 
 
 func _run_attack_step() -> void:
@@ -58,14 +63,33 @@ func _run_attack_step() -> void:
 			prof.lap(&"attack.crossing", t)
 		return
 	var home_position: Vector3 = _ai._get_own_town_center_position()
+	var late_push: bool = _ai._is_late_match_escalation()
+	var pure_reveal: bool = _ai._world.has_method("is_pure_combat_reveal_active") \
+		and bool(_ai._world.call("is_pure_combat_reveal_active"))
 	var threat_level: float = float(plan.get("threat_level", _ai.get_assessed_threat_level()))
 	var defend_threshold: float = _ai._profile.defend_threat_threshold if _ai._profile != null else 0.5
 	var morale_enabled: bool = _ai._world.is_combat_morale_enabled()
 	var morale_retreat: bool = AiTacticsRules.should_morale_retreat(
 		_ai._profile, _ai._last_morale_summary, morale_enabled
 	)
-	var planner_retreat: bool = bool(plan.get("retreat", false)) and _ai._retreat_cooldown <= 0.0
-	if planner_retreat or morale_retreat:
+	var config: AiRuntimeConfig = _ai.get_runtime_config()
+	var retreat_allowed: bool = AiDifficultyRules.retreat_enabled(_ai._profile, config)
+	var planner_retreat: bool = (
+		bool(plan.get("retreat", false)) and _ai._retreat_cooldown <= 0.0 and retreat_allowed
+	)
+	if not retreat_allowed:
+		morale_retreat = false
+	var local_retreat: Dictionary = _tactics_actions.local_power_retreat(fighters, hero_ids, home_position)
+	var local_retreat_active: bool = not local_retreat.is_empty()
+	if local_retreat_active and _ai._retreat_cooldown > 0.0:
+		local_retreat_active = false
+	if late_push or pure_reveal:
+		# 12:00+ resolution push: no retreating or waiting for an advantage;
+		# armies commit so combat-only matches finish inside the 15:30 target.
+		planner_retreat = false
+		morale_retreat = false
+		local_retreat_active = false
+	if planner_retreat or morale_retreat or local_retreat_active:
 		if not _ai._retreating:
 			_ai._retreating = true
 			_ai._retreat_cooldown = _ai.RETREAT_REGROUP_SECONDS
@@ -76,6 +100,10 @@ func _run_attack_step() -> void:
 				)
 			_ai._assault_engaged = false
 			_ai._army_peak_value = _current_army_value()
+		if local_retreat_active:
+			_ai._local_retreat_position = local_retreat.get("position", home_position) as Vector3
+		else:
+			_ai._local_retreat_position = Vector3.INF
 		_execute_retreat(fighters, hero_ids, plan, home_position)
 		_ai._site_target_site_id = &""
 		_ai._site_target_position = Vector3.INF
@@ -83,6 +111,7 @@ func _run_attack_step() -> void:
 		_handle_attack_ships(ships)
 		return
 	_ai._retreating = false
+	_ai._local_retreat_position = Vector3.INF
 	# The hero never forms part of the regular attack squad until the release
 	# rule opens; otherwise it holds/defends the home post.
 	var hero_committed: bool = _ai._should_commit_hero_to_attack(fighters)
@@ -94,6 +123,9 @@ func _run_attack_step() -> void:
 					attack_group.append(hero_id)
 				else:
 					_ai._order_hero_regroup(hero_id, fighters)
+		elif pure_reveal:
+			for hero_id: int in hero_ids:
+				attack_group.append(hero_id)
 		else:
 			_ai._assign_hero_defense(hero_ids)
 	if prof != null:
@@ -116,6 +148,8 @@ func _run_attack_step() -> void:
 		defend_threshold,
 		_ai._home_defending
 	)
+	if late_push or pure_reveal:
+		home_defend_active = false
 	_ai._home_defending = home_defend_active
 	if prof != null:
 		t = prof.lap(&"attack.hotspot", t)
@@ -123,6 +157,13 @@ func _run_attack_step() -> void:
 		_execute_home_defense(fighters, home_position, hotspot)
 		if prof != null:
 			t = prof.lap(&"attack.home_defense", t)
+		_handle_attack_ships(ships)
+		return
+	var crisis: Dictionary = {}
+	if not AiAntiStallRules.should_suppress_site_crisis(_ai._elapsed, pure_reveal, late_push):
+		crisis = _tactics_actions.evaluate_site_crisis(home_position)
+	if bool(crisis.get("crisis", false)):
+		_tactics_actions.execute_site_crisis(attack_group, crisis)
 		_handle_attack_ships(ships)
 		return
 	# Reset wave-failure memory once the previous target is gone (destroyed).
@@ -149,9 +190,15 @@ func _run_attack_step() -> void:
 		_ai._wave_spent = false
 		_ai._variety.roll_wave()
 	min_force = maxi(min_force + _ai._variety.wave_force_offset, 3)
+	if late_push:
+		min_force = AiAntiStallRules.late_attack_min_force(3, _ai._elapsed)
+	if pure_reveal:
+		min_force = 1
 	var commit_fighters: bool = fighters.size() >= min_force
 	if not commit_fighters and fighters.size() >= 1:
 		commit_fighters = _ai._assault_engaged or endgame_fallback
+	if pure_reveal and (fighters.size() >= 1 or not hero_ids.is_empty()):
+		commit_fighters = true
 	if fighters.is_empty():
 		if _ai._assault_engaged:
 			_ai._attack_failed_waves = mini(_ai._attack_failed_waves + 1, 4)
@@ -161,12 +208,15 @@ func _run_attack_step() -> void:
 		_ai._assault_engaged = false
 	if (
 		commit_fighters and not _ai._assault_engaged and not endgame_fallback
-		and _ai._attack_wave_cooldown > 0.0
+		and _ai._attack_wave_cooldown > 0.0 and not late_push
 	):
 		commit_fighters = false
 	# Profile attack timings/advantage gate NEW waves (ongoing assaults keep
 	# streaming reinforcements; endgame fallback bypasses the gate).
-	if commit_fighters and not _ai._assault_engaged and not endgame_fallback and _ai._profile != null:
+	if (
+		commit_fighters and not _ai._assault_engaged and not endgame_fallback
+		and _ai._profile != null and not late_push
+	):
 		if not bool(plan.get("attack", false)):
 			commit_fighters = false
 	var attacked_this_step: bool = false
@@ -183,8 +233,31 @@ func _run_attack_step() -> void:
 			if not _ai._assault_engaged:
 				_ai._begin_attack_wave_composition()
 				_ai._wave_spent = true
-				_begin_wave_staging(_fighters_centroid(attack_group), target)
+				_ai._wave_target_power = _tactics_actions.group_power(attack_group)
+				_ai._wave_muster_since = -1.0
+				_begin_wave_staging(_fighters_centroid(attack_group), target, attack_group)
 			_ai._assault_engaged = true
+			var base_under_attack: bool = _ai._home_defending
+			var current_group_power: float = _tactics_actions.group_power(attack_group)
+			var must_hold_muster: bool = (
+				not endgame_fallback and not late_push
+				and AiTacticsRules.should_hold_muster(
+					current_group_power, _ai._wave_target_power, base_under_attack
+				)
+			)
+			if must_hold_muster:
+				if _ai._wave_muster_since < 0.0:
+					_ai._wave_muster_since = _ai._elapsed
+				if _ai._elapsed - _ai._wave_muster_since >= MUSTER_MAX_HOLD_SECONDS:
+					_ai._wave_target_power = current_group_power
+					_ai._wave_muster_since = -1.0
+					must_hold_muster = false
+			else:
+				_ai._wave_muster_since = -1.0
+			if must_hold_muster:
+				_ai._army_rally.gather_fighters(attack_group)
+				_handle_attack_ships(ships)
+				return
 			_request_combat_stance(attack_group, CombatStance.AGGRESSIVE)
 			var target_id: int = int(target.get("entity_id"))
 			var centroid: Vector3 = _fighters_centroid(attack_group)
@@ -200,7 +273,7 @@ func _run_attack_step() -> void:
 			var health_ratio: float = (
 				target_health / maxf(target_max_health, 1.0) if target_health >= 0.0 else -1.0
 			)
-			if health_ratio >= 0.0 and target_id > 0:
+			if health_ratio >= 0.0 and target_id > 0 and not late_push:
 				if _ai._action_memory.update_target_progress(target_id, health_ratio, _ai._elapsed):
 					# No meaningful damage in the progress window: cool down this
 					# target and pick a softer one / regroup for a bigger wave.
@@ -250,6 +323,9 @@ func _run_attack_step() -> void:
 							and fighter.get_task_target_id() == target_id
 						):
 							continue
+						if pure_reveal:
+							_request_attack([entity_id] as Array[int], target_id)
+							continue
 						if (
 							_ai._planar_distance(fighter.position, target.position)
 							<= _ai.ATTACK_APPROACH_DISTANCE
@@ -260,7 +336,10 @@ func _run_attack_step() -> void:
 					if not near_ids.is_empty():
 						_request_attack(near_ids, target_id)
 					if not far_ids.is_empty():
-						_move_ids_toward(far_ids, target.position, 0)
+						if _ai._planar_distance(centroid, target.position) <= AiTacticsRules.ASSAULT_SLOT_DISTANCE:
+							_tactics_actions.move_ids_to_assault_slots(far_ids, target, centroid)
+						else:
+							_move_ids_toward(far_ids, target.position, 0)
 				else:
 					var fresh_ids: Array[int] = []
 					for entity_id: int in attack_group:
@@ -281,6 +360,9 @@ func _run_attack_step() -> void:
 				_ai._assault_wave_fighters = maxi(_ai._assault_wave_fighters, attack_group.size())
 		if prof != null:
 			t = prof.lap(&"attack.orders", t)
+	var forced_idle: int = _tactics_actions.force_idle_fighters(fighters)
+	if prof != null and forced_idle > 0:
+		t = prof.lap(&"attack.idle_timeout", t)
 	_handle_attack_ships(ships)
 	if prof != null:
 		t = prof.lap(&"attack.ships", t)
@@ -311,15 +393,18 @@ func _should_retarget_after_target_lost() -> bool:
 
 ## Off-axis approach of a flanking wave: the squad first gathers at a seeded
 ## point beside the direct line, then attacks from there.
-func _begin_wave_staging(centroid: Vector3, target: Node3D) -> void:
+func _begin_wave_staging(centroid: Vector3, target: Node3D, ids: Array[int] = []) -> void:
 	_ai._wave_staging = Vector3.INF
+	if _ai._is_late_match_escalation():
+		return
 	var point: Vector3 = _ai._variety.flank_point(centroid, target.position)
 	if not point.is_finite() or not _ai._world.get_bounds().has_point(Vector2(point.x, point.z)):
 		return
 	var flat := Vector2(point.x, point.z)
 	_ai._wave_staging = _ai._world.resolve_reachable_destination(flat, flat)
+	var speed_cap: float = maxf(_tactics_actions.group_speed_cap(ids), 0.5)
 	_ai._wave_staging_until = (
-		_ai._elapsed + _ai._planar_distance(centroid, point) / STAGING_MIN_SPEED + STAGING_GRACE_SECONDS
+		_ai._elapsed + _ai._planar_distance(centroid, point) / speed_cap + STAGING_GRACE_SECONDS
 	)
 
 
@@ -402,7 +487,9 @@ func _execute_retreat(
 		return
 	var raw_point: Variant = plan.get("retreat_position", null)
 	var retreat_point: Vector3 = home_position
-	if raw_point is Vector3 and (raw_point as Vector3).is_finite() and (raw_point as Vector3) != Vector3.ZERO:
+	if _ai._local_retreat_position.is_finite():
+		retreat_point = _ai._local_retreat_position
+	elif raw_point is Vector3 and (raw_point as Vector3).is_finite() and (raw_point as Vector3) != Vector3.ZERO:
 		retreat_point = raw_point as Vector3
 	_request_combat_stance(retreat_ids, CombatStance.DEFEND)
 	for entity_id: int in retreat_ids:
@@ -419,6 +506,29 @@ func _execute_retreat(
 		_request_move([entity_id], retreat_point, "retreat")
 
 
+## Shared-island maps (island8) place neighbouring bases ~25 m apart, so the
+## general 24 m home-defence leash reaches the adjacent player's own base and
+## treats their worker/army as an incursion. Use a tight local perimeter there
+## so only enemies actually inside our settlement trigger defence.
+const SHARED_ISLAND_DEFEND_LEASH: float = 11.0
+const SHARED_ISLAND_BUILDING_RADIUS: float = 9.0
+
+
+func _uses_shared_island_defense() -> bool:
+	if not _ai._colony_planner.is_island_map():
+		return false
+	return _ai._naval_crossing._hostile_islands().has(
+		_ai._naval_crossing.home_island()
+	)
+
+
+func _home_defend_leash() -> float:
+	return (
+		SHARED_ISLAND_DEFEND_LEASH if _uses_shared_island_defense()
+		else AiTacticsRules.DEFAULT_DEFEND_LEASH_RADIUS
+	)
+
+
 func _pick_home_defend_hotspot(home_position: Vector3) -> Dictionary:
 	var raw_hotspots: Variant = _ai._last_threat_evaluation.get("hotspots", [])
 	if not (raw_hotspots is Array):
@@ -428,6 +538,12 @@ func _pick_home_defend_hotspot(home_position: Vector3) -> Dictionary:
 	var best_distance: float = INF
 	var buildings_checked: bool = false
 	var own_buildings: Array[BuildingEntity] = []
+	var shared_island: bool = _uses_shared_island_defense()
+	var near_building_radius: float = (
+		SHARED_ISLAND_BUILDING_RADIUS if shared_island
+		else _ai.HERO_DEFENSE_THREAT_RADIUS + 6.0
+	)
+	var home_leash: float = _home_defend_leash()
 	for raw: Variant in raw_hotspots as Array:
 		if not (raw is Dictionary):
 			continue
@@ -436,7 +552,7 @@ func _pick_home_defend_hotspot(home_position: Vector3) -> Dictionary:
 		if not position.is_finite():
 			continue
 		var distance: float = _ai._planar_distance(position, home_position)
-		var near_home: bool = distance <= AiTacticsRules.DEFAULT_DEFEND_LEASH_RADIUS
+		var near_home: bool = distance <= home_leash
 		if not near_home:
 			if not buildings_checked:
 				buildings_checked = true
@@ -444,11 +560,25 @@ func _pick_home_defend_hotspot(home_position: Vector3) -> Dictionary:
 			for building: BuildingEntity in own_buildings:
 				if building == null or not building.is_alive() or building.definition == null:
 					continue
-				if _ai._planar_distance(position, building.position) <= _ai.HERO_DEFENSE_THREAT_RADIUS + 6.0:
+				if _ai._planar_distance(position, building.position) <= near_building_radius:
 					near_home = true
 					break
 		if not near_home:
 			continue
+		if shared_island and _ai._own_age_order() <= 2:
+			# Only a real military incursion should pull the opening army off
+			# its naval build-up; ignore a lone neighbouring worker clipping a
+			# border building.
+			var has_combat_enemy: bool = false
+			var enemy_ids_variant: Variant = hotspot.get("enemy_ids", [])
+			if enemy_ids_variant is Array:
+				for raw_enemy_id: Variant in enemy_ids_variant as Array:
+					var enemy_unit: SkirmishUnitEntity = _ai._world.get_unit_by_id(int(raw_enemy_id))
+					if enemy_unit != null and enemy_unit.is_alive() and not enemy_unit.is_worker():
+						has_combat_enemy = true
+						break
+			if not has_combat_enemy:
+				continue
 		var threat: float = float(hotspot.get("threat", 0.0))
 		if threat > best_threat + 0.0001 or (
 			absf(threat - best_threat) <= 0.0001 and distance < best_distance - 0.0001
@@ -514,6 +644,10 @@ func _pick_home_defense_target(hotspot: Dictionary) -> SkirmishUnitEntity:
 	var home_position: Vector3 = _ai._get_own_town_center_position()
 	var best: SkirmishUnitEntity = null
 	var best_distance: float = INF
+	var shared_island: bool = _uses_shared_island_defense()
+	var max_defend_distance: float = _home_defend_leash() + (
+		4.0 if shared_island else _ai.HERO_DEFENSE_THREAT_RADIUS
+	)
 	for raw_id: Variant in raw_ids as Array:
 		var enemy: SkirmishUnitEntity = _ai._world.get_unit_by_id(int(raw_id))
 		if enemy == null or not enemy.is_alive() or enemy.is_naval():
@@ -522,8 +656,10 @@ func _pick_home_defense_target(hotspot: Dictionary) -> SkirmishUnitEntity:
 			continue
 		if not _ai._is_enemy_observed(enemy):
 			continue
+		if enemy.is_worker() and shared_island and _ai._own_age_order() <= 2:
+			continue
 		var distance: float = _ai._planar_distance(enemy.position, home_position)
-		if distance > AiTacticsRules.DEFAULT_DEFEND_LEASH_RADIUS + _ai.HERO_DEFENSE_THREAT_RADIUS:
+		if distance > max_defend_distance:
 			continue
 		if (
 			best == null or distance < best_distance - 0.0001
@@ -772,106 +908,7 @@ func _hostiles_defenseless(hostiles: Array[int]) -> bool:
 
 
 func _move_ids_toward(ids: Array[int], target_position: Vector3, attack_target_id: int) -> void:
-	var move_ids: Array[int] = []
-	for entity_id: int in ids:
-		var unit: SkirmishUnitEntity = _ai._world.get_unit_by_id(entity_id)
-		if unit == null or not unit.is_alive():
-			continue
-		if (
-			unit.get_task() == SkirmishUnitEntity.TASK_MOVE
-			and _ai._planar_distance(unit.get_move_target(), target_position) <= 1.5
-		):
-			continue
-		if (
-			attack_target_id > 0
-			and unit.get_task() == SkirmishUnitEntity.TASK_ATTACK
-			and unit.get_task_target_id() == attack_target_id
-		):
-			continue
-		move_ids.append(entity_id)
-	if not move_ids.is_empty():
-		_request_move(move_ids, target_position, "approach")
-
-
-func _is_target_observable(entity: Node3D) -> bool:
-	# AI seats have no fog-of-war view/grid; valid tree entities are observable.
-	return entity != null and is_instance_valid(entity) and entity.is_inside_tree()
-
-
-func _target_is_usable(target: Node3D) -> bool:
-	if target == null or not is_instance_valid(target):
-		return false
-	if not _is_target_observable(target):
-		return false
-	return not _ai._action_memory.is_target_cooled_down(int(target.get("entity_id")), _ai._elapsed)
-
-
-func _nearest_hostile_unit(
-	hostiles: Array[int], origin: Vector3, workers_only: bool, allow_workers: bool,
-	max_distance: float = INF, biased: bool = false
-) -> Node3D:
-	var best: Node3D = null
-	var best_distance: float = maxf(max_distance, 0.0)
-	for hostile_id: int in hostiles:
-		for unit: SkirmishUnitEntity in _ai._hostile_units(hostile_id):
-			if unit == null or not unit.is_alive() or unit.is_naval():
-				continue
-			if unit.is_worker():
-				if not allow_workers:
-					continue
-			elif workers_only:
-				continue
-			if not _target_is_usable(unit):
-				continue
-			var distance: float = _ai._planar_distance(unit.position, origin)
-			if biased:
-				distance *= _ai._variety.target_bias(unit.entity_id, hostile_id)
-			if distance < best_distance:
-				best_distance = distance
-				best = unit
-	return best
-
-
-func _nearest_hostile_building(
-	hostiles: Array[int], origin: Vector3, include_soft: bool, include_tc: bool
-) -> Node3D:
-	var best: Node3D = null
-	var best_priority: int = 99
-	var best_distance: float = INF
-	for hostile_id: int in hostiles:
-		for building: BuildingEntity in _ai._hostile_buildings(hostile_id):
-			if building == null or not building.is_alive() or building.definition == null:
-				continue
-			if not _target_is_usable(building):
-				continue
-			var is_tc: bool = building.definition.building_id == &"building.town_center"
-			if is_tc and not include_tc:
-				continue
-			if not is_tc and not include_soft:
-				continue
-			var priority: int = 1
-			if is_tc:
-				priority = 3
-			elif _is_military_production(building.definition.building_id):
-				priority = 0
-			var distance: float = (
-				_ai._planar_distance(building.position, origin)
-				* _ai._variety.target_bias(building.entity_id, hostile_id)
-			)
-			if priority < best_priority or (priority == best_priority and distance < best_distance):
-				best_priority = priority
-				best_distance = distance
-				best = building
-	return best
-
-
-func _is_military_production(building_id: StringName) -> bool:
-	var text: String = String(building_id)
-	return (
-		text.contains("barracks") or text.contains("archery_range")
-		or text.contains("stable") or text.contains("siege_foundry")
-		or text.contains("command_post")
-	)
+	_tactics_actions.move_ids_toward(ids, target_position, attack_target_id)
 
 
 func _pick_attack_target() -> Node3D:
@@ -879,6 +916,31 @@ func _pick_attack_target() -> Node3D:
 	var assaulting: bool = _can_assault_town_center()
 	var defenseless: bool = _hostiles_defenseless(hostiles)
 	var origin: Vector3 = _ai._get_own_town_center_position()
+	var pure_reveal: bool = _ai._world.has_method("is_pure_combat_reveal_active") \
+		and bool(_ai._world.call("is_pure_combat_reveal_active"))
+	if pure_reveal:
+		# 13:00 pure-combat closure: all remaining buildings are revealed and
+		# hunted directly (Town Center first, then any remaining structure).
+		var revealed_tc: Node3D = _nearest_hostile_building(hostiles, origin, false, true)
+		if revealed_tc != null:
+			return revealed_tc
+		var revealed_building: Node3D = _nearest_hostile_building(hostiles, origin, true, false)
+		if revealed_building != null:
+			return revealed_building
+		return _nearest_hostile_unit(hostiles, origin, false, true)
+	var ffa_late: bool = (
+		_ai._elapsed >= AiAntiStallRules.FFA_TARGET_SCORING_MIN_ELAPSED
+		and _ai._world.is_ffa_match()
+	)
+	if _ai._is_late_match_escalation() or ffa_late:
+		var late_tc: Node3D = _pick_late_town_center(hostiles, origin)
+		if late_tc != null:
+			return late_tc
+		if _ai._is_late_match_escalation():
+			var late_soft: Node3D = _nearest_hostile_building(hostiles, origin, true, true)
+			if late_soft != null:
+				return late_soft
+			return _nearest_hostile_unit(hostiles, origin, false, true)
 	if not assaulting and not defenseless:
 		# Pre-gate: fight visible hostile military units only.
 		return _nearest_hostile_unit(hostiles, origin, false, false, INF, true)

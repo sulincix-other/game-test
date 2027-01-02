@@ -7,13 +7,14 @@ static func on_harvest_strike(controller: Node, node_id: int) -> void:
 	controller._get_wild_tracker().notify_struck(node_id)
 	for entity_id: int in controller._tracked.keys():
 		var record: SkirmishAnimRecord = controller._tracked.get(entity_id) as SkirmishAnimRecord
-		if record == null or record.kind != SkirmishAnimationController.KIND_UNIT or record.entity == null or not is_instance_valid(record.entity):
+		if record == null or not record.is_worker_unit or record.entity == null or not is_instance_valid(record.entity):
 			continue
-		if not record.has_work_state:
-			continue
-		var target_id: int = SkirmishAnimationReaders._read_int(record.entity, &"get_task_target_id", -1)
-		if target_id == node_id:
+		if record.last_work_target_id == node_id:
 			record.work_strike_pending = true
+		elif record.last_work_target_id < 0:
+			var target_id: int = SkirmishAnimationReaders._read_int(record.entity, &"get_task_target_id", -1)
+			if target_id == node_id:
+				record.work_strike_pending = true
 
 
 static func update_worker_work_state(controller: Node, record: SkirmishAnimRecord) -> void:

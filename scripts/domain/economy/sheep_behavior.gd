@@ -54,7 +54,7 @@ const CALM_REST_MIN: float = 1.6
 const CALM_REST_MAX: float = 3.2
 const WALK_LEASH_MARGIN: float = 0.3
 const TARGET_ATTEMPTS: int = 16
-const MAX_SUBSTEP_SECONDS: float = 0.05
+const MAX_SUBSTEP_SECONDS: float = 0.07
 const MAX_SUBSTEPS: int = 40
 const THREAT_DETECT_RADIUS: float = 6.0
 
@@ -187,6 +187,12 @@ func advance(
 	var pos: Vector3 = position
 	var current_yaw: float = yaw if is_finite(yaw) else 0.0
 	var remaining: float = minf(delta, MAX_SUBSTEP_SECONDS * float(MAX_SUBSTEPS))
+	# Fast path: a calm resting bout that outlasts this call cannot move, so
+	# advance its timer without entering the substep state match.
+	if _state == STATE_GRAZE and _timer > remaining:
+		_timer -= remaining
+		_step_pos = pos
+		return _result(pos, current_yaw)
 	while remaining > 0.000001:
 		var step: float = minf(remaining, MAX_SUBSTEP_SECONDS)
 		remaining -= step

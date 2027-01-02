@@ -5,6 +5,7 @@ extends RefCounted
 
 var _world: SkirmishWorld = null
 var _pushout: World3BuildingPushoutService = null
+var _upgrade_resource_buffer: Array[ResourceNodeEntity] = []
 
 
 func configure(world: SkirmishWorld) -> void:
@@ -150,8 +151,14 @@ func request_build_wall_line(
 	for index: int in range(limit):
 		var position: Vector3 = free_positions[index]
 		var segment_yaw: float = resolved_yaws[index] if index < resolved_yaws.size() else 0.0
+		# Capability/prerequisites were validated once above; per segment only
+		# terrain/footprint/resource geometry and affordability can change.
+		if inventory == null or not inventory.can_afford_cost(cost):
+			last_reason = &"not_enough_resources"
+			stopped_for_resources = true
+			break
 		var validation: Dictionary = _world.can_place_building(
-			player_id, building_id, position, true, segment_yaw, false, snap_descriptors
+			player_id, building_id, position, false, segment_yaw, true, snap_descriptors
 		)
 		if not bool(validation["ok"]):
 			last_reason = StringName(validation.get("reason", &"blocked"))
@@ -161,7 +168,7 @@ func request_build_wall_line(
 			# Ignore failing wall tiles (blocked/occupied/out-of-bounds/too
 			# close) and continue placing every buildable segment in the drag.
 			continue
-		if inventory == null or not inventory.spend_cost(cost):
+		if not inventory.spend_cost(cost):
 			last_reason = &"not_enough_resources"
 			stopped_for_resources = true
 			break
@@ -676,11 +683,23 @@ func validate_upgrade_footprint(building: BuildingEntity, target: BuildingDefini
 			continue
 		if FootprintCollision.obb_overlap(obb, _world.get_building_obb(other), SkirmishWorld.PLACEMENT_GAP):
 			return &"upgrade_blocked"
-	for node: ResourceNodeEntity in _world._resource_node_entities:
-		if not is_instance_valid(node) or not node.is_alive() or node.is_carried() or not node.blocks_land_movement():
+	var obb_bounds: Rect2 = FootprintCollision.obb_bounds(obb).grow(6.0)
+	var query_nodes: Array[ResourceNodeEntity] = _upgrade_resource_buffer
+	if _world.has_method("collect_resource_nodes_in_rect"):
+		_world.collect_resource_nodes_in_rect(obb_bounds, query_nodes, true)
+	else:
+		query_nodes.clear()
+		query_nodes.assign(_world._resource_node_entities)
+	for node: ResourceNodeEntity in query_nodes:
+		if not is_instance_valid(node) or not node.is_alive() or node.is_carried():
+			continue
+		var node_pos: Vector3 = node.position
+		if not obb_bounds.has_point(Vector2(node_pos.x, node_pos.z)):
+			continue
+		if not node.blocks_land_movement():
 			continue
 		if FootprintCollision.circle_overlap(
-			obb, Vector2(node.position.x, node.position.z), node.get_selection_radius(), 0.0
+			obb, Vector2(node_pos.x, node_pos.z), node.get_selection_radius(), 0.0
 		):
 			return &"upgrade_blocked"
 	return &""

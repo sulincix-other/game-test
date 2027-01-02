@@ -71,6 +71,31 @@ func _command_home(ids: Array[int], home: int) -> void:
 	)
 	if ids.is_empty():
 		return
+	if _ai._own_age_order() < 2:
+		# Outpost opening on ocean maps: keep the tiny starting squad at home
+		# to protect workers and reach Feudal instead of raiding across a
+		# shared island and trading the economy away before Turn 4 naval
+		# expansion unlocks.
+		if _ai._home_defending and not hotspot.is_empty():
+			strategy._execute_home_defense(ids, home_position, hotspot)
+		else:
+			_ai._army_rally.gather_fighters(ids)
+		return
+	var shared_home_opening: bool = (
+		_ai._colony_planner.is_island_map()
+		and _ai._naval_crossing._hostile_islands().has(home)
+		and _ai._own_age_order() <= 2
+	)
+	if _ai._naval_crossing.is_task_force_pending() or shared_home_opening:
+		# While the mandatory 4-soldier + worker landing force is assembling
+		# (or an early lander's neighbours are still assembling one on the same
+		# shared island), hold soldiers at home or defend an actual incursion
+		# instead of raiding neighbours and wrecking their task force economy.
+		if not hotspot.is_empty():
+			strategy._execute_home_defense(ids, home_position, hotspot)
+		else:
+			_ai._army_rally.gather_fighters(ids)
+		return
 	if _ai._home_defending:
 		strategy._execute_home_defense(ids, home_position, hotspot)
 	elif _pick_target(ids, home) != null:

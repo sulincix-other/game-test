@@ -1,5 +1,5 @@
 class_name AiNavalCrossing
-extends RefCounted
+extends "res://scripts/ai/ai_naval_shore_base.gd"
 ## Island crossing logistics for [SkirmishAiController]: every transport runs
 ## its own voyage (load -> sail -> unload) between islands. Operates only on
 ## world queries and intent-only world requests, so the server still validates
@@ -10,7 +10,6 @@ const PHASE_SAIL: StringName = &"sail"
 const PHASE_UNLOAD: StringName = &"unload"
 const MISSION_ARMY: StringName = &"army"
 const MISSION_COLONY: StringName = &"colony"
-const MAX_TRANSPORTS: int = 3
 const WAVE_MIN: int = 3
 const WAVE_MAX: int = 5
 ## A smaller squad may still sail after waiting this long (seeded per wave).
@@ -20,12 +19,7 @@ const PATIENT_WAVE_MIN: int = 2
 ## Seconds an assigned soldier may need to reach the ship before being dropped.
 const BOARDING_TIMEOUT_SECONDS: float = 30.0
 const CONVOY_WAIT_SECONDS: float = 12.0
-const BERTH_SPACING: float = 5.0
-const BERTH_ARRIVE_DISTANCE: float = 0.9
-const BEACH_ANGLES_PER_STEP: int = 4
-const HOT_BEACH_RADIUS: float = 11.0
 const RETARGET_SECONDS: float = 120.0
-const UNLOAD_SPOT_RADII: Array[float] = [0.0, 0.7, 1.2, 1.7, 2.2]
 
 
 class Voyage extends RefCounted:
@@ -47,6 +41,11 @@ class Voyage extends RefCounted:
 	## unit entity_id -> boarding-spot index; spots spread around the berth.
 	var boarding_slots: Dictionary = {}
 	var boarding_spots: Array[Vector3] = []
+	## Tur 4 amphibious task force: 4 soldiers + 1 worker/colonist.
+	var task_force: bool = false
+	var task_worker_boarded: bool = false
+	var task_fighters_landed: int = 0
+	var task_workers_landed: int = 0
 
 	func enter(next_phase: StringName) -> void:
 		phase = next_phase
@@ -55,7 +54,6 @@ class Voyage extends RefCounted:
 		last_position = Vector3.INF
 
 
-var _ai: SkirmishAiController = null
 var _voyages: Dictionary = {}
 var _target_island: int = -1
 var _target_since: float = 0.0
@@ -67,10 +65,10 @@ var _wave_wait: float = 0.0
 ## Units that failed to board: entity_id -> simulated time they are eligible.
 var _boarding_blocked: Dictionary = {}
 ## island -> usable landing pairs found so far / coast angles already scanned.
-var _beaches: Dictionary = {}
-var _beach_steps: Dictionary = {}
 ## "island:slot" -> {land, water} shoreline pairs used for loading.
-var _berths: Dictionary = {}
+## Tur 4 amphibious task force state: 1 transport + 4 fighters + 1 worker.
+var _task_force_launched: bool = false
+var _task_force_worker_id: int = 0
 
 
 func _init(ai: SkirmishAiController) -> void:
@@ -89,8 +87,163 @@ func reset() -> void:
 	_berths.clear()
 	_beaches.clear()
 	_beach_steps.clear()
+	_task_force_launched = false
+	_task_force_worker_id = 0
 	_roll_wave()
 	_ai._naval_crossing_needed = false
+## True while the mandatory 4-soldier + worker amphibious crossing is pending.
+func is_task_force_pending() -> bool:
+	if _ai == null or _ai._world == null:
+		return false
+	return AiNavalPriorityRules.requires_task_force(
+		_ai._own_age_order(), _ai._colony_planner.is_island_map(),
+		_task_force_launched, _ai._get_own_town_center() != null
+	)
+
+
+func is_task_force_launched() -> bool:
+	return _task_force_launched
+
+
+func task_force_worker_ids() -> Array[int]:
+	var result: Array[int] = []
+	if not is_task_force_pending() or _task_force_worker_id <= 0:
+		return result
+	var worker: SkirmishUnitEntity = _ai._world.get_unit_by_id(_task_force_worker_id)
+	if worker != null and worker.is_alive() and worker.is_worker():
+		result.append(_task_force_worker_id)
+	return result
+
+
+func task_force_manifest() -> Dictionary:
+	return AiNavalPriorityRules.task_force_manifest()
+
+## Soldiers aboard a task-force transport (worker excluded).
+func task_force_boarded_fighters() -> int:
+	var total: int = 0
+	for raw_voyage: Variant in _voyages.values():
+		var voyage: Voyage = raw_voyage as Voyage
+		if not voyage.task_force:
+			continue
+		var passengers: int = _ai._world.get_ship_passenger_count(voyage.ship_id)
+		if voyage.task_worker_boarded:
+			passengers = maxi(passengers - 1, 0)
+		total += passengers
+	return total
+
+
+## Living + queued + boarded soldiers already committed to the task force.
+func task_force_committed_fighters() -> int:
+	if _ai == null or _ai._world == null:
+		return 0
+	return (
+		_ai._count_fighters()
+		+ _ai._production_planner._total_queued_military_count()
+		+ task_force_boarded_fighters()
+	)
+
+
+func task_force_remaining_fighters() -> int:
+	return maxi(
+		AiNavalPriorityRules.TASK_FORCE_FIGHTERS - task_force_committed_fighters(), 0
+	)
+
+
+## Wood still required for missing Dock/Barracks/Transport (0 when all are
+## owned, queued or under construction).
+func task_force_missing_wood_cost() -> int:
+	if _ai == null or _ai._world == null:
+		return 0
+	var wood_cost: int = 0
+	if _ai._count_own_buildings(&"building.dock") <= 0:
+		wood_cost += 100
+	if _ai._count_own_buildings(&"building.barracks") <= 0:
+		wood_cost += 80
+	if not has_transport_or_queued():
+		wood_cost += 55
+	return wood_cost
+
+
+## Deterministic spare home worker selection for the task force; prefers
+## unspecialized/non-builder workers and leaves at least one worker home when
+## multiple are available.
+func _ensure_crossing_transport() -> bool:
+	if _ai._world == null or _transport_goal() <= 0:
+		return false
+	var dock: BuildingEntity = _ai._constructed_dock_or_shipyard()
+	if dock == null or dock.definition == null or not dock.definition.trains.has(_ai.TRANSPORT_SHIP_ID):
+		return false
+	if not _ai._world.is_unit_unlocked(_ai._player_id, _ai.TRANSPORT_SHIP_ID):
+		return false
+	var queue: Array[StringName] = _ai._world.get_production_queue(dock.entity_id)
+	var owned: int = _count_transport_ships() + queue.count(_ai.TRANSPORT_SHIP_ID)
+	if owned >= _transport_goal() or _ai._queue_length(dock) >= _ai.MAX_QUEUE_PER_BUILDING:
+		return false
+	# One transport is enough while a colony depot is being saved for.
+	if owned >= 1 and _ai._colony_planner.is_saving_for_depot():
+		return false
+	var has_squad: bool = (
+		_ai._count_fighters() >= _wave_goal - 1
+		or _ai._colony_planner.expedition_island() >= 0
+		or is_task_force_pending()
+	)
+	if owned == 0 and not has_squad:
+		return false
+	var cost: Dictionary = _ai._unit_cost(_ai.TRANSPORT_SHIP_ID)
+	if not _ai._can_afford_cost(cost, _ai._world.get_player_resources(_ai._player_id)):
+		if owned != 0:
+			return false
+		if _ai._elapsed < _transport_save_blocked_until:
+			return false
+		if _transport_cost_obtainable(cost):
+			return true
+		_transport_save_blocked_until = _ai._elapsed + TRANSPORT_SAVE_RETRY_SECONDS
+		return false
+	var result: Dictionary = _ai._world.request_train(
+		_ai._player_id, dock.entity_id, _ai.TRANSPORT_SHIP_ID
+	)
+	return bool(result.get("ok", false))
+
+
+func _ensure_task_force_worker() -> int:
+	if _task_force_worker_id > 0:
+		var existing: SkirmishUnitEntity = _ai._world.get_unit_by_id(_task_force_worker_id)
+		if existing != null and existing.is_alive() and existing.is_worker() \
+				and existing.definition != null \
+				and TransportRules.can_embark_unit(existing.definition):
+			return _task_force_worker_id
+		_task_force_worker_id = 0
+	var home: int = home_island()
+	var candidates: Array[SkirmishUnitEntity] = []
+	for worker: SkirmishUnitEntity in _ai._own_workers():
+		if worker == null or not worker.is_alive() or worker.definition == null:
+			continue
+		if not TransportRules.can_embark_unit(worker.definition):
+			continue
+		if island_of(worker.position) != home:
+			continue
+		candidates.append(worker)
+	if candidates.is_empty():
+		return 0
+	candidates.sort_custom(func(a: SkirmishUnitEntity, b: SkirmishUnitEntity) -> bool:
+		var task_a: int = 1 if (
+			a.get_worker_task() == SkirmishUnitEntity.TASK_BUILD
+			or a.get_worker_task() == SkirmishUnitEntity.TASK_REPAIR
+		) else 0
+		var task_b: int = 1 if (
+			b.get_worker_task() == SkirmishUnitEntity.TASK_BUILD
+			or b.get_worker_task() == SkirmishUnitEntity.TASK_REPAIR
+		) else 0
+		if task_a != task_b:
+			return task_a < task_b
+		var spec_a: int = 1 if a.get_specialization() != &"" else 0
+		var spec_b: int = 1 if b.get_specialization() != &"" else 0
+		if spec_a != spec_b:
+			return spec_a < spec_b
+		return a.entity_id < b.entity_id)
+	_task_force_worker_id = candidates[0].entity_id
+	_ai._invalidate_world_cache()
+	return _task_force_worker_id
 
 
 func _roll_wave() -> void:
@@ -123,18 +276,6 @@ func get_voyage_snapshot() -> Array[Dictionary]:
 
 # --- Island queries ----------------------------------------------------------
 
-func _map() -> MapDefinition:
-	return _ai._world.get_map_definition() if _ai._world != null else null
-
-
-func island_of(position: Vector3) -> int:
-	return AiTacticsRules.nearest_island_index(_map(), position)
-
-
-func home_island() -> int:
-	return island_of(_ai._get_own_town_center_position())
-
-
 ## True while [param entity_id] is walking to a transport; other AI behaviour
 ## must not give it conflicting orders.
 func is_boarding(entity_id: int) -> bool:
@@ -155,32 +296,6 @@ func fighters_by_island() -> Dictionary:
 			groups[island] = [] as Array[int]
 		(groups[island] as Array[int]).append(unit.entity_id)
 	return groups
-
-
-## Hostile islands -> best representative position (Town Centers first, then
-## other buildings, then units).
-func _hostile_islands() -> Dictionary:
-	var by_center: Dictionary = {}
-	var by_building: Dictionary = {}
-	var by_unit: Dictionary = {}
-	for hostile_id: int in _ai._hostile_player_ids():
-		for building: BuildingEntity in _ai._hostile_buildings(hostile_id):
-			if building == null or not building.is_alive() or building.definition == null:
-				continue
-			var island: int = island_of(building.position)
-			if building.definition.building_id == &"building.town_center":
-				if not by_center.has(island):
-					by_center[island] = building.position
-			elif not by_building.has(island):
-				by_building[island] = building.position
-		if by_center.is_empty() and by_building.is_empty():
-			for unit: SkirmishUnitEntity in _ai._hostile_units(hostile_id):
-				if unit != null and unit.is_alive() and not unit.is_naval():
-					by_unit[island_of(unit.position)] = unit.position
-					break
-	if not by_center.is_empty():
-		return by_center
-	return by_building if not by_building.is_empty() else by_unit
 
 
 ## Islands with at least one hostile building; nobody settles there.
@@ -217,6 +332,14 @@ func _update_naval_crossing_target() -> void:
 	var home: int = home_island()
 	var groups: Dictionary = fighters_by_island()
 	var abroad: bool = groups.size() > (1 if groups.has(home) else 0)
+	if is_task_force_pending() and (hostile.has(home) or hostile.is_empty()):
+		# Shared-island maps: send the mandatory task force to the nearest
+		# neutral satellite island instead of staying home.
+		var neutral_target: int = _pick_task_force_island()
+		if neutral_target >= 0:
+			_set_target_island(neutral_target)
+			_ai._naval_crossing_needed = true
+			return
 	if hostile.has(home) or hostile.is_empty():
 		# Enemies share the home island (or none are left): bring troops back.
 		_set_target_island(home)
@@ -251,199 +374,12 @@ func _set_target_island(island: int) -> void:
 
 # --- Transport production ----------------------------------------------------
 
-func _transports() -> Array[SkirmishUnitEntity]:
-	var ships: Array[SkirmishUnitEntity] = []
-	for unit: SkirmishUnitEntity in _ai._query_cache._own_ship_units():
-		if unit.is_alive() and unit.definition != null and unit.definition.unit_id == _ai.TRANSPORT_SHIP_ID:
-			ships.append(unit)
-	return ships
-
-
-func _count_transport_ships() -> int:
-	return _transports().size() if _ai._world != null else 0
-
-
-func _any_passengers() -> bool:
-	for ship: SkirmishUnitEntity in _transports():
-		if _ai._world.get_ship_passenger_count(ship.entity_id) > 0:
-			return true
-	return false
-
-
-func _transport_goal() -> int:
-	if not _ai._has_meaningful_naval_water():
-		return 0
-	var settlers: int = 1 if _ai._colony_planner.expedition_island() >= 0 else 0
-	if not _ai._naval_crossing_needed:
-		return settlers
-	return mini(_army_transport_goal() + settlers, MAX_TRANSPORTS)
-
-
-func _army_transport_goal() -> int:
-	var fighters: int = _ai._count_fighters()
-	if fighters >= 13:
-		return MAX_TRANSPORTS
-	return 2 if fighters >= 8 else 1
-
-
 ## Trains transports for the current army. Returns true while optional spending
 ## must wait so the first transport becomes affordable; it only waits once there
 ## is a squad to carry, otherwise ships would starve the army they should move.
-const TRANSPORT_SAVE_RETRY_SECONDS: float = 15.0
-var _transport_save_blocked_until: float = -1.0
-
-
-## Effective transport cost while one is missing/trainable, else {}.
-func _missing_transport_cost() -> Dictionary:
-	if _ai._world == null or _transport_goal() <= 0:
-		return {}
-	var dock: BuildingEntity = _ai._constructed_dock_or_shipyard()
-	if dock == null or dock.definition == null or not dock.definition.trains.has(_ai.TRANSPORT_SHIP_ID):
-		return {}
-	if not _ai._world.is_unit_unlocked(_ai._player_id, _ai.TRANSPORT_SHIP_ID):
-		return {}
-	var queue: Array[StringName] = _ai._world.get_production_queue(dock.entity_id)
-	var owned: int = _count_transport_ships() + queue.count(_ai.TRANSPORT_SHIP_ID)
-	if owned > 0 or _ai._queue_length(dock) >= _ai.MAX_QUEUE_PER_BUILDING:
-		return {}
-	return _ai._unit_cost(_ai.TRANSPORT_SHIP_ID)
-
-
-## True when every resource still missing from [param cost] can still be
-## produced through normal gathering or passive/trade income on the home island.
-## Prevents an island AI with exhausted gold from holding all optional spending
-## forever while waiting for a transport it can never afford.
-func _transport_cost_obtainable(cost: Dictionary) -> bool:
-	if _ai._world == null:
-		return false
-	var resources: Dictionary = _ai._world.get_player_resources(_ai._player_id)
-	for raw_kind: Variant in cost.keys():
-		var kind: StringName = StringName(String(raw_kind))
-		var needed: int = maxi(int(cost[raw_kind]), 0)
-		if needed <= 0 or int(resources.get(kind, 0)) >= needed:
-			continue
-		match kind:
-			&"gold":
-				if _ai._world.get_player_gold_income_per_second(_ai._player_id) > 0.0:
-					continue
-				if _ai._world.get_player_trade_gold_per_second(_ai._player_id) > 0.0:
-					continue
-				if not _ai._economy_planner._nodes_of_kind(
-					_ai._resource_nodes(), &"gold"
-				).is_empty():
-					continue
-				return false
-			&"food":
-				if _ai._world.get_player_food_income_per_second(_ai._player_id) > 0.0:
-					continue
-				if not _ai._economy_planner._nodes_of_kind(
-					_ai._resource_nodes(), &"food"
-				).is_empty():
-					continue
-				return false
-			&"wood", &"stone":
-				if not _ai._economy_planner._nodes_of_kind(
-					_ai._resource_nodes(), kind
-				).is_empty():
-					continue
-				return false
-			_:
-				return false
-	return true
-
-
-## True while optional worker/specialization spending should wait for the first
-## missing transport instead of consuming its reserved wood/gold.
-func is_saving_for_transport() -> bool:
-	var cost: Dictionary = _missing_transport_cost()
-	if cost.is_empty() or _ai._elapsed < _transport_save_blocked_until:
-		return false
-	if _ai._can_afford_cost(cost, _ai._world.get_player_resources(_ai._player_id)):
-		return true
-	return _transport_cost_obtainable(cost)
-
-
-func _ensure_crossing_transport() -> bool:
-	if _ai._world == null or _transport_goal() <= 0:
-		return false
-	var dock: BuildingEntity = _ai._constructed_dock_or_shipyard()
-	if dock == null or dock.definition == null or not dock.definition.trains.has(_ai.TRANSPORT_SHIP_ID):
-		return false
-	if not _ai._world.is_unit_unlocked(_ai._player_id, _ai.TRANSPORT_SHIP_ID):
-		return false
-	var queue: Array[StringName] = _ai._world.get_production_queue(dock.entity_id)
-	var owned: int = _count_transport_ships() + queue.count(_ai.TRANSPORT_SHIP_ID)
-	if owned >= _transport_goal() or _ai._queue_length(dock) >= _ai.MAX_QUEUE_PER_BUILDING:
-		return false
-	# One transport is enough while a colony depot is being saved for.
-	if owned >= 1 and _ai._colony_planner.is_saving_for_depot():
-		return false
-	var has_squad: bool = (
-		_ai._count_fighters() >= _wave_goal - 1 or _ai._colony_planner.expedition_island() >= 0
-	)
-	if owned == 0 and not has_squad:
-		return false
-	var cost: Dictionary = _ai._unit_cost(_ai.TRANSPORT_SHIP_ID)
-	if not _ai._can_afford_cost(cost, _ai._world.get_player_resources(_ai._player_id)):
-		if owned != 0:
-			return false
-		if _ai._elapsed < _transport_save_blocked_until:
-			return false
-		if _transport_cost_obtainable(cost):
-			return true
-		_transport_save_blocked_until = _ai._elapsed + TRANSPORT_SAVE_RETRY_SECONDS
-		return false
-	var result: Dictionary = _ai._world.request_train(
-		_ai._player_id, dock.entity_id, _ai.TRANSPORT_SHIP_ID
-	)
-	return bool(result.get("ok", false))
 
 
 # --- Shoreline search --------------------------------------------------------
-
-func _resolve_domain_point(desired: Vector3, domain: StringName) -> Vector3:
-	if not desired.is_finite():
-		return Vector3.INF
-	var flat := Vector2(desired.x, desired.z)
-	var resolved: Vector3 = _ai._world.resolve_reachable_destination(
-		flat, flat, SkirmishWorld.UNIT_BODY_RADIUS, domain
-	)
-	if _ai._world.is_position_blocked_for_unit(
-		resolved.x, resolved.z, SkirmishWorld.UNIT_BODY_RADIUS, domain
-	):
-		return Vector3.INF
-	resolved.y = _ai._world.get_water_level() if domain == &"naval" else 0.0
-	return resolved
-
-
-## Land/water pair close enough for boarding and landing near the shoreline of
-## [param island] at [param angle], or {} when the coast is unusable there.
-func _shore_pair(island: int, angle: float) -> Dictionary:
-	var definition: MapDefinition = _map()
-	if island < 0 or island >= mini(definition.land_centers.size(), definition.land_radii.size()):
-		return {}
-	var center: Vector2 = definition.land_centers[island]
-	var ring: float = maxf(definition.land_radii[island] - _ai.CROSSING_LANDING_INSET, 1.0)
-	var desired := Vector3(center.x + cos(angle) * ring, 0.0, center.y + sin(angle) * ring)
-	if not _ai._world.get_bounds().has_point(Vector2(desired.x, desired.z)):
-		return {}
-	var water: Vector3 = _resolve_domain_point(desired, &"naval")
-	if not water.is_finite():
-		return {}
-	var land: Vector3 = _resolve_domain_point(
-		water + (desired - water).normalized() * 1.6 if desired.distance_to(water) > 0.1 else desired, &"land"
-	)
-	if not land.is_finite() or island_of(land) != island:
-		return {}
-	if _ai._planar_distance(water, land) > AmphibiousRules.DEFAULT_MAX_LANDING_DISTANCE - 0.2:
-		return {}
-	return {"land": land, "water": water, "angle": angle}
-
-
-func _angle_from_island(island: int, position: Vector3) -> float:
-	var center: Vector2 = _map().land_centers[island]
-	return atan2(position.z - center.y, position.x - center.x)
-
 
 ## Loading berth number [param slot] on [param island], spread along the coast
 ## next to the dock (home) or next to the waiting squad (other islands).
@@ -464,7 +400,7 @@ func _berth_for(island: int, slot: int, ship: SkirmishUnitEntity) -> Dictionary:
 	var step: float = BERTH_SPACING / maxf(definition.land_radii[island], 1.0)
 	var base: float = _angle_from_island(island, anchor)
 	var ship_point := Vector2(ship.position.x, ship.position.z)
-	for attempt: int in range(12):
+	for attempt: int in range(24):
 		var index: int = slot + attempt
 		var offset: float = float((index + 1) / 2) * (1.0 if index % 2 == 1 else -1.0)
 		var pair: Dictionary = _shore_pair(island, base + offset * step)
@@ -475,15 +411,20 @@ func _berth_for(island: int, slot: int, ship: SkirmishUnitEntity) -> Dictionary:
 			continue
 		_berths[key] = pair
 		return pair
+	# Dense full-coast fallback (48 m shoreline scan): some islands have
+	# blocked/mountainous sectors around the dock; scan every coast angle.
+	var steps: int = maxi(_ai.CROSSING_LANDING_ANGLE_STEPS, 32)
+	for step_index: int in range(steps):
+		var angle: float = base + TAU * float(step_index) / float(steps)
+		var pair: Dictionary = _shore_pair(island, angle)
+		if pair.is_empty() or _berth_taken(pair):
+			continue
+		var water: Vector3 = pair["water"] as Vector3
+		if not _ai._world.can_naval_reach(ship_point, Vector2(water.x, water.z)):
+			continue
+		_berths[key] = pair
+		return pair
 	return {}
-
-
-func _berth_taken(pair: Dictionary) -> bool:
-	for raw_other: Variant in _berths.values():
-		var other: Dictionary = raw_other as Dictionary
-		if _ai._planar_distance(other["water"] as Vector3, pair["water"] as Vector3) < BERTH_SPACING * 0.5:
-			return true
-	return false
 
 
 func _forget_berth(voyage: Voyage) -> void:
@@ -492,60 +433,6 @@ func _forget_berth(voyage: Voyage) -> void:
 			_berths.erase(raw_key)
 	voyage.berth = {}
 	voyage.boarding_spots.clear()
-
-
-## Scans a few coast angles per decision so finding beaches never costs a frame.
-func _extend_beaches(island: int, reference_water: Vector3) -> void:
-	if island < 0 or not reference_water.is_finite():
-		return
-	if not _beaches.has(island):
-		_beaches[island] = [] as Array[Dictionary]
-		_beach_steps[island] = 0
-	var steps: int = _ai.CROSSING_LANDING_ANGLE_STEPS
-	var base: float = _angle_from_island(island, _ai._get_own_town_center_position())
-	for _index: int in range(BEACH_ANGLES_PER_STEP):
-		if int(_beach_steps[island]) >= steps:
-			return
-		var pair: Dictionary = _shore_pair(
-			island, base + TAU * float(_beach_steps[island]) / float(steps)
-		)
-		_beach_steps[island] = int(_beach_steps[island]) + 1
-		if pair.is_empty():
-			continue
-		var water: Vector3 = pair["water"] as Vector3
-		if _ai._world.can_naval_reach(
-			Vector2(reference_water.x, reference_water.z), Vector2(water.x, water.z)
-		):
-			(_beaches[island] as Array[Dictionary]).append(pair)
-
-
-func _beaches_of(island: int) -> Array[Dictionary]:
-	if not _beaches.has(island):
-		return [] as Array[Dictionary]
-	return _beaches[island] as Array[Dictionary]
-
-
-## Observed hostile strength around a beach (defensive buildings count triple).
-func _beach_danger(position: Vector3) -> float:
-	var danger: float = 0.0
-	for hostile_id: int in _ai._hostile_player_ids():
-		for unit: SkirmishUnitEntity in _ai._hostile_units(hostile_id):
-			if (
-				unit != null and unit.is_alive() and not unit.is_worker()
-				and _ai._planar_distance(unit.position, position) <= HOT_BEACH_RADIUS
-				and _ai._combat_strategy._is_target_observable(unit)
-			):
-				danger += 1.0
-		for building: BuildingEntity in _ai._hostile_buildings(hostile_id):
-			if (
-				building != null and building.is_alive() and building.definition != null
-				and _ai._planar_distance(building.position, position) <= HOT_BEACH_RADIUS
-				and _ai._combat_strategy._is_target_observable(building)
-			):
-				# Defended coasts are dangerous, built-up coasts leave no room
-				# to land a squad spread out.
-				danger += 3.0 if building.definition.attack_damage > 0.0 else 1.0
-	return danger
 
 
 ## Chooses a landing beach: short trips and quiet coasts are preferred, a seeded
@@ -634,6 +521,17 @@ func _run_naval_crossing_step() -> void:
 func _update_mission(voyage: Voyage, ship: SkirmishUnitEntity) -> void:
 	var colony: int = _ai._colony_planner.expedition_island()
 	var aboard: int = _ai._world.get_ship_passenger_count(ship.entity_id)
+	if (
+		voyage.mission == MISSION_ARMY and aboard == 0 and voyage.phase == PHASE_LOAD
+		and is_task_force_pending() and _ai._naval_crossing_needed
+		and _target_island >= 0 and voyage.target_island != _target_island
+		and voyage.boarding.is_empty()
+	):
+		voyage.target_island = _target_island
+		voyage.task_force = false
+		voyage.berth = {}
+		voyage.boarding_spots.clear()
+		return
 	if voyage.mission == MISSION_COLONY:
 		if aboard > 0:
 			return
@@ -649,7 +547,10 @@ func _update_mission(voyage: Voyage, ship: SkirmishUnitEntity) -> void:
 		if voyage.target_island < 0:
 			voyage.target_island = _army_target()
 		return
-	if colony >= 0 and voyage.boarding.is_empty() and not _colony_ship_exists():
+	if (
+		colony >= 0 and not is_task_force_pending()
+		and voyage.boarding.is_empty() and not _colony_ship_exists()
+	):
 		_assign_mission(voyage, MISSION_COLONY, colony)
 	elif voyage.target_island != _army_target():
 		_assign_mission(voyage, MISSION_ARMY, _army_target())
@@ -669,6 +570,12 @@ func _assign_mission(voyage: Voyage, mission: StringName, target: int) -> void:
 	voyage.boarding_spots.clear()
 	voyage.beach = {}
 	voyage.beaches_tried.clear()
+	voyage.task_force = false
+	voyage.task_worker_boarded = false
+	voyage.task_fighters_landed = 0
+	voyage.task_workers_landed = 0
+	voyage.berth = {}
+	voyage.boarding_spots.clear()
 	voyage.enter(PHASE_LOAD)
 
 
@@ -679,8 +586,7 @@ func _colony_ship_exists() -> bool:
 	return false
 
 
-## Island troops are collected from: home first; when home has no full squad,
-## soldiers stranded on an island without enemies are picked up instead.
+## Island troops: home first, then stranded soldiers on empty islands.
 func _choose_origin() -> int:
 	var home: int = home_island()
 	var groups: Dictionary = fighters_by_island()
@@ -729,10 +635,20 @@ func _step_load(
 		voyage.boarding.clear()
 		voyage.boarding_slots.clear()
 		return
+	if (
+		not settlers and voyage.mission == MISSION_ARMY
+		and is_task_force_pending() and voyage.target_island == _target_island
+	):
+		voyage.task_force = true
 	if voyage.berth.is_empty():
 		voyage.berth = _berth_for(voyage.origin_island, slot, ship)
 		if voyage.berth.is_empty():
 			return
+		voyage.boarding_spots = AiNavalBoarding.plan_spots(
+			_ai._world, voyage.berth, voyage.origin_island,
+			AiNavalBoarding.MAX_CONCURRENT_BOARDERS
+		)
+	elif voyage.boarding_spots.is_empty():
 		voyage.boarding_spots = AiNavalBoarding.plan_spots(
 			_ai._world, voyage.berth, voyage.origin_island,
 			AiNavalBoarding.MAX_CONCURRENT_BOARDERS
@@ -753,29 +669,97 @@ func _step_load(
 		if _beaches_of(voyage.target_island).is_empty():
 			return
 	else:
+		var fighters_waiting: Array[SkirmishUnitEntity] = []
 		for unit: SkirmishUnitEntity in _embarkable(voyage.origin_island):
 			if not is_boarding(unit.entity_id):
-				waiting.append(unit)
-		if aboard == 0 and voyage.boarding.is_empty() and not _wave_is_ready(waiting.size(), slot, delta):
-			return
+				fighters_waiting.append(unit)
+		if voyage.task_force:
+			var manifest_fighters: int = AiNavalPriorityRules.TASK_FORCE_FIGHTERS
+			var manifest_workers: int = AiNavalPriorityRules.TASK_FORCE_WORKERS
+			# Once the worker is aboard it no longer exists in the world, so do
+			# not re-pick a replacement or misclassify the manifest as complete.
+			var worker_id: int = 0 if voyage.task_worker_boarded else _ensure_task_force_worker()
+			var worker: SkirmishUnitEntity = (
+				_ai._world.get_unit_by_id(worker_id) if worker_id > 0 else null
+			)
+			var worker_available: bool = (
+				worker != null and worker.is_alive() and not voyage.task_worker_boarded
+				and island_of(worker.position) == voyage.origin_island
+			)
+			var worker_boarded_or_boarding: bool = (
+				voyage.task_worker_boarded
+				or (worker_available and is_boarding(worker_id))
+			)
+			var boarded_fighters: int = maxi(
+				aboard - (1 if voyage.task_worker_boarded else 0), 0
+			)
+			if aboard == 0 and voyage.boarding.is_empty():
+				var ready_worker: bool = worker_available or worker_boarded_or_boarding
+				if fighters_waiting.size() < manifest_fighters or not ready_worker:
+					return
+				if _beaches_of(voyage.target_island).is_empty():
+					return
+			var need: int = maxi(manifest_fighters - boarded_fighters, 0)
+			if need > 0 and not fighters_waiting.is_empty():
+				var land_ref: Vector3 = voyage.berth["land"] as Vector3
+				fighters_waiting.sort_custom(func(a: SkirmishUnitEntity, b: SkirmishUnitEntity) -> bool:
+					var da: float = _ai._planar_distance(a.position, land_ref)
+					var db: float = _ai._planar_distance(b.position, land_ref)
+					return da < db if absf(da - db) > 0.0001 else a.entity_id < b.entity_id)
+				for index: int in range(mini(need, fighters_waiting.size())):
+					waiting.append(fighters_waiting[index])
+			if worker_available and not is_boarding(worker_id):
+				waiting.append(worker)
+		else:
+			waiting = fighters_waiting
+			if aboard == 0 and voyage.boarding.is_empty() and not _wave_is_ready(waiting.size(), slot, delta):
+				return
 	var capacity: int = _ai._world.get_ship_transport_capacity(ship.entity_id)
 	_assign_boarding(voyage, waiting, capacity - aboard - voyage.boarding.size())
-	if docked:
-		aboard += _board_units(voyage, ship)
+	# Boarding uses the ship's real position; shallow berth water points can
+	# leave the hull ~1.5 m short of the exact coordinate while still inside
+	# dock interaction range, so always attempt embark once units reach shore.
+	aboard += _board_units(voyage, ship)
 	_call_boarding_units(voyage)
 	voyage.ready_time = voyage.ready_time + delta if aboard > 0 else 0.0
-	if aboard <= 0 or not docked:
+	if aboard <= 0:
 		return
 	var complete: bool = aboard >= capacity or voyage.boarding.is_empty()
-	var convoy_wait: bool = not settlers and _convoy_still_loading(voyage)
-	if voyage.ready_time >= BOARDING_TIMEOUT_SECONDS or (complete and not convoy_wait):
+	var timeout_ok: bool = voyage.ready_time >= BOARDING_TIMEOUT_SECONDS
+	if voyage.task_force:
+		var manifest_total: int = (
+			AiNavalPriorityRules.TASK_FORCE_FIGHTERS + AiNavalPriorityRules.TASK_FORCE_WORKERS
+		)
+		var worker_id_check: int = _task_force_worker_id
+		var worker_alive: bool = (
+			voyage.task_worker_boarded
+			or (
+				worker_id_check > 0
+				and _ai._world.get_unit_by_id(worker_id_check) != null
+			)
+		)
+		var task_aboard_fighters: int = maxi(
+			aboard - (1 if voyage.task_worker_boarded else 0), 0
+		)
+		if worker_alive:
+			complete = aboard >= manifest_total
+		else:
+			complete = task_aboard_fighters >= AiNavalPriorityRules.TASK_FORCE_FIGHTERS
+		# Never sail with only the worker (or a partial squad): a timed-out
+		# boarding pass keeps waiting for replacement soldiers instead. The
+		# passenger total includes the worker, so count fighters explicitly.
+		timeout_ok = timeout_ok and task_aboard_fighters >= AiNavalPriorityRules.TASK_FORCE_FIGHTERS
+		if voyage.task_worker_boarded and task_aboard_fighters < AiNavalPriorityRules.TASK_FORCE_FIGHTERS:
+			complete = false
+	var convoy_wait: bool = not settlers and not voyage.task_force and _convoy_still_loading(voyage)
+	if timeout_ok or (complete and not convoy_wait):
 		voyage.boarding.clear()
 		voyage.boarding_slots.clear()
 		voyage.ready_time = 0.0
 		voyage.beach = {}
 		voyage.beaches_tried.clear()
 		voyage.enter(PHASE_SAIL)
-		if not settlers:
+		if not settlers and not voyage.task_force:
 			_roll_wave()
 
 
@@ -848,6 +832,8 @@ func _board_units(voyage: Voyage, ship: SkirmishUnitEntity) -> int:
 		if _ai._world.request_embark_unit(_ai._player_id, ship.entity_id, int(raw_id)):
 			voyage.boarding.erase(raw_id)
 			voyage.boarding_slots.erase(raw_id)
+			if voyage.task_force and int(raw_id) == _task_force_worker_id:
+				voyage.task_worker_boarded = true
 			boarded += 1
 	if boarded > 0:
 		_ai._invalidate_world_cache()
@@ -935,15 +921,9 @@ func _land_passengers(voyage: Voyage, ship: SkirmishUnitEntity, preferred: Vecto
 		if not bool(nearest.get("ok", false)):
 			return 0
 		center = nearest["position"] as Vector3
-	var spots: Array[Vector3] = []
-	for radius: float in UNLOAD_SPOT_RADII:
-		for step: int in range(1 if radius <= 0.0 else 12):
-			var angle: float = TAU * float(step) / 12.0
-			var spot := Vector3(center.x + cos(angle) * radius, center.y, center.z + sin(angle) * radius)
-			if island_of(spot) != voyage.target_island:
-				continue
-			if bool(_ai._world.validate_ship_landing(ship.entity_id, spot).get("ok", false)):
-				spots.append(spot)
+	var spots: Array[Vector3] = AiNavalBoarding.plan_landing_spots(
+		_ai._world, ship.entity_id, center, voyage.target_island
+	)
 	if spots.is_empty():
 		return 0
 	var landed: int = 0
@@ -953,7 +933,28 @@ func _land_passengers(voyage: Voyage, ship: SkirmishUnitEntity, preferred: Vecto
 		)
 		if not bool(result.get("ok", false)):
 			break
+		if voyage.task_force:
+			var landed_unit_id: StringName = StringName(str(result.get("unit_id", &"")))
+			var landed_def: UnitDefinition = _ai._world.get_unit_definition(landed_unit_id)
+			if landed_def != null and landed_def.is_worker():
+				voyage.task_workers_landed += 1
+			else:
+				voyage.task_fighters_landed += 1
 		landed += 1
+	if voyage.task_force and not _task_force_launched:
+		var worker_missing: bool = (
+			_task_force_worker_id <= 0
+			or _ai._world.get_unit_by_id(_task_force_worker_id) == null
+		)
+		if AiNavalPriorityRules.has_complete_task_force(
+			voyage.task_fighters_landed, voyage.task_workers_landed
+		) or (
+			voyage.task_fighters_landed >= AiNavalPriorityRules.TASK_FORCE_FIGHTERS
+			and worker_missing
+		):
+			_task_force_launched = true
+			_task_force_worker_id = 0
+			_ai._invalidate_world_cache()
 	if landed > 0:
 		voyage.landed += landed
 		if voyage.mission == MISSION_ARMY:
@@ -985,7 +986,7 @@ func _is_stuck(voyage: Voyage, ship: SkirmishUnitEntity, delta: float) -> bool:
 	return true
 
 
-## Position warships should cover: the lead loaded transport, or INF.
+## Position warships cover: lead loaded transport, or INF.
 func get_escort_position() -> Vector3:
 	for raw_voyage: Variant in _voyages.values():
 		var voyage: Voyage = raw_voyage as Voyage

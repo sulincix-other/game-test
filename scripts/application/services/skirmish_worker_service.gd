@@ -144,15 +144,17 @@ func _tick_gathering(unit: SkirmishUnitEntity, delta: float) -> void:
 			return
 		unit.order_stop()
 		return
+	var definition: UnitDefinition = unit.definition
 	var gathered_kind: StringName = node.get_gathered_kind()
 	# Domain guard: ships only harvest fish, land workers never harvest fish.
-	if unit.definition != null and unit.definition.is_naval() != node.is_naval_kind():
+	if definition != null and definition.is_naval() != node.is_naval_kind():
 		unit.order_stop()
 		return
 	# Carrying a different resource kind: deliver it before harvesting this node.
-	var deposit_kind: StringName = _deposit_kind_for(node)
+	var deposit_kind: StringName = HarvestState.get_deposit_kind(gathered_kind)
 	_remembered_kind[unit.entity_id] = deposit_kind
-	if unit.get_carried_amount() > 0 and unit.get_carried_kind() != deposit_kind:
+	var carried_amount: int = unit.get_carried_amount()
+	if carried_amount > 0 and unit.get_carried_kind() != deposit_kind:
 		_begin_delivery(unit, node_id)
 		return
 	var reach: float = GATHER_REACH_MARGIN + node.get_selection_radius() * 0.5
@@ -160,30 +162,41 @@ func _tick_gathering(unit: SkirmishUnitEntity, delta: float) -> void:
 		node.position.x - unit.position.x,
 		node.position.z - unit.position.z
 	).length()
-	if unit.get_gather_phase() == SkirmishUnitEntity.PHASE_HARVEST and planar > reach + 0.2:
+	var phase: StringName = unit.get_gather_phase()
+	if phase == SkirmishUnitEntity.PHASE_HARVEST and planar > reach + 0.2:
 		# Mobile nodes (deer) may flee mid-harvest: chase the live position.
 		unit.set_gather_phase(SkirmishUnitEntity.PHASE_TO_NODE)
-	if unit.get_gather_phase() != SkirmishUnitEntity.PHASE_HARVEST:
-		_plan_route_entity(unit, &"gather", node.entity_id, node.position)
+		phase = SkirmishUnitEntity.PHASE_TO_NODE
+	if phase != SkirmishUnitEntity.PHASE_HARVEST:
+		if planar > reach and not unit.has_move_via():
+			_plan_route_entity(
+				unit, &"gather", node.entity_id,
+				_resource_standoff_target(unit, node, reach)
+			)
 		var arrived: bool = _advance_worker_to(unit, node.position, reach, delta)
 		if not arrived:
 			return
 		unit.set_gather_phase(SkirmishUnitEntity.PHASE_HARVEST)
 	if node.requires_harvest_work():
-		_perform_harvest_work(unit, node, delta)
+		_perform_harvest_work(unit, node, delta, gathered_kind)
 		return
-	_harvest(unit, node, delta)
+	_harvest(unit, node, delta, gathered_kind)
 
 
 ## Pre-harvest stage: the worker slaughters/hunts a living animal or chops a
 ## standing tree. No resources are produced here; the node transitions to
 ## carcass (butcherable) or felled (world spawns the log pile and retargets).
-func _perform_harvest_work(unit: SkirmishUnitEntity, node: ResourceNodeEntity, delta: float) -> void:
+func _perform_harvest_work(
+	unit: SkirmishUnitEntity, node: ResourceNodeEntity, delta: float,
+	gathered_kind: StringName = &""
+) -> void:
 	var definition: UnitDefinition = unit.definition
 	if definition == null:
 		unit.order_stop()
 		return
-	var rate_kind: StringName = node.get_gathered_kind()
+	var rate_kind: StringName = (
+		gathered_kind if gathered_kind != &"" else node.get_gathered_kind()
+	)
 	var work_multiplier: float = unit.get_harvest_work_multiplier(rate_kind)
 	if work_multiplier <= 0.0:
 		unit.order_stop()
@@ -202,13 +215,19 @@ func _perform_harvest_work(unit: SkirmishUnitEntity, node: ResourceNodeEntity, d
 		_world.handle_tree_felled(node)
 
 
-func _harvest(unit: SkirmishUnitEntity, node: ResourceNodeEntity, delta: float) -> void:
+func _harvest(
+	unit: SkirmishUnitEntity, node: ResourceNodeEntity, delta: float,
+	gathered_kind: StringName = &""
+) -> void:
 	var definition: UnitDefinition = unit.definition
 	if definition == null or definition.carry_capacity <= 0:
 		unit.order_stop()
 		return
-	var gathered_kind: StringName = node.get_gathered_kind()
-	var gather_rate: float = unit.get_effective_gather_rate(gathered_kind) * _world.get_nation_gather_multiplier(unit.owner_player_id, gathered_kind)
+	var kind: StringName = gathered_kind if gathered_kind != &"" else node.get_gathered_kind()
+	var gather_rate: float = (
+		unit.get_effective_gather_rate(kind)
+		* _world.get_nation_gather_multiplier(unit.owner_player_id, kind)
+	)
 	if gather_rate <= 0.0:
 		unit.order_stop()
 		return
@@ -221,7 +240,7 @@ func _harvest(unit: SkirmishUnitEntity, node: ResourceNodeEntity, delta: float) 
 	if amount > 0:
 		var taken: int = node.take(amount)
 		if taken > 0:
-			unit.set_carried(_deposit_kind_for(node), unit.get_carried_amount() + taken)
+			unit.set_carried(_deposit_kind_of(kind), unit.get_carried_amount() + taken)
 	if node.get_remaining() <= 0:
 		_world.handle_resource_node_depleted(node, unit.owner_player_id)
 	if unit.get_carried_amount() >= definition.carry_capacity:
@@ -268,7 +287,11 @@ func _tick_field_gathering(unit: SkirmishUnitEntity, building: BuildingEntity, d
 	):
 		unit.set_gather_phase(SkirmishUnitEntity.PHASE_TO_NODE)
 	if unit.get_gather_phase() != SkirmishUnitEntity.PHASE_HARVEST:
-		_plan_route_entity(unit, &"gather", building.entity_id, building.position)
+		if not _near_building_loose(unit, building, field_margin):
+			_plan_route_entity(
+				unit, &"gather", building.entity_id,
+				_building_standoff_target(unit, building, field_margin)
+			)
 		var arrived: bool = _advance_worker_to_building(unit, building, field_margin, delta)
 		if not arrived:
 			return
@@ -307,6 +330,10 @@ func _tick_field_gathering(unit: SkirmishUnitEntity, building: BuildingEntity, d
 ## stay as-is. Rule table lives in [HarvestState].
 static func _deposit_kind_for(node: ResourceNodeEntity) -> StringName:
 	return HarvestState.get_deposit_kind(node.get_gathered_kind())
+
+
+static func _deposit_kind_of(gathered_kind: StringName) -> StringName:
+	return HarvestState.get_deposit_kind(gathered_kind)
 
 
 func _begin_delivery(unit: SkirmishUnitEntity, node_id: int) -> void:
@@ -371,17 +398,23 @@ func _tick_delivery(unit: SkirmishUnitEntity, delta: float) -> void:
 			return
 		dropoff = reachable
 		unit.set_dropoff_id(dropoff.entity_id)
-	_plan_route_entity(
-		unit, &"deliver", dropoff.entity_id, dropoff.position,
-		unit.get_task_target_id()
-	)
 	var arrived: bool
 	if naval:
+		_plan_route_entity(
+			unit, &"deliver", dropoff.entity_id, dropoff.position,
+			unit.get_task_target_id()
+		)
 		var reach: float = maxf(
 			dropoff.get_footprint_radius() + DROPOFF_REACH_MARGIN, NAVAL_DROPOFF_REACH
 		)
 		arrived = _advance_worker_to(unit, dropoff.position, reach, delta)
 	else:
+		if not _near_building_loose(unit, dropoff, DROPOFF_REACH_MARGIN):
+			_plan_route_entity(
+				unit, &"deliver", dropoff.entity_id,
+				_building_standoff_target(unit, dropoff, DROPOFF_REACH_MARGIN),
+				unit.get_task_target_id()
+			)
 		arrived = _advance_worker_to_building(unit, dropoff, DROPOFF_REACH_MARGIN, delta)
 	if not arrived:
 		return
@@ -539,10 +572,14 @@ func _tick_build(unit: SkirmishUnitEntity, delta: float) -> void:
 		# worker's current side instead of routing to the blocked centre (which
 		# detours around the wall line). Chained adjacent segments need almost
 		# no travel; workers already within build reach start immediately.
-		if not _advance_wall_worker_to_building(unit, building, BUILD_REACH_MARGIN, delta):
+		if not SkirmishWorkerRouteHelpers.advance_wall_worker_to_building(self, unit, building, BUILD_REACH_MARGIN, delta):
 			return
 	else:
-		_plan_route_entity(unit, &"build", building.entity_id, building.position)
+		if not _near_building_loose(unit, building, BUILD_REACH_MARGIN):
+			_plan_route_entity(
+				unit, &"build", building.entity_id,
+				_building_standoff_target(unit, building, BUILD_REACH_MARGIN)
+			)
 		var arrived: bool = _advance_worker_to_building(unit, building, BUILD_REACH_MARGIN, delta)
 		if not arrived:
 			return
@@ -563,126 +600,6 @@ func _tick_build(unit: SkirmishUnitEntity, delta: float) -> void:
 		unit.order_stop()
 
 
-## Nearest accessible stand-off point on the target wall/gate footprint grown
-## by unit body radius + small clearance, measured from the worker's current
-## side. Falls back to perimeter samples sorted by distance when the nearest
-## face point is blocked by neighbouring walls/water/obstacles.
-func _wall_build_approach_point(unit: SkirmishUnitEntity, building: BuildingEntity) -> Vector3:
-	var obb: Dictionary = _world.get_building_obb(building)
-	var half: Vector2 = obb["half"] as Vector2
-	var grow: float = SkirmishWorld.UNIT_BODY_RADIUS + 0.08
-	var hx: float = half.x + grow
-	var hz: float = half.y + grow
-	var worker_xz := Vector2(unit.position.x, unit.position.z)
-	var local: Vector2 = FootprintCollision.to_local(obb, worker_xz)
-	var clamped := Vector2(clampf(local.x, -hx, hx), clampf(local.y, -hz, hz))
-	if absf(local.x) < hx - 0.0001 and absf(local.y) < hz - 0.0001:
-		# Worker inside the grown footprint: push to the nearest face.
-		var push_x: float = hx - absf(local.x)
-		var push_z: float = hz - absf(local.y)
-		if push_x <= push_z:
-			clamped.x = hx if local.x >= 0.0 else -hx
-		else:
-			clamped.y = hz if local.y >= 0.0 else -hz
-	var primary_world: Vector2 = FootprintCollision.to_world(obb, clamped)
-	var candidates: Array[Vector2] = [primary_world]
-	for face: Vector2 in [
-		Vector2(hx, clampf(local.y, -hz, hz)),
-		Vector2(-hx, clampf(local.y, -hz, hz)),
-		Vector2(clampf(local.x, -hx, hx), hz),
-		Vector2(clampf(local.x, -hx, hx), -hz),
-		Vector2(hx, hz), Vector2(-hx, hz), Vector2(hx, -hz), Vector2(-hx, -hz),
-	]:
-		candidates.append(FootprintCollision.to_world(obb, face))
-	# Deterministic distance ordering (stable tie-break keeps primary first).
-	var indexed: Array[Dictionary] = []
-	for index: int in range(candidates.size()):
-		if index > 0 and candidates[index].distance_squared_to(primary_world) <= 0.0001:
-			continue
-		indexed.append({
-			"point": candidates[index],
-			"distance": candidates[index].distance_squared_to(worker_xz),
-			"order": index,
-		})
-	indexed.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-		var da: float = float(a["distance"])
-		var db: float = float(b["distance"])
-		if not is_equal_approx(da, db):
-			return da < db
-		return int(a["order"]) < int(b["order"])
-	)
-	for entry: Dictionary in indexed:
-		var point: Vector2 = entry["point"] as Vector2
-		if _is_wall_approach_point_free(point):
-			return Vector3(point.x, unit.position.y, point.y)
-	return Vector3(primary_world.x, unit.position.y, primary_world.y)
-
-
-func _is_wall_approach_point_free(point: Vector2) -> bool:
-	var bounds: Rect2 = _world.get_bounds().grow(-SkirmishWorld.MOVE_BOUNDS_INSET)
-	if bounds.size.x > 0.0 and not bounds.has_point(point):
-		return false
-	return not _world.is_position_blocked_for_unit(
-		point.x, point.y, SkirmishWorld.UNIT_BODY_RADIUS, &"land"
-	)
-
-
-## Wall/gate build approach: immediate build when already within reach;
-## otherwise steers to the nearest accessible stand-off point (direct local
-## step when clear, global route fallback only when truly blocked).
-func _advance_wall_worker_to_building(
-	unit: SkirmishUnitEntity, building: BuildingEntity, margin: float, delta: float,
-	min_gap: float = 0.0
-) -> bool:
-	if building == null or not is_instance_valid(building):
-		return false
-	var gap: float = _building_gap(building, unit.position)
-	if unit.has_move_via() and gap <= margin and gap >= min_gap:
-		# Already in reach of the next chain segment: drop any stale detour.
-		unit.set_move_via([] as Array[Vector3])
-		_route_targets.erase(unit.entity_id)
-		return true
-	if gap <= margin and gap >= min_gap:
-		_route_targets.erase(unit.entity_id)
-		return true
-	var approach: Vector3 = _wall_build_approach_point(unit, building)
-	if unit.has_move_via():
-		var waypoint: Vector3 = unit.peek_move_via()
-		if _advance_with_sidestep(unit, waypoint, ROUTE_WAYPOINT_DISTANCE, delta):
-			unit.pop_move_via()
-			if not unit.has_move_via():
-				_route_targets.erase(unit.entity_id)
-		_world.clamp_entity_to_bounds(unit, SkirmishWorld.MOVE_BOUNDS_INSET)
-		_world.snap_unit_to_ground(unit)
-		gap = _building_gap(building, unit.position)
-		if gap <= margin and gap >= min_gap:
-			unit.set_move_via([] as Array[Vector3])
-			_route_targets.erase(unit.entity_id)
-			return true
-		return false
-	var from_xz := Vector2(unit.position.x, unit.position.z)
-	var approach_xz := Vector2(approach.x, approach.z)
-	if SkirmishWorkerRouteHelpers.straight_path_clear(_world, from_xz, approach_xz):
-		_route_targets.erase(unit.entity_id)
-	else:
-		SkirmishWorkerRouteHelpers.plan_route_to_point(_world, _route_targets, unit, &"build_wall", building.entity_id, approach)
-		if unit.has_move_via():
-			var first_waypoint: Vector3 = unit.peek_move_via()
-			if _advance_with_sidestep(unit, first_waypoint, ROUTE_WAYPOINT_DISTANCE, delta):
-				unit.pop_move_via()
-				if not unit.has_move_via():
-					_route_targets.erase(unit.entity_id)
-			_world.clamp_entity_to_bounds(unit, SkirmishWorld.MOVE_BOUNDS_INSET)
-			_world.snap_unit_to_ground(unit)
-			gap = _building_gap(building, unit.position)
-			return gap <= margin and gap >= min_gap
-	_advance_with_sidestep(unit, approach, 0.05, delta)
-	_world.clamp_entity_to_bounds(unit, SkirmishWorld.MOVE_BOUNDS_INSET)
-	_world.snap_unit_to_ground(unit)
-	gap = _building_gap(building, unit.position)
-	return gap <= margin and gap >= min_gap
-
-
 ## Walks to the damaged building edge and applies authoritative repair work.
 ## Interrupting the Worker (any other order) drops it from the repair crew on
 ## the next validation; when no crew remains the world clears the repair state.
@@ -691,7 +608,11 @@ func _tick_repair(unit: SkirmishUnitEntity, delta: float) -> void:
 	if not _world.can_continue_repair(unit, building):
 		unit.order_stop()
 		return
-	_plan_route_entity(unit, &"repair", building.entity_id, building.position)
+	if not _near_building_loose(unit, building, BUILD_REACH_MARGIN):
+		_plan_route_entity(
+			unit, &"repair", building.entity_id,
+			_building_standoff_target(unit, building, BUILD_REACH_MARGIN)
+		)
 	var arrived: bool = _advance_worker_to_building(unit, building, BUILD_REACH_MARGIN, delta)
 	if not arrived:
 		return
@@ -707,9 +628,10 @@ func _tick_demolish(unit: SkirmishUnitEntity, delta: float) -> void:
 	if not _world.can_continue_demolish(unit, building):
 		unit.order_stop()
 		return
-	_plan_route_entity(unit, &"demolish", building.entity_id, building.position)
-	if not _advance_wall_worker_to_building(
-		unit, building, SkirmishWorld.DEMOLISH_REACH_MARGIN, delta, 0.05
+	if not _near_building_loose(unit, building, SkirmishWorld.DEMOLISH_REACH_MARGIN + 0.05):
+		_plan_route_entity(unit, &"demolish", building.entity_id, building.position)
+	if not SkirmishWorkerRouteHelpers.advance_wall_worker_to_building(
+		self, unit, building, SkirmishWorld.DEMOLISH_REACH_MARGIN, delta, 0.05
 	):
 		return
 	var efficiency: float = _efficiency.tick_worker_efficiency(
@@ -748,7 +670,8 @@ func _tick_plant(unit: SkirmishUnitEntity, delta: float) -> void:
 	if not target.is_finite():
 		unit.order_stop()
 		return
-	_plan_route_entity(unit, &"plant", 0, target)
+	if Vector2(target.x - unit.position.x, target.z - unit.position.z).length() > TreePlantingRules.WORKER_REACH:
+		_plan_route_entity(unit, &"plant", 0, target)
 	var arrived: bool = _advance_worker_to(unit, target, TreePlantingRules.WORKER_REACH, delta)
 	if not arrived:
 		return
@@ -777,6 +700,8 @@ func _plan_route_entity(
 			var cached_target: Variant = cached.get("target")
 			if cached_target is Vector3 and (cached_target as Vector3).distance_to(target) <= 1.6:
 				return
+	if not _world._consume_worker_route_plan():
+		return
 	_route_targets[unit.entity_id] = {
 		"kind": kind, "target_id": target_id, "aux_id": aux_id, "target": target,
 	}
@@ -873,6 +798,51 @@ func _advance_with_sidestep(
 ## (0 when inside). Uses the world OBB so square/rectangular footprints and
 ## rotated walls/gates all measure from their real edge, never from a radial
 ## centre distance that under-reaches corners.
+## Stand-off route target on the near side of a building footprint: routing to
+## the blocked footprint centre forced A* around the building even when the
+## worker simply needs to walk up to its edge. The worker closes the small
+## remaining gap with [_advance_worker_to_building].
+func _building_standoff_target(
+	unit: SkirmishUnitEntity, building: BuildingEntity, margin: float
+) -> Vector3:
+	var center: Vector3 = building.position
+	var dx: float = unit.position.x - center.x
+	var dz: float = unit.position.z - center.z
+	var dist_sq: float = dx * dx + dz * dz
+	var standoff: float = building.get_footprint_radius() + margin + 0.45
+	if dist_sq <= standoff * standoff:
+		return center
+	var inv: float = 1.0 / sqrt(dist_sq)
+	return Vector3(center.x + dx * inv * standoff, center.y, center.z + dz * inv * standoff)
+
+
+func _resource_standoff_target(unit: SkirmishUnitEntity, node: ResourceNodeEntity, reach: float) -> Vector3:
+	var center: Vector3 = node.position
+	var dx: float = unit.position.x - center.x
+	var dz: float = unit.position.z - center.z
+	var dist_sq: float = dx * dx + dz * dz
+	var standoff: float = maxf(
+		reach - 0.15,
+		node.get_blocking_radius() + SkirmishWorld.UNIT_BODY_RADIUS + 0.12
+	)
+	if dist_sq <= standoff * standoff:
+		return center
+	var inv: float = 1.0 / sqrt(dist_sq)
+	return Vector3(center.x + dx * inv * standoff, center.y, center.z + dz * inv * standoff)
+
+
+## Cheap generous footprint-centre proximity test used before route planning:
+## when already near the building, skip path search entirely and let
+## [_advance_worker_to_building] close the remaining gap / exact reach check.
+func _near_building_loose(unit: SkirmishUnitEntity, building: BuildingEntity, margin: float) -> bool:
+	if building == null or not is_instance_valid(building) or unit == null:
+		return false
+	var reach: float = building.get_footprint_radius() + margin + 1.5
+	var dx: float = unit.position.x - building.position.x
+	var dz: float = unit.position.z - building.position.z
+	return dx * dx + dz * dz <= reach * reach
+
+
 func _building_gap(building: BuildingEntity, point: Vector3) -> float:
 	if building == null or not is_instance_valid(building) or _world == null:
 		return INF

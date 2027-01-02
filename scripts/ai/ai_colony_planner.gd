@@ -39,6 +39,10 @@ var _cached_nodes: Dictionary = {}
 var _island_map_definition: MapDefinition = null
 var _island_map_cached: bool = false
 var _island_map_valid: bool = false
+## Tur 4 naval priority multiplier (2.0x on naval maps or scarce home island),
+## cached per decision tick.
+var _naval_priority_time: float = -1.0
+var _naval_priority_value: float = 1.0
 
 
 func _init(ai: SkirmishAiController) -> void:
@@ -55,6 +59,8 @@ func reset() -> void:
 	_island_map_definition = null
 	_island_map_cached = false
 	_island_map_valid = false
+	_naval_priority_time = -1.0
+	_naval_priority_value = 1.0
 
 
 ## True on maps where separate islands exist at all.
@@ -70,6 +76,46 @@ func is_island_map() -> bool:
 	)
 	_island_map_valid = true
 	return _island_map_cached
+
+
+## Share (0..1) of live land resources still available on the home island.
+## Used by the naval priority rule fallback when the home island has <50%.
+func home_resource_share() -> float:
+	if _ai._world == null:
+		return 1.0
+	var home: int = _ai._naval_crossing.home_island()
+	var total: int = 0
+	var home_count: int = 0
+	for node: ResourceNodeEntity in _ai._resource_nodes():
+		if node == null or not node.is_alive() or node.get_remaining() <= 0 or node.is_naval_kind():
+			continue
+		total += 1
+		if _ai._naval_crossing.island_of(node.position) == home:
+			home_count += 1
+	if total <= 0:
+		return 1.0
+	return float(home_count) / float(total)
+
+
+## 2.0x naval build priority on island/archipelago/sea maps or when the home
+## island's live resource share dropped below 50%.
+func naval_priority_multiplier() -> float:
+	if _naval_priority_time == _ai._elapsed:
+		return _naval_priority_value
+	_naval_priority_time = _ai._elapsed
+	var definition: MapDefinition = _ai._world.get_map_definition() if _ai._world != null else null
+	if definition == null:
+		_naval_priority_value = 1.0
+		return 1.0
+	_naval_priority_value = AiNavalPriorityRules.priority_multiplier(
+		definition.map_type_id, definition.has_ocean(),
+		definition.land_centers.size(), home_resource_share()
+	)
+	return _naval_priority_value
+
+
+func is_naval_priority_map() -> bool:
+	return naval_priority_multiplier() > 1.0001
 
 
 ## Island awaiting settlers, or -1.

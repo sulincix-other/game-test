@@ -22,6 +22,14 @@ extends RefCounted
 ## - Nobody inside: unfinished progress decays at progress_decay_per_second.
 ## - Ownership only ever changes through a completed capture.
 
+## Anti-snowball comeback constants (Tur 3): once a team reaches the leader
+## threshold, its owned sites pay 25% less score while trailing teams capture
+## those sites 25% faster.
+const LEADER_SCORE_THRESHOLD: float = 450.0
+const LEADER_SITE_SCORE_MULTIPLIER: float = 0.75
+const TRAILING_CAPTURE_SPEED_MULTIPLIER: float = 1.25
+const SCORE_EPSILON: float = 0.000001
+
 const STATE_OWNER: String = "owner_team"
 const STATE_CAPTURING: String = "capturing_team"
 const STATE_PROGRESS: String = "progress"
@@ -80,7 +88,8 @@ static func step_site(
 	state: Dictionary,
 	definition: CaptureSiteDefinition,
 	team_counts: Dictionary,
-	delta: float
+	delta: float,
+	capture_bonus_by_team: Dictionary = {}
 ) -> Dictionary:
 	var owner_team: int = int(state.get(STATE_OWNER, 0))
 	var capturing_team: int = int(state.get(STATE_CAPTURING, 0))
@@ -123,7 +132,10 @@ static func step_site(
 				capturing_team = team_id
 				progress = 0.0
 			var seconds: float = maxf(definition.capture_seconds, 0.001)
-			progress += delta * float(count) / seconds
+			var capture_bonus: float = maxf(
+				float(capture_bonus_by_team.get(team_id, 1.0)), 0.0
+			)
+			progress += delta * float(count) * capture_bonus / seconds
 			if progress >= 1.0:
 				owner_team = team_id
 				progress = 0.0
@@ -162,3 +174,54 @@ static func accrue_team_score(current_score: float, owned_rate: float, delta: fl
 ## True when [param player_team] is the owning team and non-zero.
 static func team_owns_site(owner_team: int, player_team: int) -> bool:
 	return owner_team > 0 and owner_team == player_team
+
+## Team id holding the strict highest score at/above
+## [constant LEADER_SCORE_THRESHOLD]; 0 when nobody qualifies or top is tied.
+static func leading_team(team_scores: Dictionary, alive_teams: Array[int]) -> int:
+	var best: float = -1.0
+	var best_team: int = 0
+	var tied: bool = false
+	for team_id: int in alive_teams:
+		if team_id <= 0:
+			continue
+		var score: float = float(team_scores.get(team_id, team_scores.get(str(team_id), 0.0)))
+		if score > best + SCORE_EPSILON:
+			best = score
+			best_team = team_id
+			tied = false
+		elif absf(score - best) <= SCORE_EPSILON and team_id != best_team:
+			tied = true
+	if tied or best_team <= 0 or best < LEADER_SCORE_THRESHOLD:
+		return 0
+	return best_team
+
+
+## Score per second for one owned site after the anti-snowball leader penalty.
+static func site_score_rate_for(
+	base_rate: float,
+	owner_team: int,
+	team_scores: Dictionary,
+	alive_teams: Array[int]
+) -> float:
+	if not is_finite(base_rate) or base_rate <= 0.0 or owner_team <= 0:
+		return 0.0
+	var leader: int = leading_team(team_scores, alive_teams)
+	if leader > 0 and leader == owner_team:
+		return base_rate * LEADER_SITE_SCORE_MULTIPLIER
+	return base_rate
+
+
+## Capture speed multiplier for [param capturing_team] on a site owned by
+## [param site_owner_team]: trailing teams capture the leader's sites 25% faster.
+static func site_capture_bonus_for(
+	capturing_team: int,
+	site_owner_team: int,
+	team_scores: Dictionary,
+	alive_teams: Array[int]
+) -> float:
+	if capturing_team <= 0 or site_owner_team <= 0 or capturing_team == site_owner_team:
+		return 1.0
+	var leader: int = leading_team(team_scores, alive_teams)
+	if leader > 0 and site_owner_team == leader:
+		return TRAILING_CAPTURE_SPEED_MULTIPLIER
+	return 1.0

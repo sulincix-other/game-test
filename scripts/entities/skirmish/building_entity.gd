@@ -55,6 +55,10 @@ var _field_state: FieldState = null
 ## Foundation skirt depth relative to the building anchor (deeper for wall/gate
 ## segments on steep mountain slopes; standard depth elsewhere).
 var foundation_skirt_depth: float = BuildingGrounding.SKIRT_DEPTH
+const BuildingVisualHydration = preload("res://scripts/presentation/buildings/building_visual_hydration.gd")
+## Presentation hydration deferral flags (drained by [BuildingVisualHydration]).
+var _visual_hydration_queued: bool = false
+var _pending_upgrade_rebuild: bool = false
 
 
 ## Configures the building before it enters the tree. Call once per instance.
@@ -296,7 +300,8 @@ func complete_upgrade(p_stats: Dictionary = {}) -> bool:
 	_upgrade_progress = 0.0
 	_upgrade_target = null
 	_field_state = null
-	_rebuild_visuals()
+	_pending_upgrade_rebuild = true
+	BuildingVisualHydration.enqueue(self)
 	if definition.is_field():
 		ensure_field_state(true)
 	return true
@@ -386,6 +391,8 @@ func get_visual_root() -> Node3D:
 
 ## Finished building model node under VisualRoot (or fallback primitive).
 func get_primary_model() -> Node3D:
+	if _visual_hydration_queued or _pending_upgrade_rebuild:
+		_flush_pending_visual_hydration()
 	if _primary_model != null and is_instance_valid(_primary_model):
 		return _primary_model
 	return null
@@ -393,9 +400,38 @@ func get_primary_model() -> Node3D:
 
 ## Presentation-only staged construction visual (always a VisualRoot child).
 func get_construction_visual() -> BuildingConstructionVisual:
+	if _visual_hydration_queued or _pending_upgrade_rebuild:
+		_flush_pending_visual_hydration()
 	if _construction_visual != null and is_instance_valid(_construction_visual):
 		return _construction_visual
 	return null
+
+
+## Presentation-only: drains this building's deferred primary-model/upgrade
+## visual setup synchronously (tests, getters, or presentation callbacks).
+func _flush_pending_visual_hydration() -> void:
+	if _visual_hydration_queued or _pending_upgrade_rebuild:
+		_hydrate_pending_visual()
+
+
+func _hydrate_pending_visual() -> void:
+	_visual_hydration_queued = false
+	if _pending_upgrade_rebuild:
+		_pending_upgrade_rebuild = false
+		_rebuild_visuals()
+		return
+	if _site_model_pending and definition != null and _visual_root != null:
+		var stage_now: int = BuildingConstructionVisual.stage_for_progress(
+			_construction_progress, _constructed
+		)
+		if stage_now >= BuildingConstructionVisual.STAGE_SHELL_SCAFFOLD:
+			_ensure_primary_model_visual()
+		if _site_model_pending:
+			if _construction_visual != null and is_instance_valid(_construction_visual):
+				_construction_visual.update_state(minf(_construction_progress, 0.99), false)
+			_refresh_aura_visual()
+		else:
+			_update_construction_visual()
 
 
 ## Presentation-only aura visual; null for buildings without an aura ability.
@@ -528,6 +564,44 @@ func _ensure_visuals() -> void:
 ## rebuilding 100+ primitive meshes inside the simulation tick.
 static var _primary_model_template_cache: Dictionary = {}
 static var _primary_model_bounds_cache: Dictionary = {}
+
+
+## Pre-builds and caches the raw model PackedScene template for a definition
+## without spawning a live building; used by match loading so first upgrades
+## and completions do not pay primitive model construction on sim ticks.
+static func prewarm_primary_template(def: BuildingDefinition) -> bool:
+	if def == null or def.is_ditch or def.is_bridge:
+		return false
+	var key_text: String = String(def.model_key)
+	if _primary_model_template_cache.has(key_text):
+		return true
+	var model: Node3D = PlaceholderModelFactory.build_model(def.model_key)
+	if model == null:
+		return false
+	var packed := PackedScene.new()
+	if _set_template_owners(model, model) and packed.pack(model) == OK:
+		_primary_model_template_cache[key_text] = packed
+	if not _primary_model_bounds_cache.has(key_text):
+		_primary_model_bounds_cache[key_text] = BuildingGrounding.model_bounds(model)
+	model.free()
+	return _primary_model_template_cache.has(key_text)
+
+
+## Fills [StaticModelBatcher]'s merged-mesh cache for this building type using
+## the same domain key [method SkirmishAnimationController._ambient_sync_model]
+## uses when a building completes, without touching live entity visuals.
+static func prewarm_batched_model(def: BuildingDefinition) -> bool:
+	if def == null or def.is_ditch or def.is_bridge:
+		return false
+	var model: Node3D = PlaceholderModelFactory.build_model(def.model_key)
+	if model == null:
+		return false
+	var stats: Dictionary = StaticModelBatcher.merge_model(
+		model, "building|%s|%s" % [String(def.building_id), String(def.model_key)]
+	)
+	var built: bool = int(stats.get("after", 0)) > 0
+	model.free()
+	return built
 
 
 static func _set_template_owners(node: Node, owner: Node) -> bool:
@@ -742,8 +816,15 @@ func _update_construction_visual() -> void:
 	var stage_now: int = BuildingConstructionVisual.stage_for_progress(
 		_construction_progress, _constructed
 	)
-	if _site_model_pending and stage_now >= BuildingConstructionVisual.STAGE_SHELL_SCAFFOLD:
-		_ensure_primary_model_visual()
+	if _site_model_pending:
+		# Construction scaffold/shell model work is deferred to presentation
+		# hydration; only stage changes (or the first visual build) enqueue.
+		if (
+			_construction_visual == null or not is_instance_valid(_construction_visual)
+			or _construction_visual.get_stage_index() < stage_now
+		):
+			BuildingVisualHydration.enqueue(self)
+		return
 	if _construction_visual != null and is_instance_valid(_construction_visual):
 		_construction_visual.update_state(_construction_progress, _constructed)
 	_refresh_aura_visual()

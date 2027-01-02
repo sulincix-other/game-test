@@ -21,6 +21,24 @@ func _snapshot_buildings() -> Array[BuildingEntity]:
 	return buildings
 
 
+func _tick_realm_collapse() -> void:
+	if _world._collapse_deadlines.is_empty():
+		return
+	var due: Array[int] = []
+	for raw_id: Variant in _world._collapse_deadlines.keys():
+		var player_id: int = int(raw_id)
+		if _world.is_player_eliminated(player_id):
+			_world._collapse_deadlines.erase(raw_id)
+			continue
+		if CollapseRules.has_collapsed(
+			float(_world._collapse_deadlines[raw_id]), _world._world_sim_time
+		):
+			due.append(player_id)
+	for player_id: int in due:
+		_world._collapse_deadlines.erase(player_id)
+		_world._collapse_player(player_id)
+
+
 func _tick_research(delta: float) -> void:
 	if _world._technology_service == null:
 		return
@@ -151,7 +169,15 @@ func _tick_upgrades(delta: float) -> void:
 			building.set_meta(&"wall_breached", false)
 			building.set_meta(&"wall_breach_visual", &"")
 		_world._initialize_gate_state(building)
-		_world._invalidate_routes()
+		var blocking_changed: bool = (
+			source_def == null or target == null
+			or source_def.blocks_movement != target.blocks_movement
+			or source_def.is_gate != target.is_gate
+			or source_def.is_bridge != target.is_bridge
+			or source_def.is_ditch != target.is_ditch
+		)
+		if footprint_changed or blocking_changed or pair_raw is Dictionary:
+			_world._invalidate_routes()
 		_world._visibility.mark_dirty()
 		_world._push_units_out_of_completed_wall(building)
 		_world._emit_population_changed(building.owner_player_id)

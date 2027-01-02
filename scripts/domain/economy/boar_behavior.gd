@@ -44,7 +44,7 @@ const RETURN_ARRIVAL: float = 0.3
 const REPATH_INTERVAL: float = 0.4
 const REPATH_TARGET_MOVE: float = 1.0
 const WAYPOINT_DISTANCE: float = 0.45
-const MAX_SUBSTEP_SECONDS: float = 0.05
+const MAX_SUBSTEP_SECONDS: float = 0.07
 const MAX_SUBSTEPS: int = 40
 const TARGET_ATTEMPTS: int = 16
 
@@ -231,6 +231,16 @@ func advance(
 	var current_yaw: float = yaw if is_finite(yaw) else 0.0
 	var home_before: Vector3 = _home
 	var remaining: float = minf(delta, MAX_SUBSTEP_SECONDS * float(MAX_SUBSTEPS))
+	# Fast path: calm resting boar away from any unit cannot move or attack.
+	if (
+		_state == STATE_CALM and not _calm_walking and _timer > remaining
+		and units.is_empty()
+	):
+		_timer -= remaining
+		_repath_timer = maxf(_repath_timer - remaining, 0.0)
+		_attack_timer = 0.0
+		_step_pos = pos
+		return _result(pos, current_yaw, false)
 	_repath_timer = maxf(_repath_timer - remaining, 0.0)
 	while remaining > 0.000001:
 		var step: float = minf(remaining, MAX_SUBSTEP_SECONDS)

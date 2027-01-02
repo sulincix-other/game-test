@@ -45,7 +45,7 @@ const LEASH_RADIUS: float = 9.0
 const HERD_RADIUS: float = 4.5
 const CALM_REST_MIN: float = 1.5
 const CALM_REST_MAX: float = 3.0
-const MAX_SUBSTEP_SECONDS: float = 0.05
+const MAX_SUBSTEP_SECONDS: float = 0.07
 const MAX_SUBSTEPS: int = 40
 const TARGET_ATTEMPTS: int = 16
 
@@ -219,6 +219,14 @@ func advance(
 	var current_yaw: float = yaw if is_finite(yaw) else 0.0
 	var home_before: Vector3 = _home
 	var remaining: float = minf(delta, MAX_SUBSTEP_SECONDS * float(MAX_SUBSTEPS))
+	# Fast path: resting deer with no proximity scan can only tick their timer.
+	if (
+		_state == STATE_GRAZE and _timer > remaining
+		and (not check_proximity or units.is_empty())
+	):
+		_timer -= remaining
+		_step_pos = pos
+		return _result(pos, current_yaw, false)
 	while remaining > 0.000001:
 		var step: float = minf(remaining, MAX_SUBSTEP_SECONDS)
 		remaining -= step

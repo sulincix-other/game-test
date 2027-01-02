@@ -478,8 +478,11 @@ func _on_snapshot_accepted(snapshot: Dictionary) -> void:
 func _on_event_received(event: Dictionary) -> void:
 	if _shutting_down or (not _session_active and not _match_over):
 		return
-	if StringName(str(event.get("type", &""))) == &"under_attack_alert":
+	var received_type: StringName = StringName(str(event.get("type", &"")))
+	if received_type == &"under_attack_alert":
 		_handle_under_attack_alert(event)
+	elif received_type == &"relic_drop_ping":
+		_handle_relic_drop_ping(event)
 	_hud_world.note_event(event)
 	_hud_presenter.note_event(event)
 	var line: String = NetworkMatchViewModel.humanize_event(event, _mirror)
@@ -521,12 +524,28 @@ func _handle_under_attack_alert(event: Dictionary) -> void:
 		)
 		minimap.add_ping(position, color, SkirmishMinimap.PING_DEFAULT_DURATION, severity)
 
+## 15 s dropped-relic location ping: every player's minimap shows the marker.
+func _handle_relic_drop_ping(event: Dictionary) -> void:
+	if _match_over or _hud == null:
+		return
+	var position := Vector3(
+		float(event.get("x", 0.0)), float(event.get("y", 0.0)), float(event.get("z", 0.0))
+	)
+	if not position.is_finite():
+		return
+	var minimap: SkirmishMinimap = _hud.get_minimap()
+	if minimap != null:
+		minimap.add_ping(
+			position, SkirmishMinimap.COLOR_PING_RELIC,
+			SkirmishMinimap.PING_RELIC_DURATION, &"relic"
+		)
 func _event_category(event: Dictionary) -> StringName:
 	var event_type: StringName = event.get("type", &"") as StringName
 	if event_type == &"hero_skill_used":
 		return &"ability"
 	if event_type == &"hero_spawned" or event_type == &"hero_died" or event_type == &"hero_mount_changed" \
-			or event_type == &"hero_leveled_up" or event_type == &"relic_picked_up" or event_type == &"relic_dropped":
+			or event_type == &"hero_leveled_up" or event_type == &"relic_picked_up" \
+			or event_type == &"relic_dropped" or event_type == &"relic_drop_ping":
 		return &"hero"
 	if event_type == &"unit_trained" or event_type == &"unit_converted" or event_type == &"entity_removed":
 		return &"army"

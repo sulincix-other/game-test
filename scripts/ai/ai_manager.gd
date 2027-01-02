@@ -23,6 +23,9 @@ var _runtime_config: AiRuntimeConfig = null
 var _rotation: int = 0
 ## Ticks processed since the last configure/reset (diagnostics/tests).
 var _tick_index: int = 0
+## Last live tick budget usage (deterministic telemetry for probes/tests).
+var last_tick_stages_used: int = 0
+var last_tick_routes_used: int = 0
 
 
 func configure(
@@ -84,7 +87,11 @@ func advance(delta: float) -> void:
 	var start: int = posmod(_rotation, count)
 	_rotation = (start + 1) % count
 	_tick_index += 1
-	var remaining_stages: int = maxi(config.max_ai_stages_per_tick, 1)
+	var remaining_actions: int = maxi(config.max_ai_stages_per_tick, 1)
+	var remaining_stage_cost: int = maxi(config.max_ai_stage_cost_per_tick, 1)
+	var remaining_routes: int = maxi(config.max_ai_route_lanes, 1)
+	last_tick_stages_used = 0
+	last_tick_routes_used = 0
 	for offset: int in range(count):
 		if _world.is_match_over() or not _world._is_match_live():
 			break
@@ -92,10 +99,20 @@ func advance(delta: float) -> void:
 		var controller: SkirmishAiController = _controllers.get(ai_id) as SkirmishAiController
 		if controller == null:
 			continue
-		# Every controller still receives delta so its timers/debris decay stay
-		# accurate; only `remaining_stages` controllers may execute a stage.
-		var used: int = controller.advance_budgeted(delta, remaining_stages)
-		remaining_stages = maxi(remaining_stages - used, 0)
+		# Weighted stage cost, stage-action cap and route batches have
+		# independent deterministic budgets; every controller still advances
+		# timers for accurate decay.
+		var stage_allowance: int = remaining_stage_cost if remaining_actions > 0 else 0
+		var used_cost: int = controller.advance_budgeted(
+			delta, stage_allowance, remaining_routes
+		)
+		var used_routes: int = controller._decision_scheduler.get_last_route_batches()
+		if used_cost > 0:
+			remaining_actions = maxi(remaining_actions - 1, 0)
+		remaining_stage_cost = maxi(remaining_stage_cost - used_cost, 0)
+		remaining_routes = maxi(remaining_routes - used_routes, 0)
+		last_tick_stages_used += used_cost
+		last_tick_routes_used += used_routes
 
 
 func _refresh_sorted_ids() -> void:

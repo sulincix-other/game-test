@@ -11,6 +11,8 @@ var _ai: SkirmishAiController = null
 var _threat_scan: ThreatScanScript = null
 ## Planner snapshot built on the previous live tick, empty when none is due.
 var _pending_planner_state: Dictionary = {}
+## Simulation time when the current sustained hopeless window started (-1 = none).
+var _concession_hopeless_since: float = -1.0
 
 
 func _init(ai: SkirmishAiController) -> void:
@@ -31,11 +33,49 @@ func _ensure_threat_assessor() -> ThreatAssessor:
 	return _ai._threat_assessor
 
 
+## Recomputes capture-site crisis mode from live territory scores/sites.
+func _update_site_crisis_state() -> void:
+	if _ai == null or _ai._world == null:
+		_ai._site_crisis_mode = false
+		_ai._site_crisis_site_id = &""
+		_ai._site_crisis_position = Vector3.INF
+		return
+	var info: Dictionary = AiSiteCrisisRules.evaluate_world(
+		_ai._world, _ai._player_id, _ai._get_own_town_center_position()
+	)
+	var window_state: Dictionary = {
+		"active_until": _ai._site_crisis_active_until,
+		"cooldown_until": _ai._site_crisis_cooldown_until,
+	}
+	var active: bool = AiSiteCrisisRules.advance_crisis_window(
+		bool(info.get("crisis", false)), _ai._elapsed, window_state
+	)
+	_ai._site_crisis_active_until = float(window_state["active_until"])
+	_ai._site_crisis_cooldown_until = float(window_state["cooldown_until"])
+	_ai._site_crisis_mode = active
+	if active:
+		_ai._site_crisis_site_id = StringName(String(info.get("site_id", &"")))
+		_ai._site_crisis_position = info.get("position", Vector3.INF) as Vector3
+	else:
+		_ai._site_crisis_site_id = &""
+		_ai._site_crisis_position = Vector3.INF
+
+
 ## Evaluates home threat via the shared ThreatAssessor and caches hotspots.
 ## The full world scan is request-driven from the decision pipeline and hero
 ## code, so it is guarded by a minimum-interval scan cooldown: repeated calls
 ## inside [constant SkirmishAiController.THREAT_SCAN_COOLDOWN_SECONDS] reuse
 ## the cached evaluation instead of rescanning every decision.
+## Profile/config-driven threat scan cadence (Easy/Normal 5 s, Hard/Brutal 1.5 s).
+func _threat_scan_interval() -> float:
+	if _ai == null or _ai._world == null:
+		return AiDifficultyRules.DEFAULT_THREAT_SCAN_INTERVAL
+	var config: AiRuntimeConfig = null
+	if _ai._world.has_method("get_ai_runtime_config"):
+		config = _ai._world.get_ai_runtime_config() as AiRuntimeConfig
+	return AiDifficultyRules.threat_scan_interval(_ai._profile, config)
+
+
 func _evaluate_home_threat() -> Dictionary:
 	if _ai._world == null:
 		return {}
@@ -44,13 +84,14 @@ func _evaluate_home_threat() -> Dictionary:
 		# combat queries between slices never trigger a full scan of their own.
 		return _ai._last_threat_evaluation
 	var key: String = "threat_scan"
-	if not _ai._scan_gate().try_begin(key, _ai._elapsed, _ai.THREAT_SCAN_COOLDOWN_SECONDS):
+	var scan_interval: float = _threat_scan_interval()
+	if not _ai._scan_gate().try_begin(key, _ai._elapsed, scan_interval):
 		if not _ai._last_threat_evaluation.is_empty():
 			_ai._threat_evaluation_fresh = true
 			return _ai._last_threat_evaluation
 		# No cached result yet (never happens after reset): force one scan so
 		# callers always receive a valid evaluation.
-		_ai._scan_gate().record_run(key, _ai._elapsed, _ai.THREAT_SCAN_COOLDOWN_SECONDS)
+		_ai._scan_gate().record_run(key, _ai._elapsed, scan_interval)
 	var assessor: ThreatAssessor = _ensure_threat_assessor()
 	_threat_scan = null
 	_ai._last_threat_evaluation = assessor.evaluate_world(_ai._world, _ai._hostile_player_ids())
@@ -63,7 +104,7 @@ func _evaluate_home_threat() -> Dictionary:
 func step_threat_scan() -> bool:
 	if _threat_scan == null:
 		if not _ai._scan_gate().try_begin(
-			"threat_scan", _ai._elapsed, _ai.THREAT_SCAN_COOLDOWN_SECONDS
+			"threat_scan", _ai._elapsed, _threat_scan_interval()
 		):
 			_ai._threat_evaluation_fresh = true
 			return true
@@ -81,7 +122,7 @@ func step_threat_scan() -> bool:
 ## Builds the deterministic StrategicPlanner state snapshot from public world
 ## queries. Enemy entries fed to counter-production are restricted to observed
 ## (fog-visible) hostile units; own army includes resolved morale/health.
-func _build_planner_state() -> Dictionary:
+func _build_planner_state(include_available_units: bool = true) -> Dictionary:
 	# get_player_resources returns a fresh snapshot dictionary we may extend.
 	var resources: Dictionary = _ai._world.get_player_resources(_ai._player_id)
 	if _ai._world.has_method("get_player_extended_resources"):
@@ -100,6 +141,10 @@ func _build_planner_state() -> Dictionary:
 	var battle_grid: Dictionary = {}
 	var centered_count: int = 0
 	var own_centroid := Vector3.ZERO
+	var own_min_x: float = INF
+	var own_max_x: float = -INF
+	var own_min_z: float = INF
+	var own_max_z: float = -INF
 	var contact_sq: float = cell_size * cell_size
 	for unit: SkirmishUnitEntity in _ai._own_units():
 		if unit == null:
@@ -136,6 +181,14 @@ func _build_planner_state() -> Dictionary:
 		var unit_position: Vector3 = entry["position"] as Vector3
 		own_centroid += unit_position
 		centered_count += 1
+		if unit_position.x < own_min_x:
+			own_min_x = unit_position.x
+		if unit_position.x > own_max_x:
+			own_max_x = unit_position.x
+		if unit_position.z < own_min_z:
+			own_min_z = unit_position.z
+		if unit_position.z > own_max_z:
+			own_max_z = unit_position.z
 		var grid_x: int = int(floor(unit_position.x / cell_size))
 		var grid_z: int = int(floor(unit_position.z / cell_size))
 		var grid_key: int = (grid_x & 0xffff) | ((grid_z & 0xffff) << 16)
@@ -175,6 +228,7 @@ func _build_planner_state() -> Dictionary:
 	var enemy_near_value: float = 0.0
 	var hostiles: Array[int] = _ai._hostile_player_ids()
 	for hostile_id: int in hostiles:
+		var hostile_team_id: int = _ai._world.get_player_team(hostile_id)
 		for unit: SkirmishUnitEntity in _ai._hostile_units(hostile_id):
 			if unit == null:
 				continue
@@ -187,14 +241,31 @@ func _build_planner_state() -> Dictionary:
 			var definition: UnitDefinition = unit.definition
 			var value: float = _definition_value(definition)
 			var enemy_position: Vector3 = unit.position
+			var enemy_health_ratio: float = (
+				unit_state._current_health / maxf(unit_state.max_health, 1.0)
+			)
+			# CounterProduction / AiThreatVectorRules read tags + armor from
+			# `definition` when omitted; avoid copying the tag array per enemy
+			# on every planner refresh.
 			var entry: Dictionary = {
+				"entity_id": unit.entity_id,
+				"team_id": hostile_team_id,
+				"owner_player_id": hostile_id,
 				"unit_id": definition.unit_id if definition != null else &"",
 				"definition": definition,
 				"position": enemy_position,
 				"value": value,
+				"is_siege": definition != null and definition.role == &"siege",
+				"health_ratio": enemy_health_ratio,
 			}
 			enemy_units.append(entry)
-			if centered_count > 0:
+			if (
+				centered_count > 0
+				and enemy_position.x >= own_min_x - cell_size
+				and enemy_position.x <= own_max_x + cell_size
+				and enemy_position.z >= own_min_z - cell_size
+				and enemy_position.z <= own_max_z + cell_size
+			):
 				var enemy_cell_x: int = int(floor(enemy_position.x / cell_size))
 				var enemy_cell_z: int = int(floor(enemy_position.z / cell_size))
 				var enemy_close: bool = false
@@ -232,15 +303,22 @@ func _build_planner_state() -> Dictionary:
 			})
 	# Read-only snapshot shared with CounterProduction; the planner never mutates it.
 	_ai._observed_enemy_entries = enemy_units
+	_ai._threat_vector_memory = AiThreatVectorRules.update_memory(
+		_ai._threat_vector_memory, enemy_units, _ai._elapsed
+	)
+	_ai._threat_vector_ratios = AiThreatVectorRules.compute_ratios(
+		_ai._threat_vector_memory, _ai._elapsed
+	)
 	var available_units: Array = []
-	for building: BuildingEntity in _ai._own_buildings():
-		if not building.is_constructed() or building.definition == null or building.is_upgrading():
-			continue
-		for unit_id: StringName in building.definition.trains:
-			if available_units.has(unit_id) or unit_id == _ai.PRIEST_UNIT_ID:
+	if include_available_units:
+		for building: BuildingEntity in _ai._own_buildings():
+			if not building.is_constructed() or building.definition == null or building.is_upgrading():
 				continue
-			if _ai._world.is_unit_unlocked(_ai._player_id, unit_id):
-				available_units.append(unit_id)
+			for unit_id: StringName in building.definition.trains:
+				if available_units.has(unit_id) or unit_id == _ai.PRIEST_UNIT_ID:
+					continue
+				if _ai._world.is_unit_unlocked(_ai._player_id, unit_id):
+					available_units.append(unit_id)
 	var next_age: AgeDefinition = _ai._world.get_next_age_definition(_ai._player_id)
 	var required_buildings: Array = []
 	if next_age != null:
@@ -257,6 +335,7 @@ func _build_planner_state() -> Dictionary:
 		and _ai._planar_distance(own_centroid / float(centered_count), base_position)
 			> _ai.RETREAT_FIELD_MIN_DISTANCE
 	)
+	_update_site_crisis_state()
 	var usable_resources: Dictionary = {}
 	for kind: StringName in AiProfileDefinition.RESOURCE_KINDS:
 		usable_resources[kind] = float(resources.get(kind, resources.get(String(kind), 0)))
@@ -270,9 +349,13 @@ func _build_planner_state() -> Dictionary:
 		"enemy_units": enemy_units,
 		"enemy_buildings": enemy_buildings,
 		"available_units": available_units,
-		"available_buildings": _ai._world.get_buildable_building_ids_for_player(_ai._player_id),
+		"available_buildings": (
+			_ai._world.get_buildable_building_ids_for_player(_ai._player_id)
+			if include_available_units else [] as Array[StringName]
+		),
 		"age_required_buildings": required_buildings,
 		"has_water": _ai._has_meaningful_naval_water(),
+		"naval_priority_multiplier": _ai._colony_planner.naval_priority_multiplier(),
 		"threat": {
 			"threat_level": float(_ai._last_threat_evaluation.get("threat_level", 0.0)),
 			"threats": _ai._last_threat_evaluation.get("hotspots", []) as Array,
@@ -284,6 +367,7 @@ func _build_planner_state() -> Dictionary:
 		"in_battle": enemy_engaged,
 		"field_army": field_army,
 		"enemy_near_value": enemy_near_value,
+		"threat_vector": _ai._threat_vector_ratios.duplicate(),
 	}
 
 
@@ -395,6 +479,7 @@ func _refresh_strategic_plan() -> void:
 func reset() -> void:
 	_threat_scan = null
 	_pending_planner_state = {}
+	_concession_hopeless_since = -1.0
 
 
 ## Live-tick halves of [method _refresh_strategic_plan]: snapshot, then planner.
@@ -404,15 +489,19 @@ func stage_plan_state() -> void:
 	if _ai._scan_gate().try_begin("plan_refresh", _ai._elapsed, _ai.PLAN_REFRESH_COOLDOWN_SECONDS):
 		var prof: ProfilerScript = _ai._profiler as ProfilerScript
 		var t: int = prof.mark() if prof != null else 0
-		_pending_planner_state = _build_planner_state()
+		_pending_planner_state = _build_planner_state(false)
 		_lap(prof, &"plan.state", t)
 
 
 func stage_plan() -> void:
 	if _pending_planner_state.is_empty():
 		return
-	_ai._last_plan = _ai._planner.plan_tick(_pending_planner_state)
+	var prof: ProfilerScript = _ai._profiler as ProfilerScript
+	var t: int = prof.mark() if prof != null else 0
+	_ai._last_plan = _ai._planner.plan_tick_live(_pending_planner_state)
 	_pending_planner_state = {}
+	if prof != null:
+		prof.lap(&"plan.planner", t)
 
 
 ## Full decision economy step in one call (coarse steps and tests). The live
@@ -421,9 +510,14 @@ func _run_economy_step() -> void:
 	_refresh_strategic_plan()
 	stage_naval()
 	stage_workers()
-	if stage_upkeep() and stage_build():
+	var upkeep_ok: bool = stage_upkeep()
+	if upkeep_ok and stage_build():
 		stage_research()
 		stage_train()
+	elif _ai._colony_planner.is_island_map() and _ai._naval_crossing.is_task_force_pending():
+		# Keep training the mandatory 4-soldier task force while the Dock or
+		# transport is being saved for/queued; construction/techs stay paused.
+		_ai._try_train_units()
 
 
 func stage_naval() -> void:
@@ -445,6 +539,8 @@ func stage_workers() -> void:
 	t = _lap(prof, &"workers.builders", t)
 	_ai._colony_planner.run_colonies()
 	_lap(prof, &"workers.colonies", t)
+	_ai._forward_base_planner.maintain_workers()
+	_lap(prof, &"workers.forward_bases", t)
 	_ai._army_rally.update()
 
 
@@ -467,7 +563,14 @@ func stage_upkeep() -> bool:
 	_ai._try_age_progression()
 	t = _lap(prof, &"try_age_progression", t)
 	var saving_transport: bool = _ai._naval_crossing.is_saving_for_transport()
-	if not saving_transport:
+	var task_force_pending: bool = (
+		_ai._colony_planner.is_island_map()
+		and _ai._naval_crossing.is_task_force_pending()
+	)
+	if (
+		not saving_transport and not task_force_pending
+		and not _ai._is_castle_bank_sprint() and not _ai._is_late_match_escalation()
+	):
 		_ai._assign_worker_specializations()
 	t = _lap(prof, &"assign_worker_specializations", t)
 	var dock_rush: bool = _ai._try_start_dock_if_feudal()
@@ -480,8 +583,12 @@ func stage_upkeep() -> bool:
 		_ai._try_train_workers_early()
 	t = _lap(prof, &"try_train_workers_early", t)
 	# Enemies on another island: hold optional spending while a waiting squad
-	# still has no transport ship.
-	return not _ai._ensure_crossing_transport()
+	# still has no transport ship. Once the Dock exists and the task force is
+	# pending, keep training/barracks stages alive while the transport is saved.
+	var transport_pending: bool = _ai._ensure_crossing_transport()
+	if task_force_pending and _ai._constructed_dock_or_shipyard() != null:
+		return true
+	return not transport_pending
 
 
 ## Optional construction. Returns false when the first ships claim the budget
@@ -489,6 +596,11 @@ func stage_upkeep() -> bool:
 func stage_build() -> bool:
 	if _ai._get_own_town_center() == null:
 		return false
+	_update_site_crisis_state()
+	if _ai._site_crisis_mode:
+		# Site crisis freezes new economic/wall construction; military training
+		# and research continue while 60% of the army contests the site.
+		return true
 	var prof: ProfilerScript = _ai._profiler as ProfilerScript
 	var t: int = prof.mark() if prof != null else 0
 	# Construction stays active while banking for an age advance: age costs are
@@ -501,13 +613,21 @@ func stage_build() -> bool:
 	t = _lap(prof, &"try_build_early_farms", t)
 	_ai._try_build_aura_field()
 	t = _lap(prof, &"try_build_aura_field", t)
+	_ai._forward_base_planner.step()
+	t = _lap(prof, &"forward_base.step", t)
 	_ai._bridge_planner.step()
 	t = _lap(prof, &"bridge.step", t)
 	if (
 		(_ai._needs_first_ship() or _ai._is_saving_for_merchant_cog())
 		and not _ai._is_saving_for_required_building()
 		and not _ai._colony_planner.is_saving_for_depot()
+		and not _ai._forward_base_planner.is_saving_for_camp()
 	):
+		# While the mandatory amphibious task force is still pending, optional
+		# fishing boats/cogs wait; do not claim the budget/return false or the
+		# ground-soldier training in stage_train would be skipped every tick.
+		if _ai._naval_crossing.is_task_force_pending():
+			return true
 		_ai._try_train_ships()
 		_lap(prof, &"try_train_ships", t)
 		return false
@@ -519,6 +639,12 @@ func stage_build() -> bool:
 ## depot is being saved for, optional wood spending pauses.
 func stage_research() -> void:
 	if _ai._get_own_town_center() == null or _ai._colony_planner.is_saving_for_depot():
+		return
+	if _ai._forward_base_planner.is_saving_for_camp():
+		return
+	if _ai._construction_planner.is_naval_task_force_freeze():
+		return
+	if _ai._is_castle_bank_sprint() or _ai._is_late_match_escalation():
 		return
 	var prof: ProfilerScript = _ai._profiler as ProfilerScript
 	var t: int = prof.mark() if prof != null else 0
@@ -540,13 +666,25 @@ func stage_train() -> void:
 	# internal holding logic stops extra fighters once a small guard exists.
 	_ai._try_train_units()
 	t = _lap(prof, &"train.units", t)
+	if _ai._construction_planner.is_naval_task_force_freeze():
+		# Only the mandatory 4-soldier task force is trained until it lands;
+		# ships/fortifications/economy upgrades must not steal its budget.
+		return
+	if _ai._is_castle_bank_sprint() or _ai._is_late_match_escalation():
+		return
 	if not _is_saving_for_required_building():
-		if not _ai._colony_planner.is_saving_for_depot():
+		var saving_optional: bool = (
+			_ai._colony_planner.is_saving_for_depot()
+			or _ai._forward_base_planner.is_saving_for_camp()
+		)
+		if not saving_optional:
 			_ai._try_train_ships()
 			t = _lap(prof, &"train.ships", t)
-			_ai._try_fortifications()
+			if not _ai._site_crisis_mode:
+				_ai._try_fortifications()
 			t = _lap(prof, &"train.fortifications", t)
-		_ai._try_upgrade_economy_buildings()
+		if not _ai._site_crisis_mode and not saving_optional:
+			_ai._try_upgrade_economy_buildings()
 		_lap(prof, &"train.economy_upgrades", t)
 
 
@@ -734,24 +872,66 @@ func _own_age_order() -> int:
 	return definition.order if definition != null else 0
 
 
-## Concedes through the public surrender intent once recovery is impossible:
-## no Town Center, no Workers to rebuild it, at most one fighter, an opponent
-## already reached the Imperial Age and the match has passed the 8:00 mark.
+## Concedes through the public surrender intent only once the hopeless state
+## has held continuously for [constant AiConcessionRules.SUSTAIN_SECONDS]:
+## no Town Center, no Workers/Colonists to rebuild it, at most one fighter,
+## active army power below 15% of the strongest opponent, banked resources
+## below 150, an opponent already reached the Imperial Age and the match has
+## passed the 8:00 mark.
 func _try_concede_if_hopeless() -> void:
-	if _ai._world == null or _ai._world.is_match_over() or _ai._elapsed < _ai.CONCESSION_MIN_SECONDS:
+	if _ai._world == null or _ai._world.is_match_over():
+		_concession_hopeless_since = -1.0
 		return
-	if (
-		_ai._get_own_town_center() != null or not _ai._own_workers().is_empty()
-		or not _ai._query_cache._own_colonists().is_empty()
-	):
+	var snapshot: Dictionary = _concession_snapshot()
+	if not AiConcessionRules.should_begin_hopeless(snapshot):
+		_concession_hopeless_since = -1.0
 		return
-	if _ai._count_fighters() > 1:
+	if _concession_hopeless_since < 0.0:
+		_concession_hopeless_since = _ai._elapsed
+	if not AiConcessionRules.has_sustained(_concession_hopeless_since, _ai._elapsed):
 		return
+	_ai._world.request_resign(_ai._player_id)
+
+
+func _concession_snapshot() -> Dictionary:
+	var resources: Dictionary = _ai._world.get_player_resources(_ai._player_id)
+	if _ai._world.has_method("get_player_extended_resources"):
+		var extended: Variant = _ai._world.call("get_player_extended_resources", _ai._player_id)
+		if extended is Dictionary:
+			for raw_kind: Variant in (extended as Dictionary).keys():
+				resources[raw_kind] = (extended as Dictionary)[raw_kind]
+	var enemy_power: float = 0.0
+	var enemy_max_age_order: int = 0
 	for hostile_id: int in _ai._hostile_player_ids():
+		if _ai._world.is_player_eliminated(hostile_id):
+			continue
+		enemy_power = maxf(enemy_power, _army_power_of(_ai._hostile_units(hostile_id)))
 		var hostile_age: AgeDefinition = _ai._world.get_current_age_definition(hostile_id)
-		if hostile_age != null and hostile_age.order >= 4:
-			_ai._world.request_resign(_ai._player_id)
-			return
+		if hostile_age != null:
+			enemy_max_age_order = maxi(enemy_max_age_order, hostile_age.order)
+	return {
+		"match_elapsed": _ai._elapsed,
+		"has_town_center": _ai._get_own_town_center() != null,
+		"worker_count": _ai._own_workers().size() + _ai._query_cache._own_colonists().size(),
+		"fighter_count": _ai._count_fighters(),
+		"own_army_power": _army_power_of(_ai._own_units()),
+		"enemy_army_power": enemy_power,
+		"enemy_max_age_order": enemy_max_age_order,
+		"resources_total": AiConcessionRules.resources_total(resources),
+	}
+
+
+static func _army_power_of(units: Array[SkirmishUnitEntity]) -> float:
+	var total: float = 0.0
+	for unit: SkirmishUnitEntity in units:
+		if unit == null or not is_instance_valid(unit) or not unit.is_alive():
+			continue
+		if unit.is_worker() or unit.definition == null:
+			continue
+		var max_health: float = maxf(unit.get_max_health(), 1.0)
+		var health_ratio: float = clampf(unit.get_health() / max_health, 0.01, 1.0)
+		total += ThreatAssessor.estimate_definition_value(unit.definition) * health_ratio
+	return total
 
 
 func _is_post_outpost() -> bool:

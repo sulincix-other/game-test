@@ -790,19 +790,21 @@ func _upgrade_error_message(reason: StringName) -> String:
 func is_hero_mounted(player_id: int) -> bool:
 	var hero_wrapper: NetworkHudEntity = get_hero_unit(player_id)
 	return hero_wrapper != null and hero_wrapper.is_mounted()
+func _hero_recall_level(player_id: int) -> int:
+	return maxi(int(call("get_hero_level", player_id)), 1) if has_method("get_hero_level") else 1
 
 func get_hero_recall_cost(player_id: int) -> Dictionary:
-	var definition: HeroDefinition = get_player_hero_definition(player_id)
-	return definition.get_recall_cost() if definition != null else {}
-
+	return HeroRecallRules.recall_cost(_hero_recall_level(player_id)) if get_player_hero_definition(player_id) != null else {}
+func get_hero_recall_duration(player_id: int) -> float:
+	return HeroRecallRules.recall_seconds(_hero_recall_level(player_id)) if get_player_hero_definition(player_id) != null else 0.0
 func can_recall_hero(player_id: int) -> Dictionary:
 	var definition: HeroDefinition = get_player_hero_definition(player_id)
 	var cost: Dictionary = get_hero_recall_cost(player_id)
 	var result: Dictionary = {
 		"ok": false, "reason": &"heroes_disabled", "cost": cost, "missing": {},
-		"hero_id": definition.hero_id if definition != null else &"",
-		"hero_name": definition.display_name if definition != null else "",
-		"town_center_id": 0,
+		"hero_id": definition.hero_id if definition != null else &"", "hero_name": definition.display_name if definition != null else "",
+		"hero_level": _hero_recall_level(player_id), "recall_seconds": get_hero_recall_duration(player_id),
+		"recall_remaining": 0.0, "recall_progress": 0.0, "pending": false, "town_center_id": 0,
 	}
 	if not is_heroes_enabled():
 		return result

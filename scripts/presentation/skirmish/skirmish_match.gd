@@ -776,6 +776,10 @@ func _refresh_relic_visuals() -> void:
 func _on_world_relic_changed(_player_id: int, _relic_id: StringName, _position: Vector3) -> void:
 	_world_signals.on_hero_relic_changed(_player_id, _relic_id, _position)
 
+
+func _on_world_relic_drop_ping(player_id: int, relic_id: StringName, position: Vector3) -> void:
+	_world_signals.on_relic_drop_ping(player_id, relic_id, position)
+
 func _on_world_hero_died(player_id: int, _hero_id: StringName) -> void:
 	_world_signals.on_hero_died(player_id, _hero_id)
 

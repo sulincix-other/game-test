@@ -25,6 +25,19 @@ const SITE_GUARD_ENGAGE_MIN_RADIUS: float = 9.0
 const REPAIR_HEALTH_THRESHOLD: float = 0.8
 const CANCEL_CONSTRUCTION_HEALTH_RATIO: float = 0.75
 const CANCEL_PRODUCTION_HEALTH_RATIO: float = 0.35
+## Muster/cohesion/assault-slot thresholds (Tur 2 AI tactics package).
+const MUSTER_POWER_RATIO: float = 0.75
+const COHESIVE_LEAD_DISTANCE: float = 4.5
+const COHESIVE_FALLBACK_SPEED: float = 2.0
+const ASSAULT_SLOT_DISTANCE: float = 14.0
+const ASSAULT_FRONT_STANDOFF: float = 3.0
+const ASSAULT_REAR_OFFSET: float = 4.5
+const ASSAULT_SLOT_SPACING: float = 1.8
+## Local power-ratio retreat and hero emergency thresholds.
+const POWER_RETREAT_THRESHOLD: float = 0.65
+const RETREAT_TOWER_RADIUS: float = 25.0
+const HERO_RETREAT_HEALTH_RATIO: float = 0.25
+const HERO_RELIC_RETREAT_HEALTH_RATIO: float = 0.40
 
 const KEY_REPAIR_BUILDINGS: Array[StringName] = [
 	&"building.town_center", &"building.barracks", &"building.archery_range",
@@ -498,3 +511,243 @@ static func _repair_priority(building_id: StringName) -> float:
 	if KEY_REPAIR_BUILDINGS.has(building_id):
 		return 60.0
 	return 20.0
+
+## --- Muster / cohesive advance / assault slots --------------------------------
+
+## True while an attack task force must keep gathering: below 75% of its
+## target power and not cancelled by an active base defence.
+static func should_hold_muster(
+	group_power: float, target_power: float, base_under_attack: bool
+) -> bool:
+	if base_under_attack:
+		return false
+	if not is_finite(group_power) or not is_finite(target_power) or target_power <= 0.0:
+		return false
+	return group_power < target_power * MUSTER_POWER_RATIO
+
+
+## Slowest positive movement speed in [param entries] (`{move_speed}`).
+static func group_speed_cap(entries: Array) -> float:
+	var slowest: float = INF
+	for raw: Variant in entries:
+		if not (raw is Dictionary):
+			continue
+		var entry: Dictionary = raw as Dictionary
+		var speed: float = float(entry.get("move_speed", 0.0))
+		if is_finite(speed) and speed > 0.0 and speed < slowest:
+			slowest = speed
+	return slowest if slowest < INF else COHESIVE_FALLBACK_SPEED
+
+
+## Cohesive advance selection: the fastest units wait whenever they are more
+## than [param lead_distance] (scaled by speed ratio) ahead of the group's
+## rearmost member, so the formation advances at the slowest unit's pace.
+## Entries: `{entity_id, position, move_speed}`. Returns sorted entity ids.
+static func cohesive_marchers(
+	entries: Array, target_position: Vector3, lead_distance: float = COHESIVE_LEAD_DISTANCE,
+	max_cluster_gap: float = 25.0
+) -> Array[int]:
+	var valid: Array[Dictionary] = []
+	for raw: Variant in entries:
+		if not (raw is Dictionary):
+			continue
+		var entry: Dictionary = raw as Dictionary
+		var position: Variant = entry.get("position", null)
+		if not (position is Vector3) or not (position as Vector3).is_finite():
+			continue
+		if int(entry.get("entity_id", 0)) <= 0:
+			continue
+		valid.append(entry)
+	if valid.is_empty():
+		return []
+	var slowest: float = group_speed_cap(valid)
+	# Sort by distance to target ascending and split into clusters separated by
+	# more than max_cluster_gap (e.g. reinforcements still walking from home do
+	# not freeze the frontline squad while they catch up).
+	var rows: Array[Dictionary] = []
+	for entry: Dictionary in valid:
+		var position2: Vector3 = entry["position"] as Vector3
+		var distance: float = Vector2(
+			position2.x - target_position.x, position2.z - target_position.z
+		).length()
+		rows.append({
+			"entity_id": int(entry["entity_id"]),
+			"distance": distance,
+			"speed": maxf(float(entry.get("move_speed", slowest)), 0.01),
+		})
+	rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var da: float = float(a["distance"])
+		var db: float = float(b["distance"])
+		if absf(da - db) > 0.0001:
+			return da < db
+		return int(a["entity_id"]) < int(b["entity_id"])
+	)
+	var movers: Array[int] = []
+	var cluster_start: int = 0
+	while cluster_start < rows.size():
+		var cluster_end: int = cluster_start + 1
+		while (
+			cluster_end < rows.size()
+			and float(rows[cluster_end]["distance"]) - float(rows[cluster_end - 1]["distance"])
+				<= max_cluster_gap
+		):
+			cluster_end += 1
+		var cluster_farthest: float = float(rows[cluster_end - 1]["distance"])
+		for index: int in range(cluster_start, cluster_end):
+			var row: Dictionary = rows[index]
+			var speed: float = maxf(float(row["speed"]), 0.01)
+			var slowest_speed: float = maxf(slowest, 0.01)
+			# Only genuinely faster units are throttled; equal-speed formations
+			# all advance together (prevents one blocked unit freezing peers).
+			if speed <= slowest_speed * 1.05:
+				movers.append(int(row["entity_id"]))
+				continue
+			var ratio: float = clampf(speed / slowest_speed, 1.0, 2.0)
+			var allowed_lead: float = maxf(lead_distance, 0.0) * ratio
+			if float(row["distance"]) >= cluster_farthest - allowed_lead - 0.001:
+				movers.append(int(row["entity_id"]))
+		cluster_start = cluster_end
+	movers.sort()
+	return movers
+
+
+## Two-layer assault slot plan when a wave is within 14 m of its target:
+## melee roles take the front rank, ranged/siege/support stand 4.5 m behind.
+## Entries: `{entity_id, role}`. Facing points from the group toward the target.
+static func assault_slots(
+	entries: Array,
+	target_position: Vector3,
+	facing: Vector3,
+	front_standoff: float = ASSAULT_FRONT_STANDOFF,
+	rear_offset: float = ASSAULT_REAR_OFFSET,
+	spacing: float = ASSAULT_SLOT_SPACING
+) -> Dictionary:
+	var result: Dictionary = {}
+	if not target_position.is_finite() or entries.is_empty():
+		return result
+	var forward: Vector3 = Vector3(facing.x, 0.0, facing.z)
+	if forward.length_squared() <= 0.000001:
+		forward = Vector3.FORWARD
+	forward = forward.normalized()
+	var right: Vector3 = Vector3(-forward.z, 0.0, forward.x)
+	var front_center: Vector3 = target_position - forward * maxf(front_standoff, 0.0)
+	var rear_center: Vector3 = front_center - forward * maxf(rear_offset, 0.0)
+	var front_ids: Array[int] = []
+	var rear_ids: Array[int] = []
+	for raw: Variant in entries:
+		if not (raw is Dictionary):
+			continue
+		var entry: Dictionary = raw as Dictionary
+		var entity_id: int = int(entry.get("entity_id", 0))
+		if entity_id <= 0:
+			continue
+		var role: StringName = StringName(String(entry.get("role", &"infantry")))
+		var is_rear: bool = role == &"ranged" or role == &"siege" or role == &"support"
+		if is_rear:
+			rear_ids.append(entity_id)
+		else:
+			front_ids.append(entity_id)
+	front_ids.sort()
+	rear_ids.sort()
+	for index: int in range(front_ids.size()):
+		var lateral: float = (float(index) - float(front_ids.size() - 1) * 0.5) * maxf(spacing, 0.1)
+		result[front_ids[index]] = front_center + right * lateral
+	for index2: int in range(rear_ids.size()):
+		var lateral2: float = (float(index2) - float(rear_ids.size() - 1) * 0.5) * maxf(spacing, 0.1)
+		result[rear_ids[index2]] = rear_center + right * lateral2
+	return result
+
+
+## --- Local power-ratio retreat / hero emergency -------------------------------
+
+## Sum of active combat power (health * DPS) for entries shaped
+## `{health, attack_damage, attack_interval}`. Non-finite/negative ignored.
+static func combat_power(entries: Array) -> float:
+	var total: float = 0.0
+	for raw: Variant in entries:
+		if not (raw is Dictionary):
+			continue
+		var entry: Dictionary = raw as Dictionary
+		var health: float = float(entry.get("health", 0.0))
+		var damage: float = float(entry.get("attack_damage", 0.0))
+		var interval: float = float(entry.get("attack_interval", 1.0))
+		if not is_finite(health) or health <= 0.0:
+			continue
+		if not is_finite(damage) or damage <= 0.0:
+			continue
+		var dps: float = damage / maxf(interval if is_finite(interval) and interval > 0.0 else 1.0, 0.01)
+		total += health * dps
+	return total
+
+
+static func local_power_ratio(own_entries: Array, enemy_entries: Array) -> float:
+	var own_power: float = combat_power(own_entries)
+	var enemy_power: float = combat_power(enemy_entries)
+	if enemy_power <= 0.0:
+		return 0.0 if own_power <= 0.0 else INF
+	return own_power / enemy_power
+
+
+## Local retreat: power ratio < 0.65 and a friendly tower/Town Center within
+## 25 m, only for profiles with retreat enabled.
+static func should_local_power_retreat(
+	own_entries: Array,
+	enemy_entries: Array,
+	friendly_shelter_near: bool,
+	retreat_enabled: bool
+) -> bool:
+	if not retreat_enabled or not friendly_shelter_near:
+		return false
+	if own_entries.is_empty() or enemy_entries.is_empty():
+		return false
+	return local_power_ratio(own_entries, enemy_entries) < POWER_RETREAT_THRESHOLD
+
+
+## Nearest completed friendly Watchtower/Town Center within [param radius] of
+## [param position]. Entries: `{entity_id?, building_id, position, alive?,
+## constructed?, definition?}`. Returns `{}` when none is inside the radius.
+static func pick_retreat_shelter(
+	buildings: Array, position: Vector3, radius: float = RETREAT_TOWER_RADIUS
+) -> Dictionary:
+	if not position.is_finite():
+		return {}
+	var best: Dictionary = {}
+	var best_distance: float = INF
+	for raw: Variant in buildings:
+		if not (raw is Dictionary):
+			continue
+		var entry: Dictionary = raw as Dictionary
+		if bool(entry.get("alive", true)) == false or bool(entry.get("constructed", true)) == false:
+			continue
+		var building_id: StringName = StringName(String(entry.get("building_id", &"")))
+		var is_shelter: bool = building_id == &"building.town_center" or String(building_id).contains("tower")
+		if not is_shelter:
+			continue
+		var raw_position: Variant = entry.get("position", null)
+		if not (raw_position is Vector3) or not (raw_position as Vector3).is_finite():
+			continue
+		var target: Vector3 = raw_position as Vector3
+		var distance: float = Vector2(position.x - target.x, position.z - target.z).length()
+		if distance > maxf(radius, 0.0):
+			continue
+		var entity_id: int = int(entry.get("entity_id", 0))
+		if (
+			best.is_empty() or distance < best_distance - 0.0001
+			or (absf(distance - best_distance) <= 0.0001 and entity_id < int(best.get("entity_id", 0)))
+		):
+			best = entry.duplicate()
+			best["distance"] = distance
+			best_distance = distance
+	return best
+
+
+static func hero_emergency_threshold(has_relic: bool) -> float:
+	return HERO_RELIC_RETREAT_HEALTH_RATIO if has_relic else HERO_RETREAT_HEALTH_RATIO
+
+
+## True when the hero should automatically cast Mend or retreat (health below
+## 25%, or below 40% while carrying a relic).
+static func should_hero_emergency(health_ratio: float, has_relic: bool) -> bool:
+	if not is_finite(health_ratio) or health_ratio <= 0.0:
+		return false
+	return health_ratio < hero_emergency_threshold(has_relic)

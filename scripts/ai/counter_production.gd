@@ -206,6 +206,9 @@ static func _score_prepared(
 		score += _counter_rules_bonus(info, enemy, context)
 	score = maxf(score, MIN_SCORE)
 	score *= _weight_multiplier(info, counter_weights)
+	var threat_vector: Variant = context.get("threat_vector", null)
+	if threat_vector is Dictionary and not (threat_vector as Dictionary).is_empty():
+		score *= threat_vector_score_multiplier(info, threat_vector as Dictionary)
 	return maxf(score, 0.0)
 
 
@@ -246,6 +249,7 @@ static func rank_counters(
 	var resources: Dictionary = context.get("resources", {}) as Dictionary if context.get("resources", null) is Dictionary else {}
 	var allow_naval: bool = bool(context.get("has_water", true))
 	var include_workers: bool = bool(context.get("include_workers", false))
+	var threat_vector: Variant = context.get("threat_vector", null)
 	var ranked: Array[Dictionary] = []
 	for info_index: int in range(normalized.size()):
 		var info: Dictionary = normalized[info_index] as Dictionary
@@ -267,6 +271,8 @@ static func rank_counters(
 				)
 		score = maxf(score, MIN_SCORE)
 		score *= _weight_multiplier(info, weights)
+		if threat_vector is Dictionary and not (threat_vector as Dictionary).is_empty():
+			score *= threat_vector_score_multiplier(info, threat_vector as Dictionary)
 		score = maxf(score, 0.0)
 		var reasons: Array[StringName] = []
 		if preferred.has(unit_id):
@@ -438,6 +444,62 @@ static func _enemy_share_for_key(enemy: Dictionary, key: StringName) -> float:
 		var bucket: Dictionary = enemy.get(group, {}) as Dictionary
 		shares = maxf(shares, _share(bucket, key))
 	return shares
+
+
+## Counter match ratio (0..1) for one candidate against the weighted enemy
+## threat vector `{enemy_cav, enemy_ranged, enemy_siege, enemy_heavy}`.
+static func threat_vector_match_ratio(info: Dictionary, threat_vector: Dictionary) -> float:
+	if threat_vector.is_empty():
+		return 0.0
+	var e_cav: float = clampf(float(threat_vector.get(&"enemy_cav", 0.0)), 0.0, 1.0)
+	var e_ranged: float = clampf(float(threat_vector.get(&"enemy_ranged", 0.0)), 0.0, 1.0)
+	var e_siege: float = clampf(float(threat_vector.get(&"enemy_siege", 0.0)), 0.0, 1.0)
+	var e_heavy: float = clampf(float(threat_vector.get(&"enemy_heavy", 0.0)), 0.0, 1.0)
+	var role: StringName = info["role"] as StringName
+	var tags: Array[StringName] = info["tags"] as Array[StringName]
+	var damage_type: StringName = info["damage_type"] as StringName
+	var unit_id: String = String(info["unit_id"]).to_lower()
+	var bonus_map: Dictionary = info.get("bonus_damage_by_tag", {}) as Dictionary
+	var anti_cavalry: bool = (
+		tags.has(&"anti_cavalry")
+		or unit_id.contains("spearman") or unit_id.contains("pikeman")
+		or unit_id.contains("halberdier")
+		or float(bonus_map.get("cavalry", 1.0)) > 1.0
+	)
+	var anti_heavy: bool = (
+		tags.has(&"armor_piercing") or tags.has(&"crossbow") or tags.has(&"magic")
+		or tags.has(&"blunt")
+		or damage_type == &"blunt" or damage_type == &"magic"
+		or damage_type == &"pierce" or damage_type == &"fire"
+	)
+	var is_cavalry: bool = role == &"cavalry" or tags.has(&"fast")
+	var is_ranged: bool = role == &"ranged" or tags.has(&"bow") or tags.has(&"crossbow")
+	var match_ratio: float = 0.0
+	if anti_cavalry:
+		match_ratio = maxf(match_ratio, e_cav)
+	if anti_heavy:
+		match_ratio = maxf(match_ratio, e_heavy)
+	if is_cavalry:
+		match_ratio = maxf(match_ratio, maxf(e_ranged, e_siege * 0.8))
+	if is_ranged:
+		match_ratio = maxf(match_ratio, e_ranged * 0.35 + e_siege * 0.25)
+	if role == &"siege":
+		match_ratio = maxf(match_ratio, e_siege * 0.4)
+	return clampf(match_ratio, 0.0, 1.0)
+
+
+## Base_Weight * (1.0 + 1.5 * Counter_Match_Ratio) threat-vector multiplier.
+static func threat_vector_score_multiplier(info: Dictionary, threat_vector: Dictionary) -> float:
+	return 1.0 + 1.5 * threat_vector_match_ratio(info, threat_vector)
+
+
+## True when one observed category is dominant enough (default >50%) to force
+## counter-composition production instead of seeded rotation.
+static func threat_vector_dominant(threat_vector: Dictionary, threshold: float = 0.5) -> bool:
+	for key: StringName in [&"enemy_cav", &"enemy_ranged", &"enemy_siege", &"enemy_heavy"]:
+		if float(threat_vector.get(key, 0.0)) > threshold:
+			return true
+	return false
 
 
 static func _weight_multiplier(info: Dictionary, weights: Dictionary) -> float:

@@ -829,7 +829,12 @@ func is_spawn_candidate_free(candidate: Vector3) -> bool:
 		# Rect/OBB clearance so units never spawn inside a footprint corner.
 		if circle_overlaps_building(b, xz, 0.55):
 			return false
-	for n: ResourceNodeEntity in _world._resource_node_entities:
+	# Broadphase around the candidate: scanning all ~1,700 resource nodes per
+	# candidate made unit spawns during AI training bursts multi-millisecond.
+	var resource_rect := Rect2(xz.x - 2.0, xz.y - 2.0, 4.0, 4.0)
+	var nearby_resources: Array[ResourceNodeEntity] = _resource_query_buffer
+	_world.collect_resource_nodes_in_rect(resource_rect, nearby_resources, true)
+	for n: ResourceNodeEntity in nearby_resources:
 		if not is_instance_valid(n):
 			continue
 		if not n.is_carried() and _world._planar_distance_xz(candidate, n.position) < n.get_selection_radius() + 0.5:

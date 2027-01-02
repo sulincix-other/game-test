@@ -13,6 +13,9 @@ const BRIDGE_ID: StringName = &"building.wooden_bridge"
 const SEGMENT_SPACING: float = 2.0
 const MAX_SEGMENTS: int = 8
 const SAMPLE_STEP: float = 0.35
+## Cap coarse scan samples per offset line; boundaries of the chosen water run
+## are refined at SAMPLE_STEP so long cross-map scans stay bounded.
+const MAX_SCAN_SAMPLES: int = 220
 const MIN_WATER_SPAN: float = 1.0
 const LINE_OFFSETS: Array[float] = [0.0, 1.8, -1.8, 3.6, -3.6]
 const SCAN_COOLDOWN_SECONDS: float = 4.0
@@ -26,6 +29,15 @@ var _next_scan_time: float = 0.0
 var _active: Dictionary = {}
 var _completed_count: int = 0
 var _last_completed_time: float = -1.0
+## Live-tick deferred placement (search in stage_build, spawn in STAGE_PLACE).
+var _queued_placements: Array[Dictionary] = []
+var _queued_crossing: Dictionary = {}
+var _queued_builder_id: int = 0
+## Last plan_crossing result for identical home/target geometry.
+var _scan_cache_map: MapDefinition = null
+var _scan_cache_from: Vector2 = Vector2.INF
+var _scan_cache_to: Vector2 = Vector2.INF
+var _scan_cache_crossing: Dictionary = {}
 
 
 func _init(ai: SkirmishAiController) -> void:
@@ -37,6 +49,47 @@ func reset() -> void:
 	_active = {}
 	_completed_count = 0
 	_last_completed_time = -1.0
+	_queued_placements.clear()
+	_queued_crossing = {}
+	_queued_builder_id = 0
+	_scan_cache_map = null
+	_scan_cache_from = Vector2.INF
+	_scan_cache_to = Vector2.INF
+	_scan_cache_crossing = {}
+
+
+func has_queued_build() -> bool:
+	return not _queued_placements.is_empty()
+
+
+## Places the bridge chain validated on the previous live tick.
+func flush_queued_build() -> bool:
+	if _queued_placements.is_empty():
+		return false
+	var placements: Array[Dictionary] = _queued_placements
+	var crossing: Dictionary = _queued_crossing
+	var builder_id: int = _queued_builder_id
+	_queued_placements = [] as Array[Dictionary]
+	_queued_crossing = {}
+	_queued_builder_id = 0
+	if _ai == null or _ai._world == null or not _ai._world.is_match_live():
+		return false
+	var placed: int = 0
+	for placement: Dictionary in placements:
+		var result: Dictionary = _ai._world.request_build(
+			_ai._player_id, [builder_id], BRIDGE_ID,
+			placement["position"] as Vector3, float(placement["yaw"])
+		)
+		if bool(result.get("ok", false)):
+			placed += 1
+	if placed == 0:
+		_next_scan_time = _ai._elapsed + RETRY_SECONDS
+		return false
+	_active = crossing
+	_active["placements"] = placements
+	_ai._invalidate_world_cache()
+	_ai._placement_cache.clear()
+	return true
 
 
 func get_pending_crossing() -> Dictionary:
@@ -93,7 +146,9 @@ static func _scan_line(
 	if distance < MIN_WATER_SPAN:
 		return {}
 	var direction: Vector2 = delta / distance
-	var sample_count: int = maxi(int(ceil(distance / SAMPLE_STEP)), 1)
+	var sample_count: int = maxi(int(ceil(minf(
+		distance / SAMPLE_STEP, float(MAX_SCAN_SAMPLES)
+	))), 1)
 	var run_start: int = -1
 	var best_start: int = -1
 	var best_end: int = -1
@@ -118,6 +173,26 @@ static func _scan_line(
 		return {}
 	var water_start: Vector2 = start + direction * (float(best_start) * step)
 	var water_end: Vector2 = start + direction * (float(best_end) * step)
+	if step > SAMPLE_STEP + 0.0001:
+		# Refine coarse boundary samples at SAMPLE_STEP so bridge center spans
+		# match the exact shoreline within the original precision.
+		var dry_before: Vector2 = start + direction * (float(best_start - 1) * step)
+		var wet_first: Vector2 = water_start
+		var refine_count: int = maxi(int(ceil(step / SAMPLE_STEP)), 1)
+		for refine: int in range(1, refine_count + 1):
+			var t: float = float(refine) / float(refine_count)
+			var probe: Vector2 = dry_before.lerp(wet_first, t)
+			if _is_blocking_water(map_definition, probe):
+				water_start = probe
+				break
+		var wet_last: Vector2 = water_end
+		var dry_after: Vector2 = start + direction * (float(best_end + 1) * step)
+		for refine2: int in range(1, refine_count + 1):
+			var t2: float = float(refine2) / float(refine_count)
+			var probe2: Vector2 = dry_after.lerp(wet_last, t2)
+			if not _is_blocking_water(map_definition, probe2):
+				water_end = wet_last.lerp(dry_after, float(refine2 - 1) / float(refine_count))
+				break
 	var midpoint: Vector2 = (water_start + water_end) * 0.5
 	if _ford_near(map_definition, midpoint):
 		return {}
@@ -168,6 +243,8 @@ static func _ford_near(map_definition: MapDefinition, point: Vector2) -> bool:
 func step() -> bool:
 	if _ai == null or _ai._world == null:
 		return false
+	if not _queued_placements.is_empty():
+		return false
 	if not _active.is_empty():
 		return _advance_active()
 	if _ai._elapsed < START_SECONDS or _ai._elapsed < _next_scan_time:
@@ -179,17 +256,35 @@ func step() -> bool:
 	if _ai._get_own_town_center() == null or _ai._count_fighters() < 1:
 		_next_scan_time = _ai._elapsed + SCAN_COOLDOWN_SECONDS
 		return false
-	if _ai._construction_planner.has_queued_building() or _has_other_unfinished_building():
+	if (
+		_ai._construction_planner.has_queued_building()
+		or _ai._wall_planner.has_queued_line()
+		or _ai._forward_base_planner.has_queued_camp()
+		or _has_other_unfinished_building()
+	):
 		_next_scan_time = _ai._elapsed + SCAN_COOLDOWN_SECONDS
 		return false
 	var target_position: Vector3 = _pick_target_position()
 	if not target_position.is_finite():
 		return false
 	var origin: Vector3 = _ai._get_own_town_center_position()
-	var crossing: Dictionary = plan_crossing(
-		map_definition, _ai._world.get_bounds(),
-		Vector2(origin.x, origin.z), Vector2(target_position.x, target_position.z)
-	)
+	var origin_xz := Vector2(origin.x, origin.z)
+	var target_xz := Vector2(target_position.x, target_position.z)
+	var crossing: Dictionary = {}
+	if (
+		_scan_cache_map == map_definition
+		and _scan_cache_from.distance_squared_to(origin_xz) <= 1.0
+		and _scan_cache_to.distance_squared_to(target_xz) <= 1.0
+	):
+		crossing = _scan_cache_crossing.duplicate(true)
+	else:
+		crossing = plan_crossing(
+			map_definition, _ai._world.get_bounds(), origin_xz, target_xz
+		)
+		_scan_cache_map = map_definition
+		_scan_cache_from = origin_xz
+		_scan_cache_to = target_xz
+		_scan_cache_crossing = crossing.duplicate(true)
 	if crossing.is_empty():
 		_next_scan_time = _ai._elapsed + SCAN_COOLDOWN_SECONDS
 		return false
@@ -228,6 +323,12 @@ func step() -> bool:
 			"position": check.get("position", position) as Vector3,
 			"yaw": float(check.get("yaw", yaw)),
 		})
+	if _ai._order_gate().is_live_tick():
+		_queued_placements = placements
+		_queued_crossing = crossing
+		_queued_builder_id = builder.entity_id
+		_next_scan_time = _ai._elapsed + RETRY_SECONDS
+		return true
 	var placed: int = 0
 	for placement: Dictionary in placements:
 		var result: Dictionary = _ai._world.request_build(

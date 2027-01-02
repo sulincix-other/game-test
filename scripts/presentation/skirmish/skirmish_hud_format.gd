@@ -527,6 +527,8 @@ static func describe_reason(reason: StringName) -> String:
 			return "Your hero is still alive."
 		&"no_fallen_hero":
 			return "Your hero has not fallen."
+		&"recall_in_progress":
+			return "Your hero is already being recalled."
 		&"town_center_required":
 			return "A completed Town Center is required to recall your hero."
 		&"no_space":

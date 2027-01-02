@@ -18,7 +18,20 @@ func _init(ai: SkirmishAiController) -> void:
 ## Repairs one damaged key own building with a spare Worker through the public
 ## request_repair intent when home is quiet and resources afford the cost.
 func _try_repair_damaged_building() -> void:
-	if _ai._world == null or _ai._repair_timer > 0.0 or not _ai._world.has_method("can_repair_building"):
+	if _ai._world == null:
+		return
+	if _ai._world.has_method("is_pure_combat_reveal_active") \
+			and bool(_ai._world.call("is_pure_combat_reveal_active")):
+		# 13:00 pure-combat closure: stop repairing and commit to hunting
+		# revealed enemy buildings instead of stalling in a repair loop.
+		for worker: SkirmishUnitEntity in _ai._own_workers():
+			if worker != null and worker.is_alive() and worker.get_worker_task() == SkirmishUnitEntity.TASK_REPAIR:
+				_ai._world.request_stop(_ai._player_id, [worker.entity_id] as Array[int])
+		_ai._repair_timer = 0.0
+		return
+	if _ai._repair_timer > 0.0 or not _ai._world.has_method("can_repair_building"):
+		return
+	if not AiDifficultyRules.repair_enabled(_ai._profile, _ai.get_runtime_config()):
 		return
 	if _ai._get_own_town_center() == null:
 		return
@@ -94,6 +107,8 @@ func _pick_repair_worker() -> SkirmishUnitEntity:
 	var fallback: SkirmishUnitEntity = null
 	for worker: SkirmishUnitEntity in workers:
 		if worker == null or not worker.is_alive():
+			continue
+		if _ai._forward_base_planner.is_locked_worker(worker.entity_id):
 			continue
 		var task: StringName = worker.get_worker_task()
 		if task == SkirmishUnitEntity.TASK_BUILD or task == SkirmishUnitEntity.TASK_REPAIR:

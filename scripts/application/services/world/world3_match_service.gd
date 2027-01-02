@@ -236,8 +236,97 @@ func _on_territory_victory_decided(winner_team_id: int, reason: StringName) -> v
 		_end_match(winner_id, reason)
 
 
-func _refresh_eliminations_and_victory() -> void:
+## Server-authoritative resignation: eliminate only the resigning player,
+## remove their remaining assets through normal death cleanup, emit
+## player_eliminated once, and end the match only if one living team remains.
+## FFA continues while other players remain; 2v2 continues while a teammate
+## still owns any entity. Returns true when the intent was accepted.
+func request_resign(player_id: int) -> bool:
+	if not _world._is_match_live():
+		return false
+	if not _world.is_active_player(player_id) or _world.is_player_eliminated(player_id):
+		return false
+	var has_opponent: bool = false
+	for candidate_id: int in _world.get_hostile_player_ids(player_id):
+		if not _world.is_player_eliminated(candidate_id):
+			has_opponent = true
+			break
+	if not has_opponent:
+		return false
+	_world._resign_elimination_in_progress = true
+	_world._eliminated_players[player_id] = true
+	_world._invalidate_passive_income()
+	_world._fallen_heroes.erase(player_id)
+	_world._clear_garrisons_for_player(player_id, &"owner_resigned")
+	for raw_unit: SkirmishUnitEntity in _world._unit_entities.duplicate():
+		var unit: SkirmishUnitEntity = raw_unit
+		if unit == null or not is_instance_valid(unit):
+			continue
+		if unit.owner_player_id != player_id or not unit.is_alive():
+			continue
+		var unit_state: UnitState = unit.get_state()
+		if unit_state != null and unit_state.is_alive():
+			unit_state.apply_damage(unit.get_health() + 1.0)
+	for raw_building: BuildingEntity in _world._building_entities.duplicate():
+		var building: BuildingEntity = raw_building
+		if building == null or not is_instance_valid(building):
+			continue
+		if building.owner_player_id != player_id:
+			continue
+		var building_state: UnitState = building.get_state()
+		if building_state != null and building_state.is_alive():
+			building_state.apply_damage(building.get_health() + 1.0)
+	_world._resign_elimination_in_progress = false
+	_world._invalidate_passive_income()
+	_world._visibility.mark_dirty()
+	_world.player_eliminated.emit(player_id)
+	_refresh_eliminations_and_victory(SkirmishWorld.MATCH_REASON_RESIGN)
+	return true
+
+
+## Tur 5 natural collapse: once the last Town Center fell and the 30 s exposed
+## window expired, the remaining realm collapses through normal asset cleanup.
+func collapse_player(player_id: int) -> bool:
+	if not _world._is_match_live():
+		return false
+	if not _world.is_active_player(player_id) or _world.is_player_eliminated(player_id):
+		return false
+	_world._resign_elimination_in_progress = true
+	_world._eliminated_players[player_id] = true
+	_world._invalidate_passive_income()
+	_world._fallen_heroes.erase(player_id)
+	_world._clear_garrisons_for_player(player_id, &"realm_collapsed")
+	for raw_unit: SkirmishUnitEntity in _world._unit_entities.duplicate():
+		var unit: SkirmishUnitEntity = raw_unit
+		if unit == null or not is_instance_valid(unit):
+			continue
+		if unit.owner_player_id != player_id or not unit.is_alive():
+			continue
+		var unit_state: UnitState = unit.get_state()
+		if unit_state != null and unit_state.is_alive():
+			unit_state.apply_damage(unit.get_health() + 1.0)
+	for raw_building: BuildingEntity in _world._building_entities.duplicate():
+		var building: BuildingEntity = raw_building
+		if building == null or not is_instance_valid(building):
+			continue
+		if building.owner_player_id != player_id:
+			continue
+		var building_state: UnitState = building.get_state()
+		if building_state != null and building_state.is_alive():
+			building_state.apply_damage(building.get_health() + 1.0)
+	_world._resign_elimination_in_progress = false
+	_world._invalidate_passive_income()
+	_world._visibility.mark_dirty()
+	_world.player_eliminated.emit(player_id)
+	_world._emit_feedback(player_id, "Your realm has collapsed.", true)
+	_refresh_eliminations_and_victory(SkirmishWorld.MATCH_REASON_COLLAPSE)
+	return true
+
+
+func _refresh_eliminations_and_victory(reason: StringName = &"") -> void:
 	if not _world._match_started or _world._match_over:
+		return
+	if _world._resign_elimination_in_progress:
 		return
 	for player_id: int in _world._active_player_ids:
 		if _world._eliminated_players.has(player_id):
@@ -259,7 +348,7 @@ func _refresh_eliminations_and_victory() -> void:
 	var winning_team: int = int(living_teams.keys()[0])
 	var winner_id: int = _winner_player_for_team(winning_team)
 	if winner_id > 0:
-		_end_match(winner_id)
+		_end_match(winner_id, reason)
 
 
 func _player_has_alive_entity(player_id: int) -> bool:

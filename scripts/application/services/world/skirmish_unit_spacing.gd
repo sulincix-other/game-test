@@ -15,12 +15,12 @@ const GROUND_SNAP_DRIFT_SQ: float = 0.09
 ## Fallback grid bounds when the world has no playable bounds configured.
 const FALLBACK_BOUNDS: Rect2 = Rect2(-128.0, -128.0, 256.0, 256.0)
 ## Large-battle cadence: when a spacing domain holds at least this many bodies
-## the spatial grid is rebuilt every tick (so queries always see fresh
-## positions) but pair resolution / push application runs on alternating
-## deterministic ticks. Below the threshold spacing resolves every tick as
-## before. Halves separation cost in 1000v1000+ crowds with at most one tick
+## (8-player late-game crowds and 1000v1000+ battles) the spatial grid is
+## rebuilt every tick (so queries always see fresh positions) but pair
+## resolution / push application runs on alternating deterministic ticks.
+## Below the threshold spacing resolves every tick as before. At most one tick
 ## (1/30 s) of extra body overlap during a crush.
-const LARGE_BATTLE_SPACING_THRESHOLD: int = 256
+const LARGE_BATTLE_SPACING_THRESHOLD: int = 64
 const LARGE_BATTLE_SPACING_PERIOD: int = 2
 ## Massive 1,000+ per-side battles resolve separation and refresh the query-only
 ## grid every fourth tick (~7.5 Hz at 30 Hz sim), bounding apply spikes.

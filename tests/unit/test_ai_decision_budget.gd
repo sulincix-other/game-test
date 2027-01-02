@@ -5,6 +5,7 @@ extends "res://tests/framework/test_case.gd"
 
 const MAP_SCENE_PATH: String = "res://scenes/maps/test_valley.tscn"
 const OrderGateScript = preload("res://scripts/ai/ai_order_gate.gd")
+const DecisionSchedulerScript = preload("res://scripts/ai/ai2_decision_scheduler.gd")
 const TICK: float = 1.0 / 30.0
 
 
@@ -140,6 +141,122 @@ func test_order_gate_drains_priority_queue_defend_attack_site_regroup() -> void:
 	gate.reset()
 	gate.begin_tick()
 	assert_eq(gate.pending_unit_count(), 0, "reset clears queue")
+
+
+func test_order_gate_batches_groups_and_expires_stale_moves() -> void:
+	var world: SkirmishWorld = await _make_world(false)
+	if world == null:
+		return
+	var controller: SkirmishAiController = world.get_ai_controller(2)
+	var ids: Array[int] = _spawn_fighters(world, 8)
+	assert_eq(ids.size(), 8, "spawned 8 fighters")
+	var gate: OrderGateScript = controller._order_gate()
+	gate.reset()
+	var bounds: Rect2 = world.get_bounds()
+	var destination := Vector3(bounds.get_center().x, 0.0, bounds.get_center().y)
+	gate.begin_tick()
+	assert_true(gate.request_move(ids, destination, "attack"), "group move accepted")
+	assert_eq(gate.route_batches_this_tick, 1, "one group batch issued")
+	assert_eq(gate.routes_this_tick, OrderGateScript.MAX_GROUP_CHUNK, "chunk size bounded")
+	assert_eq(gate.pending_unit_count(), 4, "remaining units queued in one chunk")
+	gate.end_tick()
+	gate.begin_tick()
+	assert_eq(gate.route_batches_this_tick, 1, "queued batch drained next tick")
+	assert_eq(gate.pending_unit_count(), 0, "group queue drained")
+	gate.end_tick()
+	# Stale pending moves expire after MAX_PENDING_AGE_SECONDS of simulation time.
+	controller._elapsed = 10.0
+	gate.reset()
+	gate.begin_tick(false)
+	assert_true(gate.request_move(ids, destination, "regroup"), "queued with zero budget")
+	assert_eq(gate.pending_unit_count(), 8, "all units pending")
+	gate.end_tick()
+	controller._elapsed = 10.0 + OrderGateScript.MAX_PENDING_AGE_SECONDS + 0.5
+	gate.begin_tick()
+	assert_eq(gate.pending_unit_count(), 0, "stale pending moves dropped")
+	assert_eq(gate.stale_dropped_total, 8, "stale drop counter tracks units")
+	assert_eq(gate.route_batches_this_tick, 0, "no stale routes planned")
+	gate.end_tick()
+
+
+func test_priority_ttl_keeps_attack_orders_longer_than_regroup() -> void:
+	var world: SkirmishWorld = await _make_world(false)
+	if world == null:
+		return
+	var controller: SkirmishAiController = world.get_ai_controller(2)
+	var ids: Array[int] = _spawn_fighters(world, 2)
+	var gate: OrderGateScript = controller._order_gate()
+	gate.reset()
+	var bounds: Rect2 = world.get_bounds()
+	var destination := Vector3(bounds.get_center().x, 0.0, bounds.get_center().y)
+	controller._elapsed = 10.0
+	gate.begin_tick(false)
+	gate.request_move([ids[0]] as Array[int], destination, "regroup")
+	gate.request_move([ids[1]] as Array[int], destination, "attack")
+	gate.end_tick()
+	assert_eq(gate.pending_unit_count(), 2, "both moves queued")
+	controller._elapsed = 14.0
+	gate.begin_tick(false)
+	gate.end_tick()
+	assert_eq(gate.pending_unit_count(), 1, "3 s regroup expired, 6 s attack retained")
+	assert_eq(gate.stale_dropped_total, 1, "one stale regroup dropped")
+	controller._elapsed = 16.1
+	gate.begin_tick(false)
+	gate.end_tick()
+	assert_eq(gate.pending_unit_count(), 0, "attack expired after 6 s priority TTL")
+	assert_eq(gate.stale_dropped_total, 2, "stale counter includes expired attack")
+
+
+func test_weighted_stage_budget_defers_heavy_stage() -> void:
+	assert_eq(DecisionSchedulerScript.stage_cost(&"plan_state"), 3, "plan_state is heavy")
+	assert_eq(DecisionSchedulerScript.stage_cost(&"workers"), 3, "workers is heavy")
+	assert_eq(DecisionSchedulerScript.stage_cost(&"train"), 3, "train is heavy")
+	assert_eq(DecisionSchedulerScript.stage_cost(&"place"), 3, "place is heavy")
+	assert_eq(DecisionSchedulerScript.stage_cost(&"plan"), 2, "plan is medium")
+	assert_eq(DecisionSchedulerScript.stage_cost(&"attack"), 2, "attack is medium")
+	assert_eq(DecisionSchedulerScript.stage_cost(&"build"), 3, "build is heavy")
+	assert_eq(DecisionSchedulerScript.stage_cost(&"threat"), 1, "threat is light")
+	assert_eq(DecisionSchedulerScript.stage_cost(&"hero"), 1, "hero is light")
+	var world: SkirmishWorld = await _make_world(false)
+	if world == null:
+		return
+	var controller: SkirmishAiController = world.get_ai_controller(2)
+	controller.set_enabled(true)
+	controller._elapsed = 10.0
+	controller._decision_timer = 100.0
+	controller._conversion_timer = 100.0
+	var scheduler: RefCounted = controller._decision_scheduler
+	scheduler._stages.append(&"plan_state")
+	var used_too_cheap: int = scheduler.advance_budgeted(TICK, 2, 0)
+	assert_eq(used_too_cheap, 0, "heavy stage cannot run on 2 cost units")
+	assert_true(scheduler.has_pending_stages(), "deferred stage stays queued")
+	var used: int = scheduler.advance_budgeted(TICK, 3, 0)
+	assert_eq(used, 3, "heavy stage charges 3 cost units")
+	assert_false(scheduler.has_pending_stages(), "deferred stage now executed")
+
+
+func test_route_budget_drains_without_stage_budget() -> void:
+	var world: SkirmishWorld = await _make_world(false)
+	if world == null:
+		return
+	var controller: SkirmishAiController = world.get_ai_controller(2)
+	controller.set_enabled(true)
+	var ids: Array[int] = _spawn_fighters(world, 3)
+	var gate: OrderGateScript = controller._order_gate()
+	gate.reset()
+	controller._elapsed = 10.0
+	var bounds: Rect2 = world.get_bounds()
+	var destination := Vector3(bounds.get_center().x, 0.0, bounds.get_center().y)
+	gate.begin_tick(false)
+	for entity_id: int in ids:
+		gate.request_move([entity_id] as Array[int], destination, "defend")
+	gate.end_tick()
+	assert_eq(gate.pending_unit_count(), 3, "three routes queued")
+	controller._decision_timer = 100.0
+	var used_stages: int = controller._decision_scheduler.advance_budgeted(TICK, 0, 1)
+	assert_eq(used_stages, 0, "zero stage budget consumed no stages")
+	assert_eq(controller._decision_scheduler.get_last_route_batches(), 1, "route lane still drained")
+	assert_eq(gate.pending_unit_count(), 2, "one queued route drained without stage budget")
 
 
 func test_live_ticks_pipeline_decision_phases() -> void:

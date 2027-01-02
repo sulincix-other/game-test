@@ -53,6 +53,7 @@ func set_formation_preference(player_id: int, unit_ids: Array[int], formation: S
 	for unit: SkirmishUnitEntity in units:
 		_world._unit_formations[unit.entity_id] = normalized
 		_world._unit_formation_multiplier_cache.erase(unit.entity_id)
+		unit.set_formation_id(normalized)
 		unit.set_formation_multipliers(multipliers)
 	_world._emit_feedback(player_id, "Formation: %s." % FormationRules.get_display_name(normalized), false)
 	return true

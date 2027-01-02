@@ -129,6 +129,10 @@ static func humanize_event(event: Dictionary, mirror: NetworkMatchMirror) -> Str
 			if mirror.is_own_owner(drop_owner):
 				return "Your hero dropped %s." % dropped_relic
 			return "%s's hero dropped %s." % [_owner_name(mirror, drop_owner), dropped_relic]
+		&"relic_drop_ping":
+			return "%s pinged on the minimap." % _relic_name(
+				StringName(str(event.get("relic_id", &"")))
+			)
 		&"wall_breached":
 			return "A wall was breached."
 		&"livestock_owner_changed":

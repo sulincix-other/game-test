@@ -318,6 +318,7 @@ var _chat_unread_count: int = 0
 var _order_queue_strip: OrderQueueStrip = null
 var _production_queue_strip: ProductionQueueStrip = null
 var _production_queue_building_id: int = 0
+var _world_event_banner: HudWorldEventBanner = null
 var _under_attack_toast: PanelContainer = null
 var _under_attack_label: Label = null
 var _under_attack_text: String = ""
@@ -468,6 +469,8 @@ func _make_toast_style() -> StyleBox: return _setup().make_toast_style()
 func _preload_building_thumbnails() -> void: _setup().preload_building_thumbnails()
 
 func _process(delta: float) -> void:
+	if _world_event_banner != null:
+		_world_event_banner.advance(delta)
 	if not is_node_ready() or bool(_ai_only_view):
 		return
 	advance_under_attack_alert(delta)
@@ -503,6 +506,8 @@ func _exit_tree() -> void:
 	_overlays()._release_inspect_pause()
 	_onboarding_hints.kill_tween()
 	_resource_event_bridge.dispose()
+	if _world_event_banner != null:
+		_world_event_banner.dispose()
 
 # --- Layout ------------------------------------------------------------------
 func get_viewport_size() -> Vector2:
@@ -805,6 +810,18 @@ func press_focus_button() -> bool:
 func _on_focus_button_pressed() -> void: focus_button_pressed.emit()
 func show_feedback(message: String, is_error: bool = false) -> void:
 	_result_overlay_api().show_feedback(message, is_error)
+func show_world_event_banner(message: String, duration: float = HudWorldEventBanner.DURATION_SECONDS) -> void:
+	if _world_event_banner != null:
+		_world_event_banner.show_message(message, duration)
+func get_world_event_banner_text() -> String:
+	return _world_event_banner.get_text() if _world_event_banner != null else ""
+func is_world_event_banner_visible() -> bool:
+	return _world_event_banner != null and _world_event_banner.is_visible()
+func get_world_event_banner_remaining() -> float:
+	return _world_event_banner.get_remaining() if _world_event_banner != null else 0.0
+func advance_world_event_banner(delta: float) -> void:
+	if _world_event_banner != null:
+		_world_event_banner.advance(delta)
 func _apply_feedback_view() -> void: _result_overlay_api()._apply_feedback_view()
 func get_feedback_text() -> String: return _feedback_text
 func is_feedback_error() -> bool: return _feedback_is_error
