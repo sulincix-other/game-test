@@ -1,7 +1,7 @@
 # Wars of Zurna — Codebase Map (variables, scripts, scenes, data)
 
 > Auto-generated from the live filesystem by `tools/generate_codebase_map.py`; do not edit by hand. Regenerate after structural changes.
-> Generated: 2027-01-02 | Revision: `00184e7-rev134` | Scope: live tree scan (866 `.gd`, 19 `.tscn`, 227 `.tres`).
+> Generated: 2027-01-02 | Revision: `4c5d5c1-rev135` | Scope: live tree scan (866 `.gd`, 19 `.tscn`, 227 `.tres`).
 > Structural inventory only; runtime wiring, rules and limitations live in `docs/TECHNICAL_DESIGN.md`, `docs/GAME_DESIGN.md`, `docs/integration/*.md` and `docs/KNOWN_LIMITATIONS.md`.
 > Reproducible refresh: `python3 tools/generate_codebase_map.py --date YYYY-MM-DD --revision REV`; verify with `--check`.
 
@@ -17,10 +17,10 @@
 | `data/` | 229 | 0 | 0 | 227 | 0 | 0 |
 | `docs/` | 76 | 0 | 0 | 0 | 0 | 0 |
 | `scenes/` | 19 | 0 | 19 | 0 | 0 | 0 |
-| `scripts/` | 738 | 731 | 0 | 0 | 0 | 265,493 |
-| `tests/` | 114 | 114 | 0 | 0 | 110 | 25,020 |
+| `scripts/` | 738 | 731 | 0 | 0 | 0 | 265,750 |
+| `tests/` | 114 | 114 | 0 | 0 | 110 | 25,065 |
 | `tools/` | 34 | 21 | 0 | 0 | 0 | 9,348 |
-| **Total** | 1,305 | 866 | 19 | 227 | 110 | 299,861 |
+| **Total** | 1,305 | 866 | 19 | 227 | 110 | 300,163 |
 
 ## 2. Scenes (`.tscn`) inventory
 
@@ -48,9 +48,9 @@
 
 ## 3. Scripts by layer (line counts, `class_name`)
 
-> 731 scripts in `scripts/`, 265,493 lines, 658 with `class_name` (`—` = none). Paths are relative to each layer directory and sorted by feature folder.
+> 731 scripts in `scripts/`, 265,750 lines, 658 with `class_name` (`—` = none). Paths are relative to each layer directory and sorted by feature folder.
 
-### `scripts/ai/` — 49 scripts, 20,397 lines
+### `scripts/ai/` — 49 scripts, 20,654 lines
 - `ai2_action_memory.gd` 172L `AiActionMemory` · `ai2_asset_maintenance.gd` 194L — · `ai2_controller_state.gd` 558L — · `ai2_cost_rules.gd` 72L —
   `ai2_decision_scheduler.gd` 429L — · `ai2_planner_state.gd` 396L — · `ai2_progression_rules.gd` 300L `AiProgressionRules` · `ai2_query_cache.gd` 283L —
   `ai2_strategy_director.gd` 729L — · `ai_anti_stall_rules.gd` 97L `AiAntiStallRules` · `ai_army_composition.gd` 357L — · `ai_army_rally.gd` 389L `AiArmyRally`
@@ -62,9 +62,9 @@
   `ai_naval_crossing.gd` 998L `AiNavalCrossing` · `ai_naval_priority_rules.gd` 99L `AiNavalPriorityRules` · `ai_naval_shore_base.gd` 298L — · `ai_nearest_point_index.gd` 200L —
   `ai_order_gate.gd` 445L — · `ai_placement_planner.gd` 638L `AiPlacementPlanner` · `ai_production_planner.gd` 827L `AiProductionPlanner`
   `ai_profile_catalog.gd` 114L `AiProfileCatalog` · `ai_resource_selection.gd` 306L `AiResourceSelection` · `ai_scan_gate.gd` 69L —
-  `ai_site_crisis_rules.gd` 163L `AiSiteCrisisRules` · `ai_spatial_grid.gd` 147L `AiSpatialGrid` · `ai_tactics_rules.gd` 859L `AiTacticsRules` · `ai_threat_scan.gd` 156L —
+  `ai_site_crisis_rules.gd` 163L `AiSiteCrisisRules` · `ai_spatial_grid.gd` 147L `AiSpatialGrid` · `ai_tactics_rules.gd` 859L `AiTacticsRules` · `ai_threat_scan.gd` 387L —
   `ai_threat_vector_rules.gd` 267L `AiThreatVectorRules` · `ai_variety.gd` 98L `AiVariety` · `ai_wall_planner.gd` 434L — · `counter_production.gd` 879L `CounterProduction`
-  `skirmish_ai_controller.gd` 999L `SkirmishAiController` · `strategic_planner.gd` 894L `StrategicPlanner` · `threat_assessor.gd` 896L `ThreatAssessor`
+  `skirmish_ai_controller.gd` 999L `SkirmishAiController` · `strategic_planner.gd` 894L `StrategicPlanner` · `threat_assessor.gd` 922L `ThreatAssessor`
 
 ### `scripts/application/` — 60 scripts, 35,035 lines
 - `services/ability_service.gd` 900L `AbilityService` · `services/age_service.gd` 381L `AgeService` · `services/conversion_service.gd` 360L `ConversionService`
@@ -462,7 +462,7 @@
 
 ## 5. Tests inventory (`tests/**`)
 
-> 110 test suites (107 unit, 3 integration, 0 other), 24,615 lines, 814 `func test_*` cases; plus 4 framework/runner scripts.
+> 110 test suites (107 unit, 3 integration, 0 other), 24,660 lines, 815 `func test_*` cases; plus 4 framework/runner scripts.
 
 ### Test suites
 
@@ -476,7 +476,7 @@
 - `tests/unit/test_ai_attack_retarget.gd` — 215 L, 3 tests
 - `tests/unit/test_ai_concession_rules.gd` — 56 L, 3 tests
 - `tests/unit/test_ai_conversion_upgrades.gd` — 189 L, 4 tests
-- `tests/unit/test_ai_decision_budget.gd` — 401 L, 10 tests
+- `tests/unit/test_ai_decision_budget.gd` — 446 L, 11 tests
 - `tests/unit/test_ai_doctrine_and_expansion.gd` — 351 L, 3 tests
 - `tests/unit/test_ai_events_do_not_stall_hud.gd` — 72 L, 3 tests
 - `tests/unit/test_ai_fog_viewers.gd` — 93 L, 3 tests
@@ -649,4 +649,4 @@ bench_fast_rev77.json · bench_fast_rev80.json · bench_latest.json · environme
 post_1_3_0_optimization.md · wall_upgrade_economics_report.md · webgl_report.md
 ```
 
-<!-- summary: 731 scripts/265493 lines/658 class_names; 19 scenes; 227 resources; 110 suites/114 test .gd; 34 tool files; 76 docs -->
+<!-- summary: 731 scripts/265750 lines/658 class_names; 19 scenes; 227 resources; 110 suites/114 test .gd; 34 tool files; 76 docs -->

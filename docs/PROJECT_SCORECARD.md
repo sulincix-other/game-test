@@ -1,5 +1,15 @@
 # Wars of Zurna — Project Readiness Scorecard (40-category detailed rubric)
 
+## Revision 135 — Threat-phase slicing + exact nearest-grid lower bound (next MCP loop, 2027-01-02, uncommitted on `4c5d5c1`)
+
+- **Snapshot 96.9 / 100 (weighted 96.91, 40 categories) unchanged.** Server authority, deterministic simulation/RoutePlanner, fixed manual graphics quality, full 3D models + procedural limb animation preserved; no NavigationAgent3D/RVO, no 2D impostors/billboards, no animation disabling/dynamic quality drops.
+- **MCP consult:** ChatGPT recommended Task B (deterministic threat-phase slicing/cap), Gemini recommended Task D (client hover-scan throttling). Selected Task B because `stage.threat` was the largest non-attack simulation spike (max 6.153 ms, sum 638 ms/25s); rendering work remains queued for the next loop.
+- **Applied:** `scripts/ai/threat_assessor.gd` nearest-own grid queries (`_query_nearest_sq`, `_query_nearest_index`) use an exact cell-edge lower bound `(ring-1)*cell + min(edge_x, edge_z)` so dense ring-0 hits skip far neighbor rings without changing nearest distance/index; `_cluster_enemies` uses squared anchor distances (no sqrt); `_finalize_hotspots` builds packed own value/id arrays once and uses squared near-radius checks. `scripts/ai/ai_threat_scan.gd` spreads threat work deterministically: ENEMIES slices 32 units (configured budget /4, min 32), CLUSTER slices 128 candidates, HOTSPOTS one cluster per slice via exact incremental ports of `_cluster_enemies` / `_finalize_hotspots` / `_finish_evaluation` preserving iteration, tie, sort and publish order. Tests: `test_ai_decision_budget.gd::test_sliced_threat_scan_equals_full_scan` asserts >=10 slices; new `test_threat_nearest_grid_matches_brute_force` verifies 160 random nearest distance/index queries against brute force; planner slice-equivalence test remains green.
+- **1000v1000 evidence:** headless 25s seed4242 (`/tmp/opencode/rev135_1000v1000.log`): `stage.threat` max **1.875 ms**, avg **0.535 ms**, sum 605.7 ms, 1132 slices (Rev134 max 6.153 / avg 1.484 / sum 638.4 / 431 slices); 8s probes (`/tmp/opencode/threat_slice10.log`): stage.threat max 2.067/avg 0.619/sum 186 ms vs pre-slice 8s 6.132/1.796/215.5. Decision avg 1.237 / p95 3.990 / p99 6.661 / max 11.493; burst avg 2.246 / p95 6.155 / p99 8.913 / max 12.044 / ticks>8ms **12** (Rev134 26/30); tick avg 21.051 / p95 32.612 / p99 39.240 / max 83.652; `plan.state` avg 4.453 / max 7.815; `stage.attack` max 11.468; `stage.upkeep` max 4.161; fingerprint `state_hash=1250178630`. Threat results are exact (full-vs-sliced test PASS); scheduler timing naturally shifts deterministic AI outcomes.
+- **8p liveness/finish:** 2 post-WIP liveness probes all collapse naturally: territory seed1 **635.1 s** max quiet **6.2 s**; pure-combat seed4242 **656.9 s** quiet **7.4 s**; no `QA8_STALL` (`/tmp/opencode/rev135_live_seed*.log`); 8p 900s seed4242 (`/tmp/opencode/rev135_8p.log`) ends 20723 ticks (**690.8 s**), tick avg **4.812 ms**/p95 8.075/p99 10.237/max 22.112, decision avg 0.606/p95 3.762/p99 4.133/max 9.416, burst avg 1.223/p95 4.167/p99 5.315/max 9.813/over8 12, hash `403076914`. Rev134 baseline reference: territory seed1 648.1s quiet 6.3s; pure seed4242 659.2s quiet 3.3s; 900s ends 721.9s tick avg 4.559/p99 9.477/max 18.492, decision avg 0.628/p99 4.104/max 8.860, burst p99 4.966/max 9.147/over8 3, hash 1354382767.
+- **Validation:** 21 targeted suites **138 tests / 0 failed** (`/tmp/opencode/rev135_tests.log`); hygiene **4/4**; validator **227 `.tres` 0 errors / 0 warnings**; `CODEBASE_MAP.md` regenerated (`4c5d5c1-rev135`, `--check` clean); `git diff --check` clean; pre-existing ferry test failure unchanged.
+- **Remaining:** next MCP loop task (attack/rally delta cache, rendered presentation/FX + cursor hover scan without fidelity cuts, liveness invariants), full suite, Windows runtime smoke, 60 FPS open, pre-existing ferry test.
+
 ## Revision 134 — Sliced planner-state snapshots (ChatGPT + Gemini next-task loop, 2027-01-02, uncommitted on `00184e7`)
 
 - **Snapshot 96.9 / 100 (weighted 96.91, 40 categories) unchanged.** Server authority, deterministic simulation/RoutePlanner, fixed manual graphics quality, full 3D models + procedural limb animation preserved; no NavigationAgent3D/RVO, no 2D impostors/billboards, no animation disabling/dynamic quality drops.
@@ -782,9 +792,9 @@
   server `free()->queue_free()` fix, AGENTS.md test-efficiency rule `0a13e1e`.
 - **Scale:** 0–100 per category; weighted total uses weights summing to 100. A category is
   100 only when every listed criterion is implemented, verified and documented with no
-  material known limitation. Current total: **96.9 / 100** (Rev 134; 40 categories; weighted 96.91).
+  material known limitation. Current total: **96.9 / 100** (Rev 135; 40 categories; weighted 96.91).
 
-## Score at Rev 134 — 40 categories (weighted total 96.91; snapshot 96.9; scores unchanged from Rev 134/133/132/94/123)
+## Score at Rev 135 — 40 categories (weighted total 96.91; snapshot 96.9; scores unchanged from Rev 135/134/133/132/94/123)
 
 | # | Category | Weight | Score | Wtd | Detailed analysis (evidence → gaps to 100) |
 |---:|---|---:|---:|---:|---|

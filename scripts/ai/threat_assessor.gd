@@ -159,10 +159,19 @@ func _query_nearest_sq(
 		maxi(absi(cz0 - bounds[2]), absi(cz0 - bounds[3]))
 	)
 	var best_sq: float = INF
+	# Exact lower bound for the nearest point outside ring r: ring 1 starts at
+	# the query cell's nearest edge, each further ring adds one cell size.
+	# Dense battles usually resolve in ring 0, so this skips the 8-neighbour
+	# ring-1 scan whenever the ring-0 best is closer than the cell edge.
+	var frac_x: float = qx * inv_cell - float(cx0)
+	var frac_z: float = qz * inv_cell - float(cz0)
+	var edge_x: float = minf(frac_x, 1.0 - frac_x) * cell_size
+	var edge_z: float = minf(frac_z, 1.0 - frac_z) * cell_size
+	var edge_min: float = minf(edge_x, edge_z)
 	var ring: int = 0
 	while ring <= max_ring:
-		if best_sq < INF and ring >= 2:
-			var gap: float = float(ring - 1) * cell_size
+		if best_sq < INF and ring >= 1:
+			var gap: float = float(ring - 1) * cell_size + edge_min
 			if gap * gap > best_sq:
 				break
 		_ensure_ring_offsets(ring)
@@ -202,10 +211,15 @@ func _query_nearest_index(
 	)
 	var best_sq: float = INF
 	var best_index: int = -1
+	var frac_x: float = qx * inv_cell - float(cx0)
+	var frac_z: float = qz * inv_cell - float(cz0)
+	var edge_x: float = minf(frac_x, 1.0 - frac_x) * cell_size
+	var edge_z: float = minf(frac_z, 1.0 - frac_z) * cell_size
+	var edge_min: float = minf(edge_x, edge_z)
 	var ring: int = 0
 	while ring <= max_ring:
-		if best_index >= 0 and ring >= 2:
-			var gap: float = float(ring - 1) * cell_size
+		if best_index >= 0 and ring >= 1:
+			var gap: float = float(ring - 1) * cell_size + edge_min
 			if gap * gap > best_sq:
 				break
 		_ensure_ring_offsets(ring)
@@ -243,9 +257,9 @@ func _build_own_index(own_points: Array[Dictionary]) -> Dictionary:
 	own_bounds[1] = -2147483647
 	own_bounds[2] = 2147483647
 	own_bounds[3] = -2147483647
-	# Fine grid (~2-4.5 m cells): dense 1000v1000 formations pack hundreds of
-	# units into a coarse hotspot-sized cell, making per-enemy nearest queries
-	# quadratic. Nearest queries + hotspot own-value sums both use this grid.
+	# Fine grid (~2-4.5 m cells): nearest queries + hotspot own-value sums both
+	# use this grid; the exact cell-edge lower bound in nearest queries keeps
+	# dense ring-0 hits cheap.
 	var own_cell: float = clampf(_hotspot_radius * 0.375, 2.0, 4.5)
 	if not is_finite(own_cell) or own_cell <= 0.0:
 		own_cell = DEFAULT_HOTSPOT_RADIUS * 0.375
@@ -660,12 +674,13 @@ func _cluster_enemies(
 	# Tie order (later cluster index wins equal distances) matches the former
 	# ascending linear scan deterministically.
 	var buckets: Dictionary = {}
+	var hotspot_radius_sq: float = _hotspot_radius * _hotspot_radius
 	for candidate: Dictionary in candidates:
 		var position: Vector3 = candidate["position"] as Vector3
 		var cell_x: int = floori(position.x * inv_cell)
 		var cell_z: int = floori(position.z * inv_cell)
 		var best_index: int = -1
-		var best_distance: float = _hotspot_radius
+		var best_distance_sq: float = hotspot_radius_sq
 		var dx_cell: int = -1
 		while dx_cell <= 1:
 			var cx: int = cell_x + dx_cell
@@ -680,11 +695,13 @@ func _cluster_enemies(
 					continue
 				for cluster_index: int in (bucket as Array):
 					var anchor: Vector3 = clusters[cluster_index]["anchor"] as Vector3
-					var distance: float = _planar_distance(position, anchor)
-					if distance < best_distance or (
-						distance == best_distance and cluster_index > best_index
+					var dx_anchor: float = position.x - anchor.x
+					var dz_anchor: float = position.z - anchor.z
+					var distance_sq: float = dx_anchor * dx_anchor + dz_anchor * dz_anchor
+					if distance_sq < best_distance_sq or (
+						distance_sq == best_distance_sq and cluster_index > best_index
 					):
-						best_distance = distance
+						best_distance_sq = distance_sq
 						best_index = cluster_index
 		if best_index < 0:
 			best_index = clusters.size()
@@ -707,7 +724,16 @@ func _finalize_hotspots(
 ) -> Array[Dictionary]:
 	var hotspots: Array[Dictionary] = []
 	var own_near_radius: float = _hotspot_radius * 1.5
+	var own_near_radius_sq: float = own_near_radius * own_near_radius
 	var own_count: int = own_points.size()
+	var own_values: PackedFloat32Array = PackedFloat32Array()
+	var own_ids: PackedInt32Array = PackedInt32Array()
+	own_values.resize(own_count)
+	own_ids.resize(own_count)
+	for point_index: int in range(own_count):
+		var own_point: Dictionary = own_points[point_index]
+		own_values[point_index] = float(own_point.get("value", 0.0))
+		own_ids[point_index] = int(own_point.get("id", 0))
 	var near_indices: Array[int] = []
 	var own_ring_limit: int = int(ceil(own_near_radius * inv_cell)) + 1
 	_ensure_ring_offsets(own_ring_limit)
@@ -742,7 +768,7 @@ func _finalize_hotspots(
 		if nearest_index >= 0:
 			var nearest_pos: Vector3 = own_positions[nearest_index]
 			nearest_distance = _planar_distance(centroid, nearest_pos)
-			target_entity_id = int(own_points[nearest_index]["id"])
+			target_entity_id = own_ids[nearest_index]
 		# Sum own values within 1.5 * hotspot radius via the coarse own grid,
 		# visiting candidate indices in ascending original order so float
 		# summation matches the former full ordered scan exactly.
@@ -774,8 +800,8 @@ func _finalize_hotspots(
 			var own_dx: float = centroid.x - own_position.x
 			var own_dz: float = centroid.z - own_position.z
 			if absf(own_dx) <= own_near_radius and absf(own_dz) <= own_near_radius \
-					and sqrt(own_dx * own_dx + own_dz * own_dz) <= own_near_radius:
-				own_near_value += float(own_points[idx]["value"])
+					and own_dx * own_dx + own_dz * own_dz <= own_near_radius_sq:
+				own_near_value += own_values[idx]
 		var proximity: float = clampf(1.0 - nearest_distance / _threat_radius, 0.0, 1.0)
 		var ratio: float = enemy_value / maxf(own_near_value + _reference_army_value, 0.001)
 		var threat: float = clampf(ratio * (PROXIMITY_FLOOR + (1.0 - PROXIMITY_FLOOR) * proximity), 0.0, 1.0)

@@ -4,6 +4,15 @@ Pending wiring tasks collected from agent reports; do them when the owning files
 
 ## Core / presentation hooks
 
+## Rev 135 — Threat-phase slicing + exact nearest-grid lower bound (next MCP loop, 2027-01-02, uncommitted on `4c5d5c1`)
+
+- [x] Next-loop MCP consult (ChatGPT Task B threat slicing/cap, Gemini Task D cursor hover scan); selected Task B largest non-attack simulation spike.
+- [x] Applied `threat_assessor.gd` exact cell-edge ring bound, squared cluster distance, packed own value/id arrays + squared near check; `ai_threat_scan.gd` ENEMIES 32/config/4, CLUSTER 128 candidates, HOTSPOTS 1 cluster/slice exact incremental cluster/hotspot/finalize.
+- [x] 1000v1000 25s: `stage.threat` max **1.875 ms**/avg **0.535**/sum 605.7/1132 slices (Rev134 6.153/1.484/638.4/431); decision avg 1.237/p99 6.661/max 11.493; burst p99 8.913/max 12.044/over8 **12** (26/30); tick avg 21.051/p99 39.240; `plan.state` 4.453/7.815; `stage.attack` max 11.468; hash 1250178630. 8s stage.threat 2.067/0.619/186ms.
+- [x] 8p liveness/finish: 2 post-WIP liveness probes all collapse naturally: territory seed1 **635.1 s** max quiet **6.2 s**; pure-combat seed4242 **656.9 s** quiet **7.4 s**; no `QA8_STALL` (`/tmp/opencode/rev135_live_seed*.log`); 8p 900s 8p 900s seed4242 (`/tmp/opencode/rev135_8p.log`) ends 20723 ticks (**690.8 s**), tick avg **4.812 ms**/p95 8.075/p99 10.237/max 22.112, decision avg 0.606/p95 3.762/p99 4.133/max 9.416, burst avg 1.223/p95 4.167/p99 5.315/max 9.813/over8 12, hash `403076914`.
+- [x] Validation: 21 targeted suites **138 tests / 0 failed** (new brute-force nearest grid test); hygiene 4/4; validator 227 0/0; CODEBASE_MAP `4c5d5c1-rev135` clean; diff check clean; pre-existing ferry test unchanged.
+- [ ] Remaining: next MCP loop task, full suite, Windows runtime smoke, 60 FPS, pre-existing ferry test, commit/push.
+
 ## Rev 134 — Sliced planner-state snapshots (ChatGPT + Gemini next-task loop, 2027-01-02, uncommitted on `00184e7`)
 
 - [x] ChatGPT + Gemini next-task consult selected Task A sliced/incremental planner state (targets plan.state avg <=5/max <=9ms, decision p99 <=8ms, stable 1000v1000, liveness preserved).

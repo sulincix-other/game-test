@@ -397,5 +397,50 @@ func test_sliced_threat_scan_equals_full_scan() -> void:
 	while not scan.step():
 		steps += 1
 	assert_eq(scan.result, expected, "slices give the full result")
-	assert_true(steps >= 6, "work is spread over several ticks (%d)" % steps)
+	assert_true(steps >= 10, "work is spread over several ticks (%d)" % steps)
 	assert_true(int(expected["hotspot_count"]) > 0, "scenario has a real threat")
+
+
+func test_threat_nearest_grid_matches_brute_force() -> void:
+	var assessor: ThreatAssessor = ThreatAssessor.new()
+	assessor.configure(2, {"publish_enabled": false})
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 90210
+	var points: Array[Dictionary] = []
+	for index: int in range(90):
+		var cluster: Vector2 = Vector2.ZERO
+		if index >= 60:
+			cluster = Vector2(14.0, -9.0)
+		var px: float = cluster.x + rng.randf_range(-8.0, 8.0)
+		var pz: float = cluster.y + rng.randf_range(-8.0, 8.0)
+		points.append({
+			"id": index + 1, "position": Vector3(px, 0.0, pz),
+			"kind": &"unit", "value": 30.0,
+		})
+	var index_data: Dictionary = assessor._build_own_index(points)
+	var positions: PackedVector3Array = index_data["positions"] as PackedVector3Array
+	var grid: Dictionary = index_data["grid"] as Dictionary
+	var inv_cell: float = float(index_data["inv_cell"])
+	var cell: float = float(index_data["cell"])
+	var bounds: PackedInt32Array = index_data["bounds"] as PackedInt32Array
+	for query_index: int in range(160):
+		var qx: float = rng.randf_range(-18.0, 28.0)
+		var qz: float = rng.randf_range(-22.0, 12.0)
+		var expected_sq: float = INF
+		var expected_idx: int = -1
+		for idx: int in range(positions.size()):
+			var p: Vector3 = positions[idx]
+			var dx: float = qx - p.x
+			var dz: float = qz - p.z
+			var dsq: float = dx * dx + dz * dz
+			if dsq < expected_sq or (dsq == expected_sq and (expected_idx < 0 or idx < expected_idx)):
+				expected_sq = dsq
+				expected_idx = idx
+		var got_sq: float = assessor._query_nearest_sq(
+			qx, qz, positions, grid, inv_cell, cell, bounds
+		)
+		var got_idx: int = assessor._query_nearest_index(
+			qx, qz, positions, grid, inv_cell, cell, bounds
+		)
+		assert_almost_eq(got_sq, expected_sq, 0.0001, "nearest squared distance at %d" % query_index)
+		assert_eq(got_idx, expected_idx, "nearest index at %d" % query_index)
