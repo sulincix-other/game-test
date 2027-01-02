@@ -4,6 +4,15 @@ Pending wiring tasks collected from agent reports; do them when the owning files
 
 ## Core / presentation hooks
 
+## Rev 136 — Attack/rally hot-path + shelter precheck (next MCP loop, 2027-01-02, uncommitted on `4ecf3d1`)
+
+- [x] Next-loop MCP consult: ChatGPT D2 cursor hover-scan, Gemini C attack/rally cache; selected C (stage.attack max 11.47ms).
+- [x] Applied `local_power_retreat` shelter precheck before own/enemy power-entry scan; `ai_army_rally.gd` lazy fallback rings + deterministic cap 64 (was 96).
+- [x] 1000v1000 25s: stage.attack max **5.778**/avg **4.636**/sum 37.1 (Rev135 11.468/8.726/69.8); rally max 3.167; hero max 1.236; decision avg 1.139/p99 5.563/max 6.780; burst p99 7.087/max 7.944/over8 **0** (Rev135 12); tick avg 19.833/p99 36.918; plan.state 4.373/6.732; threat 2.275/0.546; hash 987872026.
+- [x] 8p liveness/finish: 2 post-WIP liveness probes match Rev135 exactly: territory seed1 **635.1 s** max quiet **6.2 s**; pure-combat seed4242 **656.9 s** quiet **7.4 s**; no `QA8_STALL` (`/tmp/opencode/rev136_live_seed*.log`); 8p 900s 8p 900s seed4242 (`/tmp/opencode/rev136_8p.log`) ends 20723 ticks (**690.8 s**), tick avg **4.664 ms**/p95 7.921/p99 9.818/max 19.909, decision avg 0.582/p95 3.550/p99 4.076/max 9.464, burst p99 5.062/max 9.917/over8 10, hash `403076914` identical to Rev135.
+- [x] Validation: 21 targeted suites **138 tests / 0 failed**; hygiene 4/4; validator 227 0/0; CODEBASE_MAP `4ecf3d1-rev136` clean; diff check clean; pre-existing ferry test unchanged.
+- [ ] Remaining: next MCP loop task, full suite, Windows runtime smoke, 60 FPS, pre-existing ferry test, commit/push.
+
 ## Rev 135 — Threat-phase slicing + exact nearest-grid lower bound (next MCP loop, 2027-01-02, uncommitted on `4c5d5c1`)
 
 - [x] Next-loop MCP consult (ChatGPT Task B threat slicing/cap, Gemini Task D cursor hover scan); selected Task B largest non-attack simulation spike.

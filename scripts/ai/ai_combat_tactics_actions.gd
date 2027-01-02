@@ -97,6 +97,25 @@ func local_power_retreat(
 	var centroid: Vector3 = _strategy._fighters_centroid(group_ids)
 	if not centroid.is_finite():
 		return {}
+	# Local retreat requires a friendly tower/Town Center shelter near the
+	# centroid; resolve it before scanning every own/enemy unit so open-field
+	# 1000v1000 clashes pay no 2,000-unit power-entry allocation on each step.
+	var building_snapshots: Array[Dictionary] = []
+	for building: BuildingEntity in _ai._own_buildings():
+		if building == null or building.definition == null or not building.is_alive():
+			continue
+		building_snapshots.append({
+			"entity_id": building.entity_id,
+			"building_id": building.definition.building_id,
+			"position": building.position,
+			"constructed": building.is_constructed(),
+			"alive": building.is_alive(),
+		})
+	var shelter: Dictionary = AiTacticsRules.pick_retreat_shelter(
+		building_snapshots, centroid, AiTacticsRules.RETREAT_TOWER_RADIUS
+	)
+	if shelter.is_empty():
+		return {}
 	var own_entries: Array[Dictionary] = []
 	for entity_id: int in group_ids:
 		var unit: SkirmishUnitEntity = _ai._world.get_unit_by_id(entity_id)
@@ -116,22 +135,6 @@ func local_power_retreat(
 			if not enemy_entry.is_empty():
 				enemy_entries.append(enemy_entry)
 	if enemy_entries.is_empty():
-		return {}
-	var building_snapshots: Array[Dictionary] = []
-	for building: BuildingEntity in _ai._own_buildings():
-		if building == null or building.definition == null or not building.is_alive():
-			continue
-		building_snapshots.append({
-			"entity_id": building.entity_id,
-			"building_id": building.definition.building_id,
-			"position": building.position,
-			"constructed": building.is_constructed(),
-			"alive": building.is_alive(),
-		})
-	var shelter: Dictionary = AiTacticsRules.pick_retreat_shelter(
-		building_snapshots, centroid, AiTacticsRules.RETREAT_TOWER_RADIUS
-	)
-	if shelter.is_empty():
 		return {}
 	if not AiTacticsRules.should_local_power_retreat(
 		own_entries, enemy_entries, true, true

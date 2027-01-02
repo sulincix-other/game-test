@@ -17,7 +17,7 @@ const GATHER_EXCLUSION_SITE: float = 11.0
 ## Massive-battle scalability guard: normal armies are far below this cap;
 ## 1000v1000 stress fields would otherwise resolve/queue hundreds of rally
 ## geometry slots every attack step. Keeps deterministic id-order selection.
-const MAX_GATHER_FIGHTERS: int = 96
+const MAX_GATHER_FIGHTERS: int = 64
 const USED_SPOT_CELL: float = 0.85
 const USED_SPOT_CELL_SQ: float = USED_SPOT_CELL * USED_SPOT_CELL
 const RALLY_FACING: Vector3 = Vector3.FORWARD
@@ -116,8 +116,8 @@ func gather_fighters(fighter_ids: Array[int]) -> int:
 	)
 	var issued: int = 0
 	var used_grid: Dictionary = {}
-	var rally_rings: Array[Vector3] = _build_rally_rings(point)
-	var rally_state: Dictionary = {"next": 0, "fallback_used": false}
+	var rally_rings: Array[Vector3] = []
+	var rally_state: Dictionary = {"next": 0, "fallback_used": false, "rings_built": false}
 	for entity_id: int in eligible:
 		var unit: SkirmishUnitEntity = _ai._world.get_unit_by_id(entity_id)
 		if unit == null or not unit.is_alive():
@@ -144,7 +144,11 @@ func _resolve_gather_spot(
 	var bounds: Rect2 = _ai._world.get_bounds()
 	var ring_bounds: Rect2 = bounds.grow(2.2)
 	var next_index: int = int(rally_state.get("next", 0))
-	if not ring_bounds.has_point(Vector2(base.x, base.z)) and next_index >= rally_rings.size():
+	if (
+		not ring_bounds.has_point(Vector2(base.x, base.z))
+		and bool(rally_state.get("rings_built", false))
+		and next_index >= rally_rings.size()
+	):
 		if not bool(rally_state.get("fallback_used", false)):
 			if not _spot_used(rally_point, used_grid):
 				_mark_used_spot(used_grid, rally_point)
@@ -153,7 +157,7 @@ func _resolve_gather_spot(
 	# request_move -> _order_unit_move_with_route recomputes the authoritative
 	# landing Y from x/z, so gather slots reuse the already-resolved rally
 	# height instead of sampling terrain once per candidate slot. This avoids
-	# ~100 get_land_ground_y calls per 96-fighter gather in large battles.
+	# ~64 get_land_ground_y calls per capped gather in large battles.
 	if _candidate_ready(base, bounds, used_grid):
 		_mark_used_spot(used_grid, base)
 		return base
@@ -167,6 +171,9 @@ func _resolve_gather_spot(
 				if _candidate_ready(candidate, bounds, used_grid):
 					_mark_used_spot(used_grid, candidate)
 					return candidate
+	if not bool(rally_state.get("rings_built", false)):
+		rally_rings.append_array(_build_rally_rings(rally_point))
+		rally_state["rings_built"] = true
 	while next_index < rally_rings.size():
 		var rally_candidate: Vector3 = rally_rings[next_index]
 		next_index += 1

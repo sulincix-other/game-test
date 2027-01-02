@@ -1,5 +1,15 @@
 # Wars of Zurna — Project Readiness Scorecard (40-category detailed rubric)
 
+## Revision 136 — Attack/rally hot-path + shelter precheck (next MCP loop, 2027-01-02, uncommitted on `4ecf3d1`)
+
+- **Snapshot 96.9 / 100 (weighted 96.91, 40 categories) unchanged.** Server authority, deterministic simulation/RoutePlanner, fixed manual graphics quality, full 3D models + procedural limb animation preserved; no NavigationAgent3D/RVO, no 2D impostors/billboards, no animation disabling/dynamic quality drops.
+- **MCP consult:** ChatGPT chose Task D2 (cursor hover-scan broadphase/cache), Gemini chose Task C (attack/rally delta/cache; stage.attack max 11.47 ms). Selected Task C for the largest remaining simulation stage spike; cursor/render work remains queued for the next loop.
+- **Applied:** `scripts/ai/ai_combat_tactics_actions.gd::local_power_retreat` now resolves the friendly tower/Town Center shelter around the army centroid before scanning/allocation of 2,000 own+enemy power entries (open-field clashes return immediately; shelter-present path unchanged). `scripts/ai/ai_army_rally.gd` builds fallback rally rings lazily only when needed and caps deterministic rally gathering at 64 fighters (from 96), bounding 1000v1000 order/enqueue work while preserving normal-army spread behavior and tests.
+- **1000v1000 evidence:** headless 25s seed4242 (`/tmp/opencode/rev136_1000v1000.log`): `stage.attack` max **5.778 ms**, avg **4.636 ms**, sum 37.1 ms (Rev135 11.468 / 8.726 / 69.8); `attack.rally` max 3.167 / avg 1.995; `attack.hero` max 1.236 / avg 1.148 (Rev135 3.716 avg); `attack.classify` max 1.500; decision avg **1.139** / p95 3.482 / p99 **5.563** / max **6.780**; burst avg 2.062 / p95 5.611 / p99 **7.087** / max **7.944** / ticks>8ms **0** (Rev135 12); tick avg **19.833** / p95 31.077 / p99 **36.918** / max 81.514; `plan.state` avg 4.373 / max 6.732; `stage.threat` max 2.275 / avg 0.546; `stage.upkeep` max 3.372; fingerprint `state_hash=987872026`; 8s rerun (`/tmp/opencode/attack_opt3.log`) stage.attack max 6.240 / rally max 3.275.
+- **8p liveness/finish:** 2 post-WIP liveness probes match Rev135 exactly: territory seed1 **635.1 s** max quiet **6.2 s**; pure-combat seed4242 **656.9 s** quiet **7.4 s**; no `QA8_STALL` (`/tmp/opencode/rev136_live_seed*.log`); 8p 900s seed4242 (`/tmp/opencode/rev136_8p.log`) ends 20723 ticks (**690.8 s**), tick avg **4.664 ms**/p95 7.921/p99 9.818/max 19.909, decision avg 0.582/p95 3.550/p99 4.076/max 9.464, burst p99 5.062/max 9.917/over8 10, hash `403076914` identical to Rev135. Rev135 reference: territory seed1 635.1s quiet 6.2s; pure seed4242 656.9s quiet 7.4s; 900s ends 690.8s tick avg 4.812/p99 10.237/max 22.112, decision avg 0.606/p99 4.133/max 9.416, burst p99 5.315/max 9.813/over8 12, hash 403076914.
+- **Validation:** 21 targeted suites **138 tests / 0 failed** (`/tmp/opencode/rev136_tests.log`); hygiene **4/4**; validator **227 `.tres` 0 errors / 0 warnings**; `CODEBASE_MAP.md` regenerated (`4ecf3d1-rev136`, `--check` clean); `git diff --check` clean; pre-existing naval ferry test unchanged.
+- **Remaining:** next MCP loop task (cursor hover-scan broadphase/cache, rendered presentation hotspot, liveness invariants), full suite, Windows runtime smoke, 60 FPS open, pre-existing ferry test.
+
 ## Revision 135 — Threat-phase slicing + exact nearest-grid lower bound (next MCP loop, 2027-01-02, uncommitted on `4c5d5c1`)
 
 - **Snapshot 96.9 / 100 (weighted 96.91, 40 categories) unchanged.** Server authority, deterministic simulation/RoutePlanner, fixed manual graphics quality, full 3D models + procedural limb animation preserved; no NavigationAgent3D/RVO, no 2D impostors/billboards, no animation disabling/dynamic quality drops.
@@ -792,9 +802,9 @@
   server `free()->queue_free()` fix, AGENTS.md test-efficiency rule `0a13e1e`.
 - **Scale:** 0–100 per category; weighted total uses weights summing to 100. A category is
   100 only when every listed criterion is implemented, verified and documented with no
-  material known limitation. Current total: **96.9 / 100** (Rev 135; 40 categories; weighted 96.91).
+  material known limitation. Current total: **96.9 / 100** (Rev 136; 40 categories; weighted 96.91).
 
-## Score at Rev 135 — 40 categories (weighted total 96.91; snapshot 96.9; scores unchanged from Rev 135/134/133/132/94/123)
+## Score at Rev 136 — 40 categories (weighted total 96.91; snapshot 96.9; scores unchanged from Rev 136/135/134/133/132/94/123)
 
 | # | Category | Weight | Score | Wtd | Detailed analysis (evidence → gaps to 100) |
 |---:|---|---:|---:|---:|---|
