@@ -230,18 +230,36 @@ func _refresh_strategic_plan() -> void:
 func reset() -> void:
 	_threat_scan = null
 	_pending_planner_state = {}
+	_planner_state_builder.reset_live()
 	_concession_hopeless_since = -1.0
 
 
 ## Live-tick halves of [method _refresh_strategic_plan]: snapshot, then planner.
-func stage_plan_state() -> void:
+## Large battles build the snapshot in bounded own/enemy/finalize slices and
+## return false until the state is ready (the scheduler requeues a light
+## continuation stage); small battles finish synchronously in one call.
+func stage_plan_state() -> bool:
 	if _ai._planner == null or _ai._profile == null:
-		return
-	if _ai._scan_gate().try_begin("plan_refresh", _ai._elapsed, _ai.PLAN_REFRESH_COOLDOWN_SECONDS):
-		var prof: ProfilerScript = _ai._profiler as ProfilerScript
-		var t: int = prof.mark() if prof != null else 0
-		_pending_planner_state = _build_planner_state(false)
-		_lap(prof, &"plan.state", t)
+		_planner_state_builder.reset_live()
+		return true
+	var prof: ProfilerScript = _ai._profiler as ProfilerScript
+	var t: int = prof.mark() if prof != null else 0
+	if not _planner_state_builder.is_live_active():
+		if not _ai._scan_gate().try_begin(
+			"plan_refresh", _ai._elapsed, _ai.PLAN_REFRESH_COOLDOWN_SECONDS
+		):
+			return true
+		if not _planner_state_builder.should_slice_live():
+			_pending_planner_state = _build_planner_state(false)
+			_lap(prof, &"plan.state", t)
+			return true
+		_pending_planner_state = {}
+		_planner_state_builder.begin_live(false)
+	var done: bool = _planner_state_builder.step_live()
+	if done:
+		_pending_planner_state = _planner_state_builder.take_live_result()
+	_lap(prof, &"plan.state", t)
+	return done
 
 
 func stage_plan() -> void:

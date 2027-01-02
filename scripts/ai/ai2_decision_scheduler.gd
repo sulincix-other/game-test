@@ -14,6 +14,8 @@ const PIPELINE_MAX_DELTA: float = 0.1
 const STAGE_THREAT: StringName = &"threat"
 const STAGE_ATTACK: StringName = &"attack"
 const STAGE_PLACE: StringName = &"place"
+## Light continuation stage for a sliced large-battle planner snapshot.
+const STAGE_PLAN_STATE_CONT: StringName = &"plan_state_cont"
 const CORE_STAGES: Array[StringName] = [&"plan_state", &"plan", &"naval", &"workers", &"upkeep", &"hero"]
 ## Deterministic weighted stage cost: heavy stages cost 3 units, medium 2 and
 ## light 1. The manager hands out one shared cost budget per tick (4 default)
@@ -344,7 +346,11 @@ func _run_next_stage(prof: ProfilerScript, sliced: bool) -> bool:
 			elif not director.step_threat_scan():
 				_stages.push_front(STAGE_THREAT)
 		&"plan_state":
-			director.stage_plan_state()
+			if not director.stage_plan_state():
+				_stages.push_front(STAGE_PLAN_STATE_CONT)
+		STAGE_PLAN_STATE_CONT:
+			if not director.stage_plan_state():
+				_stages.push_front(STAGE_PLAN_STATE_CONT)
 		&"plan":
 			director.stage_plan()
 		&"naval":

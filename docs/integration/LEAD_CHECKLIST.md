@@ -4,6 +4,15 @@ Pending wiring tasks collected from agent reports; do them when the owning files
 
 ## Core / presentation hooks
 
+## Rev 134 — Sliced planner-state snapshots (ChatGPT + Gemini next-task loop, 2027-01-02, uncommitted on `00184e7`)
+
+- [x] ChatGPT + Gemini next-task consult selected Task A sliced/incremental planner state (targets plan.state avg <=5/max <=9ms, decision p99 <=8ms, stable 1000v1000, liveness preserved).
+- [x] Applied `ai2_planner_state.gd` reusable buffers + `_build_own_phase`/`_build_enemy_phase`/`_build_finalize_phase`, `should_slice_live()` own roster >128, live begin/step/take/reset; `stage_plan_state() -> bool`; scheduler light `plan_state_cont` cost 1 requeued at head; reset cancels; new slice-equivalence test.
+- [x] 1000v1000 25s: `plan.state` avg **4.318/4.490 ms**, max **7.418/7.474** (Rev133 10.869/16.273); decision p99 **6.714/7.033** (10.573), max 11.229/11.547; burst p99 **9.749/10.505** (12.540), over8 **26/30** (33); tick p99 **37.046/40.564** (45.225); fingerprint `87383296` stable; 8s determinism `772369379` stable.
+- [x] 8p liveness/finish: 2 post-WIP liveness probes match Rev133 exactly: territory seed1 **648.1 s** max quiet **6.3 s**; pure-combat seed4242 **659.2 s** quiet **3.3 s** — both natural collapse, no `QA8_STALL` (`/tmp/opencode/rev134b_live_seed*.log`); 8p 900s 8p 900s seed4242 (`/tmp/opencode/rev134b_8p.log`) ends 21656 ticks (**721.9 s**), tick avg **4.559 ms**/p95 7.830/p99 9.477/max 18.492, decision avg 0.628/p95 2.907/p99 4.104/max 8.860, burst avg 1.088/p95 4.102/p99 4.966/max 9.147/over8 **3**, hash `1354382767` identical to Rev133.
+- [x] Validation: 21 targeted suites **137 tests / 0 failed**; hygiene 4/4; validator 227 0/0; CODEBASE_MAP `00184e7-rev134` clean; diff check clean; pre-existing ferry test unchanged.
+- [ ] Remaining: next MCP loop task, full suite, Windows runtime smoke, 60 FPS, pre-existing ferry test, commit/push.
+
 ## Rev 133 — AI/1000v1000/8p liveness wave + MCP consult (2027-01-02, uncommitted on `489ce4c`)
 
 - [x] ChatGPT + Gemini consult with updated telemetry; priorities recorded (incremental/sliced planner state, threat coalescing, rally/attack caching, rendered GPU/process profiling, 8p liveness invariants).

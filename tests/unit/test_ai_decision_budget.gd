@@ -6,6 +6,7 @@ extends "res://tests/framework/test_case.gd"
 const MAP_SCENE_PATH: String = "res://scenes/maps/test_valley.tscn"
 const OrderGateScript = preload("res://scripts/ai/ai_order_gate.gd")
 const DecisionSchedulerScript = preload("res://scripts/ai/ai2_decision_scheduler.gd")
+const StrategyDirectorScript = preload("res://scripts/ai/ai2_strategy_director.gd")
 const TICK: float = 1.0 / 30.0
 
 
@@ -290,6 +291,60 @@ func test_live_ticks_pipeline_decision_phases() -> void:
 		gate.max_routes_per_tick <= maxi(OrderGateScript.ROUTE_BUDGET_PER_TICK, OrderGateScript.MAX_GROUP_CHUNK),
 		"AI move routes per tick bounded in live play"
 	)
+
+
+func test_live_planner_state_slices_match_full_snapshot() -> void:
+	var world: SkirmishWorld = await _make_world(false)
+	if world == null:
+		return
+	var controller: SkirmishAiController = world.get_ai_controller(2)
+	var center: Vector2 = world.get_bounds().get_center()
+	for index: int in range(140):
+		var row: int = int(index / 14)
+		var col: int = index % 14
+		world._spawn_unit(
+			2, &"unit.militia",
+			Vector3(center.x + float(col - 7) * 0.95, 0.0, center.y + float(row - 5) * 0.95)
+		)
+	controller._invalidate_world_cache()
+	var director: StrategyDirectorScript = controller._strategy_director
+	assert_true(
+		director._planner_state_builder.should_slice_live(),
+		"large roster uses sliced planner state"
+	)
+	controller._elapsed = 10.0
+	controller._scan_gate().reset()
+	assert_false(director.stage_plan_state(), "own slice leaves snapshot pending")
+	assert_true(director._planner_state_builder.is_live_active(), "snapshot build stays active")
+	controller._invalidate_world_cache()
+	assert_false(director.stage_plan_state(), "enemy slice leaves finalize pending")
+	controller._invalidate_world_cache()
+	assert_true(director.stage_plan_state(), "finalize slice completes snapshot")
+	var sliced: Dictionary = director._pending_planner_state
+	director._planner_state_builder.reset_live()
+	var direct: Dictionary = director._build_planner_state(false)
+	assert_eq(int(sliced["own_army_count"]), int(direct["own_army_count"]), "own count matches")
+	var sliced_metrics: Dictionary = sliced["own_metrics"] as Dictionary
+	var direct_metrics: Dictionary = direct["own_metrics"] as Dictionary
+	for key: String in ["value", "health_sum", "morale_sum", "siege_units"]:
+		assert_almost_eq(
+			float(sliced_metrics.get(key, -1.0)), float(direct_metrics.get(key, -2.0)),
+			0.0001, "own metric %s matches" % key
+		)
+	var sliced_enemies: Array = sliced["enemy_units"] as Array
+	var direct_enemies: Array = direct["enemy_units"] as Array
+	assert_eq(sliced_enemies.size(), direct_enemies.size(), "enemy count matches")
+	assert_eq(bool(sliced["in_battle"]), bool(direct["in_battle"]), "contact flag matches")
+	assert_almost_eq(
+		float(sliced["enemy_near_value"]), float(direct["enemy_near_value"]),
+		0.0001, "near enemy value matches"
+	)
+	assert_eq(int(sliced["worker_count"]), int(direct["worker_count"]), "worker count matches")
+	assert_eq(
+		int((sliced["enemy_buildings"] as Array).size()),
+		int((direct["enemy_buildings"] as Array).size()), "enemy buildings match"
+	)
+	assert_eq(DecisionSchedulerScript.stage_cost(&"plan_state_cont"), 1, "continuation is light")
 
 
 func _fingerprint(world: SkirmishWorld) -> String:
